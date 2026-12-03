@@ -70,6 +70,11 @@ Write ONE file. Requirements:
 - **Responsive**: `max-width` container centered; charts inside a wrapper with
   a fixed height (e.g. 320px) and `maintainAspectRatio: false` so they don't
   collapse.
+- **Fits a narrow panel**: the dashboard is often first seen in a side panel
+  about 600px wide. Put charts side by side only with
+  `grid-template-columns: repeat(auto-fit, minmax(280px, 1fr))`, so they stack
+  when there is no room. Never give a canvas, chart wrapper, SVG or table a
+  fixed pixel width; let wide tables scroll inside `overflow-x: auto`.
 
 ### Color — a small, accessible palette
 
@@ -128,7 +133,9 @@ line what the dashboard shows. Do not paste the HTML into the chat.
   .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
   .kpi .n { font-size:1.8rem; font-weight:700; font-variant-numeric:tabular-nums; }
   .kpi .l { color:var(--muted); font-size:.8rem; text-transform:uppercase; letter-spacing:.04em; }
-  .chart { height:320px; }
+  .charts { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:16px; margin-bottom:24px; }
+  .chart { position:relative; height:320px; min-width:0; }
+  .scroll { overflow-x:auto; }
   table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
   th,td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); }
   td.num, th.num { text-align:right; }
@@ -142,7 +149,10 @@ line what the dashboard shows. Do not paste the HTML into the chat.
     <div class="card kpi"><div class="n">1,284</div><div class="l">Total</div></div>
     <!-- more KPI tiles -->
   </div>
-  <div class="card"><div class="chart"><canvas id="c1"></canvas></div></div>
+  <div class="charts">
+    <div class="card"><div class="chart"><canvas id="c1"></canvas></div></div>
+    <!-- a second chart card sits beside it when there is room, below it when not -->
+  </div>
 </div>
 <!-- Data goes here as JSON — never spliced into the script below. -->
 <script type="application/json" id="data">{"labels":["A","B","C"],"values":[12,19,7]}</script>

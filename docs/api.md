@@ -369,6 +369,11 @@ Delivery:
 Routes not in the reference, such as the work-item routes, may change without
 notice.
 
+Artifact reads also return `preview`: how the web app shows the artifact. It
+equals `kind`, except that CSV, TSV and Excel files (kind `text` or
+`download`) show as `table`. Version content takes `?as=table` for the first
+rows of each sheet as text cells. `kind` itself is unchanged.
+
 ## Troubleshooting
 
 Errors are JSON with a `detail`: `{"code": "...", "message": "..."}` or a
