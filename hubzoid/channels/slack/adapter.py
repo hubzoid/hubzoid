@@ -599,10 +599,12 @@ def _socket_check(conn) -> Check:
     from slack_sdk.errors import SlackApiError
 
     try:
-        kwargs: dict[str, Any] = {"token": conn.secret("app_token_ref"), "timeout": 15}
+        token = conn.secret("app_token_ref")
+        kwargs: dict[str, Any] = {"token": token, "timeout": 15}
         if api_base():
             kwargs["base_url"] = api_base().rstrip("/") + "/"
-        WebClient(**kwargs).apps_connections_open()
+        # slack_sdk takes the app-level token as an argument here (3.x: keyword-only).
+        WebClient(**kwargs).apps_connections_open(app_token=token)
     except ChannelError as exc:
         return Check("slack:socket", "fail", exc.message, exc.code, "Set the app-level token with hubzoid secrets set.")
     except SlackApiError as exc:

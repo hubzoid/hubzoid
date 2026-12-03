@@ -57,6 +57,15 @@ class Slack(FakeWeb):
         self.views.append(kw)
         return {"ok": True}
 
+    people: dict = {}
+
+    def users_info(self, user):
+        from slack_sdk.errors import SlackApiError
+
+        if user not in self.people:
+            raise SlackApiError("refused", {"ok": False, "error": "user_not_found"})
+        return {"ok": True, "user": self.people[user]}
+
 
 @pytest.fixture
 def slack_web(monkeypatch):
@@ -217,6 +226,39 @@ def test_slack_refuses_forged_mismatched_and_unlinked_clicks(slack_hub, slack_we
         assert {"target_mismatch", "identity_unmapped"} <= reasons
         assert live(engine) == []
         assert any("link your Slack account" in e["text"] for e in slack_web.ephemeral)
+
+
+@pytest.mark.slow
+def test_open_mode_ratings_follow_who_asked(slack_hub, slack_web):
+    """Under open mode, someone recognised by their confirmed Slack email (no
+    link) rates as their own account; a Slack guest's click is not saved."""
+    from hubzoid.access import store_for
+    from hubzoid.auth import users
+    from hubzoid.channels import open_mode
+
+    conn = config.active(slack_hub, "slack-main")
+    open_mode.set_open(conn, enabled=True, actor="owner@example.org")
+    users.create(slack_hub, email="cara@example.org", name="Cara", id="u_cara")
+    store_for(slack_hub).grant("cara@example.org", slack_hub.name, "use_hub", actor="test")
+    member = {"team_id": "T0TEAM", "is_email_confirmed": True}
+    slack_web.people = {"U0CARA": {"id": "U0CARA", **member, "profile": {"email": "cara@example.org"}},
+                        "U0GUEST": {"id": "U0GUEST", **member, "profile": {"email": "nobody@example.org"}}}
+    open_mode.clear_cache()
+    with TestClient(build_app()) as client:
+        mention(client, slack_hub)
+        prompt = wait_for(lambda: next((p for p in slack_web.posts if p.get("blocks")), None))
+        engine = client.app.state.chat.engine.engine
+        raw, headers = click(prompt, user="U0CARA", trigger="t-c", action_ts="1700000300.1")
+        webhook(client, slack_hub, raw, headers)
+        [row] = wait_for(lambda: live(engine))
+        assert (row["author_id"], row["rating"]) == ("u_cara", "positive")
+        raw, headers = click(prompt, user="U0GUEST", trigger="t-g", action_ts="1700000301.1")
+        webhook(client, slack_hub, raw, headers)
+        wait_for(lambda: any("guests" in e["text"] for e in slack_web.ephemeral))
+        assert len(live(engine)) == 1
+        reasons = {r["reason"] for r in store.list_deliveries(slack_hub, config.hub_of(slack_hub),
+                                                              "slack-main")["items"] if r["kind"] == "feedback"}
+        assert "guest_feedback" in reasons
 
 
 def test_feedback_only_on_providers_that_have_it(tmp_path):
