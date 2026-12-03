@@ -830,20 +830,20 @@ PREVIEW_TEXT_BYTES = 1_000_000
 
 
 def preview(hub_dir, art: Artifact) -> dict | None:
-    """Data for the viewer to render safely (as text nodes), for CSV and text."""
-    if art.kind == "csv":
-        import csv
-        import io
+    """Data for the viewer to render safely (as text nodes), for CSV, Excel and text."""
+    if art.kind == "csv" or (art.kind == "download" and art.filename.lower().endswith((".xlsx", ".xlsm"))):
+        # CSV, TSV and Excel workbooks, read here (table_preview): one table per sheet.
+        from .. import table_preview
 
-        raw = content_path(hub_dir, art).read_bytes()[: 4 * PREVIEW_TEXT_BYTES]
-        body = raw.decode("utf-8-sig", errors="replace")
-        delimiter = "\t" if art.filename.lower().endswith(".tsv") else ","
-        rows = []
-        for i, row in enumerate(csv.reader(io.StringIO(body), delimiter=delimiter)):
-            if i >= PREVIEW_ROWS:
-                break
-            rows.append([cell[:500] for cell in row[:PREVIEW_COLS]])
-        return {"kind": "csv", "rows": rows, "truncated": i >= PREVIEW_ROWS if rows else False}
+        path = content_path(hub_dir, art)
+        try:
+            with path.open("rb") as fh:
+                data = fh.read(table_preview.MAX_CSV_BYTES + 1) if art.kind == "csv" else fh.read()
+            sheets = table_preview.table(art.filename, data, max_rows=PREVIEW_ROWS, max_cols=PREVIEW_COLS)["sheets"]
+        except table_preview.TablePreviewError:
+            return None
+        first = sheets[0] if sheets else {"rows": [], "truncated": False}
+        return {"kind": "csv", "rows": first["rows"], "truncated": first["truncated"], "sheets": sheets}
     if art.kind == "text":
         raw = content_path(hub_dir, art).read_bytes()
         text = raw[:PREVIEW_TEXT_BYTES].decode("utf-8", errors="replace")

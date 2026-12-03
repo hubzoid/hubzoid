@@ -52,6 +52,7 @@ pre{white-space:pre-wrap;word-break:break-word;font:12.5px/1.5 var(--mono);margi
 table{border-collapse:collapse;font-size:13px}
 th,td{border:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top}
 tr:first-child td{font-weight:600;background:var(--panel)}
+h3.sheet{font-size:14px;margin:18px 0 6px}h3.sheet:first-child{margin-top:0}
 .note{color:var(--muted);margin:16px 0}
 .center{margin:auto;max-width:440px;padding:32px 16px;text-align:center}
 .center h1{font-size:20px;margin:0 0 8px}
@@ -202,10 +203,20 @@ function render(){
   } else if (meta.kind === 'image' || meta.kind === 'svg') {
     const pad = el('div', {class:'pad'}); pad.append(el('img', {src: meta.content_url, alt: meta.title, class:'preview'})); box.append(pad);
   } else if (meta.preview && meta.preview.kind === 'csv') {
-    const pad = el('div', {class:'pad'}); const t = el('table');
-    for (const row of meta.preview.rows) { const tr = el('tr'); for (const c of row) tr.append(el('td', {}, c)); t.append(tr); }
-    pad.append(t);
-    if (meta.preview.truncated) pad.append(el('p', {class:'note'}, 'Showing the first rows. Download the file for all of it.'));
+    // CSV and Excel: one table per sheet, a name above each when there are several.
+    const pad = el('div', {class:'pad'});
+    const sheets = meta.preview.sheets || [{name: '', rows: meta.preview.rows, truncated: meta.preview.truncated}];
+    for (const sheet of sheets) {
+      if (sheets.length > 1) pad.append(el('h3', {class:'sheet'}, sheet.name));
+      const t = el('table');
+      for (const row of sheet.rows) { const tr = el('tr'); for (const c of row) tr.append(el('td', {}, c)); t.append(tr); }
+      pad.append(t);
+      const left = [];
+      if (sheet.truncated) left.push('Showing the first rows.');
+      if (sheet.cols_truncated) left.push('Some columns are left out.');
+      if (sheet.more_sheets) left.push(sheet.more_sheets + ' more sheet' + (sheet.more_sheets === 1 ? ' is' : 's are') + ' left out.');
+      if (left.length) pad.append(el('p', {class:'note'}, left.join(' ') + ' Download the file for all of it.'));
+    }
     box.append(pad);
   } else if (meta.preview && meta.preview.kind === 'markdown') {
     // Sanitized on the server: structure only, no scripts, styles or images from elsewhere.
