@@ -11,8 +11,10 @@ whose provider message id is the one clicked or reacted to, in the same
 thread. What the payload claims is checked against that, never trusted.
 
 * **Slack** (agent connections): the click is by a Slack user who must be
-  linked to an active account with access to the hub, the same rule as asking
-  the agent. The rating is that account's rating of the native chat answer,
+  an active account with access to the hub, found the same way as when they
+  ask: an administrator's link, or under open mode their confirmed Slack
+  email. Someone open mode serves as a Slack guest gets no buttons, and a
+  click from one is not saved. The rating is that account's rating of the native chat answer,
   the same record a web rating of it would update. The person gets a private
   confirmation; nothing is posted in the thread. "Not helpful" opens a dialog
   for reasons and a comment, following eve's Slack renderer.
@@ -48,6 +50,8 @@ _SKIN = re.compile("[\U0001F3FB-\U0001F3FF️]")
 NOTICES = {
     "identity_unmapped": "I can't save your rating yet. Ask an administrator to link your Slack account.",
     "account_inactive": "I can't save your rating: your account is not active.",
+    "blocked": "I can't save your rating: your agent access is blocked.",
+    "guest_feedback": "Ratings from guests are not saved.",
     "hub_access_denied": "I can't save your rating: your account does not have access to this hub.",
     "feedback_off": "Ratings are turned off here, so nothing was saved.",
     "target_mismatch": "That rating doesn't match an answer in this thread, so nothing was saved.",
@@ -128,11 +132,15 @@ def _slack(hub_dir, conn, row, thread, event) -> tuple[str, None]:
 
     if not conn.config.feedback or not svc.enabled():
         return stop("ignored", "feedback_off")
-    person, reason = router.person_for(conn, event)
+    person, reason = _rater(hub_dir, conn, event)
     if person is None:
+        if reason == "wait":
+            # Slack or the access store did not answer: rate on a later pass.
+            from . import store as channel_store
+
+            channel_store.update_delivery(hub_dir, row["id"], expect_status="routing", status="accepted")
+            return "waiting", None
         return stop("denied", reason)
-    if router._hub_access(hub_dir, person.email) == "hub_access_denied":
-        return stop("denied", "hub_access_denied")
     op = delivered(conn, thread["id"], data.get("message_ts") or "")
     ref = ((op or {}).get("target_json") or {}).get("ref") or ""
     if op is None or op.get("name") != "channel.feedback" or ref != f"run:{data.get('run_id')}":
@@ -175,6 +183,33 @@ def _slack(hub_dir, conn, row, thread, event) -> tuple[str, None]:
     router._finish(hub_dir, row["id"], "routed", None, target="feedback", outcome=out["outcome"],
                    feedback_id=(out.get("feedback") or {}).get("id"))
     return "routed", None
+
+
+def _rater(hub_dir, conn, event):
+    """Who rates: an account found the same way as when asking (a linked
+    account, or under open mode an account recognised by its confirmed
+    email). (person, None) for an account that may use this hub, else (None,
+    reason). Rating needs hub access, not the channel's group grant: a linked
+    account with access rates as itself, as before open mode, because the
+    administrator's link is the identity. Someone open mode would serve as a
+    Slack guest gets ``guest_feedback``: guests' ratings are not saved (they
+    get no buttons; this covers an older or copied one)."""
+    from . import open_mode, router
+
+    person, reason = router.person_for(conn, event)
+    is_open = open_mode.active(conn) is not None
+    if person is None and reason == "identity_unmapped" and is_open:
+        person, reason = open_mode.resolve(conn, event)
+    elif person is not None and is_open and router._hub_access(hub_dir, person.email) == "hub_access_denied":
+        person, reason = open_mode.linked(conn, event, person, "hub_access_denied")
+    if person is None:
+        return None, reason
+    if getattr(person, "guest", False):
+        return None, "guest_feedback"
+    denied = router._hub_access(hub_dir, person.email)
+    if denied:
+        return None, ("wait" if denied == "unavailable" else denied)
+    return person, None
 
 
 def slack_blocks(run_id: str) -> list[dict]:
