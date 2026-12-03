@@ -124,10 +124,13 @@ channel's **Who can ask** tab, or:
 hubzoid channels open . slack-main --on --daily-cap 20
 ```
 
-People with a link, or whose confirmed Slack email matches an active account,
-ask as their account. Everyone else in the workspace asks as a Slack guest:
-the agent's knowledge and read-only tools, no approvals, no workflows, a daily
-cap. Slack Connect people and Slack's own guest accounts stay refused. While
+People with a link, or whose confirmed Slack email matches an active account
+with access to the agent, ask as their account. Everyone else in the
+workspace asks as a Slack guest, including account holders without access to
+this agent: the agent's knowledge and read-only tools, no approvals, no
+workflows, a daily cap. Blocked and pending accounts are refused. Ratings
+follow the same rule: a recognised account's click is saved as theirs, and
+guests get no rating buttons. Slack Connect people and Slack's own guest accounts stay refused. While
 it is on, regenerate the manifest (it adds `users:read.email` so emails can
 match) and doctor warns. Without that scope nobody can be recognised, so a
 blocked account holder would ask as a guest too. See
