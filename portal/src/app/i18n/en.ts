@@ -736,7 +736,13 @@ export const en = {
     regenerate: "Regenerate response",
     copyMessage: "Copy message",
     copyCode: "Copy code",
-    copyCsv: "Copy table as CSV",
+    copyTable: "Copy table",
+    copyTableHint: "Copy table: pastes as rows and columns in Sheets, Excel, Docs and Notion",
+    copyMarkdown: "Markdown",
+    copyMarkdownHint: "Copy table as Markdown, for Slack, GitHub and docs",
+    downloadCsv: "CSV",
+    downloadCsvHint: "Download table as a CSV file",
+    copyFailed: "Couldn't copy. Select the table and copy it instead.",
     reuseFile: "Attach a file you uploaded before",
     webSearchOff: "Search the web for this message",
     webSearchOn: "Web search is on for your messages (click to turn off)",
@@ -923,6 +929,27 @@ export const en = {
     saveFailed: "The new version couldn't be saved. Try again.",
     previewFailed: "This document couldn't be shown. Download it instead.",
     noPreview: "There's no preview for this type of file. Download it to open it.",
+    emptyTable: "This file has no rows to show.",
+    sheets: "Sheets",
+    sheet: (n: number) => `Sheet ${n}`,
+    rowsAll: (n: number) => `${n} row${n === 1 ? "" : "s"}`,
+    rowsShown: (n: number, total: number | null) =>
+      total === null ? `Showing the first ${n} rows. Download the file for all of it.`
+        : `Showing the first ${n} of ${total} rows. Download the file for all of it.`,
+    colsCut: "Some columns are left out.",
+    moreSheets: (n: number) => `${n} more sheet${n === 1 ? "" : "s"} not shown.`,
+    blocked: (host: string, what: "code" | "media" | "connect" | "frame") =>
+      what === "connect"
+        ? `This page tries to fetch data from ${host}. Previews never connect to other sites, so put the data in the page itself.`
+        : what === "frame"
+          ? `This page embeds a page from ${host}, which previews don't show.`
+          : `This page loads ${what === "media" ? "images or fonts" : "code"} from ${host}, which previews don't allow, so part of it may be missing. An administrator can allow the site with HUBZOID_ARTIFACT_ALLOW_ORIGINS.`,
+    failedLoad: (host: string, what: "code" | "media" | "connect" | "frame") =>
+      `Couldn't load ${what === "media" ? "images" : "code"} from ${host}, so part of this page may be missing. Check the network.`,
+    fitShown: (pct: number) => `Fit ${pct}%`,
+    actual: "Actual size",
+    fitHint: "Scale the page to fit the panel",
+    actualHint: "Show the page at its actual size (scroll sideways)",
   },
   cards: {
     label: (kind: string) =>

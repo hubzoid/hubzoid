@@ -5,16 +5,25 @@
 // Generated pages (HTML, SVG) run only inside the sandboxed artifact frame
 // (/api/chat/artifact-frame): an opaque origin, scripts allowed, nothing else,
 // and no network. The page's source reaches the frame as a message; this
-// window never inserts it into its own document.
+// window never inserts it into its own document. A page wider than the panel
+// is scaled to fit (Fit / Actual size), and a chart library the preview
+// blocked or couldn't load is named instead of a blank page.
+//
+// Spreadsheets and CSV files show as a table (read on the server, one tab per
+// sheet, the first rows); PDFs in the browser's own viewer, from a blob this
+// window made after checking the bytes are a PDF (as mastra, CopilotKit and
+// hermes do: Chromium's viewer is blank inside a sandboxed frame).
 import { Select } from "../components/Select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Download, Maximize2, Pencil, X } from "lucide-react";
+import { Download, Maximize2, Pencil, Scaling, X } from "lucide-react";
 import { ApiError, enc, get, hubUrl, post } from "../lib/api";
 import { t } from "../i18n/en";
 import { Button } from "../components/ui";
-import { CopyButton } from "./Markdown";
+import { CopyButton, Table } from "./Markdown";
+import { copyTable, downloadCsv, tableMarkdown } from "./tableCopy";
+import { copyText } from "../components/ShareDialog";
 
 export type ArtifactVersion = {
   version_id: string;
@@ -31,6 +40,8 @@ export type Artifact = {
   artifact_id: string;
   title: string;
   kind: "html" | "svg" | "markdown" | "image" | "pdf" | "text" | "download";
+  /** How to show it: the kind, or "table" for a CSV, TSV or Excel file (older servers omit it). */
+  preview?: Artifact["kind"] | "table";
   current_version_id: string;
   revision: number;
   updated_at: number;
@@ -38,6 +49,12 @@ export type Artifact = {
 };
 
 const TEXT_KINDS = new Set(["html", "svg", "markdown", "text"]);
+/** Kinds whose source is text: shown, copied and edited in the Source tab (a CSV too). */
+const textual = (a: Pick<Artifact, "kind">) => TEXT_KINDS.has(a.kind);
+const shownKind = (a: Pick<Artifact, "kind" | "preview">) => a.preview ?? a.kind;
+
+type Sheet = { name: string; rows: string[][]; total_rows: number | null; truncated: boolean; cols_truncated: boolean; more_sheets?: number };
+type Blocked = { host: string; why: "blocked" | "failed"; what: "code" | "media" | "connect" | "frame" };
 
 export async function loadArtifacts(apiBase: string, conversationId: string): Promise<Artifact[]> {
   const out = await get<{ items: Artifact[] }>(
@@ -52,13 +69,26 @@ function contentUrl(apiBase: string, a: Artifact, versionId: string, extra = "")
 }
 
 /** A generated page in the sandboxed frame. */
-function SandboxFrame({ apiBase, kind, source, title }: { apiBase: string; kind: string; source: string; title: string }) {
+function SandboxFrame({ apiBase, kind, source, title, fit, onFit, onBlocked }: {
+  apiBase: string; kind: string; source: string; title: string; fit: boolean;
+  onFit: (wide: boolean, scale: number) => void; onBlocked: (b: Blocked) => void;
+}) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
+  const handlers = useRef({ onFit, onBlocked });
+  useEffect(() => {
+    handlers.current = { onFit, onBlocked };
+  });
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (e.source !== ref.current?.contentWindow) return;
-      if ((e.data as { type?: string })?.type === "hz-frame-ready") setReady(true);
+      const d = (e.data ?? {}) as { type?: string; wide?: unknown; scale?: unknown; host?: unknown; why?: unknown; what?: unknown };
+      if (d.type === "hz-frame-ready") setReady(true);
+      else if (d.type === "hz-frame-fit" && typeof d.wide === "boolean" && typeof d.scale === "number")
+        handlers.current.onFit(d.wide, d.scale);
+      else if (d.type === "hz-frame-blocked" && typeof d.host === "string" && /^[a-z0-9.-]{1,253}$/.test(d.host) &&
+               (d.why === "blocked" || d.why === "failed") && (d.what === "code" || d.what === "media" || d.what === "connect" || d.what === "frame"))
+        handlers.current.onBlocked({ host: d.host, why: d.why, what: d.what });
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -67,6 +97,9 @@ function SandboxFrame({ apiBase, kind, source, title }: { apiBase: string; kind:
     // The frame's origin is opaque ("null"), so "*" is the only target that reaches it.
     if (ready) ref.current?.contentWindow?.postMessage({ type: "hz-render", kind, source }, "*");
   }, [ready, kind, source]);
+  useEffect(() => {
+    if (ready) ref.current?.contentWindow?.postMessage({ type: "hz-fit", fit }, "*");
+  }, [ready, fit]);
   return (
     <iframe
       ref={ref}
@@ -78,6 +111,85 @@ function SandboxFrame({ apiBase, kind, source, title }: { apiBase: string; kind:
     />
   );
 }
+
+/** A spreadsheet or CSV file: one tab per sheet, the first rows, the same
+ * Copy table, Markdown and CSV tools as a table in an answer. */
+function TablePreview({ sheets, title }: { sheets: Sheet[]; title: string }) {
+  const [index, setIndex] = useState(0);
+  const sheet = sheets[Math.min(index, sheets.length - 1)];
+  if (!sheet) return <div className="hz-artifact-empty">{t.artifacts.emptyTable}</div>;
+  const base = title.replace(/\.[^.]+$/, "") || "table";
+  const name = sheets.length > 1 ? `${base}-${sheet.name}` : base;
+  const [head, ...body] = sheet.rows;
+  return (
+    <div className="hz-artifact-sheet">
+      {sheets.length > 1 && (
+        <div className="hz-artifact-tabs" role="tablist" aria-label={t.artifacts.sheets}
+          onKeyDown={(e) => {
+            // Arrow keys, Home and End move between sheets (the tabs pattern).
+            const to = e.key === "ArrowRight" ? index + 1 : e.key === "ArrowLeft" ? index - 1
+              : e.key === "Home" ? 0 : e.key === "End" ? sheets.length - 1 : null;
+            if (to === null) return;
+            e.preventDefault();
+            const next = (to + sheets.length) % sheets.length;
+            setIndex(next);
+            (e.currentTarget.children[next] as HTMLElement | undefined)?.focus();
+          }}>
+          {sheets.map((s, i) => (
+            <button key={`${i}-${s.name}`} role="tab" type="button" aria-selected={i === index}
+              tabIndex={i === index ? 0 : -1} onClick={() => setIndex(i)}>
+              {s.name || t.artifacts.sheet(i + 1)}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="hz-artifact-sheet-tools">
+        <span className="flex-1 text-[12px] text-mute">
+          {sheet.truncated ? t.artifacts.rowsShown(sheet.rows.length, sheet.total_rows) : t.artifacts.rowsAll(sheet.rows.length)}
+          {sheet.cols_truncated ? ` ${t.artifacts.colsCut}` : ""}
+          {sheet.more_sheets ? ` ${t.artifacts.moreSheets(sheet.more_sheets)}` : ""}
+        </span>
+        <TableTool label={t.chat.copyTable} hint={t.chat.copyTableHint} run={() => copyTable(sheet.rows)} />
+        <TableTool label={t.chat.copyMarkdown} hint={t.chat.copyMarkdownHint} run={() => copyText(tableMarkdown(sheet.rows))} />
+        <TableTool label={t.chat.downloadCsv} hint={t.chat.downloadCsvHint} run={() => { downloadCsv(sheet.rows, `${name}.csv`); return true; }} />
+      </div>
+      <div className="hz-artifact-sheet-wrap" tabIndex={0} role={sheets.length > 1 ? "tabpanel" : "region"} aria-label={sheet.name || title}>
+        <table>
+          {head && <thead><tr>{head.map((c, i) => <th key={i}>{c}</th>)}</tr></thead>}
+          <tbody>{body.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function TableTool({ label, hint, run }: { label: string; hint: string; run: () => Promise<boolean> | boolean }) {
+  const [state, setState] = useState<"idle" | "done" | "failed">("idle");
+  useEffect(() => {
+    if (state === "idle") return;
+    const timer = setTimeout(() => setState("idle"), 1600);
+    return () => clearTimeout(timer);
+  }, [state]);
+  return (
+    <button type="button" className="hz-artifact-edit" title={state === "failed" ? t.chat.copyFailed : hint}
+      aria-label={state === "done" ? t.copied : state === "failed" ? t.chat.copyFailed : hint}
+      onClick={async () => setState((await run()) ? "done" : "failed")}>
+      {state === "done" ? t.copied : label}
+      <span className="sr-only" role="status">{state === "done" ? t.copied : state === "failed" ? t.chat.copyFailed : ""}</span>
+    </button>
+  );
+}
+
+const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
+
+function isPdf(bytes: Uint8Array): boolean {
+  // The header may follow a little junk (the PDF reference allows it within 1024 bytes).
+  const end = Math.min(bytes.length - PDF_MAGIC.length, 1024);
+  for (let i = 0; i <= end; i++) if (PDF_MAGIC.every((b, j) => bytes[i + j] === b)) return true;
+  return false;
+}
+
+const MD_COMPONENTS = { table: Table };
 
 export function ArtifactPanel({
   apiBase,
@@ -102,6 +214,10 @@ export function ArtifactPanel({
   const [text, setText] = useState<string | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [sheets, setSheets] = useState<Sheet[] | null>(null);
+  const [fit, setFit] = useState(true);
+  const [frameFit, setFrameFit] = useState<{ wide: boolean; scale: number }>({ wide: false, scale: 1 });
+  const [blocked, setBlocked] = useState<Blocked[]>([]);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -124,7 +240,8 @@ export function ArtifactPanel({
   // Loaded per document version, not per list object: a list refresh (a new
   // reply, another tab's edit) doesn't fetch the document again or redraw it.
   const artifactId = artifact?.artifact_id;
-  const kind = artifact?.kind;
+  const kind = artifact ? shownKind(artifact) : undefined;
+  const stored = artifact?.kind;
   const mime = version?.mime_type;
   useEffect(() => {
     if (!artifactId || !kind || !current) return;
@@ -132,28 +249,52 @@ export function ArtifactPanel({
     setText(null);
     setFailed(null);
     setBlobUrl(null);
+    setSheets(null);
+    setBlocked([]);
+    setFrameFit({ wide: false, scale: 1 });
     let made: string | null = null;
     (async () => {
       try {
         const ref = { artifact_id: artifactId } as Artifact;
-        if (TEXT_KINDS.has(kind)) {
+        if (kind === "table") {
+          // The source loads on its own: a CSV whose table can't be built still
+          // shows and edits as text in the Source tab.
+          const [table, source] = await Promise.allSettled([
+            get<{ sheets: Sheet[] }>(contentUrl(apiBase, ref, current, "?as=table")),
+            TEXT_KINDS.has(stored ?? "") ? get<{ text: string }>(contentUrl(apiBase, ref, current, "?as=text")) : null,
+          ]);
+          if (!cancelled && source.status === "fulfilled" && source.value) setText(source.value.text);
+          if (table.status === "rejected") throw table.reason;
+          if (!cancelled) setSheets(table.value.sheets);
+        } else if (TEXT_KINDS.has(kind)) {
           const out = await get<{ text: string }>(contentUrl(apiBase, ref, current, "?as=text"));
           if (!cancelled) setText(out.text);
+        } else if (kind === "pdf") {
+          const res = await fetch(contentUrl(apiBase, ref, current), { credentials: "same-origin" });
+          if (!res.ok) throw new Error(String(res.status));
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          if (!isPdf(bytes)) throw new Error("not a pdf");
+          if (cancelled) return;          // switched away meanwhile: make no URL to leak
+          // The type is ours, never the file's claim: the browser can only show it as a PDF.
+          made = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+          setBlobUrl(made);
         } else if (kind === "image") {
           const res = await fetch(contentUrl(apiBase, ref, current), { credentials: "same-origin" });
           if (!res.ok) throw new Error(String(res.status));
-          made = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: mime || "image/png" }));
-          if (!cancelled) setBlobUrl(made);
+          const data = await res.arrayBuffer();
+          if (cancelled) return;
+          made = URL.createObjectURL(new Blob([data], { type: mime || "image/png" }));
+          setBlobUrl(made);
         }
-      } catch {
-        if (!cancelled) setFailed(t.artifacts.previewFailed);
+      } catch (e) {
+        if (!cancelled) setFailed(e instanceof ApiError && e.message && kind === "table" ? e.message : t.artifacts.previewFailed);
       }
     })();
     return () => {
       cancelled = true;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [apiBase, artifactId, kind, current, mime]);
+  }, [apiBase, artifactId, kind, stored, current, mime]);
 
   const save = useCallback(async () => {
     if (!artifact || !editBase) return;
@@ -180,22 +321,36 @@ export function ArtifactPanel({
   }, [apiBase, artifact, editBase, draft, onChanged]);
 
   if (!artifact) return null;
+  const shown = shownKind(artifact);
   const isLatest = current === artifact.current_version_id;
   const preview = (() => {
     if (failed && !editing) return <div className="hz-artifact-empty">{failed}</div>;
-    if (artifact.kind === "html" || artifact.kind === "svg")
+    if (shown === "html" || shown === "svg")
       return text === null ? <div className="hz-skeleton h-40 w-full" /> : (
-        <SandboxFrame apiBase={apiBase} kind={artifact.kind} source={text} title={artifact.title} />
+        <div className="hz-artifact-framebox">
+          {blocked.map((b) => (
+            <div key={b.host + b.why + b.what} className="hz-artifact-notice" role="status">
+              {b.why === "blocked" ? t.artifacts.blocked(b.host, b.what) : t.artifacts.failedLoad(b.host, b.what)}
+            </div>
+          ))}
+          <SandboxFrame apiBase={apiBase} kind={shown} source={text} title={artifact.title} fit={fit}
+            onFit={(wide, scale) => setFrameFit({ wide, scale })}
+            onBlocked={(b) => setBlocked((all) => (all.some((x) => x.host === b.host && x.why === b.why && x.what === b.what) ? all : [...all, b].slice(0, 3)))} />
+        </div>
       );
-    if (artifact.kind === "markdown")
+    if (shown === "markdown")
       return text === null ? <div className="hz-skeleton h-40 w-full" /> : (
         <div className="hz-md hz-artifact-doc">
           {/* No raw HTML: a markdown document renders as text and structure only. */}
-          <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>{text}</ReactMarkdown>
+          <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={MD_COMPONENTS}>{text}</ReactMarkdown>
         </div>
       );
-    if (artifact.kind === "image") return blobUrl ? <img className="hz-artifact-img" src={blobUrl} alt={artifact.title} /> : null;
-    if (artifact.kind === "text") return <pre className="hz-artifact-source">{text ?? ""}</pre>;
+    if (shown === "table")
+      return sheets === null ? <div className="hz-skeleton h-40 w-full" /> : <TablePreview sheets={sheets} title={artifact.title} />;
+    if (shown === "pdf")
+      return blobUrl ? <iframe className="hz-artifact-frame" src={blobUrl} title={artifact.title} /> : <div className="hz-skeleton h-40 w-full" />;
+    if (shown === "image") return blobUrl ? <img className="hz-artifact-img" src={blobUrl} alt={artifact.title} /> : null;
+    if (shown === "text") return <pre className="hz-artifact-source">{text ?? ""}</pre>;
     return <div className="hz-artifact-empty">{t.artifacts.noPreview}</div>;
   })();
 
@@ -209,7 +364,19 @@ export function ArtifactPanel({
         )}
         <Select className="hz-artifact-select" value={current ?? ""} onValueChange={setVersionId} aria-label={t.artifacts.version} options={[...artifact.versions].reverse().map(v => ({value: v.version_id, label: t.artifacts.versionLabel(v.ordinal, v.provenance, v.version_id === artifact.current_version_id)}))} />
         <span className="flex-1" />
-        {TEXT_KINDS.has(artifact.kind) && text !== null && <CopyButton text={text} label={t.artifacts.copy} />}
+        {(shown === "html" || shown === "svg") && (frameFit.wide || !fit) && tab === "preview" && !editing && (
+          <button
+            type="button"
+            className="hz-artifact-edit"
+            aria-pressed={fit}
+            title={fit ? t.artifacts.actualHint : t.artifacts.fitHint}
+            onClick={() => setFit((f) => !f)}
+          >
+            <Scaling size={13} aria-hidden />
+            {fit ? t.artifacts.fitShown(Math.round(frameFit.scale * 100)) : t.artifacts.actual}
+          </button>
+        )}
+        {textual(artifact) && text !== null && <CopyButton text={text} label={t.artifacts.copy} />}
         <a
           className="hz-icon-link"
           href={contentUrl(apiBase, artifact, current ?? "")}
@@ -232,7 +399,7 @@ export function ArtifactPanel({
           <X size={16} aria-hidden />
         </button>
       </div>
-      {TEXT_KINDS.has(artifact.kind) && (
+      {textual(artifact) && (
         <div className="hz-artifact-tabs" role="tablist" aria-label={artifact.title}>
           <button role="tab" type="button" aria-selected={tab === "preview" && !editing} onClick={() => { setTab("preview"); setEditing(false); setEditError(null); }}>
             {t.artifacts.preview}
@@ -271,7 +438,7 @@ export function ArtifactPanel({
               </Button>
             </div>
           </div>
-        ) : tab === "source" && TEXT_KINDS.has(artifact.kind) ? (
+        ) : tab === "source" && textual(artifact) ? (
           <pre className="hz-artifact-source">{text ?? ""}</pre>
         ) : (
           preview
