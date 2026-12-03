@@ -371,6 +371,32 @@ def test_doctor_public_url_follows_the_transport(hub_dir, web, monkeypatch):
     assert {c["id"]: c for c in doctor.run(http)["checks"]}["public_url"]["status"] == "warn"
 
 
+def test_doctor_socket_check_sends_the_app_token(hub_dir, monkeypatch):
+    """slack_sdk takes the app-level token as an argument of
+    apps.connections.open; without it the check failed every time with a
+    TypeError ("Could not reach Slack")."""
+    import slack_sdk
+
+    from hubzoid.channels.slack.adapter import _socket_check
+
+    calls = []
+
+    class Client:
+        def __init__(self, **kw):
+            calls.append(("init", kw.get("token")))
+
+        def apps_connections_open(self, *, app_token):
+            calls.append(("open", app_token))
+            return {"ok": True, "url": "wss://example.invalid/once"}
+
+    monkeypatch.setattr(slack_sdk, "WebClient", Client)
+    monkeypatch.setenv("SLACK_TEST_APP", "xapp-test-token")
+    conn = conn_for(hub_dir, transport="socket_mode", signing_secret_ref=None, app_token_ref="env:SLACK_TEST_APP")
+    check = _socket_check(conn)
+    assert check.status == "ok", check
+    assert ("open", "xapp-test-token") in calls
+
+
 def test_legacy_listener_refuses_when_a_channel_serves_slack(hub_dir):
     from hubzoid.slack.adapter import _channel_conflict
 
