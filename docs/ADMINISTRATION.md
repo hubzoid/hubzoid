@@ -136,14 +136,22 @@ guest may make a day (default 20).
 
 While it is on:
 
-- A person with an account link asks as their account, as before.
+- A person with an account link asks as their account, as before. Open mode
+  stands in for the channel's "Start work from" grant, so a linked account
+  without that grant can ask too.
 - A person whose confirmed Slack email matches an active account asks as that
   account, with that account's own access. Open mode stands in for the
-  channel's "Start work from" grant, nothing else: an account that is blocked,
-  pending, or has no access to the agent is refused. Because no administrator
+  channel's "Start work from" grant, nothing else. Because no administrator
   linked them, their runs use the `slack-channel` or `slack-dm` surface, so
   restricted tools stay off for them unless `slack-dm` is in
   `HUBZOID_RESTRICTED_SURFACES`.
+- An account in good standing that has no access to this agent, linked or
+  matched by email, asks as a Slack guest like anyone else in the workspace.
+  It gets the guest's access and daily cap, never its own grants. An account
+  that is blocked or not active is refused, not served as a guest, and a
+  reply already queued stops if the account is blocked or turned off before
+  it runs. Recognising a blocked account needs its confirmed Slack email (the
+  `users:read.email` scope), as below.
 - Everyone else in the workspace is a **Slack guest**: no account and no
   grants. A guest can read the agent's knowledge and skills and use a few
   read-only built-in tools. A guest cannot use tools that change anything,
