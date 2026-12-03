@@ -13,7 +13,7 @@
   POST   /api/chat/files/doctor                     storage write probe (hub managers)
   GET    /api/chat/artifacts?conversation_id=       a conversation's artifacts and versions
   GET    /api/chat/artifacts/{id}
-  GET    /api/chat/artifacts/{id}/versions/{v}/content
+  GET    /api/chat/artifacts/{id}/versions/{v}/content   ?as=text, ?as=table (CSV/Excel rows), or the bytes
   POST   /api/chat/artifacts/{id}/versions          {content, base_version_id, expected_revision}
   GET    /api/chat/artifact-frame                   the sandboxed viewer frame (no network)
 
@@ -60,34 +60,151 @@ def frame_csp() -> str:
     return artifact_csp.policy(frames="blob:") + "; child-src blob:; frame-ancestors 'self'"
 
 
-FRAME_PAGE = """<!doctype html>
+#: Runs first inside the generated document (before the page's own code), with
+#: the same policy as the page. It only reports: the page's width (so the frame
+#: can fit a wide page to the panel) and the host of a script, style, font or
+#: image the policy blocked or that failed to load (never a path or query).
+#: The page could fake these messages; they change nothing but the frame's
+#: scale and a notice, and the frame checks their shape.
+PROBE = r"""(function () {
+  // Runs inside the preview page. Reports two things to the frame around it:
+  // what the preview policy blocked or what failed to load (host and kind,
+  // so the notice can say what would help), and how wide the page is laid
+  // out, again whenever it changes (late charts, content added by scripts).
+  var G = __GEN__, sent = {}, last = "", timer = null;
+  function post(m) { m.gen = G; try { parent.postMessage(m, "*"); } catch (e) {} }
+  function host(u) {
+    try { var h = new URL(u).hostname; return /^[A-Za-z0-9.-]{1,253}$/.test(h) ? h.toLowerCase() : ""; }
+    catch (e) { return ""; }
+  }
+  // The effective directive names what was blocked: code (scripts and
+  // styles), media (images, fonts, audio, video), connect (fetch, XHR,
+  // websockets: never allowed in a preview) or frame.
+  function what(directive) {
+    var d = String(directive || "").replace(/-(elem|attr)$/, "");
+    if (d === "script-src" || d === "style-src" || d === "worker-src") return "code";
+    if (d === "img-src" || d === "font-src" || d === "media-src") return "media";
+    if (d === "connect-src") return "connect";
+    if (d === "frame-src" || d === "child-src") return "frame";
+    return "";
+  }
+  function report(h, why, kind) {
+    // One notice a host and kind: a load that failed because the policy
+    // blocked it is reported as blocked, never also as a network failure.
+    var k = h + " " + kind;
+    if (h && kind && !sent[k]) { sent[k] = 1; post({ type: "hz-blocked", host: h, why: why, what: kind }); }
+  }
+  document.addEventListener("securitypolicyviolation", function (e) {
+    report(host(e.blockedURI), "blocked", what(e.effectiveDirective || e.violatedDirective));
+  });
+  window.addEventListener("error", function (e) {
+    var t = e.target, src = t && t !== window && (t.src || t.href);
+    if (!src) return;
+    var tag = String(t.tagName || "").toLowerCase();
+    var kind = tag === "script" || tag === "link" ? "code" : (tag === "img" || tag === "video" || tag === "audio" || tag === "source") ? "media" : "";
+    var h = host(src);
+    setTimeout(function () { report(h, "failed", kind); }, 50);   // a policy block reports first
+  }, true);
+  function size() {
+    timer = null;
+    var d = document.documentElement, b = document.body;
+    var m = { type: "hz-size", width: Math.max(d.scrollWidth, b ? b.scrollWidth : 0), view: window.innerWidth };
+    var key = m.width + "x" + m.view;
+    if (key !== last) { last = key; post(m); }
+  }
+  function soon() { if (!timer) timer = setTimeout(size, 200); }   // at most five times a second
+  window.addEventListener("load", function () {
+    size();
+    try { new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true }); } catch (e) {}
+    try { var r = new ResizeObserver(soon); r.observe(document.documentElement); if (document.body) r.observe(document.body); } catch (e) {}
+    setTimeout(soon, 400); setTimeout(soon, 1500);
+  });
+  window.addEventListener("message", function (e) {
+    if (e.source === parent && e.data && e.data.type === "hz-measure") { last = ""; size(); }
+  });
+})();"""
+
+FRAME_PAGE = r"""<!doctype html>
 <html><head><meta charset="utf-8"><title>Preview</title>
-<style>html,body{margin:0;height:100%;background:#fff}iframe{border:0;width:100%;height:100%;display:block}</style>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#fff}iframe{border:0;width:100%;height:100%;display:block;transform-origin:0 0}</style>
 </head><body><iframe id="f" sandbox="allow-scripts" referrerpolicy="no-referrer" title="Preview"></iframe>
 <script>
 (function () {
-  var frame = document.getElementById("f"), url = null;
+  // Fit to width: a page laid out wider than the panel is shown at its own
+  // width, scaled down to fit (never below MIN, so text stays readable; past
+  // that it scrolls). The page lays out at a fixed width, so a responsive
+  // chart never chases its own size. "Actual size" turns it off.
+  // It settles: the width only grows (to at most 20000px), only from a
+  // measurement taken at the width the page is laid out at now, and only
+  // when the page overflows that width. A window resize starts over.
+  var MIN = 0.6;
+  var frame = document.getElementById("f"), url = null, gen = 0, fit = true, need = 0, sent = {};
   var meta = '<meta http-equiv="Content-Security-Policy" content="' + __CSP__ + '">';
+  var probe = __PROBE__;
+  function head() { return meta + "<script>" + probe.replace("__GEN__", String(gen)) + "<\/script>"; }
+  function svg(source) {
+    // An SVG with a fixed width and height but no viewBox can't scale: give it one.
+    return source.replace(/<svg\b[^>]*>/i, function (tag) {
+      if (/\sviewBox\s*=/i.test(tag)) return tag;
+      var w = /\swidth\s*=\s*["']?\s*([\d.]+)(px)?\s*["'\s>]/i.exec(tag), h = /\sheight\s*=\s*["']?\s*([\d.]+)(px)?\s*["'\s>]/i.exec(tag);
+      return w && h ? tag.replace(/^<svg/i, '<svg viewBox="0 0 ' + parseFloat(w[1]) + " " + parseFloat(h[1]) + '"') : tag;
+    });
+  }
   function wrap(kind, source) {
-    if (kind === "svg") return "<!doctype html><html><head>" + meta + "</head><body style=\\"margin:0\\">" + source + "</body></html>";
-    var m = /^\\s*<!doctype[^>]*>/i.exec(source);
-    return m ? m[0] + meta + source.slice(m[0].length) : "<!doctype html>" + meta + source;
+    if (kind === "svg") return "<!doctype html><html><head>" + head() +
+      "<style>body{margin:0}svg{display:block;max-width:100%;height:auto}</style></head><body>" + svg(source) + "</body></html>";
+    var m = /^\s*<!doctype[^>]*>/i.exec(source);
+    return m ? m[0] + head() + source.slice(m[0].length) : "<!doctype html>" + head() + source;
+  }
+  function layout() {
+    var w = document.documentElement.clientWidth, h = document.documentElement.clientHeight;
+    var wide = need > w + 1, s = 1, width = w;
+    if (fit && wide) { s = Math.max(MIN, w / need); width = Math.min(need, Math.floor(w / MIN)); }
+    frame.style.width = s < 1 ? width + "px" : "100%";
+    frame.style.height = s < 1 ? Math.ceil(h / s) + "px" : "100%";
+    frame.style.transform = s < 1 ? "scale(" + s + ")" : "";
+    window.parent.postMessage({ type: "hz-frame-fit", wide: wide, scale: Math.round(s * 100) / 100 }, "*");
+  }
+  function remeasure() {
+    need = 0;
+    layout();
+    if (frame.contentWindow) frame.contentWindow.postMessage({ type: "hz-measure" }, "*");
   }
   window.addEventListener("message", function (e) {
-    if (e.source !== window.parent) return;
     var d = e.data || {};
-    if (d.type !== "hz-render" || typeof d.source !== "string") return;
-    if (url) URL.revokeObjectURL(url);
-    url = URL.createObjectURL(new Blob([wrap(d.kind, d.source)], { type: "text/html" }));
-    frame.src = url;
+    if (e.source === window.parent) {
+      if (d.type === "hz-fit") { fit = !!d.fit; layout(); return; }
+      if (d.type !== "hz-render" || typeof d.source !== "string") return;
+      if (url) URL.revokeObjectURL(url);
+      gen += 1; need = 0; sent = {};
+      layout();
+      url = URL.createObjectURL(new Blob([wrap(d.kind, d.source)], { type: "text/html" }));
+      frame.src = url;
+      return;
+    }
+    if (e.source !== frame.contentWindow || d.gen !== gen) return;   // only the current page
+    if (d.type === "hz-size" && typeof d.width === "number" && typeof d.view === "number") {
+      // Measured at the width the page is laid out at now; grow, never shrink, until a re-measure.
+      if (Math.abs(d.view - frame.clientWidth) <= 2 && d.width > d.view + 1 && d.width > need) {
+        need = Math.min(d.width, 20000);
+        layout();
+      }
+    } else if (d.type === "hz-blocked" && typeof d.host === "string" && /^[a-z0-9.-]{1,253}$/.test(d.host) &&
+               (d.why === "blocked" || d.why === "failed") && /^(code|media|connect|frame)$/.test(d.what) &&
+               !sent[d.host + d.why + d.what]) {
+      sent[d.host + d.why + d.what] = 1;
+      window.parent.postMessage({ type: "hz-frame-blocked", host: d.host, why: d.why, what: d.what }, "*");
+    }
   });
+  var timer = null;
+  window.addEventListener("resize", function () { clearTimeout(timer); timer = setTimeout(remeasure, 150); });
   window.parent.postMessage({ type: "hz-frame-ready" }, "*");
 })();
 </script></body></html>"""
 
 
 def frame_page() -> str:
-    return FRAME_PAGE.replace("__CSP__", json.dumps(child_csp()))
+    return FRAME_PAGE.replace("__CSP__", json.dumps(child_csp())).replace("__PROBE__", json.dumps(PROBE))
 
 
 def _range(header: str | None, size: int) -> tuple[int, int | None] | None:
@@ -264,6 +381,15 @@ def mount(app: FastAPI, ctx) -> FileService:
         desc = {"mime_type": ver["mime_type"], "name": ver["name"], "size_bytes": len(data),
                 "content_sha256": next((v["content_sha256"] for v in art["versions"]
                                         if v["version_id"] == ver["version_id"]), "")}
+        if request.query_params.get("as") == "table":
+            # A spreadsheet or CSV as rows of plain text, read here (table_preview).
+            from .. import table_preview
+
+            try:
+                out = await asyncio.to_thread(table_preview.table, ver["name"] or art["title"], data)
+            except table_preview.TablePreviewError as exc:
+                raise error(422, "preview_unsupported", exc.message)
+            return JSONResponse({"version": ver, **out}, headers={"Cache-Control": "private, no-store"})
         if request.query_params.get("as") == "text":
             # The viewer reads a version's source as text and renders it itself,
             # inside the sandboxed frame; it is never served as a page here.

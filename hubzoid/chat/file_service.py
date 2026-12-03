@@ -251,6 +251,20 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+#: shown as a table (``table_preview``): CSV and TSV, Excel workbooks
+TABLE_SUFFIXES = (".csv", ".tsv", ".xlsx", ".xlsm")
+
+
+def preview_kind(kind: str, title: str) -> str:
+    """How the web app shows an artifact (its ``preview`` field). The same as
+    ``kind``, except a CSV, TSV or Excel file (stored as ``text`` or
+    ``download``) shows as a ``table``. ``kind`` itself never changes, so API
+    clients and source editing (``text``) keep working."""
+    if kind in ("text", "download") and (title or "").lower().endswith(TABLE_SUFFIXES):
+        return "table"
+    return kind
+
+
 def artifact_kind(name: str, mime: str) -> str:
     low = name.lower()
     if low.endswith((".html", ".htm")) or mime == "text/html":
@@ -731,7 +745,8 @@ class FileService:
             artifact_versions.join(files, files.c.file_id == artifact_versions.c.file_id)).where(
             artifact_versions.c.artifact_id == artifact_id).order_by(artifact_versions.c.ordinal)).all()
         return {"artifact_id": a.artifact_id, "conversation_id": a.conversation_id, "branch_id": a.branch_id,
-                "title": a.title, "kind": a.kind, "current_version_id": a.current_version_id, "revision": a.revision,
+                "title": a.title, "kind": a.kind, "preview": preview_kind(a.kind, a.title),
+                "current_version_id": a.current_version_id, "revision": a.revision,
                 "updated_at": a.updated_at,
                 "versions": [{"version_id": v.version_id, "ordinal": v.ordinal, "file_id": v.file_id,
                               "base_version_id": v.base_version_id, "author_id": v.author_id, "run_id": v.run_id,
