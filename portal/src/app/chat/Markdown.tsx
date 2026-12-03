@@ -1,10 +1,11 @@
 // Answer text: GitHub-flavoured markdown (tables, task lists, strikethrough),
 // maths (KaTeX), Mermaid diagrams once their block stops changing, Shiki-
-// highlighted code with copy and collapse, tables with Copy CSV, download links
+// highlighted code with copy and collapse, tables with Copy table, Markdown and
+// CSV (tableCopy.ts), download links
 // for files the agent wrote (/artifacts/<conversation>/<file>), and images: this
 // site's own at once, any other only when the person asks (images.ts). Every
 // renderer is bundled here; nothing is fetched from another site.
-import { memo, useContext, useEffect, useRef, useState, type ComponentPropsWithoutRef } from "react";
+import { memo, useContext, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import {
   MarkdownTextPrimitive,
   unstable_memoizeMarkdownComponents as memoizeComponents,
@@ -15,11 +16,12 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
-import { Check, ChevronDown, Copy, Download, FileText, ImageIcon, PanelRight } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, FileCode, FileText, ImageIcon, PanelRight } from "lucide-react";
 import { t } from "../i18n/en";
 import { fileNameFromUrl } from "../lib/format";
 import { isAppPath } from "../lib/router";
 import { copyText } from "../components/ShareDialog";
+import { copyTable, downloadCsv, rowsOf, tableMarkdown } from "./tableCopy";
 import { highlight, resolveLanguage } from "./highlight";
 import { CitationLink, remarkCitations } from "./citations";
 import { imageSource } from "./images";
@@ -215,27 +217,48 @@ function Link({ href, children, ...rest }: ComponentPropsWithoutRef<"a"> & { nod
   );
 }
 
-/** A spreadsheet-safe CSV of a rendered table: quoted cells, and a cell that
- * starts like a formula (= + - @) is prefixed so it stays text. */
-export function tableCsv(rows: string[][]): string {
-  const cell = (v: string) => {
-    const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
-    return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-  };
-  return rows.map((r) => r.map(cell).join(",")).join("\r\n");
+export { tableCsv } from "./tableCopy";
+
+function ToolButton({ label, hint, onClick, icon }: { label: string; hint: string; onClick: () => Promise<boolean> | boolean | void; icon: ReactNode }) {
+  const [state, setState] = useState<"idle" | "done" | "failed">("idle");
+  useEffect(() => {
+    if (state === "idle") return;
+    const timer = setTimeout(() => setState("idle"), 1600);
+    return () => clearTimeout(timer);
+  }, [state]);
+  return (
+    <button
+      type="button"
+      className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 font-sans text-xs text-mute hover:bg-hover hover:text-ink"
+      onClick={async () => {
+        const ok = await onClick();
+        if (ok !== undefined) setState(ok ? "done" : "failed");
+      }}
+      aria-label={state === "done" ? t.copied : state === "failed" ? t.chat.copyFailed : hint}
+      title={state === "failed" ? t.chat.copyFailed : hint}
+    >
+      {state === "done" ? <Check size={13} aria-hidden /> : icon}
+      <span aria-hidden>{state === "done" ? t.copied : label}</span>
+      <span className="sr-only" role="status">{state === "done" ? t.copied : state === "failed" ? t.chat.copyFailed : ""}</span>
+    </button>
+  );
 }
 
-function Table(props: ComponentPropsWithoutRef<"table"> & { node?: unknown }) {
+/** A table with Copy table (HTML and tab-separated text, so it pastes as
+ * rows and columns), Markdown and CSV download (tableCopy.ts). */
+export function Table(props: ComponentPropsWithoutRef<"table"> & { node?: unknown }) {
   const { node: _node, ...rest } = props;
   void _node;
   const ref = useRef<HTMLTableElement>(null);
-  const csv = () =>
-    tableCsv(Array.from(ref.current?.querySelectorAll("tr") ?? []).map((tr) =>
-      Array.from(tr.querySelectorAll("th,td")).map((c) => (c.textContent ?? "").trim())));
   return (
     <div className="hz-table">
-      <div className="hz-table-tools">
-        <CopyButton text={csv} label={t.chat.copyCsv} />
+      <div className="hz-table-tools" role="toolbar" aria-label={t.chat.table}>
+        <ToolButton label={t.chat.copyTable} hint={t.chat.copyTableHint} icon={<Copy size={13} aria-hidden />}
+          onClick={() => copyTable(rowsOf(ref.current))} />
+        <ToolButton label={t.chat.copyMarkdown} hint={t.chat.copyMarkdownHint} icon={<FileCode size={13} aria-hidden />}
+          onClick={() => copyText(tableMarkdown(rowsOf(ref.current)))} />
+        <ToolButton label={t.chat.downloadCsv} hint={t.chat.downloadCsvHint} icon={<Download size={13} aria-hidden />}
+          onClick={() => { downloadCsv(rowsOf(ref.current)); }} />
       </div>
       <div className="hz-table-wrap" tabIndex={0} role="region" aria-label={t.chat.table}>
         <table ref={ref} {...rest} />
