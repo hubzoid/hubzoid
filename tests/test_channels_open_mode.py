@@ -192,19 +192,16 @@ def test_unconfirmed_email_is_a_guest(hub_dir, web):
 
 @pytest.mark.parametrize("setup,reason", [
     ("pending", "account_inactive"),
-    ("no_access", "hub_access_denied"),
     ("blocked", "blocked"),
     ("blocked_no_account", "blocked"),
 ])
-def test_matched_accounts_are_never_downgraded(hub_dir, web, setup, reason):
+def test_blocked_and_inactive_accounts_are_refused_not_guests(hub_dir, web, setup, reason):
     from hubzoid.access import store_for
 
     conn = conn_for(hub_dir)
     _open(conn)
     if setup == "pending":
         _account(hub_dir, "ana@example.org", status="pending")
-    elif setup == "no_access":
-        _account(hub_dir, "ana@example.org", hub_access=False)
     elif setup == "blocked":
         _account(hub_dir, "ana@example.org")
         store_for(hub_dir).suspend("ana@example.org", actor="test")
@@ -212,6 +209,64 @@ def test_matched_accounts_are_never_downgraded(hub_dir, web, setup, reason):
         store_for(hub_dir).suspend("ana@example.org", actor="test")
     web.person("U0ANA", email="ana@example.org")
     assert open_mode.resolve(conn, _event(conn), None) == (None, reason)
+
+
+def test_an_account_without_this_hub_is_a_guest(hub_dir, web):
+    """An active account with no grant for this hub asks like anyone else in
+    the workspace: as a guest, same subject, scope and cap (it used to be
+    refused, leaving account holders worse off than people with none)."""
+    conn = conn_for(hub_dir)
+    _open(conn, daily_cap=7)
+    _account(hub_dir, "ana@example.org", hub_access=False)
+    web.person("U0ANA", email="ana@example.org")
+    person, reason = open_mode.resolve(conn, _event(conn), None)
+    assert reason is None and person.guest and person.cap == 7
+    assert person.id == open_mode.guest_subject(conn.id, "T0TEAM", "U0ANA")
+    assert "@" not in person.id and not getattr(person, "open", False)
+
+
+def test_a_block_seen_at_the_hub_check_is_refused_never_a_guest(hub_dir, web, monkeypatch):
+    """The hub decision is read once with its reason: an account blocked
+    after the earlier checks is refused as blocked, not served as a guest
+    (a 403 alone can't tell a block from a missing grant)."""
+    from hubzoid.access import store_for
+    from hubzoid.channels import router
+
+    conn = conn_for(hub_dir)
+    _open(conn)
+    _account(hub_dir, "ana@example.org", hub_access=False)
+    store_for(hub_dir).suspend("ana@example.org", actor="test")
+    web.person("U0ANA", email="ana@example.org")
+    # The block lands between the earlier checks and the hub decision.
+    monkeypatch.setattr(open_mode, "_suspended", lambda hub_dir, email: False)
+    monkeypatch.setattr(router, "_blocked", lambda hub_dir, email: False)
+    assert open_mode.resolve(conn, _event(conn), None) == (None, "blocked")
+
+
+def test_a_hub_check_that_cannot_answer_waits_not_guest(hub_dir, web, monkeypatch):
+    from hubzoid.access import evaluator
+    from hubzoid.channels import router
+
+    conn = conn_for(hub_dir)
+    _open(conn)
+    _account(hub_dir, "ana@example.org", hub_access=False)
+    web.person("U0ANA", email="ana@example.org")
+    monkeypatch.setattr(evaluator, "authorize", lambda *a, **k: evaluator.Decision(False, "store_error"))
+    assert open_mode.resolve(conn, _event(conn), None) == (None, "wait")
+    monkeypatch.setattr(evaluator, "authorize", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("db")))
+    assert router._hub_decision(hub_dir, "ana@example.org") == "unavailable"
+
+
+@pytest.mark.parametrize("reason,expect", [("allowed", "allowed"), ("missing_grant", "missing_grant"),
+                                           ("blocked", "blocked"), ("account_inactive", "inactive"),
+                                           ("credentials_revoked", "inactive"), ("store_error", "unavailable"),
+                                           ("anonymous", "denied"), ("key_scope", "denied")])
+def test_hub_decision_maps_every_reason(hub_dir, monkeypatch, reason, expect):
+    from hubzoid.access import evaluator
+    from hubzoid.channels import router
+
+    monkeypatch.setattr(evaluator, "authorize", lambda *a, **k: evaluator.Decision(reason == "allowed", reason))
+    assert router._hub_decision(hub_dir, "ana@example.org") == expect
 
 
 # -- guests' access -------------------------------------------------------------------------
@@ -425,6 +480,87 @@ def test_a_recognised_account_runs_with_the_slack_surface(hub_dir, web, monkeypa
     assert router.parse_channel_credential(actor.credential_id) == ("slack", "slack-channel", conn.id)
 
 
+def _link(conn, uid="U0ANA", email="ana@example.org"):
+    from hubzoid.channels import links
+
+    links.link(conn, external_id=uid, account=email, actor="test")
+
+
+def test_a_linked_account_without_this_hub_is_a_guest_under_open_mode(hub_dir, web, monkeypatch):
+    from hubzoid.channels import router
+
+    conn = conn_for(hub_dir)
+    _account(hub_dir, "ana@example.org", hub_access=False)   # no grant at all (any grant brings use_hub)
+    _link(conn)
+    web.person("U0ANA", email="ana@example.org")
+    real = router._hub_access
+    app, engine = _app(monkeypatch)
+    monkeypatch.setattr(router, "_hub_access", real)    # the real hub check, not _app's stand-in
+    # Open mode off: today's refusal.
+    row = _deliver(conn, event(event_id="Ev1"))
+    router._route_one(hub_dir, row, app)
+    assert store.get_delivery(hub_dir, row["id"])["reason"] == "group_not_allowed"
+    # Open mode on: a guest, like any workspace member without an account here.
+    _open(conn)
+    row = _deliver(conn, event(event_id="Ev2", ts="1700000000.000900", thread_ts="1700000000.000900"))
+    assert router._route_one(hub_dir, row, app)[0] == "routed"
+    actor = engine.enqueued[-1][1]
+    assert open_mode.is_guest_subject(actor.id) and actor.credential == open_mode.GUEST_CREDENTIAL
+    assert store.get_delivery(hub_dir, row["id"])["route_json"]["guest"] == actor.id
+
+
+def test_a_linked_account_without_the_channel_grant_runs_as_itself_under_open_mode(hub_dir, web, monkeypatch):
+    from hubzoid.channels import router
+
+    conn = conn_for(hub_dir)
+    _account(hub_dir, "ana@example.org")            # hub access, no "Start work from" grant
+    _link(conn)
+    web.person("U0ANA", email="ana@example.org")
+    app, engine = _app(monkeypatch)
+    row = _deliver(conn, event(event_id="Ev1"))
+    router._route_one(hub_dir, row, app)
+    assert store.get_delivery(hub_dir, row["id"])["reason"] == "group_not_allowed"
+    _open(conn)
+    row = _deliver(conn, event(event_id="Ev2", ts="1700000000.000900", thread_ts="1700000000.000900"))
+    assert router._route_one(hub_dir, row, app)[0] == "routed"
+    actor = engine.enqueued[-1][1]
+    assert actor.email == "ana@example.org"
+    # An administrator's link keeps the link's surface.
+    assert router.parse_channel_credential(actor.credential_id) == ("slack", "web", conn.id)
+
+
+def test_a_linked_person_slack_does_not_count_as_a_member_keeps_the_refusal(hub_dir, web, monkeypatch):
+    from hubzoid.channels import router
+
+    conn = conn_for(hub_dir)
+    _open(conn)
+    _account(hub_dir, "ana@example.org", hub_access=False)
+    _link(conn)
+    web.person("U0ANA", email="ana@example.org", is_restricted=True)    # one of Slack's own guests
+    app, engine = _app(monkeypatch)
+    row = _deliver(conn, event(event_id="Ev1"))
+    router._route_one(hub_dir, row, app)
+    assert store.get_delivery(hub_dir, row["id"])["reason"] == "group_not_allowed"
+    assert engine.enqueued == []
+
+
+def test_a_linked_blocked_account_is_refused_not_a_guest(hub_dir, web, monkeypatch):
+    from hubzoid.access import store_for
+    from hubzoid.channels import router
+
+    conn = conn_for(hub_dir)
+    _open(conn)
+    _account(hub_dir, "ana@example.org", hub_access=False)
+    store_for(hub_dir).suspend("ana@example.org", actor="test")
+    _link(conn)
+    web.person("U0ANA", email="ana@example.org")
+    app, engine = _app(monkeypatch)
+    row = _deliver(conn, event(event_id="Ev1"))
+    router._route_one(hub_dir, row, app)
+    assert store.get_delivery(hub_dir, row["id"])["reason"] == "blocked"
+    assert engine.enqueued == []
+
+
 def test_run_identity_for_guests_and_channel_runs(hub_dir, web):
     from hubzoid.chat import runs
 
@@ -443,6 +579,89 @@ def test_run_identity_for_guests_and_channel_runs(hub_dir, web):
                              email="ana@example.org", owner_id=acc["id"], conversation_id="c2", key_hubs=None)
     record = runs._admit(hub_dir, linked)
     assert record["acts_as"] == acc["id"] and record["started_from"] == "slack"
+
+
+def test_a_guest_from_an_account_records_the_account_in_scope_not_the_credential(hub_dir, web):
+    """The run identity keeps the connection as its credential id (64
+    characters at most) and the account the guest came from in ``scope``."""
+    from hubzoid.chat import runs
+
+    conn = conn_for(hub_dir)
+    _open(conn)
+    subject = open_mode.guest_subject(conn.id, "T0TEAM", "U0ANA")
+    account = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    guest = SimpleNamespace(credential=open_mode.GUEST_CREDENTIAL, message_id="m9", email=subject, owner_id=subject,
+                            credential_id=open_mode.guest_credential(conn.id, account), conversation_id="c9",
+                            key_hubs=None)
+    record = runs._admit(hub_dir, guest)
+    assert record["credential_id"] == conn.id and record["scope"] == {"guest_of_account": account}
+    assert record["acts_as"] is None
+
+
+def _guest_run(hub_dir, conn, account_id):
+    from hubzoid.chat import runs
+
+    subject = open_mode.guest_subject(conn.id, "T0TEAM", "U0ANA")
+    return SimpleNamespace(credential=open_mode.GUEST_CREDENTIAL, message_id="m-run", email=subject, owner_id=subject,
+                           credential_id=open_mode.guest_credential(conn.id, account_id), conversation_id="c-run",
+                           key_hubs=None, chat_key="k", session_slot=None,
+                           builder=SimpleNamespace(fail=lambda text: [("fail", text)])), runs
+
+
+def _execute(hub_dir, run, runs, monkeypatch):
+    import asyncio
+
+    published, finished, started = [], [], []
+    mgr = runs.RunManager(SimpleNamespace(hub_dir=hub_dir, inflight=None, runtime=object()))
+    monkeypatch.setattr(mgr, "_publish", lambda r, chunks: published.extend(chunks))
+
+    async def finish(r, status, usage, identity):
+        finished.append(status)
+
+    monkeypatch.setattr(mgr, "_finish", finish)
+
+    def stream(*a, **k):
+        started.append(True)
+        raise RuntimeError("the model was called")
+
+    monkeypatch.setattr(runs.run_events, "stream_items", stream)
+    asyncio.run(mgr._execute(run, "hello"))
+    return published, finished, started
+
+
+def test_a_guest_reply_never_starts_once_its_account_is_blocked(hub_dir, web, monkeypatch):
+    """Not even an answer without tools: the model is never called once the
+    account the guest came from is blocked, turned off or removed, and an
+    access store that can't answer says so instead of serving the guest."""
+    from hubzoid.access import store_for
+    from hubzoid.auth import users
+    from hubzoid.channels import router
+
+    conn = conn_for(hub_dir)
+    _open(conn)
+    _account(hub_dir, "ana@example.org", hub_access=False)
+    account = users.find_by_email(hub_dir, "ana@example.org")
+    run, runs = _guest_run(hub_dir, conn, account["id"])
+    # In good standing: the model is called (the stand-in then fails the reply).
+    _, _, started = _execute(hub_dir, run, runs, monkeypatch)
+    assert started == [True]
+    store_for(hub_dir).suspend("ana@example.org", actor="test")
+    published, finished, started = _execute(hub_dir, run, runs, monkeypatch)
+    assert started == [] and finished == ["error"] and published == [("fail", open_mode.GUEST_ENDED)]
+    store_for(hub_dir).suspend("ana@example.org", actor="test", suspended=False)
+    monkeypatch.setattr(router, "_hub_decision", lambda hub_dir, email: "unavailable")
+    published, finished, started = _execute(hub_dir, run, runs, monkeypatch)
+    assert started == [] and published == [("fail", open_mode.GUEST_UNAVAILABLE)]
+    with pytest.raises(open_mode.GuestCheckUnavailable):
+        open_mode.guest_access(hub_dir, run.credential_id)
+    # The tool check refuses too (a store error, never a guest by default).
+    from hubzoid.access.evaluator import check_run
+
+    ident = open_mode.guest_identity(hub_dir, run.credential_id, run.owner_id)
+    assert not ident.app.tools
+    assert check_run(hub_dir, SimpleNamespace(user=run.owner_id, app=AppScope(
+        app_id=f"channel:{run.credential_id}", agents=frozenset({"ops"}), tools=open_mode.GUEST_TOOLS)),
+        tool="read_knowledge").reason == "store_error"
 
 
 # -- the daily cap ----------------------------------------------------------------------------
