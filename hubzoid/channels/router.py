@@ -427,6 +427,32 @@ def _hub_access(hub_dir: Path, email: str) -> str | None:
     return None
 
 
+def _hub_decision(hub_dir: Path, email: str) -> str:
+    """Why a person may or may not use this hub, read once: ``allowed``,
+    ``missing_grant`` (an account in good standing with no grant here, the
+    one case open mode serves as a guest), ``blocked``, ``inactive``,
+    ``unavailable`` (the access store did not answer) or ``denied``. The same
+    check as ``check_use_hub``; a 403 alone can't tell a missing grant from a
+    block, so open mode reads the reason itself."""
+    from ..access.evaluator import authorize
+    from ..access.identity import normalize
+    from ..access.store import USE_HUB
+
+    try:
+        reason = authorize(hub_dir, normalize(email), USE_HUB, hub=hub_dir.name).reason
+    except Exception:  # noqa: BLE001 - fail closed: wait
+        log.warning("channels: the access store could not check hub access", exc_info=True)
+        return "unavailable"
+    return {"allowed": "allowed", "missing_grant": "missing_grant", "blocked": "blocked",
+            "account_inactive": "inactive", "credentials_revoked": "inactive",
+            "store_error": "unavailable"}.get(reason, "denied")
+
+
+#: the notice for a refusal from ``_hub_decision``
+DECISION_NOTICE = {"blocked": "blocked", "inactive": "account_inactive", "denied": "hub_access_denied",
+                   "missing_grant": "hub_access_denied"}
+
+
 def _notice_text(conn, event: InboundEvent, reason: str, **extra) -> str | None:
     if reason == "channel_not_allowed" and not getattr(conn.settings, "allow_direct_messages", True):
         reason = "channel_not_allowed_no_dm"
@@ -570,9 +596,23 @@ def _route_chat(hub_dir: Path, conn, row: dict, thread: dict, event: InboundEven
     if grant is None:
         store.update_delivery(hub_dir, row["id"], expect_status="routing", status="accepted")
         return "waiting", None
+    denied = _hub_access(hub_dir, person.email) if grant else None
+    if (not grant or denied == "hub_access_denied") and not getattr(person, "open", False) \
+            and open_mode.active(conn) is not None:
+        # A linked account under open mode: served like any workspace member,
+        # as itself without the channel grant, or as a guest without this hub.
+        person, reason = open_mode.linked(conn, event, person,
+                                          "group_not_allowed" if not grant else "hub_access_denied")
+        if person is None:
+            if reason == "wait":
+                store.update_delivery(hub_dir, row["id"], expect_status="routing", status="accepted")
+                return "waiting", None
+            return _deny(hub_dir, conn, row, thread, event, reason)
+        if getattr(person, "guest", False):
+            return _route_guest(hub_dir, conn, row, thread, event, person, app)
+        grant, denied = True, _hub_access(hub_dir, person.email)
     if not grant:
         return _deny(hub_dir, conn, row, thread, event, "group_not_allowed")
-    denied = _hub_access(hub_dir, person.email)
     if denied == "hub_access_denied":
         return _deny(hub_dir, conn, row, thread, event, denied)
     if denied or app is None or getattr(app.state, "chat", None) is None:
@@ -655,7 +695,7 @@ def _route_guest(hub_dir: Path, conn, row: dict, thread: dict, event: InboundEve
     from ..chat.engine import Actor
 
     actor = Actor(id=guest.id, email=guest.id, name=guest.name, credential=open_mode.GUEST_CREDENTIAL,
-                  credential_id=conn.id)
+                  credential_id=open_mode.guest_credential(conn.id, getattr(guest, "account_id", None)))
     convs = dict(thread.get("conversations_json") or {})
     mine = convs.get(guest.id)
     others_busy = any(account != guest.id and conversation_busy(engine, cid) for account, cid in convs.items())

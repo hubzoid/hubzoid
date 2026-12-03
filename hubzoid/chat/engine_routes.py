@@ -489,9 +489,15 @@ def mount(app: FastAPI, ctx) -> Orchestrator:
         if actor.credential == open_mode.GUEST_CREDENTIAL or open_mode.is_guest_subject(actor.id):
             # A Slack guest has no account: open mode on their connection is
             # their only way in, checked again when queued work leaves the queue.
-            if not (open_mode.is_guest_subject(actor.id) and actor.credential == open_mode.GUEST_CREDENTIAL
-                    and open_mode.guest_access(ctx.hub_dir, actor.credential_id) is not None):
-                raise g.GraphError(403, "no_access", "Open mode is off for this channel.")
+            try:
+                ok = (open_mode.is_guest_subject(actor.id) and actor.credential == open_mode.GUEST_CREDENTIAL
+                      and open_mode.guest_access(ctx.hub_dir, actor.credential_id) is not None)
+            except open_mode.GuestCheckUnavailable:
+                # Like an account's check_use_hub when the store is down: a 503, not a "no".
+                raise g.GraphError(503, "access_unavailable", "Access check unavailable. Try again shortly.")
+            if not ok:
+                raise g.GraphError(403, "no_access", "Open mode is off for this channel, or the account "
+                                                     "this guest came from is no longer active.")
             return
         try:
             check_use_hub(ctx.hub_dir, actor.email)

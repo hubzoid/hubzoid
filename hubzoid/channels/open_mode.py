@@ -12,11 +12,17 @@ resolved like this:
 2. Their Slack profile email, when Slack has confirmed it and the app may read
    it (``users:read.email``), is matched to a Hubzoid account. An active,
    unblocked account runs as itself with its normal access: open mode stands
-   in for the channel's "Start work from" grant and nothing else. An account
-   that is blocked, pending, or lacks this agent is refused, never downgraded.
-   Such a person was never vouched for by an administrator's link, so their
-   runs use the ``slack-channel`` or ``slack-dm`` surface: restricted tools
-   stay off unless the operator opted ``slack-dm`` in, as in 1.x.
+   in for the channel's "Start work from" grant and nothing else. Such a
+   person was never vouched for by an administrator's link, so their runs use
+   the ``slack-channel`` or ``slack-dm`` surface: restricted tools stay off
+   unless the operator opted ``slack-dm`` in, as in 1.x. An account that is
+   blocked or pending is refused. An account in good standing with no grant
+   for this hub is served as a guest (step 3), never with its own grants: the
+   hub decision's reason decides (:func:`_as_account_or_guest`), so a block
+   seen at that moment is still a refusal.
+   A person with an administrator's link who lacks the channel grant or this
+   hub is treated the same way while open mode is on (:func:`linked`), after
+   the same Slack membership check; their runs keep the link's surface.
 3. Everyone else is a **Slack guest**: no account, no grants. Their
    conversations belong to a private subject (``slackguest_<digest>``, no
    ``@``), and their runs carry an ``AppScope`` (``channel:<id>``) whose access
@@ -36,7 +42,10 @@ for one connection only.
 
 How others do it: Agno lets unmapped Slack members run with a configured
 ``default_role`` (``os/interfaces/slack/security.py``); eve makes every Slack
-user a principal scoped to the installation team (``channels/slack/auth.ts``).
+user a principal scoped to the installation team (``channels/slack/auth.ts``);
+openclaw runs admitted non-owners with owner-only tools withheld. No peer
+serves a matched account without access in a restricted mode (they refuse);
+Hubzoid does, by product decision, with the guest's scope only.
 """
 from __future__ import annotations
 
@@ -163,29 +172,87 @@ def is_guest_subject(value) -> bool:
     return bool(value) and str(value).startswith(GUEST_PREFIX) and "@" not in str(value)
 
 
-def guest_access(hub_dir, cid: str):
-    """The guest scope's limit for connection ``cid``, or None when open mode
-    no longer applies (turned off, paused, another workspace, removed)."""
+def guest_credential(cid: str, account_id: str | None = None) -> str:
+    """The credential id of a guest reply. A guest made from an account (an
+    account holder without this hub) keeps that account: ``<connection>#<id>``.
+    Connection ids never contain ``#``."""
+    return f"{cid}#{account_id}" if account_id else cid
+
+
+def parse_guest_credential(value) -> tuple[str, str | None]:
+    """(connection id, account id or None) from a guest credential id."""
+    cid, _, account = str(value or "").partition("#")
+    return cid, account or None
+
+
+class GuestCheckUnavailable(RuntimeError):
+    """The access store could not say whether the account a guest came from
+    is still in good standing. Never a guest by default: callers refuse or
+    wait, and say it was the check, not the account."""
+
+
+#: what a guest reply says when it can't start (the account or open mode ended, or the check failed)
+GUEST_ENDED = "This reply can't run: open mode is off here now, or your account is no longer active."
+GUEST_UNAVAILABLE = "This reply can't run right now: access couldn't be checked. Ask again in a moment."
+
+
+def _account_state(hub_dir, account_id: str) -> str:
+    """``ok``, ``ended`` (blocked, turned off, pending or removed) or
+    ``unavailable``. Gaining access here is fine: guest permissions are a
+    subset of an account's."""
+    from ..auth import users
+    from . import router
+
+    try:
+        user = users.get(Path(hub_dir), account_id)
+    except Exception:  # noqa: BLE001 - can't decide: never guess
+        log.warning("open mode: account lookup failed for a guest reply", exc_info=True)
+        return "unavailable"
+    if user is None or (user.get("status") or "active") != "active":
+        return "ended"
+    decision = router._hub_decision(Path(hub_dir), user.get("email") or "")
+    if decision == "unavailable":
+        return "unavailable"
+    return "ok" if decision in ("allowed", "missing_grant") else "ended"
+
+
+def guest_access(hub_dir, credential: str):
+    """The guest scope's limit for a guest credential (``guest_credential``),
+    or None when open mode no longer applies (turned off, paused, another
+    workspace, removed) or the account the guest came from is now blocked or
+    inactive. Raises ``GuestCheckUnavailable`` when the access store can't
+    answer for that account. Checked at run start, when queued work leaves
+    the queue and on every tool call."""
     from . import config as config_lib
 
+    cid, account_id = parse_guest_credential(credential)
     try:
         conn = config_lib.active(Path(hub_dir), cid)
     except Exception:  # noqa: BLE001 - no connection: no access
         return None
     if active(conn) is None:
         return None
+    if account_id:
+        state = _account_state(hub_dir, account_id)
+        if state == "unavailable":
+            raise GuestCheckUnavailable(cid)
+        if state != "ok":
+            return None
     return {"agents": frozenset({Path(hub_dir).name.lower()}), "tools": GUEST_TOOLS}
 
 
-def guest_identity(hub_dir, cid: str, subject: str, *, record_id: str | None = None):
+def guest_identity(hub_dir, credential: str, subject: str, *, record_id: str | None = None):
     """The run identity of a guest reply: their subject, the ``slack-guest``
     surface and the guest scope. Built at every run start from the current
     setting, so turning open mode off stops queued work and a restart keeps
     the rest working."""
     from ..access.identity import AppScope, Identity
 
-    limit = guest_access(hub_dir, cid) if is_guest_subject(subject) else None
-    scope = AppScope(app_id=f"channel:{cid}", agents=limit["agents"] if limit else frozenset(),
+    try:
+        limit = guest_access(hub_dir, credential) if is_guest_subject(subject) else None
+    except GuestCheckUnavailable:
+        limit = None                          # no agent and no tools: nothing runs
+    scope = AppScope(app_id=f"channel:{credential}", agents=limit["agents"] if limit else frozenset(),
                      tools=limit["tools"] if limit else frozenset())
     return Identity.make(subject, (), GUEST_SURFACE, run_identity_id=record_id, app=scope)
 
@@ -246,6 +313,57 @@ def _member(conn, info: dict) -> bool:
             and not info.get("is_restricted") and not info.get("is_ultra_restricted"))
 
 
+def _workspace_member(conn, event):
+    """``(setting, Slack user, None)`` while open mode applies and the sender
+    is a full member of the connection's own workspace, else ``(None, None,
+    reason)``: ``identity_unmapped``, or ``wait`` when Slack did not answer."""
+    setting = active(conn)
+    actor = event.actor
+    if setting is None or actor is None or not actor.external_id or actor.is_bot:
+        return None, None, "identity_unmapped"
+    team = conn.settings.installation_team_id
+    teams = (actor.evidence or {}).get("teams") or {}
+    if event.origin.workspace_id != team or any(t != team for k, t in teams.items()
+                                                if k in ("user_team", "source_team")):
+        return None, None, "identity_unmapped"
+    status, info = _lookup(conn, actor.external_id)
+    if status == "wait":
+        return None, None, "wait"
+    if status != "ok" or not _member(conn, info or {}):
+        return None, None, "identity_unmapped"
+    return setting, info, None
+
+
+def _guest_for(conn, event, info: dict, setting: dict, account_id: str | None = None):
+    team = conn.settings.installation_team_id
+    profile = info.get("profile") or {}
+    name = profile.get("display_name") or profile.get("real_name") or info.get("name") or ""
+    subject = guest_subject(conn.id, team, event.actor.external_id)
+    return SimpleNamespace(guest=True, id=subject, email=subject, name=str(name)[:80], cap=int(setting["daily_cap"]),
+                           account_id=account_id)
+
+
+def _as_account_or_guest(conn, event, person, info: dict, setting: dict):
+    """An active, unblocked account seen through open mode: itself when it
+    may use this hub, a guest when it has no grant here, else refused. The
+    access decision is read once, so an account blocked meanwhile is refused
+    for that reason, never served as a guest. A guest made from an account
+    keeps it (``guest_credential``), so a block or deactivation after routing
+    stops the reply too."""
+    from . import router
+
+    decision = router._hub_decision(conn.hub_dir, person.email)
+    if decision == "allowed":
+        person.open = True
+        return person, None
+    if decision == "missing_grant":
+        log.info("open mode: %s serves an account without this hub as a Slack guest", conn.id)
+        return _guest_for(conn, event, info, setting, account_id=person.id), None
+    if decision == "unavailable":
+        return None, "wait"                  # never a guest by default
+    return None, router.DECISION_NOTICE[decision]
+
+
 def resolve(conn, event, row: dict | None = None):
     """For a sender with no account link: ``(person, None)`` or ``(None,
     reason)``. ``reason`` is a notice reason, or ``"wait"`` to route the
@@ -253,20 +371,9 @@ def resolve(conn, event, row: dict | None = None):
     guest (``guest=True``)."""
     from . import router
 
-    setting = active(conn)
-    actor = event.actor
-    if setting is None or actor is None or not actor.external_id or actor.is_bot:
-        return None, "identity_unmapped"
-    team = conn.settings.installation_team_id
-    teams = (actor.evidence or {}).get("teams") or {}
-    if event.origin.workspace_id != team or any(t != team for k, t in teams.items()
-                                                if k in ("user_team", "source_team")):
-        return None, "identity_unmapped"
-    status, info = _lookup(conn, actor.external_id)
-    if status == "wait":
-        return None, "wait"
-    if status != "ok" or not _member(conn, info or {}):
-        return None, "identity_unmapped"
+    setting, info, reason = _workspace_member(conn, event)
+    if setting is None:
+        return None, reason
     profile = info.get("profile") or {}
     email = (profile.get("email") or "").strip().lower() if info.get("is_email_confirmed") is True else ""
     if email:
@@ -282,18 +389,25 @@ def resolve(conn, event, row: dict | None = None):
             person, reason = router._account_person(conn, user, email)
             if person is None:
                 return None, reason
-            denied = router._hub_access(conn.hub_dir, person.email)
-            if denied == "hub_access_denied":
-                return None, "hub_access_denied"
-            if denied:
-                return None, "wait"
-            person.open = True
-            person.gate = "slack-dm" if event.data.get("channel_type") == "im" else "slack-channel"
-            return person, None
-    name = profile.get("display_name") or profile.get("real_name") or info.get("name") or ""
-    return SimpleNamespace(guest=True, id=guest_subject(conn.id, team, actor.external_id),
-                           email=guest_subject(conn.id, team, actor.external_id), name=str(name)[:80],
-                           cap=int(setting["daily_cap"])), None
+            person, reason = _as_account_or_guest(conn, event, person, info, setting)
+            if person is not None and not getattr(person, "guest", False):
+                person.gate = "slack-dm" if event.data.get("channel_type") == "im" else "slack-channel"
+            return person, reason
+    return _guest_for(conn, event, info, setting), None
+
+
+def linked(conn, event, person, refusal: str):
+    """A linked, active, unblocked account that today's rules refuse here
+    (``refusal``: no "Start work from" grant, or no grant for this hub) while
+    open mode is on. It is served like any workspace member: as itself when
+    it may use this hub (open mode stands in for the channel grant; its runs
+    keep the link's ``web`` surface, an administrator vouched for the link),
+    as a guest when it has no grant here, else refused. Someone Slack doesn't
+    count as a full member keeps ``refusal``."""
+    setting, info, reason = _workspace_member(conn, event)
+    if setting is None:
+        return None, ("wait" if reason == "wait" else refusal)
+    return _as_account_or_guest(conn, event, person, info, setting)
 
 
 def _suspended(hub_dir, email: str) -> bool | None:

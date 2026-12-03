@@ -102,11 +102,15 @@ def _admit(hub_dir, run) -> dict | None:
 
     if run.credential == open_mode.GUEST_CREDENTIAL:
         # A Slack guest under open mode: no account (``acts_as`` stays empty).
+        # A guest made from an account records it in ``scope``; the credential
+        # id stored is the connection alone (the column holds 64 characters).
+        cid, account_id = open_mode.parse_guest_credential(run.credential_id)
         return run_identity.admit_or_refuse(
             hub_dir, run_kind="chat", run_id=run.message_id, acts_as_email=None,
             requested_by=run.email, requested_by_kind="slack_guest", started_from=open_mode.GUEST_SURFACE,
             origin_id=run.conversation_id, person_present=False,
-            credential_kind=run.credential, credential_id=run.credential_id)
+            credential_kind=run.credential, credential_id=cid,
+            scope={"guest_of_account": account_id} if account_id else None)
     if run.credential == channel_router.CHANNEL_CREDENTIAL:
         provider = channel_router.parse_channel_credential(run.credential_id)[0]
         return run_identity.admit_or_refuse(
@@ -291,7 +295,18 @@ class RunManager:
             caller = None
             if run.credential == open_mode.GUEST_CREDENTIAL:
                 # Access from open mode alone, decided now from the current
-                # setting: turned off means no agent and no tools.
+                # setting. Turned off, or the account the guest came from
+                # blocked or turned off since: the reply doesn't run at all
+                # (an answer without tools would still use the conversation).
+                try:
+                    limit = await asyncio.to_thread(open_mode.guest_access, ctx.hub_dir, run.credential_id)
+                    why = open_mode.GUEST_ENDED
+                except open_mode.GuestCheckUnavailable:
+                    limit, why = None, open_mode.GUEST_UNAVAILABLE
+                if limit is None:
+                    status = "error"
+                    self._publish(run, run.builder.fail(why))
+                    return
                 record = await asyncio.to_thread(_admit, ctx.hub_dir, run)
                 identity = await asyncio.to_thread(open_mode.guest_identity, ctx.hub_dir, run.credential_id,
                                                    run.owner_id, record_id=record.get("id"))
