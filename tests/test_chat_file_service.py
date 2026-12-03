@@ -227,6 +227,74 @@ def test_artifact_edit_race_is_a_conflict_and_stores_nothing(client, monkeypatch
     assert _file_rows(chat) == before + 2
 
 
+def test_spreadsheets_and_csv_preview_as_tables(client):
+    """CSV and Excel documents a run writes show as tables in the Documents
+    pane (?as=table), read on the server; a CSV keeps its text source."""
+    import io
+
+    from openpyxl import Workbook
+
+    from hubzoid import memory as memlib
+    from hubzoid.chat.store import chat_key
+
+    cid, b = new_conv(client)
+    chat = client.app.state.chat
+    conv = chat.store.get_conversation(cid)
+    folder = memlib.chat_artifact_dir(chat.hub_dir, chat_key(conv))
+    (folder / "orders.csv").write_text("SKU,Qty\nA1,3\n=cmd,1\n")
+    wb = Workbook()
+    wb.active.title = "Orders"
+    wb.active.append(["SKU", "Qty"])
+    wb.active.append(["A1", 3])
+    wb.create_sheet("Notes").append(["checked"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    (folder / "book.xlsx").write_bytes(buf.getvalue())
+    (folder / "old.xls").write_bytes(b"\xd0\xcf\x11\xe0 not really")
+    made = chat.files.capture_artifacts(conversation_id=cid, branch_id=b["id"], actor_id=conv["owner_id"],
+                                        run_id="r1", message_id="m1", since=time.time() - 5)
+    # ``kind`` is unchanged (API clients, source editing); ``preview`` says how the web app shows it.
+    kinds = {a["title"]: (a["kind"], a["preview"]) for a in made}
+    assert kinds == {"orders.csv": ("text", "table"), "book.xlsx": ("download", "table"),
+                     "old.xls": ("download", "download")}
+    arts = {a["title"]: a for a in client.get("/api/chat/artifacts", params={"conversation_id": cid}).json()["items"]}
+
+    def table(title):
+        a = arts[title]
+        return client.get(f"/api/chat/artifacts/{a['artifact_id']}/versions/{a['current_version_id']}/content",
+                          params={"as": "table"})
+
+    csv_out = table("orders.csv").json()
+    assert csv_out["sheets"][0]["rows"] == [["SKU", "Qty"], ["A1", "3"], ["=cmd", "1"]]   # text cells, shown as is
+    xlsx = table("book.xlsx").json()["sheets"]
+    assert [s["name"] for s in xlsx] == ["Orders", "Notes"] and xlsx[0]["rows"][1] == ["A1", "3"]
+    r = table("old.xls")
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "preview_unsupported"
+    a = arts["orders.csv"]
+    src = client.get(f"/api/chat/artifacts/{a['artifact_id']}/versions/{a['current_version_id']}/content",
+                     params={"as": "text"}).json()
+    assert src["text"].startswith("SKU,Qty")
+
+
+def test_documents_saved_before_tables_show_as_tables():
+    from hubzoid.chat.file_service import artifact_kind, preview_kind
+
+    assert preview_kind("text", "orders.CSV") == "table" and preview_kind("download", "book.xlsx") == "table"
+    assert preview_kind("text", "notes.txt") == "text" and preview_kind("html", "x.csv.html") == "html"
+    assert artifact_kind("data.tsv", "text/tab-separated-values") == "text"     # stored kinds are unchanged
+    assert artifact_kind("report.pdf", "application/pdf") == "pdf"
+
+
+def test_artifact_frame_fits_wide_pages_and_reports_blocked_hosts(client):
+    from hubzoid.chat.file_routes import PROBE
+
+    page = client.get("/api/chat/artifact-frame").text
+    assert json.dumps(PROBE) in page and "hz-frame-blocked" in page and "hz-frame-fit" in page
+    assert "MIN = 0.6" in page and "viewBox" in page
+    # The probe reports only a host name, never a path or query.
+    assert "new URL(u).hostname" in PROBE and "blockedURI" in PROBE and "pathname" not in PROBE
+
+
 def _directive(policy: str, name: str) -> str:
     return next(d.strip() for d in policy.split(";") if d.strip().split(" ")[0] == name)
 
