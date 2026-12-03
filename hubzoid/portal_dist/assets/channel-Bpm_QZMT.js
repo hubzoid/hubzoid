@@ -1,0 +1,1 @@
+import{_t as e,gt as t}from"./src-Dey6EMfc.js";var n=(n,r)=>e.lang.round(t.parse(n)[r]);export{n as t};
