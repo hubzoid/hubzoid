@@ -535,6 +535,34 @@ def test_first_local_workflow_report_publishes_before_web_login(tmp_path, monkey
     assert arts.role(hub, art, LOCAL_OWNER) is None
 
 
+def test_an_excel_workbook_previews_every_sheet_and_stays_a_download(hub, web, tmp_path):
+    """A published .xlsx shows its sheets as tables on the page; the file
+    itself is still only ever a download."""
+    import io
+
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    wb.active.title = "Orders"
+    wb.active.append(["SKU", "Qty"])
+    wb.active.append(["A1", 3])
+    wb.create_sheet("Notes").append(["<b>checked</b>"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    p = tmp_path / "run" / "book.xlsx"
+    p.parent.mkdir(exist_ok=True)
+    p.write_bytes(buf.getvalue())
+    out = arts.publish(hub, hub="sales", owner=OWNER, owner_account="id-" + OWNER, source=p, title="Book")
+    art = arts.get(hub, out["id"])
+    assert art.kind == "download"
+    meta = _as(web, OWNER).get(f"/portal/artifacts/api/{art.id}").json()
+    sheets = meta["preview"]["sheets"]
+    assert [s["name"] for s in sheets] == ["Orders", "Notes"]
+    assert meta["preview"]["rows"] == [["SKU", "Qty"], ["A1", "3"]] and sheets[1]["rows"] == [["<b>checked</b>"]]
+    r = _as(web, OWNER).get(f"/portal/artifacts/{art.id}/content")
+    assert r.headers["content-disposition"].startswith("attachment")
+
+
 def test_a_markdown_artifact_previews_as_a_document(hub, tmp_path):
     """Session B, HUB-140: a plan from hub.review_plan(plan.md) showed its raw
     Markdown. It renders as structure, and nothing active gets through."""
