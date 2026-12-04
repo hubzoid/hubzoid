@@ -309,6 +309,11 @@ def test_artifact_frame_is_locked_down(client, monkeypatch):
     assert json.dumps(child) in r.text  # the child's policy is a JSON string inside the script
     assert 'sandbox="allow-scripts"' in r.text
     assert _directive(frame, "frame-src") == "frame-src blob:" and _directive(child, "frame-src") == "frame-src 'none'"
+    # Framed only by the app, through X-Frame-Options: a frame-ancestors in the
+    # policy would be inherited by the blob: child, and Safari then refuses it
+    # (the sandboxed wrapper's origin is opaque, never 'self').
+    assert "frame-ancestors" not in frame and "frame-ancestors" not in child
+    assert r.headers["x-frame-options"] == "SAMEORIGIN"
     # The blob: child inherits the frame's policy and both apply: each one
     # lets a chart library load from a CDN, and neither allows a request.
     for policy in (frame, child):
