@@ -157,7 +157,9 @@ def test_slack_rating_end_to_end(slack_hub, slack_web, monkeypatch):
         assert mention(client, slack_hub).json()["status"] == "accepted"
         prompt = wait_for(lambda: next((p for p in slack_web.posts if p.get("blocks")), None))
         kinds = [p.get("blocks") is not None for p in slack_web.posts]
-        assert kinds == [False, False, True]     # the acknowledgement and the answer carry no buttons
+        assert kinds == [False, True]            # the answer carries no buttons, and no "Accepted" line by default
+        assert not any("Accepted" in (p.get("text") or "") for p in slack_web.posts)
+        assert [r["name"] for r in slack_web.reactions] == ["eyes"]
         assert prompt["blocks"][0]["type"] == "context_actions" and prompt["thread_ts"] == "1700000000.000100"
         engine = client.app.state.chat.engine.engine
         # Helpful, delivered twice by Slack (same bytes): one rating, one private confirmation.
@@ -189,7 +191,7 @@ def test_slack_rating_end_to_end(slack_hub, slack_web, monkeypatch):
         raw, headers = click(prompt, user="U0BEN", trigger="trig-3", action_ts="1700000102.1")
         webhook(client, slack_hub, raw, headers)
         wait_for(lambda: len(live(engine)) == 2)
-        assert len([p for p in slack_web.posts if p.get("thread_ts")]) == 3
+        assert len([p for p in slack_web.posts if p.get("thread_ts")]) == 2   # the answer and the rating prompt
     # After a restart the ratings are still there, and the review page shows where they came from.
     from hubzoid.access import store_for
 
