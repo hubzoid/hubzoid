@@ -72,6 +72,9 @@ class SlackConfig(BaseModel):
     files_enabled: bool = True
     max_file_bytes: int = Field(default=20 * 1024 * 1024, ge=1, le=20 * 1024 * 1024)
     history_limit: int = Field(default=50, ge=0, le=200)
+    #: post "Accepted. Request <id>." in the thread before the answer (the
+    #: eyes reaction is the acknowledgement either way)
+    ack_message: bool = False
 
     @field_validator("installation_team_id", "app_id")
     @classmethod
@@ -416,7 +419,9 @@ class SlackAdapter(Adapter):
                                                     name="eyes")
         except Exception:  # noqa: BLE001 - a reaction is a courtesy
             pass
-        if event.trigger:
+        # The request id stays traceable in the log when no text acknowledgement is posted.
+        log.info("slack %s: accepted request %s in %s", conn.id, row["id"], event.data.get("channel"))
+        if event.trigger and getattr(conn.settings, "ack_message", False):
             replies.post(conn, thread, kind="ack", text=f"Accepted. Request {row['id'][:8]}.", key=f"ack:{row['id']}")
 
     def context(self, conn, event: InboundEvent, *, first: bool) -> str:
