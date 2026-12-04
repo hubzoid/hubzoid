@@ -311,7 +311,7 @@ export default function SettingsPage({ section }: { section: string | null }) {
           <div className={cx("hz-set", !current && "is-index")}>
             <nav className="hz-set-nav" aria-label={S.sections}>
               <button type="button" className="hz-set-backlink" onClick={() => navigate("/")}>
-                <ArrowLeft size={14} aria-hidden />
+                <ArrowLeft size={16} aria-hidden />
                 {S.backToChat}
               </button>
               <h1 className="hz-set-title">{t.account.settings}</h1>

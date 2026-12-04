@@ -3722,8 +3722,15 @@ a.hz-inbox-row:hover .hz-inbox-title, button.hz-inbox-row:hover .hz-inbox-title,
 .hz-run-item-main { display: flex; align-items: center; gap: 10px; }
 .hz-run-item-time { margin-left: auto; }
 
-/* Back to chat hovers like a menu item: the full row, the same height and corners (founder review). */
-.hz-set-backlink { display: flex !important; width: 100%; height: 32px !important; border-radius: 8px !important; padding: 0 8px !important; margin: 0 0 12px !important; }
+/* Back to chat hovers like a menu item: the full row, the same height, gap,
+   type and corners as the section rows (founder review, twice). */
+.hz-set-backlink { display: flex !important; width: 100%; height: auto !important; min-height: 34px; gap: 10px !important; font-size: 1rem;
+  border-radius: 8px !important; padding: 0 8px !important; margin: 0 0 12px !important; }
+/* The Settings nav is a column as tall as the window. When its items don't
+   fit, it scrolls: no item shrinks, so Back to chat never squashes to its text
+   and the version stays inside the list (seen in Safari, whose toolbars leave
+   a short window). */
+.hz-set-nav > * { flex-shrink: 0; }
 
 /* What you can use (Settings, Account): the person's agents, each a row that
    opens a chat (name, one line of what it does), then one line of chat
