@@ -16,6 +16,14 @@ describe those releases as they were.
 - [Upgrading to 1.1 from 1.0.x](#upgrading-to-11-from-10x)
 - [Upgrading to 1.0.1 from 0.9.x](#upgrading-to-101-from-09x)
 
+## Upgrading to 2.1.4
+
+No database change. Upgrade the package and restart.
+
+| What changes | What to do |
+|---|---|
+| **Slack no longer posts "Accepted. Request <id>."** before an answer. The eyes reaction on the person's message stays, and the request id is in the hub's log. | Nothing. To keep the line, add `ack_message: true` to the Slack connection's `provider_config` and apply it. |
+
 ## Upgrading to 2.1.3
 
 No database change and no new setting. Upgrade the package and restart.
