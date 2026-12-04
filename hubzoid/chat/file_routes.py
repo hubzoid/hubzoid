@@ -56,8 +56,14 @@ def frame_csp() -> str:
     """The wrapper frame's policy. Its only child is a blob: document it made
     itself, so a generated page can't navigate itself (or anything) to a
     remote address. The blob: child inherits this policy and both apply, so it
-    allows everything the child's own policy allows."""
-    return artifact_csp.policy(frames="blob:") + "; child-src blob:; frame-ancestors 'self'"
+    allows everything the child's own policy allows.
+
+    No ``frame-ancestors`` here: Safari (WebKit) applies an inherited
+    ``frame-ancestors`` to the blob: child, where the wrapper's sandboxed
+    origin is opaque and never matches ``'self'``, so the page stayed blank.
+    ``X-Frame-Options: SAMEORIGIN`` on the response keeps the wrapper framed
+    only by the app, and a blob: document does not inherit it."""
+    return artifact_csp.policy(frames="blob:") + "; child-src blob:"
 
 
 #: Runs first inside the generated document (before the page's own code), with
@@ -410,7 +416,8 @@ def mount(app: FastAPI, ctx) -> FileService:
 
     @app.get("/api/chat/artifact-frame")
     async def artifact_frame():
-        return HTMLResponse(frame_page(), headers={"Content-Security-Policy": frame_csp(), "X-Content-Type-Options": "nosniff",
+        return HTMLResponse(frame_page(), headers={"Content-Security-Policy": frame_csp(), "X-Frame-Options": "SAMEORIGIN",
+                                                 "X-Content-Type-Options": "nosniff",
                                                  "Referrer-Policy": "no-referrer", "Cache-Control": "no-cache"})
 
     return svc
