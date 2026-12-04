@@ -142,3 +142,34 @@ def test_socket_unrelated_envelope_ack_and_default_client_start_stop(hub_dir, we
         socket.stop()
     assert socket.client is None
     assert factory.call_args.kwargs["web_client"] is web
+
+
+@pytest.mark.parametrize("pc,texts", [
+    ({}, []),                                                   # default: the reaction only
+    ({"ack_message": False}, []),
+    ({"ack_message": True}, ["Accepted. Request 0123abcd."]),   # opt-in: the old text line
+])
+def test_acknowledge_reacts_and_posts_text_only_when_asked(hub_dir, web, monkeypatch, caplog, pc, texts):
+    from hubzoid.channels import replies
+
+    conn = conn_for(hub_dir, **pc)
+    posted = []
+    monkeypatch.setattr(replies, "post", lambda conn, thread, **kw: posted.append(kw))
+    row = {"id": "0123abcd-ffff-4444-8888-000000000000"}
+    with caplog.at_level("INFO", logger="hubzoid.channels.slack"):
+        conn.adapter.acknowledge(conn, {"id": "t1"}, event(), row)
+    assert web.reactions == [{"channel": "C0OPS", "timestamp": "2", "name": "eyes"}]
+    assert [p["text"] for p in posted] == texts
+    assert row["id"] in caplog.text                             # the request stays traceable in the log
+
+
+def test_acknowledge_posts_nothing_for_a_follow_up(hub_dir, web, monkeypatch):
+    from dataclasses import replace
+
+    from hubzoid.channels import replies
+
+    conn = conn_for(hub_dir, ack_message=True)
+    posted = []
+    monkeypatch.setattr(replies, "post", lambda conn, thread, **kw: posted.append(kw))
+    conn.adapter.acknowledge(conn, {"id": "t1"}, replace(event(), trigger=False), {"id": "0123abcd"})
+    assert posted == [] and len(web.reactions) == 1
