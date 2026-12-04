@@ -219,7 +219,7 @@ _OPS = ("grant", "revoke", "block", "reactivate", "reader", "not_reader", "pendi
         "unavailable", "available", "revoke_credentials", "everyone")
 
 
-@settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)  # store writes: timing varies on CI
 @given(ops=st.lists(st.tuples(st.sampled_from(_OPS), st.integers(0, 1)), min_size=1, max_size=8))
 def test_the_cache_never_changes_a_decision(hub, ops):
     """After any sequence of access changes, a check answered from the cache is
