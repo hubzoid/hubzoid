@@ -25,6 +25,7 @@ provider_config:
   files_enabled: true
   max_file_bytes: 20971520
   history_limit: 50
+  ack_message: false                # true posts "Accepted. Request <id>." first
 ```
 
 | Key | Meaning |
@@ -38,6 +39,7 @@ provider_config:
 | `allow_direct_messages` | One-to-one messages to the bot. Default true. |
 | `files_enabled`, `max_file_bytes` | Bring attachments into the conversation, from `files.slack.com` only, up to the size given (at most 20 MiB). |
 | `history_limit` | When someone first asks inside an existing Slack thread, how many earlier messages to read as context (0 to 200). |
+| `ack_message` | Post `Accepted. Request 3f2a91c0.` in the thread before the answer. Default false: the eyes reaction on the message is the acknowledgement, and the request id is in the hub's log. |
 
 Channels shared with another company (Slack Connect) are always refused.
 
@@ -85,8 +87,9 @@ the app in Slack.
 
 ## What people see
 
-- A mention in a channel starts a thread: an eyes reaction, then
-  `Accepted. Request 3f2a91c0.`, then the answer in the thread.
+- A mention in a channel starts a thread: an eyes reaction on the message,
+  then the answer in the thread. With `ack_message: true`,
+  `Accepted. Request 3f2a91c0.` is posted in the thread first.
 - Follow-ups in that thread continue the same conversation without a new
   mention (`subscriptions: on_accept`).
 - Someone else asking in the same thread gets their own conversation, under
