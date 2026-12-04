@@ -16,6 +16,16 @@ describe those releases as they were.
 - [Upgrading to 1.1 from 1.0.x](#upgrading-to-11-from-10x)
 - [Upgrading to 1.0.1 from 0.9.x](#upgrading-to-101-from-09x)
 
+## Upgrading to 2.1.3
+
+No database change and no new setting. Upgrade the package and restart.
+
+| What changes | What to do |
+|---|---|
+| **Slack open mode guests.** With open mode on, people who have a Hubzoid account but no access to this hub now get a guest answer instead of a refusal. Blocked and pending accounts are still refused. Open mode stays off unless an administrator turned it on. | Nothing. To keep such people out, block their account or turn open mode off. |
+| **Spreadsheet and PDF previews.** CSV, TSV and Excel files in the Documents pane and on published pages show as tables, and PDFs open in the browser's viewer. The file API adds a `preview` field and keeps `kind` as it was. | Nothing. |
+| **Gateway MCP address.** A hub behind a shared edge with `MCP_SERVER=true` and no `MCP_PUBLIC_URL` now gets one from the edge's public URL instead of stopping the edge. | Nothing. An edge on a network address with no public URL stops and says to set `public_url` or the hub's `MCP_PUBLIC_URL`. |
+
 ## Upgrading to 2.1.2
 
 One additive database change, applied when Hubzoid starts. Back up the operational database first, as for any release: migrations go forward only.

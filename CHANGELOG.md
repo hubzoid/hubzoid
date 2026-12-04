@@ -3,6 +3,54 @@
 All notable changes to Hubzoid. Versions follow the package version in
 `pyproject.toml`; each release tag `vX.Y.Z` must have a section here.
 
+## [2.1.3]
+
+A bug-fix release for Slack open mode, the Documents pane, chat tables and
+multi-hub gateways. The Documents pane gains table previews for CSV and Excel
+files and shows PDFs in the browser's own viewer. No database change and no new
+setting.
+
+### Fixed
+- **Slack open mode.** A person with a Hubzoid account but no access to this
+  hub, including one with a linked Slack account, now gets a guest answer
+  instead of a refusal. Blocked and pending accounts are still refused, and an
+  access-store outage makes the message wait. A guest made from an account is
+  checked again when its run starts, when a queued message is taken from the
+  queue and on each tool call, so blocking the account stops a queued reply
+  before the model runs. An outage at that point answers 503 "access check
+  unavailable", not a revocation.
+- **Ratings in Slack** follow hub access. A member matched by email can rate an
+  answer without linking Slack, and guests are told their ratings are not
+  saved.
+- **`hubzoid channels doctor`** no longer fails with a TypeError on a Socket
+  Mode connection (slack_sdk 3.48 takes `app_token` as a keyword only).
+- **Charts in the Documents pane.** A page wider than the pane is scaled down
+  to fit, to a 60% minimum, and fitted again as content arrives after load. A
+  Fit button switches to actual size. A page that tries to load code, images or
+  data from another site, which previews block, now says which site was
+  blocked and what kind of request it was. The dashboard skill tells agents to
+  build pages that fit.
+- **Copying tables.** Tables in chat answers and in Markdown documents copy
+  HTML plus tab-separated text, so a paste into a spreadsheet keeps rows and
+  columns. Copy as Markdown and Download CSV sit beside it. Cells that look
+  like a formula are pasted as text. If the clipboard is refused, two fallbacks
+  still copy the table.
+- **Gateway (#171).** With several hubs behind one edge, a hub with
+  `MCP_SERVER=true` and no `MCP_PUBLIC_URL` gets `<public_url>/b/<slug>/mcp`,
+  as `hubzoid run <hub> --behind` already gave it, instead of stopping the edge
+  with "MCP_PUBLIC_URL requires HTTPS". A hub's own value still wins. With no
+  public address and a network bind, the edge stops with a message naming the
+  hub and what to set.
+
+### Added
+- **CSV, Excel and PDF previews.** CSV, TSV, XLSX and XLSM files show as
+  tables in the Documents pane and on published pages, one tab per sheet.
+  They are read on the server with bounded work (a zip-bomb guard, a streaming
+  pre-scan that limits the cells read, and caps on rows, columns and
+  characters), and a preview says what it left out. PDFs open in the browser's
+  own viewer. The file API keeps `kind` and adds `preview` (`table` for these
+  spreadsheet types) and `?as=table`. See `docs/api.md`.
+
 ## [2.1.2]
 
 A bug-fix and hardening release across Slack and channels, the web app,
