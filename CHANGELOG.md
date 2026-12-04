@@ -3,6 +3,18 @@
 All notable changes to Hubzoid. Versions follow the package version in
 `pyproject.toml`; each release tag `vX.Y.Z` must have a section here.
 
+## [2.1.4]
+
+Slack answers no longer start with a separate "Accepted" message. No database
+change.
+
+### Changed
+- **Slack acknowledgement.** A request in Slack gets the eyes reaction on the
+  person's message and then the answer, without the separate `Accepted.
+  Request 3f2a91c0.` message before it. The request id is in the hub's log
+  instead. Set `ack_message: true` in the connection's `provider_config` to
+  post the line again. Other channels are unchanged.
+
 ## [2.1.3]
 
 A bug-fix release for Slack open mode, the Documents pane, chat tables and
