@@ -11,10 +11,30 @@ import os as _os
 # fetched at start-up, so the same version always prices (and limits) the same.
 _os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
-try:  # one source of truth: pyproject.toml, via the installed package metadata
+def _source_version(project=None) -> str | None:
+    """The version in a source checkout's pyproject.toml, when this package
+    runs from one. An editable install keeps the metadata of the version it was
+    installed at, so after a `git pull` the metadata is stale (Settings showed
+    "Hubzoid v2.1.2" on 2.1.4 code)."""
+    from pathlib import Path
+
+    project = Path(project) if project else Path(__file__).resolve().parent.parent / "pyproject.toml"
+    if not project.is_file():
+        return None
+    try:
+        import tomllib
+
+        meta = tomllib.loads(project.read_text(encoding="utf-8")).get("project") or {}
+    except Exception:  # noqa: BLE001 - an unreadable file: fall back to the metadata
+        return None
+    version = meta.get("version")
+    return version if meta.get("name") == "hubzoid" and isinstance(version, str) else None
+
+
+try:  # one source of truth: pyproject.toml, from the checkout or the installed package metadata
     from importlib.metadata import version as _version
 
-    __version__ = _version("hubzoid")
+    __version__ = _source_version() or _version("hubzoid")
 except Exception:  # noqa: BLE001 — running from a source tree that is not installed
     __version__ = "0+unknown"
 
