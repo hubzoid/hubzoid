@@ -188,7 +188,7 @@ def _plan(archive, path: str, limit: int, cells_left: int) -> tuple[int, int, bo
     (the last row number openpyxl may read, cells in those rows, whether a
     value lies past ``MAX_SCAN_COLS``, whether rows were left unread). Refuses a row with more cells than
     Excel allows: openpyxl would build all of them in memory."""
-    import xml.etree.ElementTree as ET
+    from defusedxml import ElementTree as ET
 
     last = cells = 0
     far = cut = False
