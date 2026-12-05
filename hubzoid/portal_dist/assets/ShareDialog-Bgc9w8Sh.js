@@ -1,0 +1,1 @@
+import{a as e}from"./App-aly7BU-y.js";export{e as copyText};

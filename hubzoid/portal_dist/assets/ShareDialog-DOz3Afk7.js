@@ -1,1 +1,0 @@
-import{a as e}from"./App-CsyGPq_m.js";export{e as copyText};
