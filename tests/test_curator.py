@@ -38,8 +38,10 @@ class _Ctx:
     knowledge: list = field(default_factory=list)
 
 
-def _remember(hub: Path):
-    return {t.name: t for t in curator_mod.make(_Ctx(hub_dir=hub))}["remember"]
+def _remember(hub: Path, name: str = "remember"):
+    from hubzoid.learnings import tools as learning_tools
+
+    return {t.name: t for t in learning_tools.make(hub)}[name]
 
 
 def test_knowledge_loader_isolates_bad_file(tmp_path):
@@ -67,65 +69,61 @@ def test_read_knowledge_is_disk_live(tmp_path):
 
 
 def test_remember_then_read_knowledge_sees_it(tmp_path):
+    """remember is the old name of save_learning: a learning waits for review,
+    then the next read uses it (the combined view), before any file is written."""
     ctx = _Ctx(hub_dir=tmp_path, knowledge=[])
     ktools = {t.name: t for t in knowledge_mod.make(ctx)}
     access.store_for(tmp_path).grant("u", tmp_path.name, "manage_access", actor="t")
     with identity_scope(Identity.make("u", [], surface="owui")):
         out = json.loads(_invoke(_remember(tmp_path), topic="new fact", text="the sky is blue"))
-    assert "learned/new-fact" not in _invoke(ktools["list_knowledge"])   # a proposal until a person applies it
-    from hubzoid.hub_changes import service as hc
+    assert out["learning"]["status"] == "pending"
+    assert "learned/new-fact" not in _invoke(ktools["list_knowledge"])
+    from hubzoid.learnings import service as ls
 
-    hc.decide(tmp_path, out["hub_change"]["id"], actor="u", decision="approve")
+    ls.decide(tmp_path, out["learning"]["id"], actor="u", decision="approve")
     assert "learned/new-fact" in _invoke(ktools["list_knowledge"])
     assert _invoke(ktools["read_knowledge"], name="learned/new-fact").strip() == "the sky is blue"
+    assert not (tmp_path / "knowledge" / "_learned").exists()     # in the database until published
 
 
 def test_remember_description_requires_explicit_user_request(tmp_path):
-    desc = _remember(tmp_path).description
-    assert "ONLY when the person explicitly asks" in desc and "save_memory" in desc
+    desc = _remember(tmp_path, "save_learning").description
+    assert "ONLY when a person explicitly asks" in desc and "save_memory" in desc
+    assert "ONLY when" in _remember(tmp_path).description
 
 
 # ---------------------------------------------------------------------------
-# access gating
+# who may suggest
 # ---------------------------------------------------------------------------
-def test_curator_tool_is_gated(tmp_path):
-    guarded = access.guard_tool(_remember(tmp_path), curator_mod.CURATOR_PERMISSION, tmp_path)
-    # anonymous (CLI / scheduled) -> denied, nothing written
-    assert "access denied" in _invoke(guarded, topic="t", text="c").lower()
-    assert not (tmp_path / "knowledge" / "_learned").exists()
-    # no grant (a group named like it grants nothing) -> denied
+def test_anyone_who_uses_the_agent_may_suggest_nobody_else(tmp_path):
+    tool = _remember(tmp_path)
+    assert "nobody is signed in" in _invoke(tool, topic="t", text="c")
     with identity_scope(Identity.make("u", ["curator"], surface="owui")):
-        assert "access denied" in _invoke(guarded, topic="t", text="c").lower()
-    # granted, on a verified surface -> allowed
-    access.store_for(tmp_path).grant("u", tmp_path.name, curator_mod.CURATOR_PERMISSION, actor="t")
-    with identity_scope(Identity.make("u", [], surface="owui")):
-        out = json.loads(_invoke(guarded, topic="t", text="c"))
-    assert out["hub_change"]["status"] == "pending"   # a curator's note is reviewed first
+        assert "Nothing saved" in _invoke(tool, topic="t", text="c")           # no access to the agent
+    access.store_for(tmp_path).grant("u", tmp_path.name, "use_hub", actor="t")
+    with identity_scope(Identity.make("u", [], surface="slack")):
+        out = json.loads(_invoke(tool, topic="t", text="c"))
+    assert out["learning"]["status"] == "pending"                              # also from Slack
 
 
-def test_curator_denied_over_slack_surface(tmp_path):
-    guarded = access.guard_tool(_remember(tmp_path), curator_mod.CURATOR_PERMISSION, tmp_path)
-    with identity_scope(Identity.make("u", ["curator"], surface="slack")):
-        assert "access denied" in _invoke(guarded, topic="t", text="c").lower()
-
-
-# ---------------------------------------------------------------------------
-# factory wiring
-# ---------------------------------------------------------------------------
-def test_add_curator_tool_guards_and_hub_wins(tmp_path):
+def test_factory_adds_learning_tools_shown_only_to_people_who_may_suggest(tmp_path):
     from hubzoid.factory import _add_curator_tool
 
-    # Empty registry: curator is added, guarded (is_enabled false for anon).
     reg: dict = {}
     _add_curator_tool(_Ctx(hub_dir=tmp_path), reg, access)
-    assert "remember" in reg
-    tool = reg["remember"]
-    assert tool.is_enabled(None, None) is False   # anon can't see it
-    access.store_for(tmp_path).grant("u", tmp_path.name, curator_mod.CURATOR_PERMISSION, actor="t")
-    with identity_scope(Identity.make("u", [], surface="owui")):
-        assert tool.is_enabled(None, None) is True
+    assert {"remember", "save_learning", "search_learnings", "change_learning", "save_memory"} <= set(reg)
+    assert reg["remember"].is_enabled(None, None) is False              # anonymous
+    access.store_for(tmp_path).grant("boss", tmp_path.name, "manage_access", actor="t")
+    with identity_scope(Identity.make("boss", [], surface="owui")):
+        assert reg["remember"].is_enabled(None, None) is True
+    with identity_scope(Identity.make("nobody", [], surface="owui")):
+        assert reg["remember"].is_enabled(None, None) is False
+    from hubzoid.learnings import settings as sw
 
-    # Hub already defines `remember` -> hub wins, core tool is not added.
+    sw.set_(tmp_path, "learnings", False, actor="boss", via="test")
+    with identity_scope(Identity.make("boss", [], surface="owui")):
+        assert reg["save_learning"].is_enabled(None, None) is False     # the switch hides it
+
     @function_tool
     def remember(topic: str) -> str:
         """hub's own"""
@@ -133,19 +131,7 @@ def test_add_curator_tool_guards_and_hub_wins(tmp_path):
 
     reg2 = {"remember": remember}
     _add_curator_tool(_Ctx(hub_dir=tmp_path), reg2, access)
-    assert reg2["remember"] is remember
-
-
-def test_hub_managers_may_use_remember_without_the_curator_grant(tmp_path):
-    from hubzoid.factory import _add_curator_tool
-
-    reg: dict = {}
-    _add_curator_tool(_Ctx(hub_dir=tmp_path), reg, access)
-    access.store_for(tmp_path).grant("boss", tmp_path.name, "manage_access", actor="t")
-    with identity_scope(Identity.make("boss", [], surface="owui")):
-        assert reg["remember"].is_enabled(None, None) is True
-    with identity_scope(Identity.make("nobody", [], surface="owui")):
-        assert reg["remember"].is_enabled(None, None) is False
+    assert reg2["remember"] is remember                                  # hub wins
 
 
 @pytest.fixture(autouse=True)

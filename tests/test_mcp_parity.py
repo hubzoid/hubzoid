@@ -106,19 +106,20 @@ async def test_upload_refuses_too_large_and_bad_base64(hub, monkeypatch):
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_core_skills_and_remember_follow_chats_rules(hub, monkeypatch):
-    from hubzoid.access import store_for
+    from hubzoid.learnings import settings as switches
 
+    # remember is the old name for save_learning: shown while Learnings is on,
+    # it saves a reviewed learning record, never a file edit.
     (listed,) = await _hosted(hub, ("mcp-x", ("tools/list", {})))
     names = h.tool_names(listed)
-    assert "remember" not in names                              # needs Save shared knowledge
+    assert {"remember", "save_learning", "search_learnings"} <= names
     (skills,) = await _hosted(hub, ("mcp-x", _call("list_skills")))
     assert "dashboard" in h.text_of(skills)                     # its write_artifact works here now
-    monkeypatch.setenv("HUBZOID_IN_APP_EDITING", "true")
-    store_for(hub).grant(X, hub.name, "curator", actor="test")
-    (listed,) = await _hosted(hub, ("mcp-x", ("tools/list", {})))
-    assert "remember" in h.tool_names(listed)
     (saved,) = await _hosted(hub, ("mcp-x", _call("remember", topic="Returns", text="Refunds take 5 days.")))
-    assert "change #" in h.text_of(saved)                       # proposed or applied, as in chat
+    assert '"learning"' in h.text_of(saved) and "change #" not in h.text_of(saved)
+    switches.set_(hub, "learnings", False, actor="test", via="cli")
+    (listed,) = await _hosted(hub, ("mcp-x", ("tools/list", {})))
+    assert not {"remember", "save_learning"} & h.tool_names(listed)
 
 
 @pytest.mark.asyncio

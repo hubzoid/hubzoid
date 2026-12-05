@@ -87,14 +87,15 @@ def test_catalogue_groups_every_kind_and_keeps_the_old_fields(dep):
         "chat_model_compare": "tools",
         "workflows_view": "tools", "workflows_manage": "tools", "access_tools": "tools",
         "schedule_reports": "tools", "share_domain_links": "tools", "mcp_delegates": "tools",
-        "ledger": "restricted", "payroll": "restricted", "manage_access": "admin"}
+        "ledger": "restricted", "payroll": "restricted", "manage_access": "admin",
+        "review_learnings": "tools", "review_conversations": "admin"}
     # Display order follows the drawer's groups (no empty Workflows group): the
     # agent's own tools first, Hubzoid tools last, and inside Hubzoid tools the
     # unsectioned rows, then Chat features, then Workflows, then Access control.
     assert [e["permission"] for e in entries] == [
-        "use_hub", "ledger", "payroll", "manage_access", "curator", "jev", "mcp_delegates", "share_public_links",
-        "chat_dictation", "chat_read_aloud", "chat_web_search", "chat_model_compare",
-        "workflows_view", "workflows_manage", "schedule_reports", "share_domain_links", "access_tools"]
+        "use_hub", "ledger", "payroll", "manage_access", "review_conversations", "curator", "jev", "mcp_delegates",
+        "share_public_links", "chat_dictation", "chat_read_aloud", "chat_web_search", "chat_model_compare",
+        "review_learnings", "workflows_view", "workflows_manage", "schedule_reports", "share_domain_links", "access_tools"]
     assert [by[p]["section"] for p in ("curator", "chat_dictation", "workflows_view", "access_tools")] == [
         "", "chat", "workflows", "access"]
     for e in entries:

@@ -68,7 +68,7 @@ def test_multi_hub_permissions_and_grantless_catalog(deployment_client):
                                              "chat_model_compare",
                                              "share_public_links", "jev", "workflows_view",
                                              "workflows_manage", "access_tools", "schedule_reports",
-                                             "share_domain_links"}
+                                             "share_domain_links", "review_learnings", "review_conversations"}
     assert (
         c.post(
             "/portal/api/access/grant",
@@ -97,7 +97,7 @@ def test_console_can_grant_and_revoke_builtin_curator(deployment_client, subject
     catalog = c.get("/portal/api/permissions?hub=finance").json()["permissions"]
     curator = next(p for p in catalog if p["permission"] == "curator")
     assert curator["label"] == "Save shared knowledge"
-    assert "remember" in curator["description"]
+    assert "hub changes" in curator["description"]
     payload = dict(subject=subject, hub="finance", permission="curator")
     assert c.post("/portal/api/access/grant", json=payload).status_code == 200
     assert gs.can(subject, "finance", "curator")
