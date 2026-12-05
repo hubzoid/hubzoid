@@ -27,8 +27,20 @@ def _cli(options) -> list[str]:
     return SubprocessCLITransport(prompt="x", options=options)._build_command()
 
 
+def _flag(cmd: list[str], name: str) -> str | None:
+    """A flag's value, whether the SDK passes ``--flag value`` or, from
+    claude-agent-sdk 0.2.190, ``--flag=value``. None when it is absent."""
+    for i, arg in enumerate(cmd):
+        if arg == name:
+            return cmd[i + 1] if i + 1 < len(cmd) else ""
+        if arg.startswith(name + "="):
+            return arg[len(name) + 1:]
+    return None
+
+
 def _mcp_config(cmd: list[str]) -> dict:
-    return json.loads(cmd[cmd.index("--mcp-config") + 1])["mcpServers"] if "--mcp-config" in cmd else {}
+    value = _flag(cmd, "--mcp-config")
+    return json.loads(value)["mcpServers"] if value is not None else {}
 
 
 @pytest.fixture
@@ -134,9 +146,9 @@ def _assert_tool_free(options):
     assert (options.tools, options.allowed_tools, options.mcp_servers, options.setting_sources,
             options.max_turns) == ([], [], {}, [], 1)
     cmd = _cli(options)
-    assert cmd[cmd.index("--tools") + 1] == ""
+    assert _flag(cmd, "--tools") == ""
     assert "--strict-mcp-config" in cmd
-    assert "--mcp-config" not in cmd and "--allowedTools" not in cmd
+    assert _flag(cmd, "--mcp-config") is None and _flag(cmd, "--allowedTools") is None
 
 
 def test_call_llm_is_tool_free(monkeypatch):
