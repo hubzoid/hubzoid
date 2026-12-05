@@ -227,17 +227,12 @@ is never forced or rebased. A refused push shows as needing attention.
 
 ## Memory
 
-**Team memory.** Say "remember for the team: the South warehouse closes at 4pm
-on Fridays". `remember` proposes an edit to `knowledge/_learned/<topic>.md`
-through hub changes, and a manager applies it.
+Memory and team learnings have their own pages:
 
-**Your own notes.** Say "remember that I prefer short bullet points". The agent
-keeps one short note per person per agent, and only you see it. Each new chat
-starts with your notes, and the agent's own instructions win when they
-disagree.
-
-- Settings, Memory shows, edits and deletes your notes. The API is
-  `GET`, `PUT` and `DELETE /api/memory`.
-- The agent changes them only in your own chat. Scheduled runs can't, and a
-  page the agent reads can't.
-- The agent never copies your notes into shared content.
+- [Memory](memory.md): short notes the agent keeps about one person, saved
+  only when that person asks or agrees.
+- [Learnings](learnings.md): changes to the agent's knowledge, skills or
+  instructions that a reviewer approves. "Remember for the team: ..." makes a
+  learning under `knowledge/_learned/`.
+- [Signals and offers](signals.md), [Dreaming](dreaming.md) and
+  [reviewing conversations](reviewing-conversations.md).

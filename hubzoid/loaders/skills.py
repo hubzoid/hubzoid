@@ -96,6 +96,10 @@ def _scan_dir(skills_dir: Path | None, *, resilient: bool = False, hub_dir: Path
         try:
             loaded = _load_one(md)
             if hub_dir is not None:
+                # Approved learnings first, then {{settings.KEY}}: the same order as the files.
+                from ..learnings import view as learned
+
+                loaded.body = learned.body(hub_dir, md, loaded.body)
                 # A hub skill may use {{settings.KEY}} (hubzoid.hubs.settings).
                 from ..hubs.settings import render
 

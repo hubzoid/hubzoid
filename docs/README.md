@@ -14,6 +14,7 @@ testing an unreleased branch.
 | Invite a team and grant capabilities | [Administration](ADMINISTRATION.md), [authentication](auth.md), [access](access-management.md), [guardrails](guardrails.md) |
 | Build recurring work | [Markdown tasks](schedule.md), [Python workflows](workflows.md) |
 | People in the loop | [Approvals, questions, workflow access, hub changes and memory](approvals-and-hub-changes.md) |
+| Let the agent learn | [Memory, Learnings and Dreaming](learnings.md): [Memory](memory.md), [signals and offers](signals.md), [Dreaming](dreaming.md), [reviewing conversations](reviewing-conversations.md) |
 | Run and manage personal reports | [Reports, sharing and email](reports-and-email.md#personal-workspace-in-131) |
 | Start from a ready-to-use hub | [Software Factory](https://github.com/hubzoid/software-factory-hub), [Order & Invoice Desk](https://github.com/hubzoid/order-desk-hub), [Customer Desk](https://github.com/hubzoid/customer-desk-hub), [Engineering Desk](https://github.com/hubzoid/engineering-desk-hub) |
 | Connect assistants and tools | [MCP server](mcp-server.md), [MCP connectors](mcp.md), [browser tools](BROWSER.md) |
@@ -21,7 +22,7 @@ testing an unreleased branch.
 | Call Hubzoid from your own code, CI or a workload | [The Hubzoid API](api.md) |
 | Use other chat channels | [Channels](channels.md) ([Slack](channels/slack.md), [GitHub](channels/github.md), [Linear](channels/linear.md), [ClickUp](channels/clickup.md), [email](channels/email.md), [WhatsApp](channels/whatsapp.md)), [two ways to connect Slack and WhatsApp](channels.md#two-ways-to-connect-slack-and-whatsapp), the 1.x [Slack app](slack.md) and [inbound surfaces](inbound-surfaces.md) |
 | Operate and recover | [Deployment](DEPLOYING.md), [usage limits](budgets.md), [secrets](secrets.md), [upgrading](UPGRADING.md), [backup and restore](BACKUP.md), [rolling back](rollback.md) |
-| Evaluate and observe | [Evals](evals.md), [CI for a hub](ci.md), [observability](OBSERVABILITY.md), [audit log](AUDIT.md) |
+| Evaluate and observe | [Evals](evals.md), [CI for a hub](ci.md), [observability](OBSERVABILITY.md), [audit log](AUDIT.md), [usage telemetry](telemetry.md) |
 | Brand a deployment | [Branding and attribution](branding.md) |
 
 The account contract, verification records and historical plans document
