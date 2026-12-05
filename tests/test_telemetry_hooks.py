@@ -87,6 +87,7 @@ def test_closed_days_sent_once(hub, monkeypatch):
     sent: list[dict] = []
     monkeypatch.setattr(switch, "_under_pytest", lambda: False)
     monkeypatch.delenv("HUBZOID_TELEMETRY", raising=False)
+    monkeypatch.delenv("CI", raising=False)  # telemetry is off in CI
     monkeypatch.setattr(telemetry, "capture", lambda event, props, hub_dir=None, store=False: sent.append(props))
     usage_lib.record(hub, hub=hub.name, surface="web", kind="chat", subject="a@x.com", status="ok")
     tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
@@ -166,6 +167,7 @@ def test_claude_child_gets_off_switch(monkeypatch, tmp_path):
     assert out["DISABLE_TELEMETRY"] == "1" and out["DISABLE_ERROR_REPORTING"] == "1"
     monkeypatch.setattr(switch, "_under_pytest", lambda: False)
     monkeypatch.delenv("HUBZOID_TELEMETRY")
+    monkeypatch.delenv("CI", raising=False)  # telemetry is off in CI
     telemetry._cache.clear()
     assert "DISABLE_TELEMETRY" not in factory_claude._child_env("anthropic/claude-sonnet-4-5")
 

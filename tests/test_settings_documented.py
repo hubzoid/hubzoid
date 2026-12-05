@@ -28,6 +28,8 @@ INTERNAL = frozenset({
     "HUBZOID_GOOGLE_AUTH_URL", "HUBZOID_GOOGLE_TOKEN_URL", "HUBZOID_LINEAR_API_URL",
     "HUBZOID_LINEAR_WEB_URL", "HUBZOID_MS_LOGIN_URL", "HUBZOID_SLACK_API_URL",
     "HUBZOID_WHATSAPP_API_URL",
+    # Tests only: publish learnings inline instead of on a background thread.
+    "HUBZOID_LEARNINGS_PUBLISH_SYNC",
 })
 
 
