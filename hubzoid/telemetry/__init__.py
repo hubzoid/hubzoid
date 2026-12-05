@@ -29,6 +29,7 @@ DOCS_URL = "https://github.com/hubzoid/hubzoid/blob/main/docs/telemetry.md"
 RUN_CAP = 200  # run_finished events per process per UTC day; the daily summary counts the rest
 
 _runs: dict[str, int] = {}
+_process_runs = [0]  # finished runs in this process, for hub_stopped (never capped)
 _claimed: set[str] = set()
 _cache: dict = {}
 _cache_lock = threading.Lock()
@@ -107,8 +108,14 @@ def capture(event: str, props, hub_dir: Path | None = None, *, store: bool = Fal
 def cli_command(command: str, *, subcommand: str | None = None, seconds: float | None = None,
                 outcome: str = "ok", error: BaseException | None = None, hub_dir: Path | None = None,
                 extra: dict | None = None) -> None:
+    # Only the class name and the code location are taken here, on the
+    # caller's thread: the exception itself is never queued.
+    where, line = schema.error_location(error)
+    from . import system
+
     props = {"command": command, "subcommand": subcommand, "duration": schema.duration(seconds),
-             "outcome": outcome, "error_type": schema.error_type(error), **(extra or {})}
+             "seconds": seconds, "outcome": outcome, "error_type": schema.error_type(error),
+             "error_where": where, "error_line": line, "caller": system.caller(), **(extra or {})}
     capture("cli_command", props, hub_dir)
 
 
@@ -121,8 +128,12 @@ def hub_started(hub_dir: Path) -> None:
 def run_finished(hub_dir: Path | None, *, kind: str, trigger: str | None = None,
                  surface: str | None = None, model: str | None = None, outcome: str = "ok",
                  seconds: float | None = None, error: BaseException | None = None,
-                 error_type: str | None = None) -> None:
+                 error_type: str | None = None, error_where: str | None = None,
+                 error_line: int | None = None, tool_calls: int | None = None) -> None:
     try:
+        _process_runs[0] += 1
+        if error is not None and error_where is None:
+            error_where, error_line = schema.error_location(error)
         day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         count = _runs.get(day, 0) + 1
         if len(_runs) > 3:
@@ -136,11 +147,19 @@ def run_finished(hub_dir: Path | None, *, kind: str, trigger: str | None = None,
                     milestone(name, hub_dir, store=hub_dir is not None)
             return
         props = {"kind": kind, "trigger": trigger, "surface": surface, "_model": model,
-                 "outcome": outcome, "duration": schema.duration(seconds),
-                 "error_type": error_type or schema.error_type(error)}
+                 "outcome": outcome, "duration": schema.duration(seconds), "seconds": seconds,
+                 "error_type": error_type or schema.error_type(error),
+                 "error_where": error_where, "error_line": error_line, "tool_calls": tool_calls}
         capture("run_finished", props, hub_dir, store=hub_dir is not None)
     except Exception:  # noqa: BLE001
         pass
+
+
+def hub_stopped(hub_dir: Path, uptime: float) -> None:
+    """A hub process stopping cleanly: how long it ran and how many runs it
+    finished. One per bridge process; a crash sends nothing."""
+    capture("hub_stopped", {"uptime": uptime, "runs": _process_runs[0], "reason": "stopped"},
+            hub_dir, store=True)
 
 
 def milestone(name: str, hub_dir: Path | None = None, *, store: bool = False) -> None:
@@ -271,10 +290,13 @@ def common(hub_dir: Path | None, values: dict, store: bool) -> dict:
 
     plat = {"darwin": "darwin", "win32": "windows", "cygwin": "windows"}.get(sys.platform,
                                                                               sys.platform)
+    from . import system
+
     out = {
+        **system.details(),
         "schema": schema.SCHEMA_VERSION,
         "hubzoid_version": __version__,
-        "python": f"{sys.version_info[0]}.{sys.version_info[1]}",
+        "python": f"{sys.version_info[0]}.{sys.version_info[1]}.{sys.version_info[2]}",
         "os": "linux" if plat.startswith("linux") else plat,
         "arch": platform.machine().lower(),
         "mode": "hosted" if state.hosted() else "local",
@@ -301,8 +323,9 @@ def _envelope(event: str, raw: dict, install: str, hub_dir: Path | None, ts: flo
     from .. import __version__
 
     props = schema.clean(event, {**common(hub_dir, values, store), **_resolve(event, raw)})
-    props.update({"$process_person_profile": False, "$geoip_disable": True,
-                  "$lib": "hubzoid", "$lib_version": __version__})
+    # No person profiles. The destination works out a rough location from the
+    # connection and does not store the IP (docs/telemetry.md).
+    props.update({"$process_person_profile": False, "$lib": "hubzoid", "$lib_version": __version__})
     return {"event": event, "distinct_id": install, "uuid": str(uuid.uuid4()),
             "timestamp": datetime.fromtimestamp(ts, timezone.utc).isoformat(), "properties": props}
 
@@ -329,12 +352,12 @@ def _print(item, values: dict) -> None:
 # ---- notices ----------------------------------------------------------------------
 
 NOTICE = (
-    "Hubzoid sends anonymous usage counts (commands, runs, versions, error types)\n"
-    "so we can see what works. Never prompts, replies, files, names or keys.\n"
+    "Hubzoid sends anonymous usage data (commands, runs, versions, errors, rough\n"
+    "location) so we can see what works. Never prompts, replies, files, names or keys.\n"
     "See what is sent: hubzoid telemetry show   Turn off: hubzoid telemetry off\n"
     f"Details: {DOCS_URL}"
 )
-START_LINE = ("Anonymous usage counts are on. See what is sent: hubzoid telemetry show. "
+START_LINE = ("Anonymous usage data is on. See what is sent: hubzoid telemetry show. "
               "Turn off: hubzoid telemetry off")
 
 

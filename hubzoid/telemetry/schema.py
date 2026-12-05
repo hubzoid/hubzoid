@@ -26,15 +26,27 @@ MILESTONES = ("installed", "first_run", "first_answer", "first_answer_own_materi
               "first_correction_saved", "first_schedule_ran", "first_teammate_added")
 OSES = ("darwin", "linux", "windows")
 ARCHES = ("x86_64", "arm64", "aarch64", "amd64")
+DISTROS = ("ubuntu", "debian", "alpine", "fedora", "rhel", "centos", "amzn", "arch", "rocky", "almalinux",
+           "opensuse", "opensuse-leap", "nixos", "wolfi", "chainguard")
+INSTALL_METHODS = ("pip", "uv", "pipx", "uv_tool", "poetry", "conda", "editable")
+HOSTINGS = ("railway", "render", "fly", "heroku", "cloud_run", "ecs", "lambda", "azure_app_service",
+            "kubernetes", "github_codespaces", "gitpod", "github_actions")
+CALLERS = ("claude_code", "codex", "cursor", "vscode", "terminal")
+STOP_REASONS = ("stopped",)
 
-# Field kinds: ("enum", values) · "bool" · "count" · "uuid" · "version" · "day"
-# · ("list", {field: kind}) for a list of small records.
+# Field kinds: ("enum", values) · "bool" · "count" · "seconds" · "uuid" · "version"
+# · "day" · "code_location" · ("list", {field: kind}) for a list of small records.
 COMMON: dict[str, object] = {
     "schema": "count",
     "hubzoid_version": "version",
     "python": "version",
     "os": ("enum", OSES),
     "arch": ("enum", ARCHES),
+    "os_version": "version",
+    "distro": ("enum", DISTROS),
+    "install_method": ("enum", INSTALL_METHODS),
+    "container": "bool",
+    "hosting": ("enum", HOSTINGS),
     "project_id": "uuid",
     "mode": ("enum", ("local", "hosted")),
     "internal": "bool",
@@ -46,8 +58,12 @@ EVENTS: dict[str, dict[str, object]] = {
         "command": "command",
         "subcommand": "command",
         "duration": ("enum", DURATIONS),
+        "seconds": "seconds",
         "outcome": ("enum", OUTCOMES),
         "error_type": "error_type",
+        "error_where": "code_location",
+        "error_line": "count",
+        "caller": ("enum", CALLERS),
         "model_kind": ("enum", MODEL_KINDS),
         "key_saved": "bool",
         "interactive": "bool",
@@ -60,6 +76,7 @@ EVENTS: dict[str, dict[str, object]] = {
         "evals": "count",
         "knowledge_files": "count",
         "connectors": "count",
+        "tools": "count",
         "runtime": ("enum", RUNTIMES),
         "provider": ("enum", PROVIDERS),
         "sign_in": "bool",
@@ -82,7 +99,16 @@ EVENTS: dict[str, dict[str, object]] = {
         "model": "model",
         "outcome": ("enum", OUTCOMES),
         "duration": ("enum", DURATIONS),
+        "seconds": "seconds",
         "error_type": "error_type",
+        "error_where": "code_location",
+        "error_line": "count",
+        "tool_calls": "count",
+    },
+    "hub_stopped": {
+        "uptime": "seconds",
+        "runs": "count",
+        "reason": ("enum", STOP_REASONS),
     },
     "milestone": {
         "name": ("enum", MILESTONES),
@@ -99,8 +125,11 @@ EVENTS: dict[str, dict[str, object]] = {
         "eval_calls": "count",
         "changes_applied": "count",
         "changes_rejected": "count",
+        "active_hours": "count",
+        "median_first_token_ms": "count",
+        "median_chat_seconds": "seconds",
         "tokens": ("list", {"provider": ("enum", PROVIDERS), "model": "model",
-                            "input": "count", "output": "count"}),
+                            "input": "count", "output": "count", "cache_read": "count"}),
     },
 }
 
@@ -109,6 +138,8 @@ _VERSION = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,31}$")
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 _ERROR = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_WHERE = re.compile(r"^hubzoid(\.[a-z_][a-z0-9_]*){0,8}:[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_MAX_SECONDS = 7 * 24 * 3600
 _MODEL = re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,79}$")  # only ids from the public table pass
 _MAX_COUNT = 10_000_000
 _MAX_LIST = 50
@@ -152,6 +183,13 @@ def _value(kind, value):
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
         return max(0, min(int(value), _MAX_COUNT))
+    if kind == "seconds":
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+            return None
+        return round(max(0.0, min(float(value), _MAX_SECONDS)), 1)
+    if kind == "code_location":
+        text = str(value)
+        return text if len(text) <= 160 and _WHERE.match(text) else None
     if kind == "uuid":
         text = str(value).lower()
         return text if _UUID.match(text) else None
@@ -217,6 +255,33 @@ def error_type(error: BaseException | type | None) -> str | None:
     if module == "builtins" or module in _KNOWN_MODULES:
         return cls.__name__
     return "other"
+
+
+def error_location(error: BaseException | None) -> tuple[str | None, int | None]:
+    """Where in Hubzoid's own code an error surfaced: the deepest traceback
+    frame in a ``hubzoid.*`` module, as ("module:function", line). Code
+    location only, never a message or a variable. Hub files loaded as
+    modules (``_hubzoid_wf_*``, ``hubzoid_restricted_*``) never match.
+    (None, None) when the error has no traceback through Hubzoid."""
+    if error is None:
+        return None, None
+    try:
+        tb = getattr(error, "__traceback__", None)
+        found: tuple[str | None, int | None] = (None, None)
+        steps = 0
+        while tb is not None and steps < 200:
+            frame = tb.tb_frame
+            module = str(frame.f_globals.get("__name__") or "")
+            func = frame.f_code.co_name
+            if (module == "hubzoid" or module.startswith("hubzoid.")) and not func.startswith("<"):
+                where = f"{module}:{func}"
+                if _WHERE.match(where):
+                    found = (where, int(tb.tb_lineno))
+            tb = tb.tb_next
+            steps += 1
+        return found
+    except Exception:  # noqa: BLE001
+        return None, None
 
 
 def runtime_of(model_setting: str | None) -> str | None:
