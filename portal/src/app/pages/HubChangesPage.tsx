@@ -130,6 +130,17 @@ function ChangeDetail({ base, id, here, onBack }: { base: string; id: number; he
       setBusy(false);
     }
   };
+  const cancel = async () => {
+    setBusy(true);
+    try {
+      setChange(await post<HubChange>(`${url}/cancel`, {}));
+      toast(H.cancelledToast);
+    } catch (e) {
+      toast(e instanceof ApiError && e.hasServerMessage ? e.message : H.unknownOutcome);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="flex flex-col gap-3" data-testid="hub-change-detail">
       <button type="button" className="self-start text-[13px] text-secondary hover:text-ink" onClick={onBack}>
@@ -154,6 +165,11 @@ function ChangeDetail({ base, id, here, onBack }: { base: string; id: number; he
           {change.problem && <Notice tone={change.status === "applied" ? "info" : "error"}>{change.problem}</Notice>}
           {change.diff && <DiffView diff={change.diff} />}
           {change.status === "pending" && change.can_review && <DecideButtons change={change} url={url} onDone={setChange} />}
+          {change.status === "queued" && (
+            <Button size="sm" className="self-start" loading={busy} onClick={cancel} data-testid="hub-change-cancel">
+              {H.cancel}
+            </Button>
+          )}
           {change.status === "applied" && (
             <Button size="sm" className="self-start" loading={busy} onClick={undo} data-testid="hub-change-undo">
               {H.undo}
