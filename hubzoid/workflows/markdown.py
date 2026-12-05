@@ -36,6 +36,7 @@ an upgrade are listed, re-queued and cancelled as before.
 from __future__ import annotations
 
 import asyncio
+import os
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -181,7 +182,8 @@ def register(DBOS, hub_dir: Path, hub_name: str) -> None:
         runner.push_head(hub_dir)
 
     @DBOS.step()
-    def finish(task_name: str, outcome: dict, claimed: list[str], started: str) -> None:
+    def finish(task_name: str, outcome: dict, claimed: list[str], started: str,
+               overrides: dict | None = None) -> None:
         sch.ScheduleState(hub_dir).record_fired(
             task_name, datetime.fromisoformat(started), result=outcome["result"],
             run_log=outcome.get("run_log"))
@@ -189,6 +191,20 @@ def register(DBOS, hub_dir: Path, hub_name: str) -> None:
             from ..inbound.webhook import archive_events
 
             archive_events([Path(p) for p in claimed if Path(p).exists()])
+        # One anonymous run count per finished task (docs/telemetry.md). In
+        # this step, not the workflow body, so a replay does not count it again.
+        try:
+            from .. import telemetry
+
+            took = (datetime.now() - datetime.fromisoformat(started)).total_seconds()
+            model = getattr(_task(task_name, overrides or {}), "model", None) or os.environ.get("MODEL")
+            telemetry.run_finished(hub_dir, kind="task", trigger="event" if claimed else "schedule",
+                                   surface="workflow", model=model,
+                                   outcome="ok" if outcome["result"] == "done" else (
+                                       "error" if outcome["result"] == "error" else "stopped"),
+                                   seconds=took)
+        except Exception:  # noqa: BLE001
+            pass
 
     @DBOS.workflow(name=MD_WORKFLOW)
     def md_task(task_name: str, claimed: list[str], overrides: dict) -> dict:
@@ -200,7 +216,7 @@ def register(DBOS, hub_dir: Path, hub_name: str) -> None:
         except Exception as exc:  # noqa: BLE001 — no account: record the failed slot
             outcome = {"result": "error", "rounds": 0, "summary": "", "error": str(exc),
                        "run_log": None}
-            finish(task_name, outcome, claimed, started)
+            finish(task_name, outcome, claimed, started, overrides)
             raise   # the IdentityError itself: its fix is shown to the hub's managers
         _guard()
         outcome = work(task_name, overrides, run, claimed, identity)
@@ -221,7 +237,7 @@ def register(DBOS, hub_dir: Path, hub_name: str) -> None:
                     outcome["result"] = "error"
                     outcome["error"] = f"{type(exc).__name__}: {exc}"
         _guard()
-        finish(task_name, outcome, claimed, started)
+        finish(task_name, outcome, claimed, started, overrides)
         if outcome["result"] == "error":
             raise RuntimeError(outcome.get("error") or "scheduled task failed")
         return outcome

@@ -384,6 +384,22 @@ def check_telemetry(hub: Path) -> Result:
     return Result("info", "No telemetry destination is configured (optional).")
 
 
+def check_usage_telemetry(hub: Path) -> Result:
+    """Hubzoid's own anonymous usage counts (docs/telemetry.md). Information
+    only: on and off are both fine."""
+    from .. import telemetry
+    from ..telemetry import state as tstate
+
+    current = telemetry.status(hub, store=tstate.hosted())
+    details = {"mode": current.mode, "reason": current.reason}
+    if current.mode == "on":
+        return Result("info", "Anonymous usage counts are on. See what is sent: hubzoid telemetry show.", details,
+                      "Turn them off with `hubzoid telemetry off`, HUBZOID_TELEMETRY=0 or DO_NOT_TRACK=1.")
+    if current.mode == "log":
+        return Result("info", "Usage counts are in log mode: printed, never sent.", details)
+    return Result("info", f"Anonymous usage counts are off ({current.reason}).", details)
+
+
 def check_chat_config(hub: Path) -> Result:
     from ..chat import config as chat_cfg
 
@@ -574,6 +590,8 @@ CHECKS: tuple[CheckDef, ...] = (
     CheckDef("scheduler.state", "passive", "Schedules are running.", "HUB-91", check_scheduler),
     CheckDef("connectors.registry", "passive", "Connectors are registered.", "HUB-102", check_connectors),
     CheckDef("telemetry.config", "passive", "Telemetry export is set up.", "HUB-109", check_telemetry),
+    CheckDef("telemetry.usage", "passive", "Whether anonymous usage counts are on.", "HUB-188",
+             check_usage_telemetry),
     CheckDef("config.chat", "passive", "chat/config.yaml is valid and applied.", "HUB-71", check_chat_config),
     CheckDef("config.branding", "passive", "The active brand is complete.", "HUB-82", check_branding),
     CheckDef("model.reply", "active", "The model answers one short message.", "HUB-101", check_model_reply,

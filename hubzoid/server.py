@@ -243,6 +243,11 @@ def build_app() -> FastAPI:
             await channel_router.start(app, hub_dir)
         except Exception:  # noqa: BLE001 - channels never stop the bridge from serving
             log.exception("channels: could not start routing")
+        # Anonymous usage counts (docs/telemetry.md): its own daemon thread,
+        # so it never touches a request or holds up a shutdown.
+        from .telemetry import hub as _telemetry_hub
+        telemetry_loop = _telemetry_hub.HubLoop(hub_dir)
+        telemetry_loop.start()
         try:
             if mcp_app is not None:
                 # Without this the MCP session manager never starts and
@@ -253,6 +258,7 @@ def build_app() -> FastAPI:
             else:
                 yield
         finally:
+            telemetry_loop.stop()
             backup_task.cancel()
             reaper_task.cancel()
             try:
@@ -477,6 +483,12 @@ def build_app() -> FastAPI:
                 with access.identity_scope(identity):
                     text = await rt.run(prompt)
                     raw_usage = _request_ctx.drain_usage()
+        except asyncio.CancelledError:
+            _count_turn(hub_dir, identity, None, started, outcome="cancelled")
+            raise
+        except Exception as exc:
+            _count_turn(hub_dir, identity, None, started, outcome="error", error=exc)
+            raise
         finally:
             inflight.leave()
         if request.headers.get("x-hubzoid-task", "").strip():
@@ -634,6 +646,7 @@ async def _stream(rt, prompt: str, model: str, chat_id: str,
     if inflight:
         inflight.enter()
     started = time.monotonic()
+    counted = False  # this turn's usage count queued
     shown = None  # the status line on screen ("Working on it…", "Running X…"), or None
     envelope = {"id": f"chatcmpl-{uuid.uuid4().hex[:24]}", "created": int(time.time())}
     from .tool_events import AnswerText
@@ -686,6 +699,7 @@ async def _stream(rt, prompt: str, model: str, chat_id: str,
             # there); build the OpenAI usage envelope for the final chunk.
             raw_usage = _request_ctx.drain_usage()
             usage = _usage_envelope(raw_usage)
+        counted = True  # _record_turn counts the finished turn
         await _record_turn(hub_dir, identity, chat_id, raw_usage, started)
 
         if shown is not None:
@@ -703,12 +717,17 @@ async def _stream(rt, prompt: str, model: str, chat_id: str,
         }
         yield f"data: {json.dumps(usage_chunk)}\n\n".encode()
         yield b"data: [DONE]\n\n"
-    except Exception:
+    except Exception as exc:
+        if not counted:
+            counted = True
+            _count_turn(hub_dir, identity, None, started, outcome="error", error=exc)
         # A failed turn must not leave a status line behind its error.
         if shown is not None:
             yield _status_event(model, None)
         raise
     finally:
+        if not counted:  # cancelled, or the client went away
+            _count_turn(hub_dir, identity, None, started, outcome="cancelled")
         if inflight:
             inflight.leave()
 
@@ -766,6 +785,28 @@ async def _record_turn(hub_dir, identity, chat_id, raw: dict, started: float) ->
         reservation=raw.get("budget_reservation"),
         **usage_lib.usage_details(raw),
     )
+    status = str(raw.get("status") or "ok")
+    _count_turn(hub_dir, identity, raw, started,
+                outcome="ok" if status == "ok" else ("cancelled" if status in ("cancelled", "stopped") else "error"),
+                error_type=raw.get("error_kind"))
+
+
+def _count_turn(hub_dir, identity, raw: dict | None, started: float, *, outcome: str,
+                error: BaseException | None = None, error_type: str | None = None) -> None:
+    """Queue this turn's anonymous run count (docs/telemetry.md). Returns at once."""
+    if hub_dir is None:
+        return
+    try:
+        from . import telemetry
+
+        raw = raw or {}
+        telemetry.run_finished(
+            Path(hub_dir), kind="task" if raw.get("kind") == "background" else "chat", trigger="chat",
+            surface=getattr(identity, "surface", None) or "api",
+            model=raw.get("model") or os.environ.get("MODEL"), outcome=outcome,
+            seconds=time.monotonic() - started, error=error, error_type=error_type)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _usage_envelope(raw: dict) -> dict:

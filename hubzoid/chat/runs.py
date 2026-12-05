@@ -437,6 +437,8 @@ class RunManager:
             raw["status"] = "cancelled"
         elif status == "error":
             raw["status"] = "error"
+            if run.builder.error_kind:
+                raw["error_kind"] = run.builder.error_kind  # a fixed name, for usage telemetry
         if identity is None:
             identity = access.Identity.make(user=run.email, surface="web")
         from ..channels import router as channel_router
