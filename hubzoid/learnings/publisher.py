@@ -1,0 +1,707 @@
+"""The publisher: writes approved learnings (and approved hub changes) into
+the hub's files, with no model call.
+
+One attempt:
+
+1. Take a snapshot of exactly what is approved: each learning's id, revision
+   and digest, each queued hub change's id and digest.
+2. Clone the hub's repository into a scratch folder (never the hub's own
+   working folder), at the branch it publishes to.
+3. Apply the snapshot to the files there, through the same combined view the
+   agent reads. A learning that needs review is left out and reported.
+4. Check the diff: only the snapshot's paths changed, only bodies for a
+   learning, run settings untouched, exactly the approved text for a hub change.
+5. Check the snapshot is still what is approved, then commit as Hubzoid (no
+   person's name) with the attempt id, ids, revisions and digests as trailers.
+6. Push normally. Never a rebase, never a force push. If another commit landed
+   in between, start again from step 2. With a protected branch, push the
+   publish branch instead: always main plus what is waiting, as a normal merge.
+7. Fast-forward the hub's own folder when it is clean, so a laptop sees the
+   files too. A folder with local changes is left alone.
+
+A repository with no remote gets a local commit of only those files in the hub
+folder, when they have no local changes. With no repository at all the attempt
+is Blocked with the reason, and the learnings keep working from the database.
+
+Git runs with no hooks, no system or global configuration, no credential
+helpers, no prompts and a time limit. A push key (``HUBZOID_LEARNINGS_TOKEN``,
+an operator setting) reaches Git through a one-time askpass helper that reads
+it from the environment, never on a command line or in a file, and Git's output
+is scrubbed before it is stored.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+from pathlib import Path, PurePosixPath
+
+import sqlalchemy as sa
+
+from . import log as activity, settings as switches, view
+from .store import ensure, hub_id, learnings, now, publishes
+
+logger = logging.getLogger(__name__)
+
+GIT_TIMEOUT = 120
+AUTHOR = ("Hubzoid", "learnings@hubzoid.invalid")
+TRAILER = "Hubzoid-Publish"
+
+
+class GitFailed(Exception):
+    def __init__(self, command: str, code: int, output: str):
+        super().__init__(f"git {command} failed ({code}): {output}")
+        self.command, self.code, self.output = command, code, output
+
+    @property
+    def auth(self) -> bool:
+        o = self.output.lower()
+        return any(s in o for s in ("permission denied", "authentication failed", "could not read username",
+                                    "403", "401", "access denied", "not allowed", "protected branch",
+                                    "pre-receive hook declined", "denied"))
+
+    @property
+    def stale(self) -> bool:
+        o = self.output.lower()
+        return any(s in o for s in ("non-fast-forward", "fetch first", "rejected", "stale info"))
+
+
+# -- where it publishes ------------------------------------------------------------------
+def target(hub_dir: Path) -> dict:
+    """Where learnings publish. Builder or operator setup, never a reviewer's choice:
+    the hub's own checkout, or on a hub built into an image the deployment settings
+    ``HUBZOID_LEARNINGS_REPO`` (and ``_BRANCH``, ``_SUBDIR``)."""
+    hub_dir = Path(hub_dir).resolve()
+    lim = switches.limits(hub_dir)
+    url = (os.environ.get("HUBZOID_LEARNINGS_REPO") or "").strip()
+    out = {"mode": "none", "url": None, "branch": None, "subdir": "", "repo": None,
+           "publish_branch": lim.publish_branch or None, "token": bool(os.environ.get("HUBZOID_LEARNINGS_TOKEN"))}
+    top = _toplevel(hub_dir)
+    if top is not None:
+        out["repo"] = str(top)
+        out["subdir"] = hub_dir.relative_to(top).as_posix() if hub_dir != top else ""
+    if url:
+        out.update(mode="push", url=url, branch=(os.environ.get("HUBZOID_LEARNINGS_BRANCH") or "main").strip(),
+                   subdir=(os.environ.get("HUBZOID_LEARNINGS_SUBDIR") or out["subdir"]).strip().strip("/"))
+        return out
+    if top is None:
+        return out
+    branch = _plain(top, "symbolic-ref", "-q", "--short", "HEAD")
+    remote = _plain(top, "config", f"branch.{branch}.remote") if branch else ""
+    remote = remote or ("origin" if _plain(top, "remote") and "origin" in _plain(top, "remote").split() else "")
+    if remote:
+        remote_url = _plain(top, "remote", "get-url", remote)
+        merge = _plain(top, "config", f"branch.{branch}.merge") or f"refs/heads/{branch}"
+        out.update(mode="push", url=remote_url, remote=remote, branch=merge.removeprefix("refs/heads/") or branch)
+    else:
+        out.update(mode="local", branch=branch or None)
+    return out
+
+
+def describe(hub_dir: Path) -> str:
+    t = target(hub_dir)
+    if t["mode"] == "push":
+        where = _safe_url(t["url"])
+        b = t["publish_branch"] or t["branch"]
+        return f"{where}, branch {b}" + (f", folder {t['subdir']}" if t["subdir"] else "")
+    if t["mode"] == "local":
+        return f"a local commit in {t['repo']} (no remote)"
+    return "nowhere yet: the hub folder is not a Git repository (learnings still work from the database)"
+
+
+def _safe_url(url: str | None) -> str:
+    if not url:
+        return ""
+    import re
+
+    return re.sub(r"//[^/@]*@", "//", url)
+
+
+# -- git ---------------------------------------------------------------------------------
+def _plain(cwd: Path, *args) -> str:
+    try:
+        r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=30,
+                           env=_env(None, local=True))
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def _toplevel(path: Path) -> Path | None:
+    out = _plain(path, "rev-parse", "--show-toplevel")
+    return Path(out).resolve() if out else None
+
+
+def _env(askpass: str | None, *, local: bool) -> dict:
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "TMPDIR", "SYSTEMROOT")}
+    env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                "HOME": os.environ.get("HOME", "/"), "GIT_ASKPASS": askpass or "", "SSH_ASKPASS": "",
+                "GIT_AUTHOR_NAME": AUTHOR[0], "GIT_AUTHOR_EMAIL": AUTHOR[1],
+                "GIT_COMMITTER_NAME": AUTHOR[0], "GIT_COMMITTER_EMAIL": AUTHOR[1]})
+    pairs = [("core.hooksPath", os.devnull), ("core.fsmonitor", "false"), ("commit.gpgSign", "false"),
+             ("credential.helper", ""), ("protocol.file.allow", "always" if local else "user"),
+             ("protocol.ext.allow", "never"), ("protocol.ssh.allow", "never"), ("protocol.git.allow", "never"),
+             ("http.followRedirects", "false")]
+    env["GIT_CONFIG_COUNT"] = str(len(pairs))
+    for i, (k, v) in enumerate(pairs):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = k, v
+    return env
+
+
+@contextlib.contextmanager
+def _git_session(url: str | None):
+    """A Git environment for one attempt, with a one-time askpass helper when a
+    key is set. The helper reads the key from its environment and is deleted after."""
+    token = os.environ.get("HUBZOID_LEARNINGS_TOKEN") or ""
+    local = bool(url) and not str(url).startswith(("https://", "http://"))
+    tmp = tempfile.mkdtemp(prefix="hz-askpass-")
+    helper = None
+    try:
+        if token and not local:
+            helper = os.path.join(tmp, "askpass.sh")
+            with open(helper, "w") as fh:
+                fh.write('#!/bin/sh\ncase "$1" in *sername*) echo "x-access-token";; *) echo "$HZ_PUSH_KEY";; esac\n')
+            os.chmod(helper, 0o700)
+        env = _env(helper, local=local)
+        if helper:
+            env["HZ_PUSH_KEY"] = token
+        yield env, [token] if token else []
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _git(cwd: Path, env: dict, secrets: list[str], *args, timeout: int = GIT_TIMEOUT) -> str:
+    from .. import redaction
+
+    try:
+        r = subprocess.run(["git", *args], cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise GitFailed(args[0], -1, f"timed out after {timeout}s")
+    if r.returncode != 0:
+        raise GitFailed(args[0], r.returncode,
+                        redaction.scrub_text((r.stdout[-400:] + r.stderr)[-1200:], secrets=secrets)[-800:])
+    return r.stdout
+
+
+# -- snapshot ----------------------------------------------------------------------------
+def snapshot(hub_dir: Path) -> dict:
+    """Exactly what is approved now: learnings by path, and queued hub changes."""
+    hid = hub_id(hub_dir)
+    with ensure(hub_dir).connect() as c:
+        rows = c.execute(sa.select(learnings).where(learnings.c.hub_id == hid, learnings.c.status == "approved",
+                                                    learnings.c.joined_into.is_(None))
+                         .order_by(learnings.c.id)).all()
+    items: dict[str, list[view.Item]] = {}
+    meta = []
+    for r in rows:
+        items.setdefault(r.path, []).append(view.Item(r.id, r.path, r.kind, r.find_text, r.new_text, r.revision,
+                                                      r.title))
+        meta.append({"kind": "learning", "id": r.id, "revision": r.revision, "digest": r.digest, "path": r.path})
+    changes = []
+    try:
+        from ..hub_changes import service as hc
+
+        for ch in hc.list_(hub_dir, status="queued"):
+            changes.append(ch)
+            meta.append({"kind": "hub_change", "id": ch["id"], "revision": ch["revision"], "digest": ch["digest"],
+                         "path": ",".join(ch["paths"])})
+    except Exception:  # noqa: BLE001 - learnings still publish
+        logger.warning("publisher: could not read queued hub changes", exc_info=True)
+    return {"learnings": items, "changes": changes, "meta": meta}
+
+
+def _still_current(hub_dir: Path, snap: dict) -> bool:
+    fresh = snapshot(hub_dir)
+    key = lambda m: (m["kind"], m["id"], m["revision"], m["digest"])  # noqa: E731
+    return sorted(map(key, fresh["meta"])) == sorted(map(key, snap["meta"]))
+
+
+def compose(root: Path, snap: dict) -> tuple[dict[str, str | None], list[dict], list[dict]]:
+    """The files to write under ``root`` (path -> text, None to delete), what was
+    left out (needs review) and what changed."""
+    files: dict[str, str | None] = {}
+    left_out, written = [], []
+    for rel, items in snap["learnings"].items():
+        p = root / rel
+        raw = p.read_text(encoding="utf-8") if p.is_file() else None
+        if raw is None:
+            if not rel.startswith("knowledge/"):
+                left_out.extend({"id": i.id, "reason": "the file is gone"} for i in items)
+                continue
+            adds = [i for i in items if i.kind == "add"]
+            body, st = view.apply("", adds)
+            for i in items:
+                if i.kind != "add":
+                    left_out.append({"id": i.id, "reason": "the file is gone"})
+            if body.strip():
+                title = next((i.title for i in adds), PurePosixPath(rel).stem)
+                files[rel] = view.new_file_text(rel, title.removeprefix("Learned: "), body)
+                written.extend({"id": i.id, "path": rel} for i in adds if st.get(i.id) == view.LIVE)
+            continue
+        new, st = view.full_file(raw, items)
+        for i in items:
+            if st.get(i.id) == view.NEEDS_REVIEW:
+                left_out.append({"id": i.id, "reason": "the passage it changes is gone or appears more than once"})
+            elif st.get(i.id) == view.LIVE:
+                written.append({"id": i.id, "path": rel})
+        if new != raw.replace("\r\n", "\n"):
+            files[rel] = new
+    for ch in snap["changes"]:
+        ok = True
+        planned: dict[str, str | None] = {}
+        for f in ch.get("files") or []:
+            p = root / f["path"]
+            cur = p.read_bytes() if p.is_file() else None
+            from ..hub_changes.service import _sha
+
+            want = _sha(None if f.get("text") is None else f["text"].encode())
+            if _sha(cur) != f.get("base_sha") and _sha(cur) != want:
+                ok = False
+                break
+            planned[f["path"]] = f.get("text")
+        if ok:
+            files.update(planned)
+            written.append({"hub_change": ch["id"], "paths": list(planned)})
+        else:
+            left_out.append({"hub_change": ch["id"], "reason": "the file changed since it was approved"})
+    # A hub change replaces whole files: a learning on the same file waits for the
+    # next publish, which writes it on top of the changed file.
+    changed = {p for w in written if "hub_change" in w for p in w["paths"]}
+    written = [w for w in written if "hub_change" in w or w["path"] not in changed]
+    return files, left_out, written
+
+
+def check_diff(root: Path, files: dict[str, str | None], snap: dict) -> None:
+    """Only the snapshot's paths, and for a learning only the body changes."""
+    allowed_learning = set(snap["learnings"])
+    allowed_change = {f["path"]: f for ch in snap["changes"] for f in (ch.get("files") or [])}
+    for rel, text in files.items():
+        if rel in allowed_change:
+            want = allowed_change[rel].get("text")
+            if text != want:
+                raise ValueError(f"{rel}: not the approved text")
+            continue
+        if rel not in allowed_learning:
+            raise ValueError(f"{rel}: not part of what was approved")
+        p = root / rel
+        if p.is_file() and text is not None:
+            before = view.split_frontmatter(p.read_text(encoding="utf-8"))[0]
+            after = view.split_frontmatter(text)[0]
+            if before != after:
+                raise ValueError(f"{rel}: the settings block would change")
+
+
+def _message(snap: dict, attempt: int, written: list[dict]) -> str:
+    n_l = sum(1 for w in written if "id" in w)
+    n_c = sum(1 for w in written if "hub_change" in w)
+    parts = []
+    if n_l:
+        parts.append(f"{n_l} approved learning{'s' if n_l != 1 else ''}")
+    if n_c:
+        parts.append(f"{n_c} approved hub change{'s' if n_c != 1 else ''}")
+    head = "Hubzoid: publish " + " and ".join(parts or ["approved learnings"])
+    lines = [head, ""]
+    for m in snap["meta"]:
+        tag = "Learning" if m["kind"] == "learning" else "Hub-change"
+        lines.append(f"Hubzoid-{tag}: {m['id']}@{m['revision']} {m['digest'][:23]}")
+    lines.append(f"{TRAILER}: {hub_id_of(snap)}-{attempt}")
+    return "\n".join(lines) + "\n"
+
+
+def hub_id_of(snap: dict) -> str:
+    return snap.get("hub", "hub")
+
+
+def _write(root: Path, files: dict[str, str | None]) -> list[str]:
+    paths = []
+    for rel, text in files.items():
+        p = root / rel
+        if text is None:
+            if p.exists():
+                p.unlink()
+        else:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_name(f".{p.name}.hz-tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, p)
+        paths.append(rel)
+    return paths
+
+
+# -- attempts ----------------------------------------------------------------------------
+_running: set[str] = set()
+_run_lock = threading.Lock()
+
+
+def queue(hub_dir: Path, *, requested_by: str = "") -> int | None:
+    """Ask for a publish. One waiting attempt at most; it runs in the background."""
+    if not switches.on(hub_dir, "publishing"):
+        return None
+    hid = hub_id(hub_dir)
+    with ensure(hub_dir).begin() as c:
+        row = c.execute(sa.select(publishes.c.id).where(publishes.c.hub_id == hid,
+                                                        publishes.c.state == "queued")).first()
+        pid = row.id if row else c.execute(publishes.insert().values(
+            hub_id=hid, state="queued", requested_by=requested_by or None, created_at=now())).inserted_primary_key[0]
+    _kick(hub_dir)
+    return pid
+
+
+def _kick(hub_dir: Path) -> None:
+    if os.environ.get("HUBZOID_LEARNINGS_PUBLISH_SYNC") == "1":
+        run_queued(hub_dir)
+        return
+    key = str(Path(hub_dir).resolve())
+    with _run_lock:
+        if key in _running:
+            return
+        _running.add(key)
+
+    def go():
+        try:
+            run_queued(hub_dir)
+        except Exception:  # noqa: BLE001
+            logger.exception("publisher: background run failed")
+        finally:
+            with _run_lock:
+                _running.discard(key)
+
+    threading.Thread(target=go, name="hz-learnings-publish", daemon=True).start()
+
+
+def run_queued(hub_dir: Path) -> dict | None:
+    hid = hub_id(hub_dir)
+    out = None
+    for _ in range(5):
+        with ensure(hub_dir).begin() as c:
+            row = c.execute(sa.select(publishes).where(publishes.c.hub_id == hid, publishes.c.state == "queued")
+                            .order_by(publishes.c.id).limit(1)).first()
+            if row is None:
+                return out
+            n = c.execute(publishes.update().where(publishes.c.id == row.id, publishes.c.state == "queued")
+                          .values(state="running", started_at=now())).rowcount
+            if n != 1:
+                continue
+        out = _attempt(hub_dir, row.id, requested_by=row.requested_by or "")
+    return out
+
+
+def run_now(hub_dir: Path, *, actor: str, dry_run: bool = False) -> dict:
+    """``hubzoid learnings publish``: run one attempt now (or show what it would write)."""
+    if dry_run:
+        snap = snapshot(hub_dir)
+        snap["hub"] = hub_id(hub_dir)
+        t = target(hub_dir)
+        root = Path(hub_dir)
+        files, left_out, written = compose(root, snap)
+        return {"dry_run": True, "target": describe(hub_dir), "mode": t["mode"], "files": sorted(files),
+                "left_out": left_out, "written": written}
+    with ensure(hub_dir).begin() as c:
+        pid = c.execute(publishes.insert().values(hub_id=hub_id(hub_dir), state="running", requested_by=actor,
+                                                  created_at=now(), started_at=now())).inserted_primary_key[0]
+    return _attempt(hub_dir, pid, requested_by=actor)
+
+
+def _finish(hub_dir: Path, pid: int, state: str, **values) -> dict:
+    with ensure(hub_dir).begin() as c:
+        c.execute(publishes.update().where(publishes.c.id == pid).values(state=state, finished_at=now(), **values))
+        r = c.execute(sa.select(publishes).where(publishes.c.id == pid)).first()
+    detail = {"state": state}
+    if values.get("commit_sha"):
+        detail["commit"] = values["commit_sha"]
+    if values.get("problem"):
+        detail["problem"] = values["problem"][:300]
+    activity.record(hub_dir, actor="hubzoid", via="publisher", action=f"publish_{state}", kind="publish",
+                    target=pid, detail=detail)
+    return public(r)
+
+
+def public(r) -> dict:
+    return {"id": r.id, "state": r.state, "target": r.target, "branch": r.branch, "commit_sha": r.commit_sha,
+            "items": json.loads(r.items_json) if r.items_json else [], "problem": r.problem,
+            "requested_by": r.requested_by, "started_at": r.started_at, "finished_at": r.finished_at,
+            "created_at": r.created_at}
+
+
+def _attempt(hub_dir: Path, pid: int, *, requested_by: str) -> dict:
+    hub_dir = Path(hub_dir).resolve()
+    t = target(hub_dir)
+    try:
+        if t["mode"] == "none":
+            return _finish(hub_dir, pid, "blocked", target="none",
+                           problem="The hub folder is not a Git repository, so there is nowhere to publish. "
+                                   "Approved learnings keep working from the database. Run git init in the hub "
+                                   "folder, or set HUBZOID_LEARNINGS_REPO on a hub built into an image.")
+        if t["mode"] == "local":
+            return _local(hub_dir, pid, t)
+        return _push(hub_dir, pid, t)
+    except GitFailed as exc:
+        state = "blocked" if exc.auth else "failed"
+        return _finish(hub_dir, pid, state, target=_safe_url(t.get("url")) or t["mode"],
+                       problem=("Hubzoid may not push to this repository: " if exc.auth else "") + str(exc)[:900])
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("publisher: attempt %s failed", pid)
+        return _finish(hub_dir, pid, "failed", target=_safe_url(t.get("url")) or t["mode"], problem=str(exc)[:900])
+
+
+def _local(hub_dir: Path, pid: int, t: dict) -> dict:
+    """No remote: a local commit of only these files, when they have no local changes."""
+    from ..hub_changes.service import write_lock
+
+    top = Path(t["repo"])
+    sub = t["subdir"]
+    with write_lock(hub_dir), _repo_lock(top), _git_session(None) as (env, secrets):
+        snap = snapshot(hub_dir)
+        snap["hub"] = hub_id(hub_dir)
+        files, left_out, written = compose(hub_dir, snap)
+        if not files:
+            _mark_changes_applied(hub_dir, snap, written, None)
+            return _finish(hub_dir, pid, "nothing", target="local", items_json=json.dumps(snap["meta"]),
+                           problem=_left(left_out))
+        rels = [f"{sub}/{r}" if sub else r for r in files]
+        dirty = _git(top, env, secrets, "status", "--porcelain", "--", *rels).strip()
+        if dirty:
+            return _finish(hub_dir, pid, "blocked", target="local",
+                           problem="These files have local changes that are not committed: "
+                                   + ", ".join(sorted(files)) + ". Commit or discard them, then publish again.")
+        check_diff(hub_dir, files, snap)
+        if not _still_current(hub_dir, snap):
+            return _requeue(hub_dir, pid)
+        _write(hub_dir, files)
+        _git(top, env, secrets, "add", "-A", "--", *rels)
+        _git(top, env, secrets, "commit", "-q", "-m", _message(snap, pid, written), "--", *rels)
+        sha = _git(top, env, secrets, "rev-parse", "HEAD").strip()
+    _mark_changes_applied(hub_dir, snap, written, sha)
+    view.invalidate(hub_dir)
+    return _finish(hub_dir, pid, "committed", target="local", branch=t.get("branch"), commit_sha=sha,
+                   items_json=json.dumps(snap["meta"]), problem=_left(left_out))
+
+
+def _push(hub_dir: Path, pid: int, t: dict) -> dict:
+    url, branch, sub = t["url"], t["branch"] or "main", t["subdir"]
+    pub = t["publish_branch"]
+    tmp = Path(tempfile.mkdtemp(prefix="hz-publish-"))
+    try:
+        with _git_session(url) as (env, secrets):
+            for attempt in range(4):
+                snap = snapshot(hub_dir)
+                snap["hub"] = hub_id(hub_dir)
+                work = tmp / f"w{attempt}"
+                _git(tmp, env, secrets, "clone", "-q", "--no-tags", "--single-branch", "--branch", branch, url,
+                     str(work))
+                root = work / sub if sub else work
+                # With a publish branch: always main plus what is waiting, worked
+                # out fresh each run, so a retire or a change merged meanwhile is
+                # reflected there too.
+                files, left_out, written = compose(root, snap)
+                if not files:
+                    sha = None
+                    if pub:
+                        # Nothing differs from main: the publish branch follows main
+                        # (a learning retired before its merge leaves it).
+                        sha = _push_publish_branch(work, env, secrets, pub, only_if_exists=True)
+                    else:
+                        _mark_changes_applied(hub_dir, snap, written, None)
+                    return _finish(hub_dir, pid, "nothing", target=_safe_url(url), branch=pub or branch,
+                                   commit_sha=sha, items_json=json.dumps(snap["meta"]), problem=_left(left_out))
+                check_diff(root, files, snap)
+                rels = _write(root, files)
+                rels = [f"{sub}/{r}" if sub else r for r in rels]
+                _git(work, env, secrets, "add", "-A", "--", *rels)
+                _git(work, env, secrets, "commit", "-q", "-m", _message(snap, pid, written))
+                if not _still_current(hub_dir, snap):
+                    return _requeue(hub_dir, pid)
+                try:
+                    if pub:
+                        sha = _push_publish_branch(work, env, secrets, pub)
+                    else:
+                        _git(work, env, secrets, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+                        sha = _git(work, env, secrets, "rev-parse", "HEAD").strip()
+                except GitFailed as exc:
+                    if exc.stale and not exc.auth and attempt < 3:
+                        continue   # another commit landed: start again from a fresh clone
+                    raise
+                break
+        if not pub:
+            # With a publish branch the changes are not in main until a person
+            # merges it: they stay queued, and every attempt includes them again.
+            _mark_changes_applied(hub_dir, snap, written, sha)
+        problem = _left(left_out)
+        if not pub:
+            ff = _fast_forward(hub_dir, t)
+            if ff:
+                problem = "; ".join(x for x in (problem, ff) if x)
+        view.invalidate(hub_dir)
+        return _finish(hub_dir, pid, "pushed", target=_safe_url(url), branch=pub or branch, commit_sha=sha,
+                       items_json=json.dumps(snap["meta"]), problem=problem or None)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _push_publish_branch(work: Path, env: dict, secrets: list[str], pub: str, *,
+                         only_if_exists: bool = False) -> str | None:
+    """The publish branch holds main plus what is waiting. When it already exists,
+    the new tree is committed on top of it as a normal merge, so the push never
+    needs force; a person merges it into main. Nothing is pushed when the
+    branch already holds that tree."""
+    new = _git(work, env, secrets, "rev-parse", "HEAD").strip()
+    try:
+        _git(work, env, secrets, "fetch", "-q", "origin", f"refs/heads/{pub}:refs/remotes/origin/{pub}")
+        old = _git(work, env, secrets, "rev-parse", f"refs/remotes/origin/{pub}").strip()
+    except GitFailed:
+        old = ""
+    if not old and only_if_exists:
+        return None
+    if old:
+        tree = _git(work, env, secrets, "rev-parse", "HEAD^{tree}").strip()
+        if _git(work, env, secrets, "rev-parse", f"{old}^{{tree}}").strip() == tree:
+            return old
+        msg = _git(work, env, secrets, "log", "-1", "--format=%B", "HEAD")
+        new = _git(work, env, secrets, "commit-tree", tree, "-p", old, "-p", new, "-m", msg).strip()
+    _git(work, env, secrets, "push", "-q", "origin", f"{new}:refs/heads/{pub}")
+    return new
+
+
+def _fast_forward(hub_dir: Path, t: dict) -> str | None:
+    """Move the hub's own folder to the published commit, only by a plain
+    fast-forward and only when its worktree is clean."""
+    if not t.get("repo") or not t.get("remote"):
+        return None
+    from ..hub_changes.service import write_lock
+
+    top = Path(t["repo"])
+    with write_lock(hub_dir), _repo_lock(top), _git_session(t["url"]) as (env, secrets):
+        try:
+            if _git(top, env, secrets, "status", "--porcelain", "--untracked-files=no").strip():
+                return "The hub folder has local changes, so it was not moved to the published commit."
+            _git(top, env, secrets, "fetch", "-q", t["remote"], t["branch"])
+            _git(top, env, secrets, "merge", "-q", "--ff-only", "FETCH_HEAD")
+        except GitFailed as exc:
+            return f"The hub folder was not moved to the published commit: {exc.output[:200]}"
+    return None
+
+
+def _requeue(hub_dir: Path, pid: int) -> dict:
+    out = _finish(hub_dir, pid, "failed", problem="What is approved changed during the attempt. It runs again.")
+    queue(hub_dir, requested_by="hubzoid")
+    return out
+
+
+def _left(left_out: list[dict]) -> str | None:
+    if not left_out:
+        return None
+    return "Left out, needs review: " + ", ".join(
+        (f"#{x['id']}" if "id" in x else f"hub change #{x['hub_change']}") + f" ({x['reason']})" for x in left_out)
+
+
+def _mark_changes_applied(hub_dir: Path, snap: dict, written: list[dict], sha: str | None) -> None:
+    done = {w["hub_change"] for w in written if "hub_change" in w}
+    if not done:
+        return
+    try:
+        from ..hub_changes import service as hc
+
+        for cid in done:
+            hc.mark_published(hub_dir, cid, sha)
+    except Exception:  # noqa: BLE001
+        logger.exception("publisher: could not mark hub changes applied")
+
+
+@contextlib.contextmanager
+def _repo_lock(top: Path):
+    from .. import _file_lock
+
+    git_dir = Path(_plain(top, "rev-parse", "--absolute-git-dir") or (top / ".git"))
+    path = git_dir / "hubzoid-publish.lock"
+    with open(path, "a+b") as fh:
+        _file_lock.lock(fh)
+        try:
+            yield
+        finally:
+            _file_lock.unlock(fh)
+
+
+# -- status and recovery -----------------------------------------------------------------
+def attempts(hub_dir: Path, limit: int = 20) -> list[dict]:
+    with ensure(hub_dir).connect() as c:
+        rows = c.execute(sa.select(publishes).where(publishes.c.hub_id == hub_id(hub_dir))
+                         .order_by(publishes.c.id.desc()).limit(limit)).all()
+    return [public(r) for r in rows]
+
+
+def last_finished(hub_dir: Path) -> dict | None:
+    with ensure(hub_dir).connect() as c:
+        r = c.execute(sa.select(publishes).where(publishes.c.hub_id == hub_id(hub_dir),
+                                                 publishes.c.state.notin_(("queued", "running")))
+                      .order_by(publishes.c.id.desc()).limit(1)).first()
+    return public(r) if r else None
+
+
+def blocked(hub_dir: Path) -> bool:
+    try:
+        last = last_finished(hub_dir)
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(last and last["state"] in ("blocked", "failed"))
+
+
+def status(hub_dir: Path) -> dict:
+    t = target(hub_dir)
+    waiting = 0
+    for rel, items in view.all_approved(hub_dir).items():
+        try:
+            from .service import file_body
+
+            body = file_body(hub_dir, rel)
+            st = view.apply(body or "", items)[1] if body is not None else {i.id: view.LIVE for i in items}
+            waiting += sum(1 for s in st.values() if s == view.LIVE)
+        except Exception:  # noqa: BLE001
+            continue
+    return {"on": switches.on(hub_dir, "publishing"), "where": describe(hub_dir), "mode": t["mode"],
+            "branch": t.get("publish_branch") or t.get("branch"), "waiting": waiting,
+            "last": last_finished(hub_dir), "push_setting_ignored": bool(os.environ.get("HUBZOID_HUB_CHANGES_PUSH"))
+            and switches.on(hub_dir, "publishing")}
+
+
+def recover(hub_dir: Path) -> None:
+    """After a restart: an attempt left running is checked against the remote by
+    its trailer, so a push that landed is recorded once and never repeated."""
+    hid = hub_id(hub_dir)
+    with ensure(hub_dir).connect() as c:
+        rows = c.execute(sa.select(publishes).where(publishes.c.hub_id == hid,
+                                                    publishes.c.state == "running")).all()
+    for r in rows:
+        found = None
+        t = target(hub_dir)
+        if t["mode"] == "push":
+            tmp = Path(tempfile.mkdtemp(prefix="hz-recover-"))
+            try:
+                with _git_session(t["url"]) as (env, secrets):
+                    b = t["publish_branch"] or t["branch"] or "main"
+                    _git(tmp, env, secrets, "clone", "-q", "--bare", "--single-branch", "--branch", b, t["url"],
+                         str(tmp / "r"))
+                    found = _git(tmp / "r", env, secrets, "log", "-1", "--format=%H",
+                                 f"--grep={TRAILER}: {hid}-{r.id}", b).strip() or None
+            except GitFailed:
+                found = None
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+        elif t["mode"] == "local":
+            found = _plain(Path(t["repo"]), "log", "-1", "--format=%H", f"--grep={TRAILER}: {hid}-{r.id}") or None
+        if found:
+            _finish(hub_dir, r.id, "pushed" if t["mode"] == "push" else "committed", commit_sha=found,
+                    problem="Recorded after a restart: the commit had landed.")
+        else:
+            _finish(hub_dir, r.id, "failed", problem="Interrupted by a restart. It runs again.")
+            queue(hub_dir, requested_by="hubzoid")
+    if switches.on(hub_dir, "publishing"):
+        with ensure(hub_dir).connect() as c:
+            q = c.execute(sa.select(publishes.c.id).where(publishes.c.hub_id == hid,
+                                                          publishes.c.state == "queued")).first()
+        if q:
+            _kick(hub_dir)
