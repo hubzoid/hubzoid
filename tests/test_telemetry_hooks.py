@@ -47,7 +47,10 @@ def test_hub_facts_are_counts_only(hub, monkeypatch):
     assert facts["schedules"] == 1 and facts["evals"] == 1 and facts["knowledge_files"] == 1
     assert facts["runtime"] == "litellm" and facts["provider"] == "openrouter"
     assert facts["slack"] is True and facts["own_material"] is False
-    assert facts["connectors"] == 2
+    assert facts["connectors"] == 2 and facts["tools"] == 0
+    (hub / "tools").mkdir()
+    (hub / "tools" / "acme_lookup.py").write_text("x")
+    assert hub_lib.facts(hub)["tools"] == 1
     (hub / "workflows" / "weekly_report").mkdir()
     (hub / "workflows" / "weekly_report" / "flow.py").write_text("x")
     assert hub_lib.facts(hub)["workflows"] == 2
@@ -64,13 +67,17 @@ def test_daily_summary_counts_in_sql(hub):
     for surface, kind, status, who in (("web", "chat", "ok", "a@x.com"), ("slack", "chat", "error", "b@x.com"),
                                        ("workflow", "workflow", "ok", None), ("mcp", "delegate", "ok", "a@x.com")):
         usage_lib.record(hub, hub=hub.name, surface=surface, kind=kind, subject=who,
-                         model="claude-local", input_tokens=10, output_tokens=5, status=status)
+                         model="claude-local", input_tokens=10, output_tokens=5, status=status,
+                         duration_ms=4000, first_token_ms=800, cache_read_tokens=3)
     day = datetime.now(timezone.utc)
     got = hub_lib.summary(hub, day)
     assert got["chat_turns"] == 2 and got["chat_errors"] == 1
     assert got["workflow_calls"] == 1 and got["mcp_calls"] == 1
     assert got["people"] == "2_5"
-    assert got["tokens"] == [{"provider": "anthropic", "model": "claude-local", "input": 40, "output": 20}]
+    assert got["tokens"] == [{"provider": "anthropic", "model": "claude-local", "input": 40, "output": 20,
+                              "cache_read": 12}]
+    assert got["active_hours"] == 1 and got["median_first_token_ms"] == 800
+    assert got["median_chat_seconds"] == 4.0
     assert hub_lib.summary(hub, day - timedelta(days=3)) is None
 
 
@@ -100,9 +107,11 @@ def test_chat_turn_outcomes(runs, hub):
     assert [(r["kind"], r["surface"], r["outcome"]) for r in runs] == [
         ("chat", "slack", "ok"), ("chat", "slack", "error"), ("task", "slack", "cancelled")]
     assert runs[1]["error_type"] == "rate_limit" and runs[0]["model"] == "claude-local"
-    asyncio.run(server._record_turn(hub, who, "c1", {"status": "error", "error_class": "TimeoutError"},
-                                    time.monotonic()))
+    asyncio.run(server._record_turn(hub, who, "c1", {"status": "error", "error_class": "TimeoutError",
+                                                     "error_where": "hubzoid.runtime:run", "error_line": 9,
+                                                     "tool_calls": 4}, time.monotonic()))
     assert runs[3]["outcome"] == "error" and runs[3]["error_type"] == "TimeoutError"
+    assert runs[3]["error_where"] == "hubzoid.runtime:run" and runs[3]["tool_calls"] == 4
 
 
 def test_workflow_counted_once_and_not_when_parked(runs, hub):
@@ -168,3 +177,16 @@ def test_doctor_reports_the_switch(hub, monkeypatch):
     got = diagnostics.check_usage_telemetry(hub)
     assert got.status == "info" and got.details["mode"] == "off"
     assert "telemetry.usage" in diagnostics.BY_ID
+
+
+def test_hub_stopped_on_clean_stop(hub, monkeypatch):
+    sent: list[tuple] = []
+    monkeypatch.setattr(telemetry, "capture", lambda event, props, hub_dir=None, store=False:
+                        sent.append((event, props, store)))
+    monkeypatch.setattr(telemetry, "_process_runs", [7])
+    loop = hub_lib.HubLoop(hub)
+    loop.started -= 90
+    loop.stop()
+    event, props, store = sent[0]
+    assert event == "hub_stopped" and store is True
+    assert props["runs"] == 7 and props["reason"] == "stopped" and 89 < props["uptime"] < 120

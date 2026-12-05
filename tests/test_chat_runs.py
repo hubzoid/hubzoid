@@ -376,4 +376,7 @@ async def test_a_failed_reply_is_counted_with_its_error_class(hub, monkeypatch):
                 f"c_tel0000{n}", "go", agent=agent, message_id=f"m_user0000{n}", assistant_id=f"m_asst0000{n}"))
     await _until(lambda: len(counted) == 2)
     assert [(c["outcome"], c["error_type"]) for c in counted] == [("error", "TimeoutError"), ("error", "KeyError")]
+    # Never raised, so no traceback: no location. The raised one is traced to Hubzoid's code.
+    assert counted[0]["error_where"] is None
+    assert (counted[1]["error_where"] or "").startswith("hubzoid.") and counted[1]["error_line"] > 0
     assert "secret" not in repr(counted)

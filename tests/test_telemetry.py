@@ -249,7 +249,10 @@ def test_events_reach_the_collector_clean(collector, home):
     cmd = events[1]
     assert cmd["properties"]["command"] == "init" and cmd["properties"]["duration"] == "1_5s"
     assert cmd["properties"]["$process_person_profile"] is False
-    assert cmd["properties"]["$geoip_disable"] is True
+    # Location is worked out at the destination, which then drops the IP.
+    assert "$geoip_disable" not in cmd["properties"] and "$ip" not in cmd["properties"]
+    assert cmd["properties"]["seconds"] == 2.5 and cmd["properties"]["caller"] in schema.CALLERS + ("other",)
+    assert cmd["properties"]["python"].count(".") == 2
     assert cmd["distinct_id"] == state.FileState().install_id(create=False)[0]
     body = json.dumps(collector.batches)
     for secret in SECRETS:
@@ -412,11 +415,25 @@ def test_cli_wrapper_keeps_exit_codes_and_logs(cli_env):
     assert "[hubzoid telemetry]" not in ok.stderr  # help is not counted
 
 
+def test_cli_error_traced_to_hubzoid_code(cli_env, tmp_path):
+    """`hubzoid status` with no hub running: the handler's ConnectionError,
+    traced to its line in Hubzoid, behind the typer.Exit it raised."""
+    root = str(Path(__file__).resolve().parents[1])  # this checkout, not an installed copy
+    env = {**cli_env, "HUBZOID_TELEMETRY": "log", "PYTHONPATH": root}
+    got = _cli(["status"], env, cwd=tmp_path)
+    assert got.returncode == 1
+    line = [x for x in got.stderr.splitlines() if x.startswith("[hubzoid telemetry]")][-1]
+    props = json.loads(line.split("] ", 1)[1])["properties"]
+    assert props["error_type"] == "ConnectionError"
+    assert props["error_where"].startswith("hubzoid.") and props["error_line"] > 0
+    assert str(tmp_path) not in line
+
+
 def test_cli_notice_printed_once(cli_env):
     first = _cli(["version"], cli_env)
     second = _cli(["version"], cli_env)
-    assert "anonymous usage counts" in first.stderr
-    assert "anonymous usage counts" not in second.stderr
+    assert "anonymous usage data" in first.stderr
+    assert "anonymous usage data" not in second.stderr
 
 
 def test_hub_env_destination_is_used(home, tmp_path, monkeypatch):
@@ -494,3 +511,79 @@ def test_notice_skipped_when_lock_is_busy(home, monkeypatch):
         assert telemetry.cli_notice() is None
         assert time.monotonic() - started < 0.5
     assert telemetry.cli_notice() == telemetry.NOTICE
+
+
+# ---- error location, system details, caller -------------------------------------------
+
+def _raise_in(module: str, func: str):
+    code = compile(f"def {func}():\n    raise ValueError('secret detail')\n", f"<{module}>", "exec")
+    scope = {"__name__": module}
+    exec(code, scope)  # noqa: S102 - a frame that claims a module name
+    return scope[func]
+
+
+def test_error_location_is_the_deepest_hubzoid_frame():
+    inner = _raise_in("hubzoid.workflows.runtime", "start")
+    outer = _raise_in("some_dependency", "call")
+    try:
+        inner()
+    except ValueError as exc:
+        where, line = schema.error_location(exc)
+    assert where == "hubzoid.workflows.runtime:start" and line == 2
+    try:
+        outer()
+    except ValueError as exc:
+        assert schema.error_location(exc) == (None, None)
+    assert schema.error_location(RuntimeError("never raised")) == (None, None)
+    for name in ("_hubzoid_wf_acme_month_end:run", "hubzoid_restricted_acme:run", "hubzoid.x:<lambda>",
+                 "acme.hubzoid:run"):
+        assert schema.clean("run_finished", {"error_where": name}) == {}
+    assert schema.clean("run_finished", {"seconds": 3.14159, "error_line": 12}) == {"seconds": 3.1,
+                                                                                    "error_line": 12}
+
+
+def test_exit_cause_follows_the_chain():
+    import typer
+
+    from hubzoid.cli import _exit_cause
+
+    def exit_from(raise_from):
+        try:
+            try:
+                raise ConnectionError("x")
+            except ConnectionError as exc:
+                if raise_from == "none":
+                    raise typer.Exit(1) from None
+                if raise_from == "cause":
+                    raise typer.Exit(1) from exc
+                raise typer.Exit(1)
+        except typer.Exit as ex:
+            try:
+                raise SystemExit(1) from ex if raise_from == "cause" else None
+            except SystemExit as final:
+                return final
+
+    assert isinstance(_exit_cause(exit_from("cause")), ConnectionError)
+    assert _exit_cause(exit_from("none")) is None
+    assert _exit_cause(SystemExit(1)) is None
+
+
+def test_caller_order():
+    from hubzoid.telemetry import system
+
+    assert system.caller({"CLAUDECODE": "1", "CODEX_THREAD_ID": "t"}) == "codex"
+    assert system.caller({"CLAUDECODE": "1", "TERM_PROGRAM": "vscode"}) == "claude_code"
+    assert system.caller({"CURSOR_TRACE_ID": "x", "TERM_PROGRAM": "vscode"}) == "cursor"
+    assert system.caller({"TERM_PROGRAM": "vscode"}) == "vscode"
+
+
+def test_system_details_from_fixed_lists(monkeypatch):
+    from hubzoid.telemetry import system
+
+    monkeypatch.setattr(system, "_cached", None)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
+    got = system.details()
+    assert got["hosting"] == "railway" and isinstance(got["container"], bool)
+    props = schema.clean("cli_command", {**got, "hosting": "my-company-cloud", "distro": "acme-linux"})
+    assert props["hosting"] == "other" and props["distro"] == "other"
+    monkeypatch.setattr(system, "_cached", None)

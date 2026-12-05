@@ -150,7 +150,8 @@ def test_claude_complete_passes_the_overrides(monkeypatch):
 
     monkeypatch.setattr(claude_agent_sdk, "query", fake_query)
     asyncio.run(factory_claude.claude_complete("hi"))
-    assert seen["env"] == {"HUBZOID_ARTIFACT_SECRET": ""}
+    # Telemetry is off in test runs, so the child also gets its off switches.
+    assert seen["env"] == {"HUBZOID_ARTIFACT_SECRET": "", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1"}
 
 
 def test_smtp_credentials_do_not_reach_agent_children():
