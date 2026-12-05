@@ -107,8 +107,10 @@ def _with_settings(hub_dir: Path, loaded: LoadedAgent) -> LoadedAgent:
     """Fill ``{{settings.KEY}}`` from the hub's settings (hubzoid.hubs.settings).
     Every runtime reads instructions through here, so all see the same text."""
     from ..hubs.settings import render
+    from ..learnings import view as learned
 
-    loaded.instructions = render(hub_dir, loaded.instructions, loaded.source_path)
+    loaded.instructions = render(hub_dir, learned.body(hub_dir, loaded.source_path, loaded.instructions),
+                                 loaded.source_path)
     return loaded
 
 

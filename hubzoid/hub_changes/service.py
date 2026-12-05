@@ -115,8 +115,21 @@ def _writable(hub_dir: Path) -> None:
     written here would be lost on the next deploy."""
     from .. import datadir
 
-    if datadir.hub_read_only(hub_dir):
+    if datadir.hub_read_only(hub_dir) and not via_publisher(hub_dir):
         raise ChangeError(datadir.READ_ONLY, code="hub_read_only", status=409)
+
+
+def via_publisher(hub_dir: Path) -> bool:
+    """Approved changes go through the learnings publisher (queued, pushed as one
+    commit by Hubzoid, active when the files arrive) when publishing is on and
+    the hub publishes to a repository. Otherwise they are written and committed
+    on this machine as before, and HUBZOID_HUB_CHANGES_PUSH decides the push."""
+    try:
+        from ..learnings import publisher, settings as switches
+
+        return switches.on(hub_dir, "publishing") and publisher.target(hub_dir)["mode"] == "push"
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def can_review(hub_dir: Path, email: str) -> bool:
@@ -197,7 +210,11 @@ def build(hub_dir: Path, edits: list[dict]) -> list[dict]:
             text = None if base is None else base.decode("utf-8")
             files[rel] = {"path": rel, "base_sha": _sha(base), "base_text": text, "text": text}
         f = files[rel]
-        if "content" in e:
+        if e.get("delete"):
+            if f["text"] is None:
+                raise ChangeError(f"{rel} doesn't exist.", code="no_file")
+            f["text"] = None
+        elif "content" in e:
             if f["base_sha"] is not None or f["text"] is not None:
                 raise ChangeError(f"{rel} already exists. Change it with an exact edit instead.",
                                   code="file_exists")
@@ -217,13 +234,15 @@ def build(hub_dir: Path, edits: list[dict]) -> list[dict]:
                                   code="edit_not_unique" if count else "edit_not_found")
             f["text"] = f["text"].replace(old, new, 1)
         else:
-            raise ChangeError(f"Edit {i} needs old_text and new_text, append, or content.")
+            raise ChangeError(f"Edit {i} needs old_text and new_text, append, content or delete.")
     out = [f for f in files.values() if f["text"] != f["base_text"]]
     if not out:
         raise ChangeError("These edits change nothing.", code="no_change")
     from ..chat.authoring import validate as validate_file
 
     for f in out:
+        if f["text"] is None:
+            continue
         if f["path"] == "AGENTS.md" or f["path"].startswith(("skills/", "agents/", "prompts/")):
             # Instructions, skills and prompts are checked with the loaders the
             # runtime uses, so an approved change never breaks the agent.
@@ -319,8 +338,49 @@ def propose(hub_dir: Path, *, title: str, edits: list[dict], actor: str, via: st
     trusted = (present and via in ("api", "cli") and can_review(hub_dir, actor)
                and all(f["path"].lower().startswith("knowledge/") for f in files))
     if trusted:
+        if via_publisher(hub_dir):
+            return _queue(hub_dir, get(hub_dir, cid), actor, "Approved directly by a hub manager (knowledge only).")
         return apply(hub_dir, cid, actor=actor, note="Applied directly by a hub manager (knowledge only).")
     return get(hub_dir, cid)
+
+
+def _queue(hub_dir: Path, ch: dict, actor: str, note: str | None) -> dict:
+    """Approved: queued for the publisher, nothing written here."""
+    if not _set(hub_dir, ch["id"], ch["revision"], status="queued", decided_by=actor, note=note or None):
+        raise ChangeError("Someone else decided this change first.", code="revision_conflict", status=409)
+    try:
+        from ..learnings import log as activity, publisher
+
+        activity.record(hub_dir, actor=actor, via="app", action="approved", kind="hub_change", target=ch["id"],
+                        detail={"digest": ch["digest"]})
+        publisher.queue(hub_dir, requested_by=actor)
+    except Exception:  # noqa: BLE001 - the change stays queued; the next run takes it
+        log.exception("hub change #%s: could not queue the publisher", ch["id"])
+    return get(hub_dir, ch["id"])
+
+
+def mark_published(hub_dir: Path, change_id: int, sha: str | None) -> None:
+    """The publisher wrote and pushed a queued change: it is applied now."""
+    ch = get(hub_dir, change_id)
+    if ch is None or ch["status"] != "queued":
+        return
+    _set(hub_dir, ch["id"], ch["revision"], status="applied", commit_sha=sha, publish_state="pushed",
+         problem=None)
+
+
+def cancel(hub_dir: Path, change_id: int, *, actor: str) -> dict:
+    """Take back an approved change before the publisher wrote it: nothing is written."""
+    actor = (actor or "").strip().lower()
+    if not can_review(hub_dir, actor):
+        raise ChangeError("Only someone who manages this hub can cancel a change.", code="permission_denied",
+                          status=403)
+    ch = get(hub_dir, change_id)
+    if ch is None or ch["status"] != "queued":
+        raise ChangeError("Only an approved change that is not published yet can be cancelled. Once it is "
+                          "published, undo it with a reviewed change.", code="not_queued", status=409)
+    if not _set(hub_dir, ch["id"], ch["revision"], status="cancelled", note=f"Cancelled by {actor}"):
+        raise ChangeError("It changed meanwhile. Reload it.", code="revision_conflict", status=409)
+    return get(hub_dir, ch["id"])
 
 
 def decide(hub_dir: Path, change_id: int, *, actor: str, decision: str, expected_revision: int | None = None,
@@ -345,6 +405,8 @@ def decide(hub_dir: Path, change_id: int, *, actor: str, decision: str, expected
         return get(hub_dir, ch["id"])
     if decision != "approve":
         raise ChangeError("Decide approve or reject.")
+    if via_publisher(hub_dir):
+        return _queue(hub_dir, ch, actor, note)
     return apply(hub_dir, ch["id"], actor=actor, note=note)
 
 
@@ -513,6 +575,9 @@ def apply(hub_dir: Path, change_id: int, *, actor: str, note: str | None = None)
         _set(hub_dir, ch["id"], ch["revision"], status="applied", commit_sha=sha, publish_state=publish,
              problem=problem)
     log.info("hub change #%s applied by %s (%s)", ch["id"], actor, sha or "no git")
+    from .. import telemetry
+
+    telemetry.milestone("first_correction_saved", hub_dir, store=True)  # once per install
     return get(hub_dir, ch["id"])
 
 
@@ -541,9 +606,11 @@ def undo(hub_dir: Path, change_id: int, *, actor: str, via: str = "api") -> dict
             raise ChangeError(f"{f['path']} changed after #{change_id}, so it can't be undone as it was. "
                               "Propose the change you want instead.", code="drifted", status=409)
         if f["base_text"] is None:
-            raise ChangeError(f"#{change_id} created {f['path']}; remove it by proposing an empty file or by "
-                              "hand.", code="created_file", status=409)
-        edits.append({"path": f["path"], "old_text": f["text"], "new_text": f["base_text"]})
+            edits.append({"path": f["path"], "delete": True})   # it created the file: undo removes it
+        elif f["text"] is None:
+            edits.append({"path": f["path"], "content": f["base_text"]})   # it removed the file: undo puts it back
+        else:
+            edits.append({"path": f["path"], "old_text": f["text"], "new_text": f["base_text"]})
     return propose(hub_dir, title=f"Undo #{ch['id']}: {ch['title']}"[:300], edits=edits, actor=actor, via=via,
                    reason=f"Puts back the files as they were before #{ch['id']}.", present=False, undoes=ch["id"])
 

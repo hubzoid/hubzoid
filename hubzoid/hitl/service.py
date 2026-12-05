@@ -68,6 +68,9 @@ class Caller:
     message_id: str | None = None
     run_id: str | None = None
     agent: str | None = None
+    credential: str = ""                 # the credential kind behind the run (session, api_key, local, channel)
+    shared: bool = False                 # a shared channel: no Memory, no personal chat search
+    own_words: bool = False              # the person's latest message is their own typed words
 
 
 @dataclass(frozen=True)
@@ -439,6 +442,15 @@ def decide(hub_dir: Path, hub_id: str, request_id: str, *, account_id: str, emai
                  **({"credential_id": credential_id} if credential_id else {})})
         settled = st.row_dict(conn.execute(sa.select(st.requests).where(r.id == request_id)).first())
     _continue(hub_dir, settled)
+    if settled.get("kind") == "approval" and status == "rejected":
+        # A person turning down what the agent wanted to do is a hint for
+        # reviewers. A refused permission never gets here, so it is not one.
+        from ..signals import hooks
+
+        hooks.event(hub_dir, "rejected", account_id=account_id or None, email=_norm(email) or None,
+                    conversation_id=settled.get("conversation_id"), message_id=settled.get("message_id"),
+                    run_id=settled.get("run_id"), surface="slack" if via == "slack" else "chat",
+                    note=note or settled.get("title"))
     return with_actions(settled, account_id, email)
 
 

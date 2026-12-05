@@ -34,7 +34,9 @@ def make(ctx) -> list:
         parsed-doc cache stays disk-live while skipping re-parses within a turn."""
         kdir = resolve_bucket(hub_dir, "knowledge")
         if kdir is None:
-            return ()
+            from ..learnings import view as learned
+
+            return ((), learned.revision(hub_dir))
         sig = []
         for p in kdir.rglob("*.md"):
             try:
@@ -43,7 +45,10 @@ def make(ctx) -> list:
                 continue
             sig.append((p.as_posix(), st.st_mtime_ns, st.st_size))
         sig.sort()
-        return tuple(sig)
+        # Approved learnings change what a file says without touching the disk.
+        from ..learnings import view as learned
+
+        return (tuple(sig), learned.revision(hub_dir))
 
     def _docs() -> list:
         """Current knowledge docs, read live from disk with an mtime cache.
@@ -92,6 +97,13 @@ def make(ctx) -> list:
                 f"[read_knowledge: no document named {name!r}. "
                 f"Available:\n{_menu()}]"
             )
+        if doc.source_path is not None:
+            try:
+                from .._request_ctx import record_read
+
+                record_read(hub_dir, doc.source_path, doc.body)
+            except Exception:  # noqa: BLE001 - a hint only
+                pass
         return doc.body
 
     return [list_knowledge, read_knowledge]

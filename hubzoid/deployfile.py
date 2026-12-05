@@ -33,7 +33,7 @@ from typing import Any
 
 FILE = "hubzoid.yaml"
 _KEYS = {"version", "public_url", "sign_in", "owner", "hubs", "brand", "chat", "diagnostics", "apps",
-         "in_app_editing"}
+         "in_app_editing", "learning"}   # learning: read by hubzoid.learnings.settings.limits
 
 
 class DeployFileError(ValueError):
@@ -128,6 +128,8 @@ def load(path: Path) -> DeployFile:
         if not isinstance(data["sign_in"], bool):
             raise _fail(loaded, "/sign_in", "sign_in is true or false.")
         out.sign_in = data["sign_in"]
+    if "learning" in data and data["learning"] is not None and not isinstance(data["learning"], dict):
+        raise _fail(loaded, "/learning", "learning is a block of settings (retention_days, publish_branch, ...).")
     if "in_app_editing" in data:
         if not isinstance(data["in_app_editing"], bool):
             raise _fail(loaded, "/in_app_editing", "in_app_editing is true or false.")

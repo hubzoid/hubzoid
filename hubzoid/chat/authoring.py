@@ -310,6 +310,10 @@ class AuthoringService:
                 raise Err(404, "not_found", "That prompt was not found.")
             text, version = r.content, r.revision
         spec, body = parse_prompt(text)
+        if scope == "hub":   # approved learnings about a shared prompt apply to its body
+            from ..learnings import view as learned
+
+            body = learned.body(self.hub_dir, f"prompts/{pid}.md", body)
         if not isinstance(values, dict):
             raise Err(422, "validation_failed", "values maps variable names to text.")
         unknown = set(values) - {v.name for v in spec.variables}

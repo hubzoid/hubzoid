@@ -1,0 +1,154 @@
+"""Learnings, switches, history and Memory over HTTP (hubzoid.learnings.routes).
+
+* Only an administrator flips the six switches, in their own session, and
+  every change and refusal is in the history.
+* Anyone who uses the agent suggests. A reviewer decides, never with a key,
+  and only with the revision and digest they saw.
+* Someone who only uses the agent sees their own suggestions and approved
+  learnings, never others' waiting ones, and never the history.
+* Each person's Memory entries are their own.
+"""
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from hubzoid.auth import AuthUser
+from tests import chat_helpers
+from tests.chat_helpers import as_people, build_app, make_hub, who
+
+OWNER = "owner@example.org"
+REV = "rev@example.org"
+PRICE = "Orders over 10,000 need a second check."
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("HUBZOID_LEARNINGS_PUBLISH_SYNC", "1")
+    hub = make_hub(tmp_path, monkeypatch)
+    (hub / "knowledge").mkdir(exist_ok=True)
+    (hub / "knowledge" / "pricing.md").write_text(f"---\nname: pricing\ndescription: Prices\n---\n\n# Pricing\n\n{PRICE}\n")
+    from hubzoid import access
+
+    gs = access.store_for(hub)
+    for email in (OWNER, REV):
+        gs.grant(email, hub.name, "use_hub", actor="t")
+    gs.grant(OWNER, hub.name, "manage_access", actor="t")
+    gs.grant(REV, hub.name, "review_learnings", actor="t")
+    monkeypatch.setitem(chat_helpers.PEOPLE, "owner", AuthUser(id="u_owner", email=OWNER, name="Owner", role="admin",
+                                                               method="password"))
+    monkeypatch.setitem(chat_helpers.PEOPLE, "rev", AuthUser(id="u_rev", email=REV, name="Rev", role="user",
+                                                             method="password"))
+    as_people(monkeypatch)
+    with TestClient(build_app()) as c:
+        c.hub = hub
+        yield c
+
+
+def _suggest(client, who_, text="Orders over 5,000 need a second check."):
+    return client.post("/api/learnings", headers=who_, json={"file": "knowledge/pricing.md", "replace": PRICE,
+                                                             "text": text, "title": "Second check",
+                                                             "why": "Finance changed it"})
+
+
+def test_switches_owner_only_and_logged(client):
+    owner, ana = who("owner"), who("ana")
+    s = client.get("/api/learning/settings", headers=ana).json()
+    vals = {x["key"]: x["on"] for x in s["switches"]}
+    assert vals == {"memory": True, "learnings": True, "offers": True, "signals": True, "publishing": True,
+                    "dreaming": False}
+    assert s["can_change"] is False and s["database"].startswith(("SQLite", "Postgres", "postgres"))
+    r = client.put("/api/learning/settings", headers=ana, json={"key": "dreaming", "on": True})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "owner_only"
+    keyed = {**owner, "authorization": "Bearer hzk_test"}
+    assert client.put("/api/learning/settings", headers=keyed, json={"key": "dreaming", "on": True}).status_code == 403
+    ok = client.put("/api/learning/settings", headers=owner, json={"key": "offers", "on": False}).json()
+    assert ok == {"key": "offers", "on": False, "before": True}
+    bad = client.put("/api/learning/settings", headers=owner, json={"key": "nope", "on": True})
+    assert bad.status_code == 400 and bad.json()["detail"]["code"] == "unknown_setting"
+    hist = client.get("/api/learnings/history", headers=owner).json()["items"]
+    actions = [h["action"] for h in hist]
+    assert "setting_changed" in actions and actions.count("setting_refused") == 2
+    assert client.get("/api/learnings/history", headers=ana).status_code == 403
+    csv = client.get("/api/learnings/history/export", headers=owner)
+    assert csv.status_code == 200 and "setting_changed" in csv.text
+
+
+def test_suggest_review_and_visibility(client):
+    ana, ben, rev, owner = who("ana"), who("ben"), who("rev"), who("owner")
+    made = _suggest(client, ana)
+    assert made.status_code == 200, made.text
+    lid = made.json()["id"]
+    assert made.json()["status"] == "pending"
+    # Ben only uses the agent: Ana's waiting suggestion is not his to see.
+    assert lid not in [x["id"] for x in client.get("/api/learnings", headers=ben).json()["items"]]
+    assert client.get(f"/api/learnings/{lid}", headers=ben).status_code == 404
+    mine = client.get(f"/api/learnings/{lid}", headers=ana).json()
+    assert "5,000" in mine["diff"]
+    # The reviewer's inbox has it.
+    assert lid in [x["id"] for x in client.get("/api/learnings/inbox", headers=rev).json()["items"]
+                   if x.get("type", "learning") == "learning"]
+    one = client.get(f"/api/learnings/{lid}", headers=rev).json()
+    # Never with a key, never by someone without review, never on a stale digest.
+    keyed = {**rev, "authorization": "Bearer hzk_test"}
+    r = client.post(f"/api/learnings/{lid}/decision", headers=keyed,
+                    json={"decision": "approve", "revision": one["revision"], "digest": one["digest"]})
+    assert r.status_code == 403
+    r = client.post(f"/api/learnings/{lid}/decision", headers=ben,
+                    json={"decision": "approve", "revision": one["revision"], "digest": one["digest"]})
+    assert r.status_code == 403
+    r = client.post(f"/api/learnings/{lid}/decision", headers=rev,
+                    json={"decision": "approve", "revision": one["revision"], "digest": "sha256:wrong"})
+    assert r.status_code == 409
+    ok = client.post(f"/api/learnings/{lid}/decision", headers=rev,
+                     json={"decision": "approve", "revision": one["revision"], "digest": one["digest"]})
+    assert ok.status_code == 200 and ok.json()["status"] == "approved"
+    # Approved: everyone sees it, and the agent reads the corrected text.
+    assert lid in [x["id"] for x in client.get("/api/learnings", headers=ben).json()["items"]]
+    from hubzoid.learnings import view
+
+    body = view.body(client.hub, "knowledge/pricing.md", (client.hub / "knowledge/pricing.md").read_text())
+    assert "5,000" in body and "10,000" not in body
+    # Publishing status is for reviewers, running it for managers.
+    assert client.get("/api/learnings/publish", headers=ben).status_code == 403
+    assert client.get("/api/learnings/publish", headers=rev).status_code == 200
+    assert client.post("/api/learnings/publish", headers=rev, json={"dry_run": True}).status_code == 403
+    dry = client.post("/api/learnings/publish", headers=owner, json={"dry_run": True})
+    assert dry.status_code == 200
+
+
+def test_switch_off_refuses_suggestions(client):
+    owner, ana = who("owner"), who("ana")
+    client.put("/api/learning/settings", headers=owner, json={"key": "learnings", "on": False})
+    from hubzoid.learnings import settings as sw
+
+    sw._cache.clear()
+    r = _suggest(client, ana)
+    assert r.status_code in (403, 409) and r.json()["detail"]["code"] in ("learnings_off", "switched_off", "off")
+
+
+def test_withdraw_own_suggestion(client):
+    ana, ben = who("ana"), who("ben")
+    lid = _suggest(client, ana).json()["id"]
+    assert client.post(f"/api/learnings/{lid}/change", headers=ben, json={"action": "withdraw"}).status_code in (403, 404)
+    r = client.post(f"/api/learnings/{lid}/change", headers=ana, json={"action": "withdraw"})
+    assert r.status_code == 200 and r.json()["status"] == "withdrawn"
+
+
+def test_memory_entries_are_each_persons_own(client):
+    ana, ben = who("ana"), who("ben")
+    a = client.post("/api/memories", headers=ana, json={"text": "I prefer tables."})
+    assert a.status_code == 200, a.text
+    mid = a.json()["id"]
+    assert [m["text"] for m in client.get("/api/memories", headers=ana).json()["items"]] == ["I prefer tables."]
+    assert client.get("/api/memories", headers=ben).json()["items"] == []
+    assert client.delete(f"/api/memories/{mid}", headers=ben).status_code == 404
+    assert client.patch(f"/api/memories/{mid}", headers=ben, json={"text": "x"}).status_code == 404
+    ed = client.patch(f"/api/memories/{mid}", headers=ana, json={"text": "I prefer short tables."})
+    assert ed.status_code == 200 and ed.json()["text"] == "I prefer short tables."
+    bad = client.post("/api/memories", headers=ana, json={"text": "my key is sk-ant-api03-" + "a" * 40})
+    assert bad.status_code == 400
+    md = client.get("/api/memories/export", headers=ana)
+    assert md.status_code == 200 and "short tables" in md.text
+    assert client.delete("/api/memories", headers=ana).json()["deleted"] == 1
+    assert client.get("/api/memories", headers=ana).json()["items"] == []

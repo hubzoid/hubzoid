@@ -198,6 +198,18 @@ def mount(app: FastAPI, hub_dir: Path, *, runtime=None, inflight=None, settings=
     from ..hub_changes import routes as hub_change_routes
 
     hub_change_routes.mount(app, ctx)
+    from ..learnings import routes as learning_routes
+
+    learning_routes.mount(app, ctx)
+    from ..signals import routes as signal_routes
+
+    signal_routes.mount(app, ctx)
+    from ..dreaming import routes as dreaming_routes
+
+    dreaming_routes.mount(app, ctx)
+    from ..review import routes as review_routes
+
+    review_routes.mount(app, ctx)
     try:
         ctx.engine.sweep()
     except Exception:  # noqa: BLE001 - never block the bridge start

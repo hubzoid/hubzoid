@@ -1,0 +1,225 @@
+// Types and small helpers for Memory, Learnings, Signals, Dreaming and
+// Reviewing conversations. The server is the only source of state.
+import { t } from "../i18n/en";
+
+export type Learning = {
+  id: number;
+  path: string;
+  kind: "add" | "correct" | "remove";
+  title: string;
+  find_text?: string | null;
+  new_text?: string | null;
+  why?: string | null;
+  level: "knowledge" | "manager";
+  status: "pending" | "approved" | "rejected" | "withdrawn" | "retired" | "expired" | "joined";
+  revision: number;
+  digest: string;
+  proposed_by: string;
+  proposed_via: string;
+  source: string;
+  origin?: string | null;
+  conversation_id?: string | null;
+  decided_by?: string | null;
+  decided_at?: number | string | null;
+  note?: string | null;
+  end_date?: number | null;
+  undoes?: number | null;
+  joined_into?: number | null;
+  dream_run?: number | null;
+  created_at: number | string;
+  updated_at?: number | string;
+  flags: Flag[];
+  decision: string;
+  files: "in_files" | "waiting" | "blocked" | "needs_review" | null;
+  can_review?: boolean;
+  mine?: boolean;
+  reaches?: string;
+  eval_checks?: string;
+  eval_check?: EvalCheck | null;
+  diff?: string;
+  revisions?: { revision: number; new_text?: string | null; at?: number; by?: string }[];
+};
+
+export type EvalCheck = {
+  revision?: number;
+  at?: number;
+  summary?: { ran: number; errored: number; skipped: number; better: number; worse: number; same: number };
+  cases?: { case: string; before?: { passed: boolean }; after?: { passed: boolean }; changed?: boolean; confirmed?: boolean; runs?: number; error?: string }[];
+  skipped?: { case: string; reason: string }[];
+  tools?: string;
+};
+
+export type TryResult = { answer: string; model?: string; saved: boolean; not_available: string[]; note: string };
+
+export type InboxItem = (Learning & { type: "learning" }) | ({ type: "hub_change"; id: number; title: string; status: string; paths: string[]; proposed_by: string; created_at: string });
+
+export type Switch = { key: string; label: string; help: string; on: boolean; default: boolean; updated_by: string | null; updated_at: number | null };
+
+export type Publish = {
+  on: boolean;
+  where: string;
+  mode: string;
+  branch: string | null;
+  waiting: number;
+  last: { at?: number; state?: string; problem?: string | null } | null;
+  push_setting_ignored?: boolean;
+  attempts?: { at: number; state: string; problem?: string | null }[];
+};
+
+export type Nudge = { corrections: number; people: number; text: string } | null;
+
+export type LearningSettings = { switches: Switch[]; can_change: boolean; publish: Publish; database: string; dreaming_nudge: Nudge };
+
+export type MemoryEntry = {
+  id: number;
+  text: string;
+  origin: string;
+  conversation_id: string | null;
+  message_id: string | null;
+  status: string;
+  replaced_by: number | null;
+  revision: number;
+  created_at: number;
+  updated_at: number;
+};
+
+export type Signal = {
+  id: number;
+  kind: string;
+  conversation_id: string | null;
+  message_id: string | null;
+  note: string | null;
+  topic: string | null;
+  status: string;
+  created_at: number;
+  email?: string;
+};
+
+export type Offer = {
+  id: number;
+  moment: string;
+  target: "me" | "everyone";
+  path: string;
+  kind: string;
+  find_text?: string | null;
+  new_text: string;
+  why?: string | null;
+  digest: string;
+  status: string;
+  learning_id?: number | null;
+};
+
+export type HistoryRow = {
+  id: number;
+  at: number;
+  actor: string;
+  via: string;
+  credential: string | null;
+  action: string;
+  kind: string;
+  target: string | null;
+  refused: boolean;
+  detail: Record<string, unknown> | null;
+};
+
+export type DreamStatus = {
+  on: boolean;
+  schedule: string;
+  last_run: DreamRun | null;
+  next_due: number | null;
+  paused_until: number | null;
+  nudge: Nudge;
+  waiting_proposals: number;
+  questions?: { topic: string; question: string }[];
+  limits: { max_chats: number; max_model_calls: number; min_incidents: number; min_people: number; evidence_days: number };
+};
+
+export type DreamRun = {
+  id: number;
+  state: string;
+  scope?: string;
+  requested_by?: string;
+  started_at?: number | null;
+  finished_at?: number | null;
+  created_at?: number;
+  problem?: string | null;
+  summary?: {
+    result?: string;
+    proposed?: { learning_id: number; topic?: string }[];
+    questions?: { topic: string; question: string }[];
+    progress?: string[];
+    topics_ready?: string[];
+    would_make_model_calls?: number;
+    model_calls?: number;
+  } | null;
+};
+
+export type ReviewChat = { id: string; title: string; owner: string; source: string | null; updated_at: number; messages: number; preview: string };
+
+export type ReviewLogRow = { id: number; at: number; reviewer: string; via: string; credential: string | null; action: string; query: string | null; conversations: string[]; messages: number };
+
+/** "5 Dec", with today and yesterday as words. whenFull gives the exact time for a title. */
+export function when(v: number | string | null | undefined): string {
+  const d = toDate(v);
+  if (!d) return v === null || v === undefined ? "" : String(v);
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(new Date()) - day(d)) / 86_400_000);
+  if (diff === 0) return t.dates.today;
+  if (diff === 1) return t.dates.yesterday;
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
+}
+
+/** "today 14:05": for logs, where many rows share a day. */
+export function whenAt(v: number | string | null | undefined): string {
+  const d = toDate(v);
+  if (!d) return when(v);
+  return `${when(v)} ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+export function whenFull(v: number | string | null | undefined): string {
+  const d = toDate(v);
+  return d ? d.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+}
+
+function toDate(v: number | string | null | undefined): Date | null {
+  if (v === null || v === undefined || v === "") return null;
+  const d = typeof v === "number" ? new Date(v * 1000) : new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** "ana@example.org" reads as "ana". A name stays a name. */
+export function shortName(who: string | null | undefined): string {
+  if (!who) return "";
+  const at = who.indexOf("@");
+  return at > 0 ? who.slice(0, at) : who;
+}
+
+/** A tool result's card, as the chat stores it: {status: "ok", learning | memory | signal | offer}. */
+export function cardPayload(result: unknown): Record<string, unknown> | null {
+  let r = result;
+  if (typeof r === "string" && r.startsWith("{")) {
+    try {
+      r = JSON.parse(r);
+    } catch {
+      return null;
+    }
+  }
+  if (!r || typeof r !== "object") return null;
+  const o = r as Record<string, unknown>;
+  if (o.learning && typeof (o.learning as { id?: unknown }).id === "number") return o;
+  if (o.memory && typeof o.memory === "object") return o;
+  if (o.signal && typeof o.signal === "object") return o;
+  if (o.offer && typeof o.offer === "object") return o;
+  return null;
+}
+
+/** A warning the server attaches to a learning: personal data, instruction-like text or outside content. */
+export type Flag = string | { kind: string; detail: string };
+export const flagText = (flags: Flag[]) => flags.map((f) => (typeof f === "string" ? f : f.detail)).join(", ");
+
+/** Kept by this person's own decision a moment ago: Undo takes it back at once. */
+export const justKept = (item: Learning) => {
+  const at = typeof item.decided_at === "number" ? item.decided_at * 1000 : Date.parse(String(item.decided_at ?? ""));
+  return item.status === "approved" && !!item.mine && item.decided_by === item.proposed_by && Date.now() - at < 10 * 60_000;
+};

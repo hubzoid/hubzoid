@@ -173,7 +173,7 @@ def test_claude_shows_it_only_to_granted_callers(hub, user, surface, allowed, mo
     assert (TOOL in listed) is allowed
     assert (f"mcp__hubzoid__{TOOL}" in opts.allowed_tools) is allowed
     assert "read_knowledge" in listed
-    assert ("remember" in listed) is (user == MANAGER)   # remember needs curator, or managing the hub
+    assert ("remember" in listed) is (user is not None)  # the old name for save_learning: anyone signed in may suggest
 
 
 @pytest.mark.parametrize("user,surface,allowed", CALLERS, ids=CALLER_IDS)

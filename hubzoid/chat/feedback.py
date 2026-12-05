@@ -453,6 +453,10 @@ class FeedbackService:
                     raise Err(409, "revision_conflict", "Your rating changed elsewhere. Reload it.",
                               current_revision=current + 1)
             out = conn.execute(sa.select(feedback).where(feedback.c.id == fid)).first()
+        from ..signals import hooks
+
+        hooks.rating(self.hub_dir, account_id=actor_id, conversation_id=conv["id"], message_id=message_id,
+                     rating=c["rating"], surface="api" if source == "api" else "chat", note=c["comment"])
         return self._feedback_json(out)
 
     def get_feedback(self, actor_id: str, message_id: str) -> dict | None:
@@ -486,6 +490,10 @@ class FeedbackService:
             if n != 1:
                 raise Err(409, "revision_conflict", "Your rating changed elsewhere. Reload it.",
                           current_revision=row.revision + 1)
+        from ..signals import hooks
+
+        hooks.rating(self.hub_dir, account_id=actor_id, conversation_id=row.conversation_id,
+                     message_id=message_id, rating=None)
 
     def record(self, *, target_kind: str, target_id: str, author_id: str, source: str, rating: str | None,
                author_kind: str = "account", author_label: str | None = None, conversation_id: str | None = None,
@@ -511,13 +519,22 @@ class FeedbackService:
         for attempt in (1, 2):
             try:
                 with self.engine.begin() as conn:
-                    return self._record(conn, content, target_kind=target_kind, target_id=target_id,
+                    out = self._record(conn, content, target_kind=target_kind, target_id=target_id,
                                         author_id=author_id, source=source, author_kind=author_kind,
                                         author_label=author_label, conversation_id=conversation_id,
                                         branch_id=branch_id, agent_id=agent_id, channel_id=channel_id,
                                         thread_id=thread_id, keep_reasons=reason_ids is None,
                                         keep_comment=comment is None, request_key=request_key,
                                         metadata=metadata, order=order)
+                if (author_kind == "account" and target_kind == "message"
+                        and out["outcome"] in ("saved", "updated", "removed")):
+                    from ..signals import hooks
+
+                    hooks.rating(self.hub_dir, account_id=author_id, conversation_id=conversation_id,
+                                 message_id=target_id, rating=rating,
+                                 surface="slack" if source == "slack" else "chat",
+                                 note=comment, channel=channel_id)
+                return out
             except sa.exc.IntegrityError:
                 if attempt == 2:   # the same author's first rating, written twice at once
                     return {"outcome": "conflict", "feedback": None, "previous": None}

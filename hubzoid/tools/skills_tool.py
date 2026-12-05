@@ -43,6 +43,31 @@ def make(ctx) -> list:
                 f"[load_skill: no skill named {name!r}. "
                 f"Available:\n{_menu()}]"
             )
-        return s.body
+        return _live_body(s)
+
+    def _live_body(s) -> str:
+        """The skill as it reads now: its file with approved learnings applied, so an
+        approval reaches an open chat on its next call without a rebuild."""
+        hub_dir = getattr(ctx, "hub_dir", None)
+        path = getattr(s, "source_path", None)
+        if hub_dir is None or path is None:
+            return s.body
+        try:
+            from pathlib import Path
+
+            from .. import frontmatter
+            from ..hubs.settings import render
+            from ..learnings import view as learned
+
+            if not Path(path).resolve().is_relative_to(Path(hub_dir).resolve()):
+                return s.body   # a core skill: not the hub's to learn into
+            _fm, raw = frontmatter.read(Path(path))
+            text = render(hub_dir, learned.body(hub_dir, path, raw), path)
+            from .._request_ctx import record_read
+
+            record_read(hub_dir, path, text)
+            return text
+        except Exception:  # noqa: BLE001 - the loaded copy still serves
+            return s.body
 
     return [list_skills, load_skill]

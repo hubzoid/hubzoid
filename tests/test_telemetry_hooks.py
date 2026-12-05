@@ -1,0 +1,198 @@
+"""Where Hubzoid counts runs (docs/telemetry.md): chat turns, workflow runs,
+evals, the hub's start facts and its daily summary. The counting calls are
+recorded here, nothing is sent."""
+from __future__ import annotations
+
+import asyncio
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from hubzoid import telemetry
+from hubzoid.telemetry import hub as hub_lib
+from hubzoid.telemetry import switch
+
+
+@pytest.fixture
+def runs(monkeypatch):
+    seen: list[dict] = []
+    monkeypatch.setattr(telemetry, "run_finished", lambda hub_dir, **kw: seen.append(kw))
+    return seen
+
+
+@pytest.fixture
+def hub(tmp_path):
+    folder = tmp_path / "Acme-Finance-Hub"
+    for sub in ("agents", "knowledge", "workflows", "schedule", "evals", "skills/refunds"):
+        (folder / sub).mkdir(parents=True)
+    (folder / "AGENTS.md").write_text("# hub\n")
+    (folder / "agents" / "cfo-helper.md").write_text("x")
+    (folder / "knowledge" / "house-rules.md").write_text("x")
+    (folder / "skills" / "refunds" / "SKILL.md").write_text("x")
+    (folder / "workflows" / "month_end.py").write_text("x")
+    (folder / "workflows" / "__init__.py").write_text("")
+    (folder / "schedule" / "daily-close.md").write_text("x")
+    (folder / "evals" / "refund-window.md").write_text("x")
+    (folder / ".mcp.json").write_text('{"mcpServers": {"acme-erp": {}, "gmail": {}}}')
+    return folder
+
+
+def test_hub_facts_are_counts_only(hub, monkeypatch):
+    monkeypatch.setenv("MODEL", "openrouter/anthropic/claude-haiku-4.5")
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-secret")
+    facts = hub_lib.facts(hub)
+    assert facts["agents"] == 2 and facts["skills"] == 1 and facts["workflows"] == 1
+    assert facts["schedules"] == 1 and facts["evals"] == 1 and facts["knowledge_files"] == 1
+    assert facts["runtime"] == "litellm" and facts["provider"] == "openrouter"
+    assert facts["slack"] is True and facts["own_material"] is False
+    assert facts["connectors"] == 2 and facts["tools"] == 0
+    (hub / "tools").mkdir()
+    (hub / "tools" / "acme_lookup.py").write_text("x")
+    assert hub_lib.facts(hub)["tools"] == 1
+    (hub / "workflows" / "weekly_report").mkdir()
+    (hub / "workflows" / "weekly_report" / "flow.py").write_text("x")
+    assert hub_lib.facts(hub)["workflows"] == 2
+    text = repr(facts)
+    for name in ("Acme", "cfo-helper", "month_end", "daily-close", "acme-erp", "xoxb"):
+        assert name not in text
+    (hub / "knowledge" / "refund-policy.md").write_text("ours")
+    assert hub_lib.own_material(hub) is True
+
+
+def test_daily_summary_counts_in_sql(hub):
+    from hubzoid import usage as usage_lib
+
+    for surface, kind, status, who in (("web", "chat", "ok", "a@x.com"), ("slack", "chat", "error", "b@x.com"),
+                                       ("workflow", "workflow", "ok", None), ("mcp", "delegate", "ok", "a@x.com")):
+        usage_lib.record(hub, hub=hub.name, surface=surface, kind=kind, subject=who,
+                         model="claude-local", input_tokens=10, output_tokens=5, status=status,
+                         duration_ms=4000, first_token_ms=800, cache_read_tokens=3)
+    day = datetime.now(timezone.utc)
+    got = hub_lib.summary(hub, day)
+    assert got["chat_turns"] == 2 and got["chat_errors"] == 1
+    assert got["workflow_calls"] == 1 and got["mcp_calls"] == 1
+    assert got["people"] == "2_5"
+    assert got["tokens"] == [{"provider": "anthropic", "model": "claude-local", "input": 40, "output": 20,
+                              "cache_read": 12}]
+    assert got["active_hours"] == 1 and got["median_first_token_ms"] == 800
+    assert got["median_chat_seconds"] == 4.0
+    assert hub_lib.summary(hub, day - timedelta(days=3)) is None
+
+
+def test_closed_days_sent_once(hub, monkeypatch):
+    from hubzoid import usage as usage_lib
+
+    sent: list[dict] = []
+    monkeypatch.setattr(switch, "_under_pytest", lambda: False)
+    monkeypatch.delenv("HUBZOID_TELEMETRY", raising=False)
+    monkeypatch.delenv("CI", raising=False)  # telemetry is off in CI
+    monkeypatch.setattr(telemetry, "capture", lambda event, props, hub_dir=None, store=False: sent.append(props))
+    usage_lib.record(hub, hub=hub.name, surface="web", kind="chat", subject="a@x.com", status="ok")
+    tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+    assert hub_lib.send_closed_days(hub, now=tomorrow) == 1
+    assert hub_lib.send_closed_days(hub, now=tomorrow) == 0
+    assert sent[0]["chat_turns"] == 1
+
+
+def test_chat_turn_outcomes(runs, hub):
+    from hubzoid import access, server
+
+    who = access.Identity.make(user="a@x.com", surface="slack")
+    asyncio.run(server._record_turn(hub, who, "c1", {"model": "claude-local"}, time.monotonic()))
+    asyncio.run(server._record_turn(hub, who, "c1", {"status": "error", "error_kind": "rate_limit"},
+                                    time.monotonic()))
+    asyncio.run(server._record_turn(hub, who, "c1", {"status": "cancelled", "kind": "background"},
+                                    time.monotonic()))
+    assert [(r["kind"], r["surface"], r["outcome"]) for r in runs] == [
+        ("chat", "slack", "ok"), ("chat", "slack", "error"), ("task", "slack", "cancelled")]
+    assert runs[1]["error_type"] == "rate_limit" and runs[0]["model"] == "claude-local"
+    asyncio.run(server._record_turn(hub, who, "c1", {"status": "error", "error_class": "TimeoutError",
+                                                     "error_where": "hubzoid.runtime:run", "error_line": 9,
+                                                     "tool_calls": 4}, time.monotonic()))
+    assert runs[3]["outcome"] == "error" and runs[3]["error_type"] == "TimeoutError"
+    assert runs[3]["error_where"] == "hubzoid.runtime:run" and runs[3]["tool_calls"] == 4
+
+
+def test_workflow_counted_once_and_not_when_parked(runs, hub):
+    from hubzoid.workflows import outcomes
+
+    env = {"trigger": "webhook", "started_at": time.time() - 3}
+    outcomes._counted.clear()
+    outcomes.finished(hub, hub.name, "month_end", "run-1", env, ok=True)
+    outcomes.finished(hub, hub.name, "month_end", "run-1", env, ok=True)  # a replay
+    outcomes.finished(hub, hub.name, "month_end", "run-2", env, ok=True, parked=True)
+    outcomes.finished(hub, hub.name, "month_end", "run-3", {"trigger": "personal_schedule"}, ok=True,
+                      stopped="denied")
+    outcomes.finished(hub, hub.name, "month_end", "run-4", {"trigger": "operator"}, ok=False,
+                      error=TimeoutError())
+    assert [(r["trigger"], r["outcome"]) for r in runs] == [
+        ("event", "ok"), ("schedule", "stopped"), ("console", "error")]
+    assert runs[0]["seconds"] >= 3 and runs[2]["error"].__class__ is TimeoutError
+
+
+def test_eval_runs_counted_on_success_and_failure(runs, hub, monkeypatch):
+    from hubzoid.evals import suite
+
+    class Suite:
+        ok = True
+
+    async def fine(*a, **kw):
+        return Path("r.json"), Suite()
+
+    async def broken(*a, **kw):
+        raise RuntimeError("judge down")
+
+    monkeypatch.setattr(suite, "_arun_cases", fine)
+    assert asyncio.run(suite.arun_cases(hub, [], trigger="schedule"))[0] == Path("r.json")
+    Suite.ok = False
+    asyncio.run(suite.arun_cases(hub, [], trigger="ci"))
+    monkeypatch.setattr(suite, "_arun_cases", broken)
+    with pytest.raises(RuntimeError):
+        asyncio.run(suite.arun_cases(hub, [], trigger="cli"))
+    assert [(r["kind"], r["trigger"], r["outcome"]) for r in runs] == [
+        ("eval", "schedule", "ok"), ("eval", "ci", "error"), ("eval", "cli", "error")]
+    assert "model" not in runs[0]
+
+
+def test_claude_child_gets_off_switch(monkeypatch, tmp_path):
+    from hubzoid import factory_claude
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("MODEL", "anthropic/claude-sonnet-4-5")
+    monkeypatch.setenv("HUBZOID_TELEMETRY", "0")
+    telemetry._cache.clear()
+    out = factory_claude._child_env("anthropic/claude-sonnet-4-5")
+    assert out["DISABLE_TELEMETRY"] == "1" and out["DISABLE_ERROR_REPORTING"] == "1"
+    monkeypatch.setattr(switch, "_under_pytest", lambda: False)
+    monkeypatch.delenv("HUBZOID_TELEMETRY")
+    monkeypatch.delenv("CI", raising=False)  # telemetry is off in CI
+    telemetry._cache.clear()
+    assert "DISABLE_TELEMETRY" not in factory_claude._child_env("anthropic/claude-sonnet-4-5")
+
+
+def test_doctor_reports_the_switch(hub, monkeypatch):
+    from hubzoid.admin import diagnostics
+
+    monkeypatch.setenv("HUBZOID_TELEMETRY", "0")
+    got = diagnostics.check_usage_telemetry(hub)
+    assert got.status == "info" and got.details["mode"] == "off"
+    assert "telemetry.usage" in diagnostics.BY_ID
+
+
+def test_hub_stopped_on_clean_stop(hub, monkeypatch):
+    sent: list[tuple] = []
+    monkeypatch.setattr(telemetry, "capture", lambda event, props, hub_dir=None, store=False:
+                        sent.append((event, props, store)))
+    monkeypatch.setattr(telemetry, "_process_runs", [7])
+    loop = hub_lib.HubLoop(hub)
+    loop.started -= 90
+    loop.stop()
+    event, props, store = sent[0]
+    assert event == "hub_stopped" and store is True
+    assert props["runs"] == 7 and props["reason"] == "stopped" and 89 < props["uptime"] < 120
+    waited: list = []
+    monkeypatch.setattr(telemetry, "flush", lambda wait=None: waited.append(wait))
+    loop.drain()  # the bridge's last shutdown step: the event goes out before the process ends
+    assert waited == [2.0]

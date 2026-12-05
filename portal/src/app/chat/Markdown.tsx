@@ -12,6 +12,7 @@ import {
   type CodeHeaderProps,
   type SyntaxHighlighterProps,
 } from "@assistant-ui/react-markdown";
+import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
@@ -321,3 +322,15 @@ export const MarkdownText = memo(function MarkdownText() {
     />
   );
 });
+
+/** Model or note text outside a chat thread, formatted. No raw HTML. */
+const BLOCK_COMPONENTS = { table: Table };
+export function MarkdownBlock({ text, className = "" }: { text: string; className?: string }) {
+  return (
+    <div className={`hz-md ${className}`.trim()}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={BLOCK_COMPONENTS}>
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
+}

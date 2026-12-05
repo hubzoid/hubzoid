@@ -32,6 +32,8 @@ import {
   UserRound,
   UsersRound,
   X,
+  GraduationCap,
+  MessagesSquare,
 } from "lucide-react";
 import { t } from "../i18n/en";
 import { post } from "../lib/api";
@@ -55,6 +57,8 @@ const SignInSettings = lazyChunk(() => import("./SignInSettings"));
 const ConsoleEmbed = lazyChunk(() => import("../../ConsoleEmbed"));
 const HubChangesPage = lazyChunk(() => import("./HubChangesPage"));
 const MemoryPage = lazyChunk(() => import("./MemoryPage"));
+const LearningsPage = lazyChunk(() => import("./LearningsPage"));
+const ConversationsPage = lazyChunk(() => import("./ConversationsPage"));
 
 type Key =
   | "profile"
@@ -65,6 +69,8 @@ type Key =
   | "sources"
   | "data"
   | "memory"
+  | "learnings"
+  | "conversations"
   | "my-schedules"
   | "proposals"
   | "agents"
@@ -93,6 +99,8 @@ const ITEMS: Item[] = [
   { key: "connections", label: S.connectedAccounts, icon: <Plug size={16} aria-hidden />, hash: "/me/connections", local: true, keywords: "accounts github google sign in connections" },
   { key: "sources", label: S.sources, icon: <BookOpen size={16} aria-hidden />, hash: "/me/sources", local: true, keywords: "collections documents knowledge files web pages citations" },
   { key: "memory", label: t.memory.title, icon: <Brain size={16} aria-hidden />, hash: "/me/memory", local: true, keywords: "remember notes personal forget" },
+  { key: "learnings", label: t.learning.title, icon: <GraduationCap size={16} aria-hidden />, hash: "/me/learnings", local: true, keywords: "learnings review suggest approve dreaming corrections switches publish history team knowledge" },
+  { key: "conversations", label: t.review.title, icon: <MessagesSquare size={16} aria-hidden />, hash: "/me/conversations", local: true, keywords: "review chats conversations read log reviewers" },
   { key: "my-schedules", label: S.mySchedules, icon: <CalendarClock size={16} aria-hidden />, hash: "/me/schedules", local: true, keywords: "reports timetable repeat" },
   { key: "proposals", label: S.myProposals, icon: <FilePen size={16} aria-hidden />, hash: "/me/proposals", local: true, keywords: "proposals review knowledge instructions changes beta" },
   { key: "agents", label: S.agents, icon: <Bot size={16} aria-hidden />, hash: "/agents", team: true, local: true, keywords: "instructions access connectors workflows evals feedback configuration work" },
@@ -127,6 +135,8 @@ const GROUPS: Group[] = [
   { id: "connections", label: S.connectedAccounts, icon: <Plug size={16} aria-hidden />, members: ["connections"] },
   { id: "sources", label: S.sources, icon: <BookOpen size={16} aria-hidden />, members: ["sources"] },
   { id: "memory", label: t.memory.title, icon: <Brain size={16} aria-hidden />, members: ["memory"] },
+  { id: "learnings", label: t.learning.title, icon: <GraduationCap size={16} aria-hidden />, members: ["learnings"] },
+  { id: "conversations", label: t.review.title, icon: <MessagesSquare size={16} aria-hidden />, members: ["conversations"] },
   { id: "my-schedules", label: S.mySchedules, icon: <CalendarClock size={16} aria-hidden />, members: ["my-schedules"] },
   { id: "proposals", label: S.myProposals, icon: <FilePen size={16} aria-hidden />, members: ["proposals"] },
   { id: "agents", label: S.agents, icon: <Bot size={16} aria-hidden />, members: ["agents"], manage: true },
@@ -498,6 +508,24 @@ function SectionBody({ item }: { item: Item }) {
           <Heading title={t.memory.title} lede={t.memory.lede} />
           <Suspense fallback={<PageSpinner />}>
             <MemoryPage />
+          </Suspense>
+        </>
+      );
+    case "learnings":
+      return (
+        <>
+          <Heading title={t.learning.title} lede={t.learning.lede} />
+          <Suspense fallback={<PageSpinner />}>
+            <LearningsPage />
+          </Suspense>
+        </>
+      );
+    case "conversations":
+      return (
+        <>
+          <Heading title={t.review.title} lede={t.review.lede} />
+          <Suspense fallback={<PageSpinner />}>
+            <ConversationsPage />
           </Suspense>
         </>
       );

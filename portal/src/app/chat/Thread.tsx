@@ -70,6 +70,8 @@ import { CombineAction, CompareAction, ModelLabel, ModelPicker } from "./models"
 import { PromptPicker } from "./prompts";
 import { ComposerAttachment, MessageAttachment, Reasoning, ToolEntry, ToolGroup } from "./parts";
 import { FeedbackControls } from "./feedback";
+import { BasedOnAction } from "./BasedOn";
+import { LearningFooter, ReviewNotice } from "./LearningCards";
 import { GetStartedCards } from "./GetStarted";
 import { getStartedKey, refusedCards } from "../lib/getStarted";
 
@@ -218,6 +220,7 @@ export function Thread(props: ThreadProps) {
             <QueueList />
             <Composer {...props} />
             <p className="hz-disclaimer">{t.chat.disclaimer(displayName(agent.name))}</p>
+            <ReviewNotice apiBase={agent.api_base ?? ""} />
           </div>
         </ThreadPrimitive.ViewportFooter>
       )}
@@ -295,6 +298,7 @@ function EmptyThread(props: ThreadProps) {
       <div className="w-full max-w-[768px]">
         {props.notice}
         <Composer {...props} />
+        <ReviewNotice apiBase={props.agent.api_base ?? ""} />
       </div>
       {pills.length > 0 && (
         <section aria-label={t.agents.suggestions} className="hz-pills">
@@ -505,6 +509,7 @@ function AssistantMessage({ agent, readOnly }: { agent: Agent; readOnly?: boolea
             <span className="hz-spin-dot" />
           </span>
         )}
+        {!running && !readOnly && <LearningFooter />}
         <MessageStatusNote readOnly={readOnly} />
         <ContextNote />
         {!readOnly && isLast && !running && <FollowUps />}
@@ -520,6 +525,7 @@ function AssistantMessage({ agent, readOnly }: { agent: Agent; readOnly?: boolea
               </ActionBarPrimitive.Reload>
             )}
             {!readOnly && <FeedbackActions />}
+            {!readOnly && <BasedOnAction />}
             {!readOnly && <CompareAction />}
             {!readOnly && <CombineAction />}
             {speaking && (

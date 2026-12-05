@@ -104,39 +104,6 @@ def make(hub_dir) -> list[FunctionTool]:
             return "There is no such change."
         return _result(ch, _message(ch), "hub_change_status")
 
-    async def remember_invoke(_ctx, input_str: str) -> str:
-        args = json.loads(input_str or "{}")
-        actor, via, present, conv = _caller()
-        if not actor:
-            return "[not available: nobody is signed in]"
-        if not present:
-            return ("Nothing was proposed: an unattended run never changes the hub. Put the suggested change "
-                    "in your answer instead, for a person to propose.")
-        topic = " ".join(str(args.get("topic") or "").split())
-        slug, text = _slug(topic), str(args.get("text") or "").strip()
-        if not slug or not text:
-            return "Nothing was saved: give a topic and the text to remember."
-        path = f"{LEARNED}/{slug}.md"
-        existing = await asyncio.to_thread(service.read_text, hub_dir, path)
-        replace = str(args.get("replace") or "")
-        if existing is None:
-            import yaml
-
-            front = yaml.safe_dump({"name": f"learned/{slug}", "description": f"Learned: {topic}"[:200]},
-                                   sort_keys=False, allow_unicode=True)
-            edit = {"path": path, "content": f"---\n{front}---\n\n{text}\n"}
-        elif replace:
-            edit = {"path": path, "old_text": replace, "new_text": text}
-        else:
-            edit = {"path": path, "append": text}
-        try:
-            ch = await asyncio.to_thread(service.propose, hub_dir, title=f"Remember: {topic}"[:300], edits=[edit],
-                                         actor=actor, via=via, present=present, conversation_id=conv,
-                                         reason=str(args.get("why") or ""))
-        except service.ChangeError as exc:
-            return f"Nothing was saved: {exc.message}"
-        return _result(ch, _message(ch), "remember")
-
     obj = {"type": "object", "additionalProperties": False}
     read_tool = FunctionTool(
         name="read_hub_file",
@@ -165,22 +132,8 @@ def make(hub_dir) -> list[FunctionTool]:
         description="Where a proposed hub change is: pending, applied, rejected or in conflict.",
         params_json_schema={**obj, "properties": {"id": {"type": "integer"}}, "required": ["id"]},
         on_invoke_tool=status_invoke, strict_json_schema=False)
-    remember_tool = FunctionTool(
-        name="remember",
-        description=("Save something for everyone who uses this hub, ONLY when the person explicitly asks you to "
-                     "remember it for the team ('remember that...', 'note for everyone'). For something only "
-                     "about this person, use save_memory instead. It goes in knowledge/_learned/<topic>.md: "
-                     "new text is added to the topic's file, or give `replace` (exact text from that file, as "
-                     "read_hub_file shows it) to correct it. It is a proposal: a hub manager applies it "
-                     "from the card."),
-        params_json_schema={**obj, "properties": {
-            "topic": {"type": "string", "description": "Short subject, e.g. 'billing edge cases'."},
-            "text": {"type": "string", "description": "What to remember, as Markdown."},
-            "replace": {"type": "string", "description": "Optional: exact existing text this corrects."},
-            "why": {"type": "string", "description": "Optional: why, for the reviewer."},
-        }, "required": ["topic", "text"]},
-        on_invoke_tool=remember_invoke, strict_json_schema=False)
-    return [read_tool, propose_tool, status_tool, remember_tool]
+    # ``remember`` is now the old name of save_learning (hubzoid.learnings.tools).
+    return [read_tool, propose_tool, status_tool]
 
 
 def gate(ft: FunctionTool, hub_dir, access, permission: str) -> FunctionTool:

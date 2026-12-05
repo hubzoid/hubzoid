@@ -345,8 +345,25 @@ class ChatEngine:
             g.emit(conn, conversation_id, "conversation.deleted", conversation_id, {})
             return 202, {"conversation_id": conversation_id, "deleted": True, "chat_key": chat_key(conv)}
 
-        return self._idem(actor, f"DELETE /api/conversations/{conversation_id}", key,
-                          {"expected_revision": expected_revision}, change, conversation_id)
+        out = self._idem(actor, f"DELETE /api/conversations/{conversation_id}", key,
+                         {"expected_revision": expected_revision}, change, conversation_id)
+        self._forget_memories(conversation_id)
+        return out
+
+    def _forget_memories(self, conversation_id: str) -> None:
+        """A deleted or expired chat takes the memories saved from it along."""
+        try:
+            from .. import memories
+
+            memories.forget_conversation(self.hub_dir, conversation_id)
+        except Exception:  # noqa: BLE001 - the chat is gone either way; logged
+            log.exception("memory: could not forget the entries of a deleted chat")
+        try:
+            from ..signals import service as signals
+
+            signals.forget_conversation(self.hub_dir, conversation_id)
+        except Exception:  # noqa: BLE001
+            log.exception("signals: could not forget the evidence of a deleted chat")
 
     # -- snapshot ---------------------------------------------------------------------
     def snapshot(self, conversation_id: str, actor: Actor, *, live=None) -> dict:
@@ -542,9 +559,31 @@ class ChatEngine:
                               body=op, change=change, hub_id=self.hub, kind=f"chat.{kind}",
                               operation_id=operation_id)
         self.notify(conversation_id)
+        if kind == "regenerate" and not out.replayed:
+            self._regenerate_signal(conversation_id, actor, op, out.body)
         if out.replayed or not plan_box:
             return out, None
         return out, (plan_box[0] if len(plan_box) == 1 else plan_box)
+
+    def _regenerate_signal(self, conversation_id: str, actor: Actor, op: dict, body) -> None:
+        """Asking again is a hint the answer it replaces missed. Best effort,
+        after the change is saved."""
+        try:
+            new_aid = (body or {}).get("assistant_message_id")
+            with self.engine.connect() as conn:
+                replaced = conn.execute(
+                    sa.select(messages.c.id).where(messages.c.conversation_id == conversation_id,
+                                                   messages.c.parent_id == op.get("target_message_id"),
+                                                   messages.c.role == "assistant", messages.c.id != new_aid,
+                                                   messages.c.deleted_at.is_(None))
+                    .order_by(messages.c.created_at.desc()).limit(1)).scalar()
+            if replaced:
+                from ..signals import hooks
+
+                hooks.event(self.hub_dir, "regenerate", account_id=actor.id, conversation_id=conversation_id,
+                            message_id=replaced, note=op.get("refinement"))
+        except Exception:  # noqa: BLE001
+            log.warning("signals: could not record a regenerate", exc_info=True)
 
     def operation(self, operation_id: str, actor: Actor) -> dict:
         got = idempotency.receipt(self.engine, deployment_id=self.deployment_id, actor_id=actor.id,
@@ -1677,6 +1716,7 @@ class ChatEngine:
                 g.emit(conn, cid, "conversation.expired", cid, {})
         for (cid,) in rows:
             self.notify(cid)
+            self._forget_memories(cid)
         return len(rows)
 
     # -- helpers ---------------------------------------------------------------------------

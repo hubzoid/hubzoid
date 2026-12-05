@@ -318,9 +318,9 @@ def test_a_channel_run_is_counted_under_its_channel(monkeypatch):
     monkeypatch.setattr(server, "_record_turn", record)
     mgr = runs.RunManager(SimpleNamespace(hub_dir="/tmp/x"))
     channel = SimpleNamespace(credential=router.CHANNEL_CREDENTIAL, credential_id="slack|web|slack-main",
-                              email="ana@example.org", conversation_id="c1", started=0.0)
+                              email="ana@example.org", conversation_id="c1", started=0.0, tool_calls=0)
     web_run = SimpleNamespace(credential="session", credential_id="", email="ana@example.org",
-                              conversation_id="c2", started=0.0)
+                              conversation_id="c2", started=0.0, tool_calls=0)
     ident = access.Identity.make("ana@example.org", (), "web")
     asyncio.run(mgr._record_usage(channel, "complete", {}, ident))
     asyncio.run(mgr._record_usage(web_run, "complete", {}, ident))

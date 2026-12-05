@@ -849,6 +849,8 @@ class AccessService:
                            **link),
             )
         link = self._sign_in_link(directory, created, actor) if wants_link else {}
+        if by_hub:
+            self._teammate_added()
         return dict(
             subject=email, owui_id=created["id"], name=name, role="user", sign_in=sign_in,
             grants={h: sorted(p) for h, p in by_hub.items()}, revision=revision, **link,
@@ -1042,7 +1044,15 @@ class AccessService:
                     extra=dict(granted=granted, failed=hubs[i:]),
                 )
             granted[hub] = sorted(by_hub[hub])
+        self._teammate_added()
         return dict(subject=email, name=identity.get("display") or None, grants=granted)
+
+    def _teammate_added(self) -> None:
+        """Another person now has usable access: the once-per-install
+        `first_teammate_added` usage milestone (docs/telemetry.md)."""
+        from .. import telemetry
+
+        telemetry.milestone("first_teammate_added", self.hub_dir, store=True)
 
     def _existing_account(self, email: str) -> dict:
         """The recorded chat account for `email`, recording it from the chat app
