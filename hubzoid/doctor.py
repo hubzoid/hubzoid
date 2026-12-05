@@ -499,6 +499,26 @@ def _exposed() -> bool:
     return os.environ.get("HUBZOID_HOST", "127.0.0.1").strip() in ("0.0.0.0", "::", "")
 
 
+def _usage_telemetry(hub: Path) -> Check:
+    """Hubzoid's own anonymous usage counts (docs/telemetry.md). Information only."""
+    try:
+        from . import telemetry
+        from .telemetry import state
+
+        current = telemetry.status(hub, store=state.hosted())
+    except Exception as exc:  # noqa: BLE001
+        return Check("telemetry.usage", "info", f"Usage telemetry state unknown ({type(exc).__name__})")
+    if current.mode == "on":
+        return Check("telemetry.usage", "info",
+                     "Anonymous usage data is on. See what is sent: hubzoid telemetry show. "
+                     "Turn off: hubzoid telemetry off", {"mode": "on"})
+    if current.mode == "log":
+        return Check("telemetry.usage", "info", "Usage data is in log mode: printed, never sent.",
+                     {"mode": "log"})
+    return Check("telemetry.usage", "info", f"Anonymous usage data is off ({current.reason}).",
+                 {"mode": "off"})
+
+
 def _exposure() -> Check:
     host = os.environ.get("HUBZOID_HOST", "127.0.0.1").strip() or "0.0.0.0"
     if _exposed():
@@ -1016,6 +1036,7 @@ def run(hub: Path, *, fetch_secrets: bool = True) -> list[Check]:
         if google:
             checks.append(google)
         checks.append(_exposure())
+        checks.append(_usage_telemetry(hub))
         for optional in (_legacy_management_flag(), _mcp_access_group()):
             if optional:
                 checks.append(optional)

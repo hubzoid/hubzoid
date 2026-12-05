@@ -133,6 +133,15 @@ def _public_scheme(env: dict, *urls: str) -> str:
     return ""
 
 
+def _model_kind(model: str | None) -> str:
+    """The kind of model `init` set up, from a fixed list (never the id)."""
+    low = (model or "claude-local").strip().lower()
+    if low in ("claude-local", "codex-local"):
+        return low
+    prefix = low.split("/", 1)[0]
+    return prefix if prefix in ("openrouter", "anthropic", "openai", "bedrock") else "other"
+
+
 # ---------------------------------------------------------------------------
 # init
 # ---------------------------------------------------------------------------
@@ -499,6 +508,8 @@ def init(
         # Not a terminal (scripts, CI, image builds): never prompt. The .env keeps
         # MODEL=claude-local and the commented provider stanzas below it, as
         # before; choose another model with --model or by editing the .env.
+        _TELEMETRY_EXTRA.update(model_kind=_model_kind(selected_model), key_saved=bool(saved_key),
+                                interactive=_interactive())
         starter = _STARTER_ENV
         if selected_model:
             if any(c in selected_model for c in "\n\r#"):
@@ -3942,6 +3953,13 @@ _STARTER_ENV = """\
 # Full walkthrough: docs/slack.md.
 # SLACK_BOT_TOKEN=xoxb-...        # Bot User OAuth Token
 # SLACK_APP_TOKEN=xapp-...        # App-Level Token, scope connections:write
+
+# --- Anonymous usage data --------------------------------------------------
+# Hubzoid sends anonymous usage data (runs, versions, errors, rough location), never prompts,
+# replies, files, names or keys. See them: `hubzoid telemetry show`.
+# Off: HUBZOID_TELEMETRY=0 (or DO_NOT_TRACK=1). Print instead of send: log.
+# Details: docs/telemetry.md.
+# HUBZOID_TELEMETRY=0
 """
 
 
@@ -4523,5 +4541,159 @@ app.add_typer(apps_app, name="apps",
               rich_help_panel="Commands")
 
 
+from .telemetry.cli import telemetry_app as _telemetry_app  # noqa: E402
+
+app.add_typer(_telemetry_app, name="telemetry",
+              help="Anonymous usage data: see what is sent, turn it off or on.",
+              rich_help_panel="Commands")
+
+
+# ---------------------------------------------------------------------------
+# Entry point: the CLI plus its usage count (docs/telemetry.md)
+# ---------------------------------------------------------------------------
+# Long-lived or internal commands: the hub itself reports them (hub_started).
+_UNCOUNTED = frozenset({"run", "gateway", "service", "runner", "check-hub"})
+_UNCOUNTED_SUB = frozenset({("slack", "run"), ("inbound", "run"), ("telemetry", "show")})
+# Filled by `init` with the model it set up (a kind from a fixed list).
+_TELEMETRY_EXTRA: dict = {}
+
+
+def _telemetry_names(argv: list[str]) -> tuple[str | None, str | None]:
+    words = [a for a in argv if a and not a.startswith("-")]
+    return (words[0] if words else None), (words[1] if len(words) > 1 else None)
+
+
+def _registered(name: str | None, sub: str | None) -> tuple[str | None, str | None]:
+    """The command and subcommand as Hubzoid names them, else "other"."""
+    try:
+        group = typer.main.get_command(app)
+        cmd = group.commands.get(name) if name else None
+        if cmd is None:
+            return ("other" if name else None), None
+        subs = getattr(cmd, "commands", None)
+        if isinstance(subs, dict):
+            return name, (sub if sub in subs else ("other" if sub else None))
+        return name, None
+    except Exception:  # noqa: BLE001
+        return "other", None
+
+
+def _hub_here(argv: list[str]) -> Path | None:
+    for word in [a for a in argv if a and not a.startswith("-")][1:3] + ["."]:
+        try:
+            path = Path(word)
+            if path.is_dir() and (path / "AGENTS.md").is_file():
+                return path
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def _watch_ctrl_c():
+    """An event set when Ctrl-C arrives, keeping Python's own behaviour
+    (KeyboardInterrupt). None when another handler is installed."""
+    import threading
+
+    try:
+        if signal.getsignal(signal.SIGINT) is not signal.default_int_handler:
+            return None
+        hit = threading.Event()
+
+        def _on_int(signum, frame):
+            hit.set()
+            signal.default_int_handler(signum, frame)
+
+        signal.signal(signal.SIGINT, _on_int)
+        return hit
+    except (ValueError, OSError):  # not the main thread
+        return None
+
+
+def main() -> None:
+    """`hubzoid`: run the command, then queue its anonymous usage count. The
+    count never changes the command's output or exit code, and waits at most
+    half a second at exit."""
+    argv = sys.argv[1:]
+    name, sub = _telemetry_names(argv)
+    counted = bool(name) and name not in _UNCOUNTED and (name, sub) not in _UNCOUNTED_SUB \
+        and "--help" not in argv and "--version" not in argv
+    hub = None
+    if counted:
+        try:
+            from . import telemetry
+
+            hub = _hub_here(argv)
+            notice = telemetry.cli_notice(hub)
+            if notice and name != "telemetry":
+                sys.stderr.write(notice + "\n\n")  # as is: never re-wrapped
+                sys.stderr.flush()
+        except Exception:  # noqa: BLE001 - the notice never breaks a command
+            pass
+    started = time.monotonic()
+    outcome, error = "ok", None
+    interrupted = _watch_ctrl_c() if counted else None
+    try:
+        app()
+    except SystemExit as exc:
+        code = exc.code
+        if code not in (None, 0):
+            # Click turns Ctrl-C into "Aborted!" and exit code 1.
+            outcome = "cancelled" if code in (130, -2) or (interrupted and interrupted.is_set()) else "error"
+            if outcome == "error":
+                error = _exit_cause(exc)
+        raise
+    except KeyboardInterrupt:
+        outcome = "cancelled"
+        raise
+    except BaseException as exc:
+        outcome, error = "error", exc
+        raise
+    finally:
+        if counted:
+            _count_command(name, sub, hub, started, outcome, error)
+
+
+def _exit_cause(exc: BaseException) -> BaseException | None:
+    """The error behind a failed command's exit. A handler's
+    ``raise typer.Exit(1)`` inside ``except X`` keeps X as its cause or
+    context, and so does click turning the Exit into SystemExit. Follows
+    ``__cause__`` first, then ``__context__`` unless suppressed
+    (``from None``). None when there is no such error."""
+    import click
+
+    # typer.Exit is its own class (a RuntimeError), not click's Exit.
+    skip = (SystemExit, click.exceptions.Exit, click.exceptions.Abort, typer.Exit, typer.Abort)
+    current: BaseException | None = exc
+    for _ in range(6):
+        if current is None:
+            return None
+        if not isinstance(current, skip):
+            return current
+        if current.__cause__ is not None:
+            current = current.__cause__
+        elif current.__suppress_context__:
+            return None
+        else:
+            current = current.__context__
+    return None
+
+
+def _count_command(name, sub, hub, started, outcome, error) -> None:
+    """Queue the command's count. Never raises (it runs in main's finally,
+    so the command's own exit code always goes through)."""
+    try:
+        from . import telemetry
+        from .telemetry import switch as _switch
+
+        if not _switch.status(_switch.env(_switch.hub_env(hub))).active:
+            return  # off: not even the command tree is looked at
+        command, subcommand = _registered(name, sub)
+        telemetry.cli_command(command or "other", subcommand=subcommand,
+                              seconds=time.monotonic() - started, outcome=outcome, error=error,
+                              hub_dir=hub, extra=_TELEMETRY_EXTRA if command == "init" else None)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 if __name__ == "__main__":
-    app()
+    main()

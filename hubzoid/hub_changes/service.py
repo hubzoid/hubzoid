@@ -513,6 +513,9 @@ def apply(hub_dir: Path, change_id: int, *, actor: str, note: str | None = None)
         _set(hub_dir, ch["id"], ch["revision"], status="applied", commit_sha=sha, publish_state=publish,
              problem=problem)
     log.info("hub change #%s applied by %s (%s)", ch["id"], actor, sha or "no git")
+    from .. import telemetry
+
+    telemetry.milestone("first_correction_saved", hub_dir, store=True)  # once per install
     return get(hub_dir, ch["id"])
 
 

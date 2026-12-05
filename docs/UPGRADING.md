@@ -16,6 +16,14 @@ describe those releases as they were.
 - [Upgrading to 1.1 from 1.0.x](#upgrading-to-11-from-10x)
 - [Upgrading to 1.0.1 from 0.9.x](#upgrading-to-101-from-09x)
 
+## Upgrading to the next release
+
+No database change. Upgrade the package and restart.
+
+| What changes | What to do |
+|---|---|
+| **Anonymous usage data is on by default** ([what is sent](telemetry.md)). The first command prints a notice once and a hub logs one line at start. | Nothing, or turn them off: `hubzoid telemetry off`, or `HUBZOID_TELEMETRY=0` in the hub's `.env` or your provider's settings. When they are off, Hubzoid also turns off the Claude Code CLI's own usage reporting for `claude-local`. |
+
 ## Upgrading to 2.1.4
 
 No database change. Upgrade the package and restart.

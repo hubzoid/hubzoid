@@ -6,7 +6,7 @@ Used by the no-install clone path:
 """
 from __future__ import annotations
 
-from .cli import app
+from .cli import main
 
 if __name__ == "__main__":
-    app()
+    main()

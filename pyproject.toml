@@ -131,7 +131,7 @@ dev = [
 ]
 
 [project.scripts]
-hubzoid = "hubzoid.cli:app"
+hubzoid = "hubzoid.cli:main"
 
 [project.urls]
 Homepage = "https://hubzoid.com"
