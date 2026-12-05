@@ -74,16 +74,21 @@ class Sender:
             except queue.Empty:
                 pass
             try:
-                batch: list[dict] = []
+                batches: dict[tuple[str, str], list[dict]] = {}
                 for item in items:
                     try:
-                        batch.extend(_process(item))
+                        dest, events = _process(item)
+                        if dest and events:
+                            batches.setdefault(dest, []).extend(events)
                     except Exception as exc:  # noqa: BLE001
                         log.debug("telemetry: event skipped (%s)", type(exc).__name__)
-                if batch:
-                    self._post(batch)
-            except Exception as exc:  # noqa: BLE001 - a lost event stays lost
-                log.debug("telemetry: send failed (%s)", type(exc).__name__)
+                for (url, key), batch in batches.items():
+                    try:
+                        self._post(url, key, batch)
+                    except Exception as exc:  # noqa: BLE001 - a lost event stays lost
+                        log.debug("telemetry: send failed (%s)", type(exc).__name__)
+            except Exception as exc:  # noqa: BLE001
+                log.debug("telemetry: batch skipped (%s)", type(exc).__name__)
             finally:
                 for _ in items:
                     try:
@@ -92,11 +97,9 @@ class Sender:
                         pass
                 self.busy = 0
 
-    def _post(self, batch: list[dict]) -> None:
-        from . import switch
+    def _post(self, url: str, key: str, batch: list[dict]) -> None:
         from .. import __version__
 
-        url, key, _ours = switch.destination()
         if self.client is None:
             import httpx
 

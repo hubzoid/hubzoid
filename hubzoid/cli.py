@@ -4553,7 +4553,7 @@ app.add_typer(_telemetry_app, name="telemetry",
 # ---------------------------------------------------------------------------
 # Long-lived or internal commands: the hub itself reports them (hub_started).
 _UNCOUNTED = frozenset({"run", "gateway", "service", "runner", "check-hub"})
-_UNCOUNTED_SUB = frozenset({("slack", "run"), ("inbound", "run")})
+_UNCOUNTED_SUB = frozenset({("slack", "run"), ("inbound", "run"), ("telemetry", "show")})
 # Filled by `init` with the model it set up (a kind from a fixed list).
 _TELEMETRY_EXTRA: dict = {}
 
@@ -4589,6 +4589,26 @@ def _hub_here(argv: list[str]) -> Path | None:
     return None
 
 
+def _watch_ctrl_c():
+    """An event set when Ctrl-C arrives, keeping Python's own behaviour
+    (KeyboardInterrupt). None when another handler is installed."""
+    import threading
+
+    try:
+        if signal.getsignal(signal.SIGINT) is not signal.default_int_handler:
+            return None
+        hit = threading.Event()
+
+        def _on_int(signum, frame):
+            hit.set()
+            signal.default_int_handler(signum, frame)
+
+        signal.signal(signal.SIGINT, _on_int)
+        return hit
+    except (ValueError, OSError):  # not the main thread
+        return None
+
+
 def main() -> None:
     """`hubzoid`: run the command, then queue its anonymous usage count. The
     count never changes the command's output or exit code, and waits at most
@@ -4610,12 +4630,14 @@ def main() -> None:
             pass
     started = time.monotonic()
     outcome, error = "ok", None
+    interrupted = _watch_ctrl_c() if counted else None
     try:
         app()
     except SystemExit as exc:
         code = exc.code
         if code not in (None, 0):
-            outcome = "cancelled" if code in (130, -2) else "error"
+            # Click turns Ctrl-C into "Aborted!" and exit code 1.
+            outcome = "cancelled" if code in (130, -2) or (interrupted and interrupted.is_set()) else "error"
         raise
     except KeyboardInterrupt:
         outcome = "cancelled"
@@ -4625,15 +4647,24 @@ def main() -> None:
         raise
     finally:
         if counted:
-            try:
-                from . import telemetry
+            _count_command(name, sub, hub, started, outcome, error)
 
-                command, subcommand = _registered(name, sub)
-                telemetry.cli_command(command or "other", subcommand=subcommand,
-                                      seconds=time.monotonic() - started, outcome=outcome, error=error,
-                                      hub_dir=hub, extra=_TELEMETRY_EXTRA if command == "init" else None)
-            except Exception:  # noqa: BLE001
-                pass
+
+def _count_command(name, sub, hub, started, outcome, error) -> None:
+    """Queue the command's count. Never raises (it runs in main's finally,
+    so the command's own exit code always goes through)."""
+    try:
+        from . import telemetry
+        from .telemetry import switch as _switch
+
+        if not _switch.status(_switch.env(_switch.hub_env(hub))).active:
+            return  # off: not even the command tree is looked at
+        command, subcommand = _registered(name, sub)
+        telemetry.cli_command(command or "other", subcommand=subcommand,
+                              seconds=time.monotonic() - started, outcome=outcome, error=error,
+                              hub_dir=hub, extra=_TELEMETRY_EXTRA if command == "init" else None)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 if __name__ == "__main__":

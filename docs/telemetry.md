@@ -29,18 +29,28 @@ HUBZOID_TELEMETRY=0
 DO_NOT_TRACK=1
 ```
 
+`hubzoid telemetry off` takes effect at once, also in a hub that is running. A
+change to a running hub's `.env` or environment takes effect when the hub
+restarts. An off anywhere wins: `HUBZOID_TELEMETRY=0` in the hub's `.env` turns
+it off even when your shell says otherwise.
+
 `hubzoid telemetry on` undoes `hubzoid telemetry off`. `hubzoid telemetry status`
 says whether it is on and what decided it.
 
 It is also off, with nothing to set, when:
 
 - the `CI` variable is set (GitHub Actions, GitLab CI and most CI services set it),
-- Hubzoid runs inside a test run (pytest).
+  unless you point `HUBZOID_TELEMETRY_URL` at your own destination,
+- Hubzoid runs inside a test run (pytest), unless the destination is on the same
+  computer (a local test collector).
+
+When a hosted hub cannot read its saved setting (its database is down), nothing
+is sent until it can.
 
 When Hubzoid's counts are off, Hubzoid also turns off the usage reporting of
 the Claude Code CLI it starts for `claude-local`
-(`DISABLE_TELEMETRY` and `DISABLE_ERROR_REPORTING`). Codex analytics is always
-off in Hubzoid.
+(`DISABLE_TELEMETRY` and `DISABLE_ERROR_REPORTING`). A running hub passes this
+to Claude Code when it next restarts. Codex analytics is always off in Hubzoid.
 
 ## See exactly what is sent
 
@@ -122,8 +132,9 @@ names are never sent.
 
 ### `run_finished`
 
-One per finished chat turn, workflow run, scheduled task or eval run, up to 200
-per process per day. The daily summary counts the rest.
+One per finished chat turn, task handed over through MCP, workflow run,
+markdown task or eval run, up to 200 per process per day. The daily summary
+counts the rest. A run that waits for a person is counted when it finishes.
 
 | Field | Values |
 |---|---|
@@ -132,7 +143,7 @@ per process per day. The daily summary counts the rest.
 | `surface` | `web`, `api`, `slack`, `whatsapp`, `telegram`, `email`, `mcp`, `workflow`, `github` |
 | `runtime`, `provider` | As in `hub_started` |
 | `model` | A public model id from LiteLLM's published model list, `claude-local` or `codex-local`. A custom or private model name becomes `other` |
-| `outcome` | `ok`, `error`, `cancelled`, `stopped` |
+| `outcome` | `ok`, `error`, `cancelled`, `stopped` (a workflow that stopped itself cleanly). An eval run with a failed case is `error` |
 | `duration` | As in `cli_command` |
 | `error_type` | As in `cli_command`, or a fixed failure kind such as `rate_limit` |
 

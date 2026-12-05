@@ -198,7 +198,9 @@ def register(DBOS, hub_dir: Path, hub_name: str) -> None:
 
             took = (datetime.now() - datetime.fromisoformat(started)).total_seconds()
             model = getattr(_task(task_name, overrides or {}), "model", None) or os.environ.get("MODEL")
-            telemetry.run_finished(hub_dir, kind="task", trigger="event" if claimed else "schedule",
+            from ..usage import markdown_origin
+
+            telemetry.run_finished(hub_dir, kind="task", trigger=markdown_origin(DBOS.workflow_id, claimed),
                                    surface="workflow", model=model,
                                    outcome="ok" if outcome["result"] == "done" else (
                                        "error" if outcome["result"] == "error" else "stopped"),

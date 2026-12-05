@@ -40,6 +40,9 @@ def status(hub_dir: Path | None = None, *, store: bool = False) -> switch.Status
     """The full status, a saved off included (reads the config file)."""
     try:
         values = switch.env(None if store else switch.hub_env(hub_dir))
+        current = switch.status(values)
+        if not current.on:  # the environment decides first: no file or store is read
+            return current
         return switch.status(values, saved_off=state.saved_off(hub_dir, store=store))
     except Exception:  # noqa: BLE001
         return switch.Status("off", "could not read the telemetry settings")
@@ -62,7 +65,7 @@ def dependency_env(hub_dir: Path | None = None) -> dict[str, str]:
             hub_dir = Path(os.environ["HUBZOID_HUB_DIR"])
         store = hub_dir is not None and state.hosted()
         values = switch.env(None if store else switch.hub_env(hub_dir))
-        if switch.status(values, saved_off=_saved_off(hub_dir, store)).on:
+        if switch.status(values).on and not _known_off(hub_dir, store):
             return {}
     except Exception:  # noqa: BLE001
         pass
@@ -92,7 +95,9 @@ def capture(event: str, props, hub_dir: Path | None = None, *, store: bool = Fal
             return
         item = (event, props, Path(hub_dir) if hub_dir else None, time.time(), store)
         if mode == "log":
-            _print(item, values)
+            # Printed on the sender thread too: building an event can read
+            # files and the store, which a caller never waits for.
+            sender.get().put(("log", item, values))
             return
         sender.get().put(item)
     except Exception as exc:  # noqa: BLE001
@@ -124,6 +129,11 @@ def run_finished(hub_dir: Path | None, *, kind: str, trigger: str | None = None,
             _runs.clear()
         _runs[day] = count
         if count > RUN_CAP:
+            # Sampled out, but a first-time milestone it reaches still counts.
+            for name in _follow_ups("run_finished", {"kind": kind, "trigger": trigger, "outcome": outcome},
+                                    None):
+                if name not in _claimed:
+                    milestone(name, hub_dir, store=hub_dir is not None)
             return
         props = {"kind": kind, "trigger": trigger, "surface": surface, "_model": model,
                  "outcome": outcome, "duration": schema.duration(seconds),
@@ -140,16 +150,26 @@ def milestone(name: str, hub_dir: Path | None = None, *, store: bool = False) ->
 
 # ---- the sender thread's side -----------------------------------------------------
 
-def _process(item) -> list[dict]:
-    """Turn a queued item into the events to post (none when off)."""
+def _process(item) -> tuple[tuple[str, str] | None, list[dict]]:
+    """Turn a queued item into ((url, key), the events to post); no events
+    when off. The destination comes from the same settings as the switch, so
+    a hub's own HUBZOID_TELEMETRY_URL is where its events go."""
+    if item[0] == "log":
+        _print(item[1], item[2])
+        return None, []
     event, props, hub_dir, ts, store = item
     values = switch.env(None if store else switch.hub_env(hub_dir))
-    if not switch.status(values, saved_off=_saved_off(hub_dir, store)).on:
-        return []
-    where = state.for_install(hub_dir if store else None)
+    reads_store = store or state.hosted()
+    if not switch.status(values).on or _saved_off(hub_dir, reads_store):
+        return None, []
+    url, key, _ours = switch.destination(values)
+    dest = (url, key)
+    # One install per deployment: a CLI command on a hosted hub uses the
+    # hub's store too, like the hub itself.
+    where = state.for_install(hub_dir if reads_store else None)
     install, created = where.install_id(create=True)
     if not install:
-        return []
+        return None, []
     raw = props() if callable(props) else dict(props)
     out: list[dict] = []
     if created and _claim(where, "installed"):
@@ -157,12 +177,21 @@ def _process(item) -> list[dict]:
     if event == "milestone":
         if _claim(where, raw.get("name")):
             out.append(_envelope("milestone", raw, install, hub_dir, ts, values, store))
-        return out
+        return _last_check(dest, out, hub_dir, reads_store)
     out.append(_envelope(event, raw, install, hub_dir, ts, values, store))
     for name in _follow_ups(event, raw, hub_dir):
         if _claim(where, name):
             out.append(_envelope("milestone", {"name": name}, install, hub_dir, ts, values, store))
-    return out
+    return _last_check(dest, out, hub_dir, reads_store)
+
+
+def _last_check(dest, events: list[dict], hub_dir: Path | None, store: bool):
+    """Right before the post: an off saved while the events were built still
+    stops them."""
+    if events and state.saved_off(hub_dir, store=store):
+        _remember_off(hub_dir, store, "saved")
+        return None, []
+    return dest, events
 
 
 def _follow_ups(event: str, raw: dict, hub_dir: Path | None) -> list[str]:
@@ -195,16 +224,32 @@ def _claim(where, name: str | None) -> bool:
 
 
 def _saved_off(hub_dir: Path | None, store: bool) -> str | None:
+    """A saved off, read fresh each time (an "on" is never cached, so an off
+    counts at once). An off found is remembered for two seconds."""
     key = ("off", str(hub_dir), store)
     now = time.monotonic()
     with _cache_lock:
         hit = _cache.get(key)
-        if hit and now - hit[0] < 2:
+        if hit and hit[1] and now - hit[0] < 2:
             return hit[1]
     found = state.saved_off(hub_dir, store=store)
-    with _cache_lock:
-        _cache[key] = (now, found)
+    _remember_off(hub_dir, store, found)
     return found
+
+
+def _remember_off(hub_dir: Path | None, store: bool, found: str | None) -> None:
+    with _cache_lock:
+        _cache[("off", str(hub_dir), store)] = (time.monotonic(), found)
+        _cache[("known", str(hub_dir), store)] = found
+
+
+def _known_off(hub_dir: Path | None, store: bool) -> bool:
+    """Without waiting on a database: the last saved-off state the sender
+    thread read, else the user config file alone."""
+    with _cache_lock:
+        if ("known", str(hub_dir), store) in _cache:
+            return bool(_cache[("known", str(hub_dir), store)])
+    return bool(state.saved_off(hub_dir, store=False))
 
 
 def _project_id(hub_dir: Path) -> str | None:
@@ -301,7 +346,6 @@ def cli_notice(hub_dir: Path | None = None) -> str | None:
         files = state.FileState()
         if files.notice_shown() or not files.writable():
             return None
-        files.mark_notice()
-        return NOTICE
+        return NOTICE if files.mark_notice() else None  # busy lock: next time
     except Exception:  # noqa: BLE001
         return None

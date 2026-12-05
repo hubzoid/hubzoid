@@ -109,7 +109,7 @@ _VERSION = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,31}$")
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 _ERROR = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
-_MODEL = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,63}$")
+_MODEL = re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,79}$")  # only ids from the public table pass
 _MAX_COUNT = 10_000_000
 _MAX_LIST = 50
 

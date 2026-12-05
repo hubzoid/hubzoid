@@ -161,6 +161,8 @@ def test_models_from_the_public_list_only():
     assert schema.resolve_model("my-company/llama-finetune-v3")[1] == "other"
     assert schema.clean("run_finished", {"model": SECRETS[4]})["model"] == "other"
     assert schema.resolve_model(None) == (None, None)
+    kept = schema.clean("run_finished", {"model": "openrouter/anthropic/claude-haiku-4.5"})["model"]
+    assert kept in ("openrouter/anthropic/claude-haiku-4.5", "anthropic/claude-haiku-4.5", "claude-haiku-4.5")
 
 
 def test_error_types_from_known_modules_only():
@@ -294,6 +296,7 @@ def test_env_off_never_queues(collector, home, monkeypatch, var, value):
 def test_log_mode_prints_and_sends_nothing(collector, home, monkeypatch, capsys):
     monkeypatch.setenv("HUBZOID_TELEMETRY", "log")
     telemetry.cli_command("doctor", outcome="error", error=ValueError("bad " + SECRETS[2]))
+    telemetry.flush(5)
     err = capsys.readouterr().err
     assert '"event": "cli_command"' in err and '"error_type": "ValueError"' in err
     assert SECRETS[2] not in err
@@ -414,3 +417,80 @@ def test_cli_notice_printed_once(cli_env):
     second = _cli(["version"], cli_env)
     assert "anonymous usage counts" in first.stderr
     assert "anonymous usage counts" not in second.stderr
+
+
+def test_hub_env_destination_is_used(home, tmp_path, monkeypatch):
+    """A hub's own HUBZOID_TELEMETRY_URL is where its events go, CI or not."""
+    own = Collector()
+    try:
+        monkeypatch.setenv("CI", "true")
+        hub = tmp_path / "hub"
+        hub.mkdir()
+        (hub / "AGENTS.md").write_text("# hub\n")
+        (hub / ".env").write_text(f"HUBZOID_TELEMETRY_URL={own.url}\nHUBZOID_TELEMETRY_KEY=phc_mine\n")
+        telemetry.cli_command("doctor", hub_dir=hub)
+        telemetry.flush(5)
+        events = own.wait(2)
+        assert [e["event"] for e in events] == ["milestone", "cli_command"]
+        assert own.batches[0]["body"]["api_key"] == "phc_mine"
+    finally:
+        own.close()
+
+
+def test_hub_env_off_wins_over_shell(tmp_path, monkeypatch):
+    monkeypatch.setenv("HUBZOID_TELEMETRY", "1")
+    monkeypatch.setenv("DO_NOT_TRACK", "0")
+    assert switch.env({"HUBZOID_TELEMETRY": "0"})["HUBZOID_TELEMETRY"] == "0"
+    assert switch.env({"DO_NOT_TRACK": "1"})["DO_NOT_TRACK"] == "1"
+    assert switch.env({"HUBZOID_TELEMETRY": "1"})["HUBZOID_TELEMETRY"] == "1"
+
+
+def test_off_never_touches_the_hosted_store(home, tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    monkeypatch.setenv("HUBZOID_DATA_DIR", str(data))
+    monkeypatch.setenv("DO_NOT_TRACK", "1")
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    assert telemetry.cli_notice(hub) is None
+    assert telemetry.status(hub).mode == "off"
+    assert telemetry.dependency_env(hub)["DISABLE_TELEMETRY"] == "1"
+    assert not any(p.suffix == ".db" for p in tmp_path.rglob("*"))
+    assert state.StoreState(hub).disabled() is False  # no store: nothing saved, none made
+    assert not any(p.suffix == ".db" for p in tmp_path.rglob("*"))
+
+
+def test_test_guard_allows_only_a_local_collector(monkeypatch):
+    assert switch.status({"HUBZOID_TELEMETRY_URL": "https://ph.example.com"}).mode == "off"
+    assert switch.status({"HUBZOID_TELEMETRY_URL": "http://127.0.0.1:8"}).mode == "on"
+
+
+def test_unreadable_hosted_setting_fails_closed(home, tmp_path, monkeypatch):
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    monkeypatch.setattr(state.StoreState, "disabled", lambda self: (_ for _ in ()).throw(OSError("db down")))
+    assert "could not be read" in state.saved_off(hub, store=True)
+
+
+def test_milestones_still_claimed_past_the_cap(collector, home, monkeypatch):
+    monkeypatch.setattr(telemetry, "RUN_CAP", 1)
+    telemetry.run_finished(None, kind="chat", outcome="error")
+    telemetry.run_finished(None, kind="chat", outcome="ok")  # sampled out, but the first answer
+    telemetry.flush(5)
+    names = [(e["event"], e["properties"].get("name")) for e in collector.wait(3)]
+    assert ("milestone", "first_answer") in names
+    assert [n for n in names if n[0] == "run_finished"] == [("run_finished", None)]
+
+
+def test_notice_skipped_when_lock_is_busy(home, monkeypatch):
+    monkeypatch.setattr(switch, "_under_pytest", lambda: False)
+    import fcntl
+
+    folder = state.FileState().folder
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / "telemetry.lock", "a+") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        started = time.monotonic()
+        assert telemetry.cli_notice() is None
+        assert time.monotonic() - started < 0.5
+    assert telemetry.cli_notice() == telemetry.NOTICE

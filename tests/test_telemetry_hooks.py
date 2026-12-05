@@ -47,6 +47,10 @@ def test_hub_facts_are_counts_only(hub, monkeypatch):
     assert facts["schedules"] == 1 and facts["evals"] == 1 and facts["knowledge_files"] == 1
     assert facts["runtime"] == "litellm" and facts["provider"] == "openrouter"
     assert facts["slack"] is True and facts["own_material"] is False
+    assert facts["connectors"] == 2
+    (hub / "workflows" / "weekly_report").mkdir()
+    (hub / "workflows" / "weekly_report" / "flow.py").write_text("x")
+    assert hub_lib.facts(hub)["workflows"] == 2
     text = repr(facts)
     for name in ("Acme", "cfo-helper", "month_end", "daily-close", "acme-erp", "xoxb"):
         assert name not in text
@@ -118,19 +122,24 @@ def test_workflow_counted_once_and_not_when_parked(runs, hub):
 def test_eval_runs_counted_on_success_and_failure(runs, hub, monkeypatch):
     from hubzoid.evals import suite
 
+    class Suite:
+        ok = True
+
     async def fine(*a, **kw):
-        return Path("r.json"), "suite"
+        return Path("r.json"), Suite()
 
     async def broken(*a, **kw):
         raise RuntimeError("judge down")
 
     monkeypatch.setattr(suite, "_arun_cases", fine)
-    assert asyncio.run(suite.arun_cases(hub, [], trigger="schedule")) == (Path("r.json"), "suite")
+    assert asyncio.run(suite.arun_cases(hub, [], trigger="schedule"))[0] == Path("r.json")
+    Suite.ok = False
+    asyncio.run(suite.arun_cases(hub, [], trigger="ci"))
     monkeypatch.setattr(suite, "_arun_cases", broken)
     with pytest.raises(RuntimeError):
         asyncio.run(suite.arun_cases(hub, [], trigger="cli"))
     assert [(r["kind"], r["trigger"], r["outcome"]) for r in runs] == [
-        ("eval", "schedule", "ok"), ("eval", "cli", "error")]
+        ("eval", "schedule", "ok"), ("eval", "ci", "error"), ("eval", "cli", "error")]
     assert "model" not in runs[0]
 
 

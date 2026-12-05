@@ -699,8 +699,8 @@ async def _stream(rt, prompt: str, model: str, chat_id: str,
             # there); build the OpenAI usage envelope for the final chunk.
             raw_usage = _request_ctx.drain_usage()
             usage = _usage_envelope(raw_usage)
-        counted = True  # _record_turn counts the finished turn
         await _record_turn(hub_dir, identity, chat_id, raw_usage, started)
+        counted = True  # _record_turn counted the finished turn
 
         if shown is not None:
             shown = None

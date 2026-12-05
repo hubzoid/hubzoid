@@ -64,11 +64,14 @@ def own_material(hub_dir: Path) -> bool:
 
 
 def _connectors(hub_dir: Path) -> int:
+    """MCP servers in the hub's .mcp.json files (root and connectors/)."""
+    paths = [p for p in (hub_dir / ".mcp.json",) if p.is_file()]
     folder = _bucket(hub_dir, "connectors")
-    if folder is None:
-        return 0
+    if folder is not None and folder.is_dir():
+        paths += [p for p in folder.glob("*.json") if p.is_file()][:50]
+        paths += [p for p in folder.glob(".mcp.json") if p.is_file() and p not in paths]
     count = 0
-    for path in _files(folder, ("*.json",)):
+    for path in dict.fromkeys(paths):
         try:
             data = json.loads(path.read_text())
             count += len((data or {}).get("mcpServers") or {})
@@ -94,6 +97,21 @@ def _sandbox(hub_dir: Path) -> bool:
     return False
 
 
+def _workflows(folder: Path | None) -> int:
+    """Workflow definitions: a top-level .py or .md file, or a folder holding Python."""
+    if folder is None or not folder.is_dir():
+        return 0
+    count = 0
+    for path in list(folder.iterdir())[:_SCAN_CAP]:
+        if path.name.startswith((".", "_")):
+            continue
+        if path.is_file() and path.suffix in (".py", ".md") and path.name.lower() != "readme.md":
+            count += 1
+        elif path.is_dir() and any(path.glob("*.py")):
+            count += 1
+    return count
+
+
 def facts(hub_dir: Path) -> dict:
     """The hub_started fields. Counts and booleans only."""
     hub_dir = Path(hub_dir)
@@ -108,8 +126,7 @@ def facts(hub_dir: Path) -> dict:
     return {
         "agents": len(_files(_bucket(hub_dir, "agents"), ("*.md",))) + (1 if (hub_dir / "AGENTS.md").is_file() else 0),
         "skills": skill_count,
-        "workflows": len([p for p in _files(_bucket(hub_dir, "workflows"), ("*.py", "*.md"))
-                          if p.name != "__init__.py"]),
+        "workflows": _workflows(_bucket(hub_dir, "workflows")),
         "schedules": len(_files(_bucket(hub_dir, "schedule"), ("*.md",))),
         "evals": len(_files(_bucket(hub_dir, "evals"), ("*.md",))),
         "knowledge_files": len(_files(_bucket(hub_dir, "knowledge"), recursive=True)),
@@ -151,7 +168,8 @@ def summary(hub_dir: Path, day: datetime) -> dict | None:
     where = "hub = :hub AND ts >= :since AND ts < :until"
     with engine.connect() as conn:
         row = conn.execute(text(
-            "SELECT COUNT(*) AS calls, COUNT(DISTINCT subject) AS people, "
+            "SELECT COUNT(*) AS calls, "
+            "COUNT(DISTINCT CASE WHEN subject LIKE 'workflow:%' THEN NULL ELSE subject END) AS people, "
             "SUM(CASE WHEN kind = 'chat' THEN 1 ELSE 0 END) AS chat_turns, "
             "SUM(CASE WHEN kind = 'chat' AND status <> 'ok' THEN 1 ELSE 0 END) AS chat_errors, "
             "SUM(CASE WHEN surface = 'workflow' THEN 1 ELSE 0 END) AS workflow_calls, "

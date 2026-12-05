@@ -57,7 +57,13 @@ def env(extra: dict | None = None) -> dict:
     values for keys the process does not set (CLI commands run in a hub)."""
     out = {k: os.environ[k] for k in _KEYS if k in os.environ}
     for k, v in (extra or {}).items():
-        if k in _KEYS and k not in out and v is not None:
+        if k not in _KEYS or v is None:
+            continue
+        if k not in out:
+            out[k] = v
+        elif k == "DO_NOT_TRACK" and _clean(v) in TRUE_VALUES:
+            out[k] = v  # any one off wins
+        elif k == ENV and _clean(v) in OFF_VALUES | {"log"} and _clean(out[k]) not in OFF_VALUES:
             out[k] = v
     return out
 
@@ -109,9 +115,15 @@ def status(values: dict | None = None, *, saved_off: str | None = None) -> Statu
     if (values.get("CI") or "").strip() and _clean(values.get("CI")) not in OFF_VALUES:
         if destination(values)[2]:
             return Status("off", "CI is set")
-    if _under_pytest() and destination(values)[2]:
+    if _under_pytest() and not _local(destination(values)[0]):
         return Status("off", "running under Hubzoid's tests")
     return Status("on", "on by default")
+
+
+def _local(url: str) -> bool:
+    from urllib.parse import urlsplit
+
+    return (urlsplit(url).hostname or "") in ("127.0.0.1", "localhost", "::1")
 
 
 def _under_pytest() -> bool:

@@ -60,14 +60,15 @@ class FileState:
             probe = probe.parent
         return os.access(probe, os.W_OK)
 
-    def update(self, change) -> dict | None:
-        """Apply ``change(data) -> data`` under a lock; the new data, or None."""
+    def update(self, change, *, blocking: bool = True) -> dict | None:
+        """Apply ``change(data) -> data`` under a lock; the new data, or None.
+        ``blocking=False``: give up at once when another process holds the lock."""
         from .._file_lock import lock, unlock
 
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             with open(self.folder / "telemetry.lock", "a+") as fh:
-                lock(fh)
+                lock(fh, blocking=blocking)
                 try:
                     data = change(self.read())
                     tmp = self.path.with_name(f".{FILE}.{os.getpid()}.tmp")
@@ -109,8 +110,9 @@ class FileState:
     def notice_shown(self) -> bool:
         return bool(self.read().get("notice_shown"))
 
-    def mark_notice(self) -> None:
-        self.update(lambda d: {**d, "notice_shown": int(time.time())})
+    def mark_notice(self) -> bool:
+        """Saved without waiting (a command never waits on the notice)."""
+        return self.update(lambda d: {**d, "notice_shown": int(time.time())}, blocking=False) is not None
 
     def claim(self, name: str) -> bool:
         """True once per name: the first caller wins, across processes."""
@@ -177,14 +179,20 @@ class StoreState:
         try:
             import sqlalchemy as sa
 
-            from ..auth.schema import engine_for, settings
+            from .. import db
+            from ..auth.schema import settings
 
-            with engine_for(self.hub_dir).connect() as conn:
+            url = db.operational_url(self.hub_dir)
+            if url.startswith("sqlite") and not Path(url.split("///", 1)[-1]).is_file():
+                return False  # no store yet: nothing saved, and none is made here
+            # The plain engine: reading a switch never migrates the store.
+            with db.operational_engine(self.hub_dir).connect() as conn:
                 row = conn.execute(sa.select(settings.c.value).where(
                     settings.c.key == _PREFIX + "disabled")).first()
             return bool(row) and row[0] == "1"
         except Exception:  # noqa: BLE001
-            return False
+            # Unreadable is not "on": the caller drops the event (fail closed).
+            raise
 
     def set_disabled(self, off: bool) -> bool:
         try:
@@ -230,16 +238,17 @@ def for_install(hub_dir: Path | None) -> FileState | StoreState:
 
 def saved_off(hub_dir: Path | None, *, store: bool = False) -> str | None:
     """Where a saved off was found, or None. ``store``: also read the hub's
-    operational store (hub processes, and CLI commands on a hosted hub)."""
+    operational store (hub processes and the sender thread of a hosted hub;
+    never the caller of a CLI command, which must not wait on a database)."""
     try:
         if FileState().disabled():
             return "this computer"
     except Exception:  # noqa: BLE001
         pass
-    if hub_dir is not None and (store or hosted()):
+    if hub_dir is not None and store:
         try:
             if StoreState(Path(hub_dir)).disabled():
                 return "this hub"
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:  # noqa: BLE001 - fail closed: nothing is sent while it can't be read
+            return "this hub (its setting could not be read)"
     return None

@@ -85,8 +85,9 @@ async def arun_cases(hub_dir: Path, cases: Iterable[EvalCase], *, judge: bool = 
                                outcome="cancelled" if cancelled else "error",
                                seconds=_time.monotonic() - started, error=None if cancelled else exc)
         raise
-    telemetry.run_finished(Path(hub_dir), kind="eval", trigger=trigger, surface=None, outcome="ok",
-                           seconds=_time.monotonic() - started)
+    ok = bool(getattr(out[1], "ok", True))
+    telemetry.run_finished(Path(hub_dir), kind="eval", trigger=trigger, surface=None,
+                           outcome="ok" if ok else "error", seconds=_time.monotonic() - started)
     return out
 
 
