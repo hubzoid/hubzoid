@@ -15,7 +15,9 @@ All notable changes to Hubzoid. Versions follow the package version in
   `hubzoid telemetry off`, `HUBZOID_TELEMETRY=0` or `DO_NOT_TRACK=1`; it is
   also off in CI and test runs. `hubzoid telemetry show` prints exactly what
   is sent, and `HUBZOID_TELEMETRY=log` prints each event instead of sending
-  it. Every event and field: [docs/telemetry.md](docs/telemetry.md).
+  it. Repeats are folded, so a loop or a restarting hub sends each kind of
+  event 3 times a day and then one counted event an hour at most. Every
+  event and field: [docs/telemetry.md](docs/telemetry.md).
 
 ## [2.1.4]
 

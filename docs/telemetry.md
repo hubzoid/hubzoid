@@ -108,6 +108,29 @@ your computer or your account.
 
 There are six events.
 
+### Loops and repeats
+
+A schedule every minute, an assistant that runs `hubzoid status` in a loop or
+a hub that keeps restarting should not send thousands of identical events.
+So repeats are folded:
+
+- Two events are the same kind when everything but their numbers matches,
+  such as a `status` command that worked, or a scheduled workflow run on one
+  model that failed at one place.
+- Each kind is sent as it happens the first 3 times in a UTC day.
+- Later ones are counted, and go out at most once an hour per kind as one
+  event of the same name with `count` (how many it stands for). Its numbers
+  (`seconds`, `tool_calls`, `uptime`, `runs`) are then totals, and
+  `seconds_max` is the slowest. An event without `count` stands for one.
+- The counts are kept next to the install id (in
+  `~/.config/hubzoid/telemetry-folds.json`, or the hosted hub's database), so
+  short commands and restarts are counted too. What a process held goes out
+  with the next event, command or hourly check.
+
+A new kind of event, such as a new error, is always sent at once. A
+scheduled workflow that runs every minute sends about 27 events a day and
+they add up to all 1,440 runs.
+
 ### `cli_command`
 
 One per `hubzoid` command you run. Long-running commands (`hubzoid run`,
@@ -126,6 +149,7 @@ the hub itself instead.
 | `model_kind` | `init` only: `claude-local`, `codex-local`, `openrouter`, `anthropic`, `openai`, `bedrock` or `other` |
 | `key_saved` | `init` only: whether a provider key was saved. Never the key |
 | `interactive` | `init` only: whether it ran at a terminal |
+| `count`, `seconds_max` | Folded repeats only (see above) |
 
 No arguments, paths, hub names or option values are sent.
 
@@ -141,12 +165,13 @@ names are never sent.
 | `provider` | The model provider, such as `anthropic` or `openrouter`, from a fixed list |
 | `sign_in`, `mcp_server`, `postgres`, `sandbox`, `slack`, `whatsapp`, `telegram`, `email`, `gateway` | Whether each is turned on |
 | `own_material` | Whether the hub holds knowledge files beyond the starter sample |
+| `count` | Folded restarts with the same setup only (see above) |
 
 ### `run_finished`
 
 One per finished chat turn, task handed over through MCP, workflow run,
-markdown task or eval run, up to 200 per process per day. The daily summary
-counts the rest. A run that waits for a person is counted when it finishes.
+markdown task or eval run, with repeats folded (see above). A run that waits
+for a person is counted when it finishes.
 
 | Field | Values |
 |---|---|
@@ -160,6 +185,7 @@ counts the rest. A run that waits for a person is counted when it finishes.
 | `error_type` | As in `cli_command`, or a fixed failure kind such as `rate_limit` |
 | `error_where`, `error_line` | As in `cli_command` |
 | `tool_calls` | Chat only: how many tool calls the answer made. Never which tools |
+| `count`, `seconds_max` | Folded repeats only (see above) |
 
 ### `hub_stopped`
 
@@ -171,6 +197,7 @@ with several hub processes sends one per process.
 | `uptime` | How long the process ran, in seconds |
 | `runs` | Runs it finished |
 | `reason` | `stopped` |
+| `count` | Folded repeats only (see above) |
 
 ### `milestone`
 
