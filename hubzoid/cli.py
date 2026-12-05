@@ -4625,7 +4625,8 @@ def main() -> None:
             hub = _hub_here(argv)
             notice = telemetry.cli_notice(hub)
             if notice and name != "telemetry":
-                Console(stderr=True).print(f"[dim]{escape(notice)}[/dim]")
+                sys.stderr.write(notice + "\n\n")  # as is: never re-wrapped
+                sys.stderr.flush()
         except Exception:  # noqa: BLE001 - the notice never breaks a command
             pass
     started = time.monotonic()

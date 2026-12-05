@@ -329,9 +329,10 @@ def _print(item, values: dict) -> None:
 # ---- notices ----------------------------------------------------------------------
 
 NOTICE = (
-    "Hubzoid sends anonymous usage counts (commands, runs, versions, errors by type) so we can\n"
-    "see what works. Never prompts, replies, files, names or keys. See exactly what is sent:\n"
-    f"`hubzoid telemetry show`. Turn it off: `hubzoid telemetry off`. {DOCS_URL}"
+    "Hubzoid sends anonymous usage counts (commands, runs, versions, error types)\n"
+    "so we can see what works. Never prompts, replies, files, names or keys.\n"
+    "See what is sent: hubzoid telemetry show   Turn off: hubzoid telemetry off\n"
+    f"Details: {DOCS_URL}"
 )
 START_LINE = ("Anonymous usage counts are on. See what is sent: hubzoid telemetry show. "
               "Turn off: hubzoid telemetry off")

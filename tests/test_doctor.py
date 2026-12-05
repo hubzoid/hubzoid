@@ -20,7 +20,7 @@ STABLE_IDS = {
     "secrets.names", "auth.google_merge",
     "ui.mode", "ui.openwebui_extra", "ui.openwebui_data", "exposure.local_mode", "deployment.key",
     "tools.legacy_management_flag", "access.who", "mcp.access_group", "tools.schemas", "files.s3",
-    "connectors.files", "agents.mode",
+    "connectors.files", "agents.mode", "telemetry.usage",
 }
 
 
