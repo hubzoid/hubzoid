@@ -1,0 +1,1 @@
+import{a as e}from"./App-eS7oPqEZ.js";export{e as copyText};
