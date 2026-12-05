@@ -135,6 +135,9 @@ def claude_login():
     key_set = any(os.environ.get(k) for k in _API_KEY_VARS)
     gateway = bool(os.environ.get("ANTHROPIC_BASE_URL"))
     probe_env = {k: v for k, v in os.environ.items() if gateway or k not in _API_KEY_VARS}
+    from .telemetry import dependency_env
+
+    probe_env.update(dependency_env())
     login, definite = Login("claude-local", False, api_key_in_env=key_set), False
     why = "`claude auth status` gave no readable answer"
     try:
@@ -314,6 +317,10 @@ def _child_env(model: str | None = None) -> dict[str, str]:
         from .loaders.mcp import call_timeout
 
         out["MCP_TOOL_TIMEOUT"] = str(int(call_timeout() * 1000))
+    # Hubzoid's usage counts off: Claude Code's own telemetry off too.
+    from .telemetry import dependency_env
+
+    out.update(dependency_env())
     return out
 
 

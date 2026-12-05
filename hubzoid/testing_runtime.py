@@ -35,6 +35,10 @@ message. Keywords combine; the parts run in this order:
             ``HUBZOID_TEST_CONNECTOR_TOOL`` (default ``list_orders``), through
             the same connectors, headers and checks a reply uses
   whatpage  says what page context came with the message (``hubzoid.embed``)
+  calltool  one real call of any tool in the gated registry, written in the
+            request as ``calltool <tool_name> {json arguments}``, so a test can
+            drive save_memory, save_learning, note_correction or offer_to_keep
+            exactly as the agent would
   feedback  one ``record_feedback`` call, when the deployment offers that tool:
             ``negative`` in the request makes the rating negative, the first
             sentence is the person's quote and the rest their comment
@@ -44,7 +48,10 @@ any attached files. Usage (token counts from word counts, zero cost) is recorded
 through ``_request_ctx.note_usage`` like a real backend's.
 
 ``complete`` answers ``runtime.complete_once`` for these models: a short title
-made from the message, or a small JSON object.
+made from the message, or a small JSON object. ``HUBZOID_TEST_COMPLETE_RULES``
+names a JSON file of ``[{"contains": "...", "json": {...}}]``: the first rule
+whose text appears in the prompt gives the JSON answer (for Dreaming's chat
+review and planner in end-to-end tests).
 """
 from __future__ import annotations
 
@@ -63,7 +70,7 @@ log = logging.getLogger("hubzoid.testing_runtime")
 
 MODEL_PREFIX = "hubzoid-test/"
 ENV_FLAG = "HUBZOID_TEST_RUNTIME"
-KEYWORDS = ("think", "tool", "fail", "artifact", "chart", "markdown", "slow", "error", "recall", "reserve", "askme",
+KEYWORDS = ("calltool", "think", "tool", "fail", "artifact", "chart", "markdown", "slow", "error", "recall", "reserve", "askme",
             "feedback", "apptool", "connectortool", "whatpage")
 
 _WORD = re.compile(r"[A-Za-z]+")
@@ -301,6 +308,24 @@ class ScriptedRuntime:
                                     model=self.model_id, cost_usd=0.0, status="ok")
             return
 
+        if "calltool" in words:
+            m = re.search(r"calltool\s+([A-Za-z0-9_]+)\s*(\{.*\})?\s*$", request, re.S)
+            name = m.group(1) if m else ""
+            try:
+                args = json.loads(m.group(2)) if m and m.group(2) else {}
+            except ValueError:
+                args = {}
+            yield ToolCall(id="call_tool", name=name, args=args,
+                           legacy=tool_events.format_call(name, args, mode=self._tool_mode))
+            out = await self._call_registry_tool(name, args, "call_tool")
+            refused = out.startswith("[")
+            yield ToolResult(id="call_tool", name=name, ok=not refused, message=out if refused else None)
+            for piece in _chunks(f"Done: {out[:400]}"):
+                yield text(piece)
+            _request_ctx.note_usage(input_tokens=len(prompt.split()), output_tokens=output_words,
+                                    model=self.model_id, cost_usd=0.0, status="ok")
+            return
+
         if "apptool" in words:
             # A real call of a hub tool (HUBZOID_TEST_APP_TOOL, default app_lookup)
             # through the same gated registry the agent uses: its access
@@ -460,6 +485,26 @@ class ScriptedRuntime:
         _request_ctx.note_usage(input_tokens=len(prompt.split()), output_tokens=output_words,
                                 model=self.model_id, cost_usd=0.0, status="ok")
 
+    async def _call_registry_tool(self, name: str, args: dict, call_id: str) -> str:
+        """One real call through the gated registry the agent uses: the hub's
+        tools plus the core ones (memory, learnings, signals, hub changes)."""
+        from agents import RunConfig
+        from agents.tool_context import ToolContext
+
+        from .mcp_server import build_registry
+
+        registry, _permissions = await asyncio.to_thread(build_registry, self.hub_dir)
+        tool = registry.get(name)
+        if tool is None:
+            out = f"[no tool named {name}]"
+        else:
+            ctx = ToolContext(context=None, tool_name=name, tool_call_id=call_id,
+                              tool_arguments=json.dumps(args), run_config=RunConfig())
+            out = await tool.on_invoke_tool(ctx, json.dumps(args))
+        out = out if isinstance(out, str) else json.dumps(out, default=str)
+        _request_ctx.record_tool_result(call_id, out)
+        return out
+
     def _default_reply(self, request: str) -> str:
         quote = _quote(request) or "(an empty message)"
         reply = f"You said: “{quote}”\n\nThis is a **scripted** reply from the Hubzoid test runtime."
@@ -505,7 +550,7 @@ def complete(spec: dict, *, model_id: str) -> tuple[str, dict]:
     require_enabled(model_id)
     prompt = str(spec.get("prompt") or "")
     if spec.get("response_format") == "json":
-        text = json.dumps({"answer": "scripted"})
+        text = json.dumps(_rule_json(prompt) or {"answer": "scripted"})
     else:
         body = prompt.split("Message:", 1)[-1]
         words = _WORD.findall(body)[:4]
@@ -513,3 +558,18 @@ def complete(spec: dict, *, model_id: str) -> tuple[str, dict]:
     usage = {"input_tokens": len(prompt.split()), "output_tokens": len(text.split()),
              "cost_usd": 0.0, "model": model_id}
     return text, usage
+
+
+def _rule_json(prompt: str) -> dict | None:
+    path = os.environ.get("HUBZOID_TEST_COMPLETE_RULES")
+    if not path:
+        return None
+    try:
+        rules = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        log.warning("testing runtime: could not read HUBZOID_TEST_COMPLETE_RULES %s", path)
+        return None
+    for rule in rules if isinstance(rules, list) else []:
+        if isinstance(rule, dict) and str(rule.get("contains") or "") in prompt:
+            return rule.get("json")
+    return None

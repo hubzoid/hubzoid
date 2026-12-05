@@ -642,7 +642,31 @@ def _instructions(hub_dir: Path) -> str | None:
     custom = data.get("mcp_instructions")
     if isinstance(custom, str) and custom.strip():
         return custom.strip()
-    return body.strip() or None
+    from .learnings import view as learned
+
+    return learned.body(Path(hub_dir), Path(hub_dir) / "AGENTS.md", body).strip() or None
+
+
+def _live_instructions(mcp, hub_dir: Path) -> None:
+    """Read the instructions at each initialize, so an approved learning about the
+    main instructions reaches the next MCP session without a restart."""
+    srv = mcp._mcp_server
+    base = type(srv)
+
+    class _Live(base):  # type: ignore[misc, valid-type]
+        @property
+        def instructions(self):  # noqa: D401
+            return _instructions(self._hz_hub_dir)
+
+        @instructions.setter
+        def instructions(self, value):  # the value given at build time is ignored
+            pass
+
+    try:
+        srv._hz_hub_dir = Path(hub_dir)
+        srv.__class__ = _Live
+    except TypeError:  # a server class that can't be swapped keeps the build-time text
+        log.warning("mcp: instructions are read once, at start")
 
 
 def _agent_name(hub_dir: Path) -> str:
@@ -703,6 +727,7 @@ def build_server(hub_dir: Path, *, settings: "settingslib.Settings | None" = Non
         auth=auth,
         middleware=[_build_list_filter(hub_dir, permissions, registry)],
     )
+    _live_instructions(mcp, hub_dir)
     for ft in registry.values():
         mcp.add_tool(_make_tool(ft, hub_dir))
     from .apps import cards as cards_lib
