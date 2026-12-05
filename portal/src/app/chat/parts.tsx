@@ -16,6 +16,7 @@ import { safeStringify } from "./stream";
 import { CardEntry, cardOf } from "./cards/cards";
 import { RequestCard } from "./RequestCard";
 import { HubChangeCard } from "./HubChangeCard";
+import { cardPayload } from "../lib/learning";
 
 /** Where this thread's files live, for previews and downloads. */
 export const FilesContext = createContext<{ conversationId: string | null; apiBase: string }>({
@@ -109,6 +110,9 @@ export const ToolEntry: ToolCallMessagePartComponent = (props) => {
   if (requestId) return <RequestCard requestId={requestId} toolName={props.toolName} args={props.args} />;
   const changeId = hubChange(props.result);
   if (changeId !== null) return <HubChangeCard id={changeId} />;
+  // Memory, learnings, corrections and offers show as quiet lines under the
+  // answer (LearningFooter), so their tool row stays out of the way.
+  if (!props.isError && cardPayload(props.result)) return null;
   if (!props.isError && cardOf(props.result)) {
     const label = toolLabel(props.toolName);
     return (
@@ -203,7 +207,13 @@ export function ToolGroup({ startIndex, endIndex, children }: { startIndex: numb
   const hasCard = useAuiState((s) =>
     s.message.content.slice(startIndex, endIndex + 1).some((p) => p.type === "tool-call" && !!cardOf((p as { result?: unknown }).result)),
   );
-  if (count < 2 || asking || hasCard) return <>{children}</>;
+  // Calls that show as lines under the answer don't count as steps here.
+  const quiet = useAuiState((s) =>
+    s.message.content
+      .slice(startIndex, endIndex + 1)
+      .filter((p) => p.type === "tool-call" && !(p as { isError?: boolean }).isError && !!cardPayload((p as { result?: unknown }).result)).length,
+  );
+  if (count - quiet < 2 || asking || hasCard) return <>{children}</>;
   const busy = running && pending > 0;
   const stopped = pending > 0 && messageStatus?.type === "incomplete" && messageStatus.reason === "cancelled";
   const hasFailure = failed || (pending > 0 && messageStatus?.type === "incomplete" && !stopped);
@@ -212,7 +222,7 @@ export function ToolGroup({ startIndex, endIndex, children }: { startIndex: numb
     <div className="hz-act" data-testid="tool-group" data-tool-state={state}>
       <button type="button" className="hz-act-row" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((o) => !o)}>
         {stateIcon[state]}
-        <span className={cx("hz-act-label", busy && "is-running")}>{busy ? currentTool || t.tools.usingN(count) : t.tools.usedN(count)}</span>
+        <span className={cx("hz-act-label", busy && "is-running")}>{busy ? currentTool || t.tools.usingN(count - quiet) : t.tools.usedN(count - quiet)}</span>
         {(hasFailure || stopped) && <span className="text-mute">· {hasFailure ? t.tools.failed : t.tools.stopped}</span>}
         <ChevronDown size={13} aria-hidden className={cx("hz-act-chev", open && "rotate-180")} />
       </button>

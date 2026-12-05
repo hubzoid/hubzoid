@@ -13,7 +13,7 @@ export type HubChange = {
   id: number;
   title: string;
   reason?: string | null;
-  status: "pending" | "applying" | "applied" | "rejected" | "conflict" | "needs_attention";
+  status: "pending" | "queued" | "applying" | "applied" | "rejected" | "conflict" | "needs_attention" | "cancelled";
   revision: number;
   proposed_by: string;
   proposed_via: string;
@@ -64,6 +64,10 @@ export function statusText(c: HubChange): string {
       return H.attention;
     case "applying":
       return H.applying;
+    case "queued":
+      return H.queued(c.decided_by || "");
+    case "cancelled":
+      return H.cancelled(c.decided_by || "");
     default:
       return H.pending;
   }
