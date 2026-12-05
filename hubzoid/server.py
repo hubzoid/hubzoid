@@ -279,6 +279,10 @@ def build_app() -> FastAPI:
             await sched.stop()
             await rt.aclose()
             await browser_mgr.stop()
+            # hub_stopped was queued first; give it up to two seconds to go
+            # out, off the event loop. The exit hook alone can be cut short
+            # when the server process is stopped from outside.
+            await asyncio.to_thread(telemetry_loop.drain)
 
     from . import __version__
 

@@ -190,3 +190,7 @@ def test_hub_stopped_on_clean_stop(hub, monkeypatch):
     event, props, store = sent[0]
     assert event == "hub_stopped" and store is True
     assert props["runs"] == 7 and props["reason"] == "stopped" and 89 < props["uptime"] < 120
+    waited: list = []
+    monkeypatch.setattr(telemetry, "flush", lambda wait=None: waited.append(wait))
+    loop.drain()  # the bridge's last shutdown step: the event goes out before the process ends
+    assert waited == [2.0]

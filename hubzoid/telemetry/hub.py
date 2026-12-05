@@ -294,6 +294,15 @@ class HubLoop:
             pass
         self.stop_event.set()
 
+    def drain(self) -> None:
+        """Wait at most two seconds for queued events (hub_stopped) to go out."""
+        try:
+            from . import flush
+
+            flush(2.0)
+        except Exception:  # noqa: BLE001
+            pass
+
     def _run(self) -> None:
         from . import START_LINE, configure, hub_started, status
 
