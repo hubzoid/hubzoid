@@ -147,6 +147,7 @@ def _at_exit() -> None:
 
 
 def reset() -> None:
-    """Tests: forget the sender (its thread ends with the process)."""
-    global _sender
+    """Tests: forget the sender and the process kind (its thread ends with the process)."""
+    global _sender, _process_kind
     _sender = None
+    _process_kind = "cli"
