@@ -1,15 +1,16 @@
 # Usage telemetry
 
-Hubzoid sends a few anonymous usage counts to its makers. They tell us whether
+Hubzoid sends anonymous usage data to its makers. It tells us whether
 installs start, reach a first useful answer and keep being used, which
-commands fail, and which versions are still running. That is how we decide
-what to fix first.
+commands and runs fail and where in Hubzoid's code, which versions and
+systems are still running, and roughly where in the world Hubzoid is used.
+That is how we decide what to fix first.
 
-The counts never include your prompts, replies, files, knowledge, names,
-emails, addresses or keys. Telemetry is **on by default**, the same way Agno
-and Mastra work, and you can turn it off with one command.
+It never includes your prompts, replies, files, knowledge, names, emails or
+keys. Telemetry is **on by default**, the same way Agno and Mastra work, and
+you can turn it off with one command.
 
-This page is about Hubzoid's own usage counts. Exporting your agents' traces
+This page is about Hubzoid's own usage data. Exporting your agents' traces
 to your own tools (OpenTelemetry, Langfuse) is a separate feature: see
 [observability](OBSERVABILITY.md).
 
@@ -82,20 +83,30 @@ Every event has these fields:
 |---|---|---|
 | `schema` | `1` | Version of this event format |
 | `hubzoid_version` | `2.1.4` | Your Hubzoid version |
-| `python` | `3.12` | Python version (major.minor) |
+| `python` | `3.12.7` | Python version |
 | `os` | `darwin`, `linux`, `windows` | Operating system |
+| `os_version` | `15.2`, `24.04`, `11` | macOS version, Linux distribution version or Windows release |
+| `distro` | `ubuntu`, `debian`, `alpine` | Linux distribution, from a fixed list |
 | `arch` | `arm64`, `x86_64` | Processor type |
+| `install_method` | `pip`, `uv`, `pipx`, `uv_tool`, `editable` | How Hubzoid was installed |
+| `container` | `false` | Whether it runs in a container (Docker, Kubernetes) |
+| `hosting` | `railway`, `render`, `fly`, `cloud_run` | Hosting provider, from a fixed list of environment markers |
 | `mode` | `local` or `hosted` | Laptop or a deployment with sign-in or a data folder |
 | `project_id` | a random id | Random id for one hub on one deployment (hub events only) |
 | `internal` | `false` | True only on Hubzoid's own test machines |
 | `ci` | `false` | True when the `CI` variable is set |
+
+PostHog also works out a rough location (country, region, city and time zone)
+from the connection the event arrives on, then throws the IP address away.
+On a hosted hub this is the location of its data centre. `hubzoid telemetry
+show` cannot display it, because it is added at the destination.
 
 Each event also carries a random install id, made on first use and kept in
 `~/.config/hubzoid/telemetry.json` (on a hosted hub, in its own database).
 Delete that file for a new id. The id is random and is not linked to you,
 your computer or your account.
 
-There are five events.
+There are six events.
 
 ### `cli_command`
 
@@ -107,8 +118,11 @@ the hub itself instead.
 |---|---|
 | `command`, `subcommand` | The Hubzoid command name, such as `init` or `doctor`. Anything else becomes `other` |
 | `duration` | `under_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `over_10m` |
+| `seconds` | How long it took, to a tenth of a second |
 | `outcome` | `ok`, `error`, `cancelled` |
 | `error_type` | The error's class name, such as `TimeoutError`, when it comes from Python or a known library. Otherwise `other` |
+| `error_where`, `error_line` | Where in Hubzoid's own code the error surfaced, such as `hubzoid.workflows.runtime:start` and `212`. With the version, this points at one line of Hubzoid's public source. Never the error message |
+| `caller` | What started the command: `claude_code`, `codex`, `cursor`, `vscode`, `terminal` or `other` |
 | `model_kind` | `init` only: `claude-local`, `codex-local`, `openrouter`, `anthropic`, `openai`, `bedrock` or `other` |
 | `key_saved` | `init` only: whether a provider key was saved. Never the key |
 | `interactive` | `init` only: whether it ran at a terminal |
@@ -122,7 +136,7 @@ names are never sent.
 
 | Field | Values |
 |---|---|
-| `agents`, `skills`, `workflows`, `schedules`, `evals`, `knowledge_files`, `connectors` | How many there are |
+| `agents`, `skills`, `workflows`, `schedules`, `evals`, `knowledge_files`, `connectors`, `tools` | How many there are |
 | `runtime` | `claude-local`, `codex-local`, `litellm`, `bedrock` |
 | `provider` | The model provider, such as `anthropic` or `openrouter`, from a fixed list |
 | `sign_in`, `mcp_server`, `postgres`, `sandbox`, `slack`, `whatsapp`, `telegram`, `email`, `gateway` | Whether each is turned on |
@@ -142,8 +156,21 @@ counts the rest. A run that waits for a person is counted when it finishes.
 | `runtime`, `provider` | As in `hub_started` |
 | `model` | A public model id from LiteLLM's published model list, `claude-local` or `codex-local`. A custom or private model name becomes `other` |
 | `outcome` | `ok`, `error`, `cancelled`, `stopped` (a workflow that stopped itself cleanly, or a markdown task that ended without finishing its work). An eval run with a failed case is `error` |
-| `duration` | As in `cli_command` |
+| `duration`, `seconds` | As in `cli_command` |
 | `error_type` | As in `cli_command`, or a fixed failure kind such as `rate_limit` |
+| `error_where`, `error_line` | As in `cli_command` |
+| `tool_calls` | Chat only: how many tool calls the answer made. Never which tools |
+
+### `hub_stopped`
+
+One when a hub process stops cleanly. A crash sends nothing. A deployment
+with several hub processes sends one per process.
+
+| Field | Values |
+|---|---|
+| `uptime` | How long the process ran, in seconds |
+| `runs` | Runs it finished |
+| `reason` | `stopped` |
 
 ### `milestone`
 
@@ -170,22 +197,25 @@ usage records.
 | `people` | How many people used it: `0`, `1`, `2_5`, `6_20`, `21_plus` |
 | `chat_turns`, `chat_errors`, `workflow_calls`, `workflow_errors`, `scheduled_calls`, `mcp_calls`, `eval_calls` | Counts |
 | `changes_applied`, `changes_rejected` | Hub changes decided that day |
-| `tokens` | Tokens per model: `provider`, `model` (as in `run_finished`), `input`, `output` |
+| `active_hours` | How many hours of the day it was used |
+| `median_first_token_ms`, `median_chat_seconds` | How fast chat answers started and finished, as the middle value |
+| `tokens` | Tokens per model: `provider`, `model` (as in `run_finished`), `input`, `output`, `cache_read` |
 
 ## What is never sent
 
-- Prompts, replies, messages or tool results
-- File names, file contents, knowledge, agent, skill, workflow or hub names
+- Prompts, replies, messages, tool names or tool results
+- File names, file contents, knowledge, agent, skill, workflow, connector or hub names
 - People's names, emails, accounts or how many accounts exist beyond the `people` bucket
-- IP addresses (the destination drops them), locations, hostnames or paths
+- IP addresses (the destination uses them for a rough location, then drops them),
+  exact locations (postal code, coordinates), hostnames or paths
 - Keys, tokens, passwords or any setting's value
-- Command arguments, error messages or stack traces
+- Command arguments or options, error messages or stack traces
 
 ## Where it goes
 
 Events go to `https://telemetry.hubzoid.com`, a PostHog project run by the
-Hubzoid team. The project discards IP addresses and does not look up locations,
-and no person profiles are made. Sending happens on a background thread with a
+Hubzoid team. The project works out a rough location, then discards IP
+addresses, postal codes and coordinates. No person profiles are made. Sending happens on a background thread with a
 3 second limit and no retries: a slow or failing destination never slows or
 stops Hubzoid. A command waits at most half a second at exit, a server at most
 two seconds.

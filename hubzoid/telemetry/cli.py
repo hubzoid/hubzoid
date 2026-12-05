@@ -11,7 +11,7 @@ from rich.console import Console
 from . import DOCS_URL, _envelope, hub as hub_lib, state, status as status_of, switch
 
 telemetry_app = typer.Typer(
-    help="Anonymous usage counts: see what is sent, turn them off or on.",
+    help="Anonymous usage data: see what is sent, turn it off or on.",
     no_args_is_help=True,
 )
 console = Console()
@@ -30,7 +30,7 @@ def _store(hub: Path | None) -> bool:
 
 @telemetry_app.command("status")
 def status_cmd(path: Path = _HUB) -> None:
-    """Whether usage counts are on, and what decided it."""
+    """Whether usage data is on, and what decided it."""
     hub = _hub(path)
     current = status_of(hub, store=_store(hub))
     url, _key, ours = switch.destination(switch.env(switch.hub_env(hub)))
@@ -78,7 +78,7 @@ def show_cmd(path: Path = _HUB) -> None:
 
 @telemetry_app.command("off")
 def off_cmd(path: Path = _HUB) -> None:
-    """Turn usage counts off on this computer (and on this hosted hub)."""
+    """Turn usage data off on this computer (and on this hosted hub)."""
     hub = _hub(path)
     saved = state.FileState().set_disabled(True)
     if _store(hub):

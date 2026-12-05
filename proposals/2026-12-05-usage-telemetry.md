@@ -199,3 +199,26 @@ output for each case, and one line of unit test results.
 - Hubzoid's own tests and CI send nothing.
 - Reviewed once by Codex and once by an independent Claude agent, agreed
   fixes applied. Proof on the test hub and the server.
+
+## Addendum, 5 Dec 2026: closer to Agno and Mastra
+
+Founder direction: send about as much as Agno and Mastra, never chat content,
+skip command options and web app usage, no web app notice. Reviewed with an
+independent agent until both agreed.
+
+- Location: rough location from the IP at the destination (GeoIP), IP not
+  stored. Postal code and coordinates are dropped there. Needs the project's
+  GeoIP step on.
+- Errors: `error_where` and `error_line`, the deepest frame in Hubzoid's own
+  code. No error text: many Hubzoid messages quote outside text (pg_dump
+  output, provider errors, file names). With the version, the line points at
+  the exact message in public source. A failed command's error is found
+  behind its `typer.Exit` through `__cause__` and `__context__`.
+- Exact `seconds` next to the duration buckets.
+- System: full Python version, OS version, Linux distribution, install
+  method, container, hosting provider (fixed lists). `caller` on CLI commands
+  (Claude Code, Codex, Cursor, VS Code, terminal).
+- `hub_stopped` with uptime and runs, per process. A crash sends nothing.
+- Chat `tool_calls` count. Hub `tools` count.
+- Daily: `active_hours`, median first-token time and chat time, cache-read
+  tokens. No cost (derivable from tokens, notional on claude-local).

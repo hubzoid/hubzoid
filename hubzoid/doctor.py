@@ -510,12 +510,12 @@ def _usage_telemetry(hub: Path) -> Check:
         return Check("telemetry.usage", "info", f"Usage telemetry state unknown ({type(exc).__name__})")
     if current.mode == "on":
         return Check("telemetry.usage", "info",
-                     "Anonymous usage counts are on. See what is sent: hubzoid telemetry show. "
+                     "Anonymous usage data is on. See what is sent: hubzoid telemetry show. "
                      "Turn off: hubzoid telemetry off", {"mode": "on"})
     if current.mode == "log":
-        return Check("telemetry.usage", "info", "Usage counts are in log mode: printed, never sent.",
+        return Check("telemetry.usage", "info", "Usage data is in log mode: printed, never sent.",
                      {"mode": "log"})
-    return Check("telemetry.usage", "info", f"Anonymous usage counts are off ({current.reason}).",
+    return Check("telemetry.usage", "info", f"Anonymous usage data is off ({current.reason}).",
                  {"mode": "off"})
 
 
