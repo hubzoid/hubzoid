@@ -67,7 +67,10 @@ LATER_TABLES = ("hz_directory_providers", "hz_directory_accounts", "hz_scim_toke
                 "hz_admin_config_revisions", "hz_admin_config_heads", "hz_admin_config_plans", "hz_hitl_requests", "hz_hitl_grants", "hz_hitl_events", "hz_workflow_access", "hz_workflow_access_revisions", "hz_hub_changes", "hz_personal_memory",
                 "hz_admin_diagnostic_reports", "hz_admin_diagnostic_checks", "hz_admin_support_bundles",
                 "hz_parity_candidates", "hz_parity_reviews", "hz_parity_freezes", "hz_audit_events", "hz_runner_calls", "hz_channel_open_mode",
-                "hz_mcp_signing_keys")
+                "hz_mcp_signing_keys", "hz_dream_findings", "hz_dream_runs", "hz_dream_topics",
+                "hz_learning_events", "hz_learning_publish", "hz_learning_revisions", "hz_learning_settings",
+                "hz_learnings", "hz_memories", "hz_message_origin", "hz_offers", "hz_review_log", "hz_run_reads",
+                "hz_signal_optouts", "hz_signals")
 
 
 @pytest.fixture(autouse=True)
