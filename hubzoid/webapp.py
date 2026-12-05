@@ -38,6 +38,7 @@ _MOUNTS = (
     "hubzoid.chat.routes",
     "hubzoid.chat.config_routes",
     "hubzoid.ui.branding_routes",
+    "hubzoid.telemetry.routes",
     "hubzoid.admin.routes",
     "hubzoid.parity.routes",
     "hubzoid.connectors.routes",

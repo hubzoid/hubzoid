@@ -1,0 +1,191 @@
+# Usage telemetry
+
+Hubzoid sends a few anonymous usage counts to its makers. They tell us whether
+installs start, reach a first useful answer and keep being used, which
+commands fail, and which versions are still running. That is how we decide
+what to fix first.
+
+The counts never include your prompts, replies, files, knowledge, names,
+emails, addresses or keys. Telemetry is **on by default**, the same way Agno
+and Mastra work, and you can turn it off with one command.
+
+This page is about Hubzoid's own usage counts. Exporting your agents' traces
+to your own tools (OpenTelemetry, Langfuse) is a separate feature: see
+[observability](OBSERVABILITY.md).
+
+## Turn it off
+
+Any one of these turns it off. Nothing is sent from that moment.
+
+```bash
+hubzoid telemetry off
+```
+
+Or set either variable, in your shell, the hub's `.env` or your hosting
+provider's settings:
+
+```bash
+HUBZOID_TELEMETRY=0
+DO_NOT_TRACK=1
+```
+
+`hubzoid telemetry on` undoes `hubzoid telemetry off`. `hubzoid telemetry status`
+says whether it is on and what decided it.
+
+It is also off, with nothing to set, when:
+
+- the `CI` variable is set (GitHub Actions, GitLab CI and most CI services set it),
+- Hubzoid runs inside a test run (pytest).
+
+When Hubzoid's counts are off, Hubzoid also turns off the usage reporting of
+the Claude Code CLI it starts for `claude-local`
+(`DISABLE_TELEMETRY` and `DISABLE_ERROR_REPORTING`). Codex analytics is always
+off in Hubzoid.
+
+## See exactly what is sent
+
+```bash
+hubzoid telemetry show
+```
+
+prints your install id, the destination and example events exactly as they
+would be sent. It sends nothing.
+
+To watch the real events instead of sending them, use log mode. Each event is
+printed to the terminal and nothing leaves your computer:
+
+```bash
+HUBZOID_TELEMETRY=log hubzoid doctor
+```
+
+## How you are told
+
+- The first `hubzoid` command on a computer prints a short notice once.
+- A running hub writes one line to its log at start while counts are on.
+- In the web app, administrators and agent managers see a notice once, until
+  they dismiss it. People who only chat never see it.
+- `hubzoid doctor` lists whether counts are on (`telemetry.usage`).
+
+## What is sent
+
+Every event has these fields:
+
+| Field | Example | Meaning |
+|---|---|---|
+| `schema` | `1` | Version of this event format |
+| `hubzoid_version` | `2.1.4` | Your Hubzoid version |
+| `python` | `3.12` | Python version (major.minor) |
+| `os` | `darwin`, `linux`, `windows` | Operating system |
+| `arch` | `arm64`, `x86_64` | Processor type |
+| `mode` | `local` or `hosted` | Laptop or a deployment with sign-in or a data folder |
+| `project_id` | a random id | Random id for one hub on one deployment (hub events only) |
+| `internal` | `false` | True only on Hubzoid's own test machines |
+| `ci` | `false` | True when the `CI` variable is set |
+
+Each event also carries a random install id, made on first use and kept in
+`~/.config/hubzoid/telemetry.json` (on a hosted hub, in its own database).
+Delete that file for a new id. The id is random and is not linked to you,
+your computer or your account.
+
+There are five events.
+
+### `cli_command`
+
+One per `hubzoid` command you run. Long-running commands (`hubzoid run`,
+`gateway`, `service`, `runner`, the Slack and inbound listeners) are counted by
+the hub itself instead.
+
+| Field | Values |
+|---|---|
+| `command`, `subcommand` | The Hubzoid command name, such as `init` or `doctor`. Anything else becomes `other` |
+| `duration` | `under_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `over_10m` |
+| `outcome` | `ok`, `error`, `cancelled` |
+| `error_type` | The error's class name, such as `TimeoutError`, when it comes from Python or a known library. Otherwise `other` |
+| `model_kind` | `init` only: `claude-local`, `codex-local`, `openrouter`, `anthropic`, `openai`, `bedrock` or `other` |
+| `key_saved` | `init` only: whether a provider key was saved. Never the key |
+| `interactive` | `init` only: whether it ran at a terminal |
+
+No arguments, paths, hub names or option values are sent.
+
+### `hub_started`
+
+One each time a hub starts. Counts and yes/no answers only. File and agent
+names are never sent.
+
+| Field | Values |
+|---|---|
+| `agents`, `skills`, `workflows`, `schedules`, `evals`, `knowledge_files`, `connectors` | How many there are |
+| `runtime` | `claude-local`, `codex-local`, `litellm`, `bedrock` |
+| `provider` | The model provider, such as `anthropic` or `openrouter`, from a fixed list |
+| `sign_in`, `mcp_server`, `postgres`, `sandbox`, `slack`, `whatsapp`, `telegram`, `email`, `gateway` | Whether each is turned on |
+| `own_material` | Whether the hub holds knowledge files beyond the starter sample |
+
+### `run_finished`
+
+One per finished chat turn, workflow run, scheduled task or eval run, up to 200
+per process per day. The daily summary counts the rest.
+
+| Field | Values |
+|---|---|
+| `kind` | `chat`, `workflow`, `task`, `eval` |
+| `trigger` | `chat`, `schedule`, `manual`, `event`, `mcp`, `eval`, `api`, `tool`, `cli`, `console`, `ci` |
+| `surface` | `web`, `api`, `slack`, `whatsapp`, `telegram`, `email`, `mcp`, `workflow`, `github` |
+| `runtime`, `provider` | As in `hub_started` |
+| `model` | A public model id from LiteLLM's published model list, `claude-local` or `codex-local`. A custom or private model name becomes `other` |
+| `outcome` | `ok`, `error`, `cancelled`, `stopped` |
+| `duration` | As in `cli_command` |
+| `error_type` | As in `cli_command`, or a fixed failure kind such as `rate_limit` |
+
+### `milestone`
+
+Sent once per install, the first time each of these happens:
+
+| `name` | When |
+|---|---|
+| `installed` | The first event from a new install |
+| `first_run` | A hub started |
+| `first_answer` | A chat, workflow or task finished well |
+| `first_answer_own_material` | The same, on a hub with your own knowledge files |
+| `first_correction_saved` | A proposed hub change was applied |
+| `first_schedule_ran` | A scheduled task or workflow ran |
+| `first_teammate_added` | Another person was given access |
+
+### `daily_summary`
+
+A running hub sends one per finished UTC day it was used, counted from its own
+usage records.
+
+| Field | Values |
+|---|---|
+| `day` | The date, such as `2026-12-05` |
+| `people` | How many people used it: `0`, `1`, `2_5`, `6_20`, `21_plus` |
+| `chat_turns`, `chat_errors`, `workflow_calls`, `workflow_errors`, `scheduled_calls`, `mcp_calls`, `eval_calls` | Counts |
+| `changes_applied`, `changes_rejected` | Hub changes decided that day |
+| `tokens` | Tokens per model: `provider`, `model` (as in `run_finished`), `input`, `output` |
+
+## What is never sent
+
+- Prompts, replies, messages or tool results
+- File names, file contents, knowledge, agent, skill, workflow or hub names
+- People's names, emails, accounts or how many accounts exist beyond the `people` bucket
+- IP addresses (the destination drops them), locations, hostnames or paths
+- Keys, tokens, passwords or any setting's value
+- Command arguments, error messages or stack traces
+
+## Where it goes
+
+Events go to `https://telemetry.hubzoid.com`, a PostHog project run by the
+Hubzoid team. The project discards IP addresses and does not look up locations,
+and no person profiles are made. Sending happens on a background thread with a
+3 second limit and no retries: a slow or failing destination never slows or
+stops Hubzoid. A command waits at most half a second at exit, a server at most
+two seconds.
+
+To send the events to your own PostHog instead, set
+`HUBZOID_TELEMETRY_URL` and `HUBZOID_TELEMETRY_KEY`.
+
+## Questions
+
+Open an issue at [github.com/hubzoid/hubzoid](https://github.com/hubzoid/hubzoid/issues).
+To have the events of an install id deleted, include the id from
+`hubzoid telemetry status`.

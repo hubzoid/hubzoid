@@ -14,6 +14,7 @@ import { navigate, parseRoute, signInHref, useLocation, type Route } from "./lib
 import { applyTheme, useTheme } from "./lib/theme";
 import { clearAccount, loadAccount, loadPublic, refreshTheme } from "../lib/presentation";
 import { AnnouncementBanner, applyBrandHead, TermsGate, useBrandMe } from "./components/BrandChrome";
+import { TelemetryNotice } from "./components/TelemetryNotice";
 import type { AgentsResponse, Branding, Conversation, Session, SessionUser } from "./lib/types";
 import { Sidebar } from "./components/Sidebar";
 import { SearchDialog } from "./components/SearchDialog";
@@ -358,6 +359,7 @@ export default function App() {
             dismissed={brandMe.me?.dismissed_announcements ?? []}
             onDismissed={brandMe.reload}
           />
+          <TelemetryNotice />
           <PageErrorBoundary resetKey={location.href}>
             <Suspense fallback={<PageSpinner />}>{page}</Suspense>
           </PageErrorBoundary>

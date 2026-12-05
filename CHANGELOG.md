@@ -3,6 +3,18 @@
 All notable changes to Hubzoid. Versions follow the package version in
 `pyproject.toml`; each release tag `vX.Y.Z` must have a section here.
 
+## [Unreleased]
+
+### Added
+- **Anonymous usage telemetry, on by default.** Hubzoid sends a few anonymous
+  counts (commands, hub starts, finished runs, first-time milestones and one
+  summary per day) so its makers can see whether installs work and what
+  fails. Never prompts, replies, files, names or keys. Turn it off with
+  `hubzoid telemetry off`, `HUBZOID_TELEMETRY=0` or `DO_NOT_TRACK=1`; it is
+  also off in CI and test runs. `hubzoid telemetry show` prints exactly what
+  is sent, and `HUBZOID_TELEMETRY=log` prints each event instead of sending
+  it. Every event and field: [docs/telemetry.md](docs/telemetry.md).
+
 ## [2.1.4]
 
 Slack answers no longer start with a separate "Accepted" message. No database
