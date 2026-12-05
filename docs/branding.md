@@ -83,8 +83,8 @@ Two places stay Hubzoid's for administrators: the version line and the
 GitHub star in Settings and the account menu (`hidden_features: [github_star]`
 hides both). An administrator who closes the star sees it again a week later,
 and closing it a second time hides it for good. Once, the first time Settings
-shows it after a complete answer, it warms to the accent colour and back. All of this is kept in the browser,
-and nothing calls GitHub. On
+shows it after a complete answer, it warms to the accent colour and back. All
+of this is kept in the browser, and nothing calls GitHub. On
 the sign-in page a small hubzoid mark sits under the brand's footer, and
 `hidden_features: [hubzoid_mark]` hides it.
 
