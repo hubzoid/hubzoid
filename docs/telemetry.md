@@ -72,8 +72,8 @@ HUBZOID_TELEMETRY=log hubzoid doctor
 ## How you are told
 
 - The first `hubzoid` command on a computer prints a short notice once.
-- A running hub writes one line to its log at start while counts are on.
-- `hubzoid doctor` lists whether counts are on (`telemetry.usage`).
+- A running hub writes one line to its log at start while usage data is on.
+- `hubzoid doctor` lists whether usage data is on (`telemetry.usage`).
 
 ## What is sent
 
