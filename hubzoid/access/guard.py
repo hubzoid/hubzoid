@@ -397,6 +397,11 @@ def run_checked(ft: FunctionTool, hub_dir: Path, *, server: str | None = None) -
             from ..embed import scope as app_scope
 
             started = time.monotonic()
+            from .._request_ctx import native_session
+
+            slot = native_session()
+            if slot is not None and isinstance(getattr(slot, "tools_used", None), list):
+                slot.tools_used.append(ft.name)
             try:
                 with app_scope.tool_scope(ft.name):
                     result = app_scope.scrub(await original_invoke(ctx, input_str))

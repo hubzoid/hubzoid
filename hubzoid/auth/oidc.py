@@ -601,6 +601,10 @@ def account_for(hub_dir: Path, p: Provider, claims: Mapping,
                 return winner
             users.sync_identity(Path(hub_dir), existing)
             log.info("auth: %s sign-up created %s account %s", p.id, existing["status"], email)
+            if existing.get("status") == "active":
+                from .. import telemetry
+
+                telemetry.milestone("first_teammate_added", Path(hub_dir), store=True)
             return existing
     if existing is None:
         raise SignInRefused("no_account")

@@ -69,7 +69,31 @@ async def arun_cases(hub_dir: Path, cases: Iterable[EvalCase], *, judge: bool = 
                      on_case: Callable[[CaseResult], None] | None = None,
                      push: bool = True) -> tuple[Path, SuiteResult]:
     """Run already selected cases, save the results file, push to Langfuse
-    (best effort, when `push`), and return (path, suite)."""
+    (best effort, when `push`), and return (path, suite). Queues one
+    anonymous eval run count however it ends (docs/telemetry.md)."""
+    import time as _time
+
+    from .. import telemetry
+
+    started = _time.monotonic()
+    try:
+        out = await _arun_cases(hub_dir, cases, judge=judge, run_as=run_as, trigger=trigger, model=model,
+                                judge_model=judge_model, on_case=on_case, push=push)
+    except BaseException as exc:
+        cancelled = isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt))
+        telemetry.run_finished(Path(hub_dir), kind="eval", trigger=trigger, surface=None,
+                               outcome="cancelled" if cancelled else "error",
+                               seconds=_time.monotonic() - started, error=None if cancelled else exc)
+        raise
+    ok = bool(getattr(out[1], "ok", True))
+    telemetry.run_finished(Path(hub_dir), kind="eval", trigger=trigger, surface=None,
+                           outcome="ok" if ok else "error", seconds=_time.monotonic() - started)
+    return out
+
+
+async def _arun_cases(hub_dir: Path, cases: Iterable[EvalCase], *, judge: bool, run_as: str | None,
+                      trigger: str, model: str | None, judge_model: str | None,
+                      on_case: Callable[[CaseResult], None] | None, push: bool) -> tuple[Path, SuiteResult]:
     from . import judge as judge_lib
     from . import report as report_lib
     from . import runner as runner_lib
