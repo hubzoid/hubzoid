@@ -5,6 +5,7 @@
   POST /api/hub-changes                                    propose {title, reason, edits}
   POST /api/hub-changes/{id}/decision                      {decision: approve|reject, expected_revision, note}
   POST /api/hub-changes/{id}/undo                          propose putting the files back
+  POST /api/hub-changes/{id}/cancel                        take back an approved change not yet published
 
   GET    /api/memory          my notes on this hub
   PUT    /api/memory          replace them {text, expected_revision}
@@ -17,7 +18,7 @@ from __future__ import annotations
 
 from fastapi import FastAPI, Request
 
-from .. import editing, personal_memory
+from .. import editing, memories
 from ..chat.common import db
 from ..chat.engine_routes import read_json
 from ..control.http import error
@@ -109,29 +110,59 @@ def mount(app: FastAPI, ctx) -> None:
             raise _err(exc)
         return service.public(ch)
 
+    @app.post("/api/hub-changes/{cid}/cancel")
+    async def cancel(cid: int, request: Request):
+        """Take back an approved change before it is published: nothing is written."""
+        user = await ctx.mutation(request)
+        human_only(request, user)
+        email = (getattr(user, "email", "") or "").lower()
+        try:
+            ch = await db(service.cancel, hub_dir, cid, actor=email)
+        except service.ChangeError as exc:
+            raise _err(exc)
+        return service.public(ch)
+
     @app.get("/api/editing")
     async def editing_status(request: Request):
         """Whether the web app offers editors for this agent's files (Beta)."""
         await reader(request)
         return editing.status(hub_dir)
 
-    # -- personal memory ----------------------------------------------------------------
+    # -- personal memory (the older one-block API, kept for older clients) ---------------
+    # Memory is entries now (hubzoid.memories, /api/memories). This view joins them.
+    async def _block(uid: str, email: str) -> dict:
+        rows = await db(memories.list_, hub_dir, uid, email=email)
+        return {"text": "\n".join(r["text"] for r in sorted(rows, key=lambda r: r["id"])),
+                "revision": await db(memories.block_revision, hub_dir, uid), "updated_at": None}
+
     @app.get("/api/memory")
     async def get_memory(request: Request):
-        uid, _email = await who(request)
-        return await db(personal_memory.get, hub_dir, uid)
+        uid, email = await who(request)
+        return await _block(uid, email)
 
     @app.put("/api/memory")
     async def put_memory(request: Request):
         uid, email = await who(request, mutation=True)
         body = await read_json(request)
+        text = str(body.get("text") or "")
+        expected = body.get("expected_revision")
+        if expected is not None and int(expected) != await db(memories.block_revision, hub_dir, uid):
+            raise error(409, "revision_conflict", "Your notes changed in another window. Reload and try again.")
+        lines = [ln.strip().lstrip("-* ").strip() for ln in text.splitlines()]
         try:
-            return await db(personal_memory.put, hub_dir, uid, email, str(body.get("text") or ""),
-                            expected_revision=body.get("expected_revision"))
-        except personal_memory.MemoryError_ as exc:
+            for line in lines:      # check every line before anything is replaced
+                if line:
+                    memories._clean(line)
+            await db(memories.delete_all, hub_dir, uid, email, via="api")
+            for line in lines:
+                if line:
+                    await db(memories.save, hub_dir, uid, email, line, origin="app")
+        except memories.MemoryError_ as exc:
             raise _err(exc)
+        return await _block(uid, email)
 
     @app.delete("/api/memory")
     async def delete_memory(request: Request):
         uid, email = await who(request, mutation=True)
-        return await db(personal_memory.put, hub_dir, uid, email, "")
+        await db(memories.delete_all, hub_dir, uid, email, via="app")
+        return await _block(uid, email)

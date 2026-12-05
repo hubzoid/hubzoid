@@ -171,11 +171,17 @@ class Orchestrator:
             path = await db(self.engine.path, plan.conversation_id, plan.prompt_message_id)
             key = chat_key(conv)
             turns_prompt = await db(build_prompt, self.ctx.hub_dir, key, path)
-            from .. import personal_memory
+            from ..auth import automated
 
-            notes = await db(personal_memory.prompt_block, self.ctx.hub_dir, plan.actor_id)
-            if notes:  # the person's own notes, read at the start of the native session
-                turns_prompt = f"{notes}\n\n{turns_prompt}"
+            scope = await db(_message_scope, self.ctx.hub_dir, conv, path, plan.actor_email,
+                             automated(plan.credential))
+            if not scope["shared"]:
+                # The person's own memory, never in a shared channel (hubzoid.memories).
+                from .. import memories
+
+                notes = await db(memories.prompt_block, self.ctx.hub_dir, plan.actor_id)
+                if notes:  # read at the start of the native session
+                    turns_prompt = f"{notes}\n\n{turns_prompt}"
             if plan.extra_turns:
                 from .. import server
 
@@ -223,9 +229,11 @@ class Orchestrator:
 
             via_key = automated(plan.credential)
             slot.hitl = {"account_id": plan.actor_id, "email": plan.actor_email, "present": not via_key,
-                         "origin": "api" if via_key else "chat",
+                         "origin": "api" if via_key else ("slack" if scope["via"] == "slack" else "chat"),
                          "conversation_id": plan.conversation_id, "branch_id": plan.branch_id,
-                         "message_id": plan.message_id, "run_id": plan.run_id}
+                         "message_id": plan.message_id, "run_id": plan.run_id,
+                         "credential": plan.credential or "", "shared": scope["shared"],
+                         "own_words": scope["own_words"]}
             run = self.ctx.runs.start(conversation_id=plan.conversation_id, chat_key=key,
                                       message_id=plan.message_id, prompt=turns_prompt, user=user,
                                       title=conv.get("title") if plan.title_from else None,
@@ -283,12 +291,13 @@ class Orchestrator:
             log.warning("chat: the chat settings could not be read, so this reply starts a fresh "
                         "runtime session", exc_info=True)
             return ""
-        from .. import personal_memory
+        from .. import memories
+        from ..learnings import view as learned
 
-        return canonical.digest({"actor": actor_id, "agent": self.ctx.model_label, "runtime": type(rt).__name__,
+        return canonical.digest({"learnings": list(learned.revision(self.ctx.hub_dir)),"actor": actor_id, "agent": self.ctx.model_label, "runtime": type(rt).__name__,
                                  "model": str(getattr(rt, "name", "")),
                                  "instructions": canonical.digest_bytes(instructions), "policy": policy,
-                                 "notes": personal_memory.revision(self.ctx.hub_dir, actor_id) if actor_id else 0})
+                                 "notes": list(memories.revision(self.ctx.hub_dir, actor_id)) if actor_id else 0})
 
     def _update(self, run) -> None:
         now = time.monotonic()
@@ -316,6 +325,16 @@ class Orchestrator:
                      ok=status == "complete", session_cost=getattr(slot, "session_cost", None))
         except Exception:  # noqa: BLE001 - a lost binding only means a full prompt next time
             log.warning("chat: could not record the runtime session of %s", run.run_id, exc_info=True)
+        reads = getattr(slot, "reads", None)
+        if reads and not run.fenced_out:
+            try:   # what this answer read, for "Based on" and signals
+                from ..signals import service as signals
+
+                await db(signals.save_reads, self.ctx.hub_dir, conversation_id=run.conversation_id,
+                         message_id=run.message_id, account_id=(getattr(slot, "hitl", None) or {}).get("account_id"),
+                         reads=list(reads))
+            except Exception:  # noqa: BLE001 - a hint only
+                log.warning("chat: could not record what %s read", run.run_id, exc_info=True)
         files = getattr(self.ctx, "files", None)
         if files is not None and not run.fenced_out:
             try:  # documents the run wrote become artifact versions
@@ -680,6 +699,53 @@ def mount(app: FastAPI, ctx) -> Orchestrator:
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     return orch
+
+
+def _has_other_members(hub_dir: Path, conv: dict | None) -> bool:
+    """A web chat others were added to is a shared place: one person's Memory
+    and earlier chats stay out of it. A failed check counts as shared."""
+    if not conv or not conv.get("id"):
+        return False
+    import sqlalchemy as sa
+
+    from .. import db as _db
+    from . import graph as g
+
+    try:
+        with _db.operational_engine(hub_dir).connect() as c:
+            n = c.execute(sa.select(sa.func.count()).select_from(g.members).where(
+                g.members.c.conversation_id == conv["id"],
+                sa.not_(sa.and_(g.members.c.principal_type == "user",
+                                g.members.c.principal_id == str(conv.get("owner_id") or ""))))).scalar()
+        return int(n or 0) > 0
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _message_scope(hub_dir: Path, conv: dict, path: list, email: str, via_key: bool) -> dict:
+    """Where the newest user message came from (``hubzoid.learnings.origin``), and
+    whether this run is in a shared place. A web message is recorded here; a
+    channel message is recorded by the router. A channel conversation counts as
+    shared until its origin says it is a direct message, so Memory never reaches
+    a channel by a race."""
+    from ..learnings import origin
+
+    last = path[-1] if path and path[-1].get("role") == "user" else None
+    mid = (last or {}).get("id")
+    row = origin.get(hub_dir, mid)
+    channel = (conv or {}).get("source") == "channel"
+    if last is not None and row is None and not channel:
+        content = last.get("content")
+        files = isinstance(content, list) and any(isinstance(p, dict) and p.get("type") == "file" for p in content)
+        origin.record(hub_dir, mid, conversation_id=(conv or {}).get("id"), author=email,
+                      via="api" if via_key else "web", own_words=not via_key, outside=files)
+        row = origin.get(hub_dir, mid)
+    if channel:
+        shared = row is None or bool(row.get("shared")) or row.get("via") in ("web", "api")
+    else:
+        shared = _has_other_members(hub_dir, conv)
+    return {"shared": shared, "own_words": bool(row and row.get("own_words") and not row.get("outside")),
+            "via": (row or {}).get("via") or ("channel" if channel else "web"), "origin": origin.label(row)}
 
 
 def _origin_credential(hub_dir: Path, message_id: str) -> dict | None:

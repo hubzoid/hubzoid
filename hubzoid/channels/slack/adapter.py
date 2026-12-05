@@ -203,6 +203,10 @@ class SlackAdapter(Adapter):
 
     def parse(self, conn, verified: Verified) -> list[InboundEvent]:
         payload = verified.payload or {}
+        if payload.get("type") == "block_actions":
+            decided = self._learning(conn, payload)     # Approve or Reject on a learning (hubzoid.learnings)
+            if decided is not None:
+                return [decided]
         if payload.get("type") in ("block_actions", "view_submission"):
             # The rating buttons and their dialog (hubzoid.channels.feedback); other buttons settle nothing yet.
             return [e for e in [self._feedback(conn, payload)] if e is not None]
@@ -210,6 +214,37 @@ class SlackAdapter(Adapter):
             return []
         event = payload.get("event") or {}
         return [e for e in [self._event(conn, verified, payload, event)] if e is not None]
+
+    def _learning(self, conn, payload: dict) -> InboundEvent | None:
+        """A click on Approve or Reject in a learnings message. Who clicked is
+        checked when it is routed (their linked account, their right to review)."""
+        from ...learnings.slack_notices import parse_action
+
+        data = parse_action(payload)
+        if data is None:
+            return None
+        cfg: SlackConfig = conn.settings
+        user = payload.get("user") or {}
+        container = payload.get("container") or {}
+        message = payload.get("message") or {}
+        channel = container.get("channel_id") or (payload.get("channel") or {}).get("id") or ""
+        message_ts = _ts(container.get("message_ts") or message.get("ts"))
+        if not channel or not message_ts or not user.get("id"):
+            return None
+        origin = Origin("slack", cfg.installation_team_id, f"slack:{channel}:{message_ts}",
+                        {"channel": channel, "thread_ts": message_ts})
+        ignore = None
+        if payload.get("is_enterprise_install") or (user.get("team_id") and user["team_id"] !=
+                                                    cfg.installation_team_id):
+            ignore = "shared_channel_denied"
+        elif not channel.startswith("D"):
+            ignore = "channel_not_allowed"       # decisions only in the reviewer's own direct messages
+        data.update(channel=channel, message_ts=message_ts, user=user["id"], blocks=message.get("blocks") or [])
+        return InboundEvent(
+            semantic_key=f"hzl:{cfg.installation_team_id}:{channel}:{message_ts}:{user['id']}:{data['action_ts']}",
+            kind="learning_decision", origin=origin,
+            actor=ExternalActor(user["id"], "", False, {"team": user.get("team_id") or ""}),
+            trigger=True, message_id=message_ts, data=data, ignore_reason=ignore)
 
     def _feedback(self, conn, payload: dict) -> InboundEvent | None:
         """A click on the rating buttons, or the "Not helpful" dialog sent.
@@ -274,7 +309,7 @@ class SlackAdapter(Adapter):
 
     def ack_response(self, admitted):
         # A dialog closes on an empty 200; events and clicks ignore the body.
-        if any(e.get("kind") == "feedback" for e in admitted.events):
+        if any(e.get("kind") in ("feedback", "learning_decision") for e in admitted.events):
             return 200, ""
         return 200, admitted.to_json()
 

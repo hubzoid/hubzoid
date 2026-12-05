@@ -327,6 +327,10 @@ def _route_one(hub_dir: Path, row: dict, app) -> tuple[str, object]:
             return "disabled", None
         if event.data.get("signal") == "stop":     # a control signal, before any text check
             return _stop(hub_dir, conn, row, thread, event, app)
+        if event.kind == "learning_decision":      # Approve or Reject on a learning, from Slack
+            from ..learnings import slack_notices
+
+            return slack_notices.route(hub_dir, conn, row, event)
         if event.kind == "feedback":               # a rating of a delivered reply, never new work
             from . import feedback
 
@@ -654,6 +658,7 @@ def _route_chat(hub_dir: Path, conn, row: dict, thread: dict, event: InboundEven
     branch = thread_branch(engine, mine, actor.id)
     out, plan = engine.enqueue(mine, actor, {"content": content, "lane": "queue", "branch_id": branch},
                                key=f"channel:{row['id']}")
+    _record_origin(hub_dir, conn, event, mine, person.email, first=first)
     body = out.body if isinstance(out.body, dict) else {}
     _finish(hub_dir, row["id"], "routed", None, target="chat", conversation_id=mine, account=person.email,
             dispatched=bool(body.get("dispatched")), run_id=body.get("run_id"),
@@ -713,6 +718,7 @@ def _route_guest(hub_dir: Path, conn, row: dict, thread: dict, event: InboundEve
     branch = thread_branch(engine, mine, actor.id)
     out, plan = engine.enqueue(mine, actor, {"content": content, "lane": "queue", "branch_id": branch},
                                key=f"channel:{row['id']}")
+    _record_origin(hub_dir, conn, event, mine, guest.id, first=first)
     body = out.body if isinstance(out.body, dict) else {}
     _finish(hub_dir, row["id"], "routed", None, target="chat", conversation_id=mine, account=guest.id,
             guest=guest.id, dispatched=bool(body.get("dispatched")), run_id=body.get("run_id"),
@@ -783,6 +789,22 @@ def _open_conversation(hub_dir: Path, conn, thread: dict, actor, chat) -> str:
         except ChannelError:
             continue
     raise ChannelError("unavailable", "Could not bind the thread to a conversation.", status=503)
+
+
+def _record_origin(hub_dir: Path, conn, event: InboundEvent, conversation_id: str, author: str, *,
+                   first: bool) -> None:
+    """Where the message came from (``hubzoid.learnings.origin``): thread history a
+    channel merged in makes it context, not the person's own words; a file makes
+    it outside; a shared channel keeps Memory out of the run."""
+    try:
+        from ..learnings import origin
+
+        context = bool(conn.adapter.context(conn, event, first=first))
+        origin.record_latest_user(hub_dir, conversation_id, author=author, via=conn.provider,
+                                  own_words=not context, outside=bool(event.files),
+                                  shared=origin.is_shared_event(event))
+    except Exception:  # noqa: BLE001 - unknown origin is the safe default
+        log.warning("channels: could not record the message origin", exc_info=True)
 
 
 def _content(conn, event: InboundEvent, person, chat, conversation_id: str, *, first: bool = False) -> list[dict]:

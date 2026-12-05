@@ -41,6 +41,26 @@ _READ_FILE_CAP = 25_000
 _LIST_FILES_CAP = 100
 
 
+def _learnings_notice(hub_dir: Path, target: Path, text: str) -> str:
+    """One line before a file that approved learnings change for the agent: the
+    file on disk does not have them yet (they are in the files after publishing)."""
+    try:
+        from ..learnings import view
+
+        rel = view.rel_path(hub_dir, target)
+        if not rel or not rel.endswith(".md"):
+            return ""
+        body = view.split_frontmatter(text)[1]
+        live = [i for i, st in view.states(hub_dir, rel, body).items() if st == view.LIVE]
+    except Exception:  # noqa: BLE001 - the file is still returned
+        return ""
+    if not live:
+        return ""
+    ids = ", ".join(f"#{i}" for i in sorted(live))
+    return (f"[Note: approved learnings {ids} change this file for the agent and are not written into it yet. "
+            "The text below is the file on disk. search_learnings shows them.]\n")
+
+
 def make(ctx) -> list:
     hub_dir: Path = ctx.hub_dir
     fallback_dir: Path = ctx.output_dir  # used when no chat is in scope
@@ -67,8 +87,11 @@ def make(ctx) -> list:
         if not target.is_file():
             return f"[read_file: {path!r} not found]"
         text = target.read_text(encoding="utf-8", errors="replace")
+        notice = _learnings_notice(hub_dir, target, text)
         if offset:
             text = text[offset:]
+        elif notice:
+            text = notice + text
         if limit > 0:
             # Explicit user-requested slice. Honour it verbatim; no overflow noise.
             return text[:limit]
