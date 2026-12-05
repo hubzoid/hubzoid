@@ -6,6 +6,7 @@ switch and no account sync. A deployment that still needs Open WebUI stays on
 the 1.x line (`pip install "hubzoid<2"`). The sections for 1.x releases below
 describe those releases as they were.
 
+- [Upgrading to 2.2.0](#upgrading-to-220)
 - [Templates moved out of the package](#templates-moved-out-of-the-package)
 - [Upgrading to 2.0.2](#upgrading-to-202)
 - [One run mode: every hub supervised, every setting in one file](#one-run-mode)
@@ -15,6 +16,21 @@ describe those releases as they were.
 - [Upgrading to 1.2: MCP connectors in the Console](#upgrading-to-12-mcp-connectors-in-the-console)
 - [Upgrading to 1.1 from 1.0.x](#upgrading-to-11-from-10x)
 - [Upgrading to 1.0.1 from 0.9.x](#upgrading-to-101-from-09x)
+
+## Upgrading to 2.2.0
+
+One additive database change (`op_0100`, new tables only), applied when
+Hubzoid starts. An older Hubzoid keeps working while a deploy rolls out. Back
+up the operational database first, as for any release: migrations go forward
+only. Upgrade the package and restart.
+
+| What changes | What to do |
+|---|---|
+| **Memory, Learnings and signals are on.** People can ask the agent to remember things, suggest learnings and get one-tap offers under answers. Notes from the old personal memory are brought in once per person. | Nothing. An organization administrator can turn any of them off in Settings, Learnings, Settings, or with `hubzoid learning set ./my-hub memory off` (and `learnings`, `offers`, `signals`, `publishing`). |
+| **Approved learnings are saved to the hub's files** as one Git commit by Hubzoid, pushed to the hub's remote. | Nothing for most hubs. If `main` is protected, set `learning.publish_branch` in `hubzoid.yaml`. A push key, when needed, is `HUBZOID_LEARNINGS_TOKEN`. Turn `publishing` off to keep learnings in the database only. |
+| **Dreaming is off.** The owner sees a line once there are enough corrections. | Nothing. To try it: `hubzoid learning set ./my-hub dreaming on`. It spends model calls, limited by `learning.max_model_calls`. |
+| **Reviewing conversations needs a grant.** Nobody can read others' chats until an administrator grants Review conversations for an agent. | Nothing. Grant it in Settings, People, when you want it. |
+| **Anonymous usage data is on by default** ([what is sent](telemetry.md)). The first command prints a notice once and a hub logs one line at start. | Nothing, or turn them off: `hubzoid telemetry off`, or `HUBZOID_TELEMETRY=0` in the hub's `.env` or your provider's settings. When they are off, Hubzoid also turns off the Claude Code CLI's own usage reporting for `claude-local`. |
 
 ## Upgrading to 2.1.4
 
