@@ -135,6 +135,38 @@
   },
   "stability": "stable"
  },
+ "DELETE /api/memories": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "DELETE /api/memories/{mid}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "mid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "DELETE /api/memory": {
   "key_operations": [
    "manage"
@@ -165,6 +197,25 @@
    "204": {}
   },
   "stability": "stable"
+ },
+ "DELETE /api/signals/{sid}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "sid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
  },
  "GET /api/agui/threads": {
   "key_operations": [
@@ -236,6 +287,36 @@
    }
   },
   "stability": "stable"
+ },
+ "GET /api/chat-lines": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "memories",
+    false
+   ],
+   [
+    "query",
+    "offers",
+    false
+   ],
+   [
+    "query",
+    "signals",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
  },
  "GET /api/chat/artifacts": {
   "key_operations": [
@@ -765,6 +846,80 @@
   },
   "stability": "stable"
  },
+ "GET /api/dreaming": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/dreaming/explain": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "topic",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/dreaming/runs": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "limit",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/dreaming/runs/{rid}": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "rid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "GET /api/hub-changes": {
   "key_operations": [
    "read",
@@ -805,6 +960,137 @@
   },
   "stability": "beta"
  },
+ "GET /api/learning/settings": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/learnings": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "source",
+    false
+   ],
+   [
+    "query",
+    "status",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/learnings/history": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "before",
+    false
+   ],
+   [
+    "query",
+    "kind",
+    false
+   ],
+   [
+    "query",
+    "target",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/learnings/history/export": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/learnings/inbox": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/learnings/publish": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/learnings/{lid}": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "lid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "GET /api/me/access": {
   "key_operations": [
    "chat",
@@ -820,12 +1106,66 @@
   },
   "stability": "stable"
  },
+ "GET /api/memories": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "status",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/memories/export": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "GET /api/memory": {
   "key_operations": [
    "read",
    "manage"
   ],
   "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/messages/{mid}/based-on": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "mid",
+    true
+   ]
+  ],
   "request": {},
   "responses": {
    "200": {
@@ -943,6 +1283,132 @@
   },
   "stability": "stable"
  },
+ "GET /api/review/conversations": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "before",
+    false
+   ],
+   [
+    "query",
+    "limit",
+    false
+   ],
+   [
+    "query",
+    "q",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/review/conversations/{cid}": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "cid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/review/holders": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/review/log": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "limit",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/review/log/export": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/review/my-reads": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/review/notice": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "GET /api/runs/{message_id}": {
   "key_operations": [
    "read",
@@ -1012,6 +1478,60 @@
     true
    ]
   ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/signals": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "conversation_id",
+    false
+   ],
+   [
+    "query",
+    "kind",
+    false
+   ],
+   [
+    "query",
+    "limit",
+    false
+   ],
+   [
+    "query",
+    "message_id",
+    false
+   ],
+   [
+    "query",
+    "mine",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/signals/opt-out": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
   "request": {},
   "responses": {
    "200": {
@@ -1338,6 +1858,25 @@
    }
   },
   "stability": "stable"
+ },
+ "PATCH /api/memories/{mid}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "mid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
  },
  "PATCH /api/shares/{share_id}": {
   "key_operations": [
@@ -1814,6 +2353,70 @@
   },
   "stability": "stable"
  },
+ "POST /api/dreaming/questions/{topic}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "topic",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/dreaming/review-chat": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/dreaming/run": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/dreaming/runs/{rid}/cancel": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "rid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "POST /api/hub-changes": {
   "key_operations": [
    "manage"
@@ -1859,6 +2462,25 @@
     "type": "object"
    }
   },
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/hub-changes/{cid}/cancel": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "cid",
+    true
+   ]
+  ],
+  "request": {},
   "responses": {
    "200": {
     "application/json": {}
@@ -1929,6 +2551,191 @@
    [
     "path",
     "cid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/learnings": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/learnings/publish": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/learnings/{lid}/change": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "lid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/learnings/{lid}/check": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "lid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/learnings/{lid}/decision": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "lid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/learnings/{lid}/try": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "lid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/memories": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/memories/tidy": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/messages/{mid}/wrong": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "mid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/offers/{oid}/accept": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "oid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/offers/{oid}/decline": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "oid",
     true
    ]
   ],
@@ -2053,6 +2860,19 @@
    }
   },
   "stability": "stable"
+ },
+ "POST /api/review/erase": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
  },
  "POST /api/runs/{run_ref}/cancel": {
   "key_operations": [
@@ -2629,6 +3449,19 @@
   },
   "stability": "stable"
  },
+ "PUT /api/learning/settings": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "PUT /api/memory": {
   "key_operations": [
    "manage"
@@ -2657,6 +3490,19 @@
     "type": "object"
    }
   },
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "PUT /api/signals/opt-out": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
   "responses": {
    "200": {
     "application/json": {}

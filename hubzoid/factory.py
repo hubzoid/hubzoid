@@ -260,13 +260,92 @@ def _add_curator_tool(ctx: HubContext, registry: dict, access) -> None:
         # Added after access.apply, so the per-call run check is applied here.
         registry[ft.name] = access.guard.run_checked(
             gate(ft, ctx.hub_dir, access, curator_tool.CURATOR_PERMISSION), ctx.hub_dir)
-    # Personal memory: each person's own notes. No grant needed; a call with
-    # nobody signed in is refused by the tool itself. Like every tool, it stops
-    # when the run's account loses the hub or its credential ends.
-    from . import personal_memory
+    # Memory: each person's own entries. No grant needed; a call with nobody
+    # present, in a shared channel or with Memory off is refused by the tool
+    # itself. Like every tool, it stops when the run's account loses the hub or
+    # its credential ends.
+    from . import memories
+    from .learnings import tools as learning_tools
 
-    for ft in personal_memory.make(ctx.hub_dir):
-        registry.setdefault(ft.name, access.guard.run_checked(ft, ctx.hub_dir))
+    for ft in memories.make(ctx.hub_dir):
+        registry.setdefault(ft.name, access.guard.run_checked(_switched(ft, ctx.hub_dir, "memory"), ctx.hub_dir))
+    # Learnings: anyone who uses the agent may suggest; the service enforces who
+    # may and who reviews. Not tied to in-app editing.
+    for ft in learning_tools.make(ctx.hub_dir):
+        if ft.name in registry:
+            log.info("hub tool %r overrides the core learnings tool", ft.name)
+            continue
+        registry[ft.name] = access.guard.run_checked(_switched(ft, ctx.hub_dir, "learnings"), ctx.hub_dir)
+    # Signals and offers: corrections and one-tap offers, each behind its switch.
+    from .signals import tools as signal_tools
+
+    for ft in signal_tools.make(ctx.hub_dir):
+        if ft.name in registry:
+            continue
+        switch = "offers" if ft.name == "offer_to_keep" else "signals"
+        registry[ft.name] = access.guard.run_checked(_switched(ft, ctx.hub_dir, switch), ctx.hub_dir)
+    # Dreaming: for reviewers and managers, with the switch on or off (a person may ask for one run).
+    from .dreaming import tools as dream_tools
+
+    for ft in dream_tools.make(ctx.hub_dir):
+        if ft.name not in registry:
+            registry[ft.name] = access.guard.run_checked(_switched(ft, ctx.hub_dir, "review"), ctx.hub_dir)
+    # Reading other people's chats: only for holders of Review conversations, each read logged.
+    from .review import tools as review_tools
+
+    for ft in review_tools.make(ctx.hub_dir):
+        if ft.name not in registry:
+            registry[ft.name] = access.guard.run_checked(_switched(ft, ctx.hub_dir, "conversations"), ctx.hub_dir)
+
+
+def _switched(ft, hub_dir, switch: str):
+    """The tool shows only while its switch is on (Settings, Learnings)."""
+    from .learnings import settings as switches
+    from .tool_classes import copy_tool
+
+    def enabled(*args, **kwargs) -> bool:
+        if switch == "memory":
+            return switches.get_all(hub_dir).get("memory", True)
+        if switch == "conversations":   # only holders of Review conversations see these tools
+            from .access.identity import current_identity
+            from .review import service as review_service
+
+            who = current_identity().user
+            return bool(who) and review_service.may_review(hub_dir, str(who).lower())
+        if switch == "review":   # Dreaming tools: reviewers and managers only
+            from .access.identity import current_identity
+            from .learnings import service as learning_service
+
+            who = current_identity().user
+            return bool(who) and learning_service.can_review_any(hub_dir, str(who).lower())
+        if not switches.on(hub_dir, switch):
+            return False
+        # Learnings: only for someone who may suggest on this agent.
+        from .access.identity import current_identity
+        from .learnings import service as learning_service
+
+        who = current_identity().user
+        if switch == "signals":   # anyone who uses the agent may correct it
+            return bool(who)
+        return bool(who) and learning_service.can_suggest(hub_dir, str(who).lower())
+
+    # The marker makes every runtime's listing (chat, Claude, Codex, MCP) ask
+    # this check; the invoke below refuses too, so hiding is not the only wall.
+    enabled.hubzoid_permission = f"switch:{switch}"
+    enabled.hubzoid_key = ("switch", str(hub_dir), switch, ft.name)
+    original = ft.on_invoke_tool
+
+    async def invoke(ctx, input_str):
+        import asyncio
+
+        if not await asyncio.to_thread(enabled):
+            off = {"memory": "Memory", "learnings": "Learnings", "signals": "Signals", "offers": "Offers"}
+            if switch in off:
+                return f"[not available: {off[switch]} is turned off for this agent, in Settings, Learnings.]"
+            return f"[not available: '{ft.name}' needs a permission the current person does not have.]"
+        return await original(ctx, input_str)
+
+    return copy_tool(ft, is_enabled=enabled, on_invoke_tool=invoke)
 
 
 def _add_jev_tool(ctx: HubContext, registry: dict, access) -> None:

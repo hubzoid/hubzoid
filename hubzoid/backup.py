@@ -1206,6 +1206,13 @@ def restore(archive: Path, moves: list[tuple[str, str]] = (), *, postgres_url: s
             shutil.move(str(src), str(target))
             if aside is not None and root["kind"] != "file":
                 _keep_secrets(aside, target, Root(root["id"], Path(root["path"]), root["kind"]))
+                if target.name == datadir.STATE:
+                    # A backup older than an erasure: the newer erasure list stays, and
+                    # the hub applies it at start, before it serves anyone.
+                    from .signals import erase as _erase
+
+                    if _erase.keep_newer_ledger(aside, target):
+                        say(f"Kept the erasure list in {target}; it is applied when the hub starts")
             say(f"Restored {target}")
 
     if any(a != b for a, b in moves):
