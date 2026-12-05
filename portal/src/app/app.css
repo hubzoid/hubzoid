@@ -3805,3 +3805,78 @@ a.hz-inbox-row:hover .hz-inbox-title, button.hz-inbox-row:hover .hz-inbox-title,
 }
 .hz-wa-source { font-size: 12px; color: var(--hz-mute); }
 .hz-person-panel { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; padding: 12px; border: 1px solid var(--hz-line-soft); border-radius: 8px; }
+
+/* Memory, Learnings and Signals (memory-learning plan). "Noted as a
+   correction" is one quiet line under the answer, with Remove. */
+.hz-correction { display: flex; align-items: center; gap: 7px; margin: 6px 0; font-size: 0.8929rem; color: var(--hz-secondary); min-width: 0; }
+.hz-correction-remove { margin-left: auto; flex: none; border-radius: 6px; padding: 2px 8px; font-size: 0.8571rem; color: var(--hz-secondary); }
+.hz-correction-remove:hover:not(:disabled) { background: var(--hz-hover); color: var(--hz-ink); }
+.hz-correction-remove:disabled { opacity: 0.5; }
+/* While anyone holds Review conversations, every chat says so in the footer
+   under the message box, the same size and colour as the disclaimer. */
+.hz-review-notice { display: flex; align-items: center; justify-content: center; gap: 4px; margin: 2px auto 0; max-width: 48rem;
+  font-size: 0.7857rem; color: var(--hz-mute); text-align: center; }
+.hz-review-notice a { color: var(--hz-mute); text-decoration: underline; text-underline-offset: 2px; }
+.hz-review-notice a:hover { color: var(--hz-secondary); }
+/* Quiet lines under an answer: memory saved, correction noted, offers, learnings.
+   No box and no orange: an icon, a label, the text on one line, text buttons. */
+.hz-lines { display: flex; flex-direction: column; gap: 2px; margin: 6px 0 2px; }
+.hz-line { font-size: 0.8571rem; color: var(--hz-secondary); min-width: 0; }
+.hz-line-row { display: flex; align-items: flex-start; gap: 7px; min-width: 0; }
+.hz-line-icon { flex: none; display: inline-flex; padding-top: 3px; color: var(--hz-mute); }
+.hz-line-main { display: flex; min-width: 0; flex: 0 1 auto; gap: 6px; align-items: baseline; padding: 1px 0; text-align: left; border-radius: 4px; }
+button.hz-line-main:hover .hz-line-text { color: var(--hz-secondary); }
+button.hz-line-main:focus-visible { outline: 2px solid var(--hz-accent); outline-offset: 2px; }
+.hz-line-label { flex: none; color: var(--hz-secondary); }
+.hz-line-label.is-done { color: var(--hz-mute); }
+.hz-line-text { min-width: 0; color: var(--hz-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hz-line-text::before { content: "· "; }
+.hz-line-text.is-open { white-space: pre-wrap; overflow-wrap: anywhere; }
+.hz-line-acts { display: inline-flex; flex: none; gap: 2px; margin-left: 10px; align-self: center; }
+.hz-line-acts .hz-correction-remove { margin-left: 0; min-height: 24px; padding: 2px 8px; }
+.hz-line-chev { flex: none; align-self: center; color: var(--hz-mute); transition: transform 0.15s; }
+.hz-line-chev.is-open { transform: rotate(180deg); }
+.hz-line-note, .hz-line-details { margin: 2px 0 0 20px; font-size: 0.8214rem; color: var(--hz-mute); }
+.hz-line-details { display: flex; flex-direction: column; gap: 6px; }
+.hz-line-review { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 4px 20px; }
+@media (max-width: 560px) {
+  .hz-line-row { flex-wrap: wrap; }
+  .hz-line-acts { margin-left: 20px; }
+}
+/* One learning as a reviewer reads it: a summary line, Now and After in plain text. */
+.hz-change { display: flex; flex-direction: column; gap: 8px; }
+.hz-change-head { font-size: 0.8929rem; }
+.hz-change-part { padding: 8px 12px; border-radius: 8px; border-left: 3px solid transparent; }
+.hz-change-part.is-now { background: color-mix(in srgb, #d14343 7%, transparent); border-left-color: color-mix(in srgb, #d14343 45%, transparent); }
+.hz-change-part.is-after { background: color-mix(in srgb, #2f9e5b 8%, transparent); border-left-color: color-mix(in srgb, #2f9e5b 50%, transparent); }
+.hz-change-label { font-size: 0.75rem; font-weight: 500; color: var(--hz-mute); margin-bottom: 2px; }
+.hz-change-text { margin: 0; font-size: 0.9286rem; line-height: 1.55; color: var(--hz-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.hz-change-part.is-now .hz-change-text { color: var(--hz-secondary); }
+.hz-md.hz-change-text { white-space: normal; }
+.hz-md.hz-change-text > :first-child { margin-top: 0; }
+.hz-md.hz-change-text > :last-child { margin-bottom: 0; }
+.hz-md.hz-change-text :is(h1, h2, h3, h4) { font-size: 1em; font-weight: 600; margin: 0.5em 0 0.2em; }
+.hz-change-mark { background: color-mix(in srgb, var(--hz-accent) 22%, transparent); color: inherit; border-radius: 3px; padding: 0 2px; }
+.hz-change-foot { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.hz-change-foot .hz-diff { max-height: none; width: 100%; }
+.hz-link-btn { align-self: flex-start; padding: 2px 0; font-size: 0.8214rem; color: var(--hz-secondary); text-decoration: underline; text-underline-offset: 2px; }
+.hz-link-btn:hover { color: var(--hz-ink); }
+.hz-decide { display: flex; flex-direction: column; gap: 8px; }
+/* A switch row on the Learnings card: the label and help on the left, the switch on the right. */
+.hz-switch-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--hz-line-soft, var(--hz-line)); }
+.hz-switch-row:last-child { border-bottom: 0; }
+.hz-switch-btn { display: inline-flex; align-items: center; padding: 4px; border-radius: 999px; margin-top: 2px; }
+.hz-switch-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.hz-switch-btn:focus-visible { outline: 2px solid var(--hz-accent); outline-offset: 2px; }
+.hz-learn-card { border: 1px solid var(--hz-line); border-radius: 12px; padding: 4px 16px; }
+.hz-learn-row { display: flex; width: 100%; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 4px; text-align: left; border-radius: 8px; }
+.hz-learn-row:hover { background: var(--hz-hover); }
+.hz-review-msg { border-left: 2px solid var(--hz-line); padding: 6px 0 6px 12px; }
+.hz-review-msg[data-role="assistant"] { border-left-color: var(--hz-accent); }
+/* A section that starts closed (Settings on Learnings, Privacy on Memory, Try it). */
+.hz-fold { border-top: 1px solid var(--hz-line-soft, var(--hz-line)); }
+.hz-fold-head { display: flex; width: 100%; align-items: center; gap: 8px; padding: 10px 2px; font-size: 0.9286rem; text-align: left; border-radius: 6px; }
+.hz-fold-head:hover { background: var(--hz-hover); }
+.hz-fold-body { display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 12px; }
+.hz-learn-meta { font-size: 0.8571rem; color: var(--hz-mute); }
+.hz-quiet-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 0.8571rem; color: var(--hz-mute); }
