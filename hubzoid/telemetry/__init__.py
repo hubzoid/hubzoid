@@ -1,0 +1,307 @@
+"""Anonymous usage telemetry: counts that show the founders whether installs
+run, reach a first useful answer and keep being used.
+
+On by default, the Agno and Mastra way, and easy to turn off (docs/telemetry.md):
+``hubzoid telemetry off``, ``HUBZOID_TELEMETRY=0`` or ``DO_NOT_TRACK=1``.
+``HUBZOID_TELEMETRY=log`` prints each event instead of sending it.
+
+Every function here returns at once and never raises. Events carry only the
+fields in ``schema.py``: counts, booleans, buckets and values from fixed
+lists. No prompt, reply, file, path, name, email or secret.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sys
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import schema, sender, state, switch
+
+log = logging.getLogger("hubzoid.telemetry")
+
+DOCS_URL = "https://github.com/hubzoid/hubzoid/blob/main/docs/telemetry.md"
+RUN_CAP = 200  # run_finished events per process per UTC day; the daily summary counts the rest
+
+_runs: dict[str, int] = {}
+_claimed: set[str] = set()
+_cache: dict = {}
+_cache_lock = threading.Lock()
+
+
+# ---- status -----------------------------------------------------------------------
+
+def status(hub_dir: Path | None = None, *, store: bool = False) -> switch.Status:
+    """The full status, a saved off included (reads the config file)."""
+    try:
+        values = switch.env(None if store else switch.hub_env(hub_dir))
+        return switch.status(values, saved_off=state.saved_off(hub_dir, store=store))
+    except Exception:  # noqa: BLE001
+        return switch.Status("off", "could not read the telemetry settings")
+
+
+def configure(process: str) -> None:
+    """``server`` for a long-lived hub process (2 s exit wait), else ``cli``."""
+    try:
+        sender.set_process(process)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def dependency_env(hub_dir: Path | None = None) -> dict[str, str]:
+    """Environment for tools Hubzoid starts (Claude Code). When Hubzoid's own
+    usage counts are off, theirs are turned off too, so one switch covers
+    both. Empty when ours are on: the tool's own settings then apply."""
+    try:
+        if hub_dir is None and os.environ.get("HUBZOID_HUB_DIR"):
+            hub_dir = Path(os.environ["HUBZOID_HUB_DIR"])
+        store = hub_dir is not None and state.hosted()
+        values = switch.env(None if store else switch.hub_env(hub_dir))
+        if switch.status(values, saved_off=_saved_off(hub_dir, store)).on:
+            return {}
+    except Exception:  # noqa: BLE001
+        pass
+    return {"DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1"}
+
+
+def flush(wait: float | None = None) -> None:
+    try:
+        sender.get().flush(wait)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# ---- events -----------------------------------------------------------------------
+
+def capture(event: str, props, hub_dir: Path | None = None, *, store: bool = False) -> None:
+    """Queue one event. ``props`` is a dict, or a function returning one that
+    runs on the sender thread (for anything that reads files). ``store``:
+    this is a hub process, so the operational store and the hub's environment
+    apply."""
+    try:
+        if event not in schema.EVENTS:
+            return
+        values = switch.env(None if store else switch.hub_env(hub_dir))
+        mode = switch.status(values).mode
+        if mode == "off":
+            return
+        item = (event, props, Path(hub_dir) if hub_dir else None, time.time(), store)
+        if mode == "log":
+            _print(item, values)
+            return
+        sender.get().put(item)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("telemetry: %s not queued (%s)", event, type(exc).__name__)
+
+
+def cli_command(command: str, *, subcommand: str | None = None, seconds: float | None = None,
+                outcome: str = "ok", error: BaseException | None = None, hub_dir: Path | None = None,
+                extra: dict | None = None) -> None:
+    props = {"command": command, "subcommand": subcommand, "duration": schema.duration(seconds),
+             "outcome": outcome, "error_type": schema.error_type(error), **(extra or {})}
+    capture("cli_command", props, hub_dir)
+
+
+def hub_started(hub_dir: Path) -> None:
+    from . import hub
+
+    capture("hub_started", lambda: hub.facts(Path(hub_dir)), hub_dir, store=True)
+
+
+def run_finished(hub_dir: Path | None, *, kind: str, trigger: str | None = None,
+                 surface: str | None = None, model: str | None = None, outcome: str = "ok",
+                 seconds: float | None = None, error: BaseException | None = None,
+                 error_type: str | None = None) -> None:
+    try:
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        count = _runs.get(day, 0) + 1
+        if len(_runs) > 3:
+            _runs.clear()
+        _runs[day] = count
+        if count > RUN_CAP:
+            return
+        props = {"kind": kind, "trigger": trigger, "surface": surface, "_model": model,
+                 "outcome": outcome, "duration": schema.duration(seconds),
+                 "error_type": error_type or schema.error_type(error)}
+        capture("run_finished", props, hub_dir, store=hub_dir is not None)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def milestone(name: str, hub_dir: Path | None = None, *, store: bool = False) -> None:
+    if name in schema.MILESTONES:
+        capture("milestone", {"name": name}, hub_dir, store=store)
+
+
+# ---- the sender thread's side -----------------------------------------------------
+
+def _process(item) -> list[dict]:
+    """Turn a queued item into the events to post (none when off)."""
+    event, props, hub_dir, ts, store = item
+    values = switch.env(None if store else switch.hub_env(hub_dir))
+    if not switch.status(values, saved_off=_saved_off(hub_dir, store)).on:
+        return []
+    where = state.for_install(hub_dir if store else None)
+    install, created = where.install_id(create=True)
+    if not install:
+        return []
+    raw = props() if callable(props) else dict(props)
+    out: list[dict] = []
+    if created and _claim(where, "installed"):
+        out.append(_envelope("milestone", {"name": "installed"}, install, hub_dir, ts, values, store))
+    if event == "milestone":
+        if _claim(where, raw.get("name")):
+            out.append(_envelope("milestone", raw, install, hub_dir, ts, values, store))
+        return out
+    out.append(_envelope(event, raw, install, hub_dir, ts, values, store))
+    for name in _follow_ups(event, raw, hub_dir):
+        if _claim(where, name):
+            out.append(_envelope("milestone", {"name": name}, install, hub_dir, ts, values, store))
+    return out
+
+
+def _follow_ups(event: str, raw: dict, hub_dir: Path | None) -> list[str]:
+    names: list[str] = []
+    if event == "hub_started":
+        names.append("first_run")
+    elif event == "run_finished":
+        if raw.get("trigger") == "schedule":
+            names.append("first_schedule_ran")
+        if raw.get("outcome") == "ok" and raw.get("kind") in ("chat", "workflow", "task"):
+            names.append("first_answer")
+            if hub_dir is not None and "first_answer_own_material" not in _claimed:
+                from . import hub
+
+                if hub.own_material(hub_dir):
+                    names.append("first_answer_own_material")
+    return names
+
+
+def _claim(where, name: str | None) -> bool:
+    if not name:
+        return False
+    key = f"{type(where).__name__}:{name}"
+    if key in _claimed:
+        return False
+    won = where.claim(f"milestone:{name}" if isinstance(where, state.StoreState) else name)
+    _claimed.add(key)
+    _claimed.add(name)
+    return won
+
+
+def _saved_off(hub_dir: Path | None, store: bool) -> str | None:
+    key = ("off", str(hub_dir), store)
+    now = time.monotonic()
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit and now - hit[0] < 2:
+            return hit[1]
+    found = state.saved_off(hub_dir, store=store)
+    with _cache_lock:
+        _cache[key] = (now, found)
+    return found
+
+
+def _project_id(hub_dir: Path) -> str | None:
+    key = ("project", str(hub_dir))
+    with _cache_lock:
+        if key in _cache:
+            return _cache[key]
+    found = state.StoreState(hub_dir).project_id(Path(hub_dir).name)
+    if found:
+        with _cache_lock:
+            _cache[key] = found
+    return found
+
+
+def common(hub_dir: Path | None, values: dict, store: bool) -> dict:
+    import platform
+
+    from .. import __version__
+
+    plat = {"darwin": "darwin", "win32": "windows", "cygwin": "windows"}.get(sys.platform,
+                                                                              sys.platform)
+    out = {
+        "schema": schema.SCHEMA_VERSION,
+        "hubzoid_version": __version__,
+        "python": f"{sys.version_info[0]}.{sys.version_info[1]}",
+        "os": "linux" if plat.startswith("linux") else plat,
+        "arch": platform.machine().lower(),
+        "mode": "hosted" if state.hosted() else "local",
+        "internal": switch.internal(values),
+        "ci": bool((values.get("CI") or "").strip()),
+    }
+    if hub_dir is not None and store:
+        out["project_id"] = _project_id(Path(hub_dir))
+    return out
+
+
+def _resolve(event: str, raw: dict) -> dict:
+    props = {k: v for k, v in raw.items() if not k.startswith("_")}
+    if "_model" in raw:
+        provider, model = schema.resolve_model(raw.get("_model"))
+        props.setdefault("provider", provider)
+        props.setdefault("model", model)
+        props.setdefault("runtime", schema.runtime_of(os.environ.get("MODEL")))
+    return props
+
+
+def _envelope(event: str, raw: dict, install: str, hub_dir: Path | None, ts: float, values: dict,
+              store: bool) -> dict:
+    from .. import __version__
+
+    props = schema.clean(event, {**common(hub_dir, values, store), **_resolve(event, raw)})
+    props.update({"$process_person_profile": False, "$geoip_disable": True,
+                  "$lib": "hubzoid", "$lib_version": __version__})
+    return {"event": event, "distinct_id": install, "uuid": str(uuid.uuid4()),
+            "timestamp": datetime.fromtimestamp(ts, timezone.utc).isoformat(), "properties": props}
+
+
+def _print(item, values: dict) -> None:
+    """Log mode: the exact event, to stderr, nothing sent or stored."""
+    event, props, hub_dir, ts, store = item
+    raw = props() if callable(props) else dict(props)
+    found = None
+    try:
+        found = state.for_install(hub_dir if store else None).install_id(create=False)[0]
+    except Exception:  # noqa: BLE001
+        pass
+    body = _envelope(event, raw, found or "(install id, made when sending is on)", hub_dir, ts, values,
+                     store)
+    body.pop("uuid", None)
+    try:
+        sys.stderr.write("[hubzoid telemetry] " + json.dumps(body, sort_keys=True) + "\n")
+        sys.stderr.flush()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# ---- notices ----------------------------------------------------------------------
+
+NOTICE = (
+    "Hubzoid sends anonymous usage counts (commands, runs, versions, errors by type) so we can\n"
+    "see what works. Never prompts, replies, files, names or keys. See exactly what is sent:\n"
+    f"`hubzoid telemetry show`. Turn it off: `hubzoid telemetry off`. {DOCS_URL}"
+)
+START_LINE = ("Anonymous usage counts are on. See what is sent: hubzoid telemetry show. "
+              "Turn off: hubzoid telemetry off")
+
+
+def cli_notice(hub_dir: Path | None = None) -> str | None:
+    """The first-use notice, once per install while telemetry is on. Returns
+    the text to print, and marks it shown, or None."""
+    try:
+        if not status(hub_dir).on:
+            return None
+        files = state.FileState()
+        if files.notice_shown() or not files.writable():
+            return None
+        files.mark_notice()
+        return NOTICE
+    except Exception:  # noqa: BLE001
+        return None

@@ -1,0 +1,268 @@
+"""What a running hub reports: counts at start, and one summary per closed day.
+
+Runs in the bridge on its own daemon thread (never the event loop, never the
+default executor), so it cannot slow a request or hold up a shutdown.
+Only counts leave: folder listings are counted, never named.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from . import schema, state
+
+log = logging.getLogger("hubzoid.telemetry")
+
+# The starter's own sample files (hubzoid init). An answer while the hub holds
+# only these is an answer from the sample, not from the builder's material.
+STARTER_KNOWLEDGE = frozenset({"house-rules.md"})
+_IGNORED = frozenset({".gitkeep", ".ds_store", "readme.md"})
+_SCAN_CAP = 5000
+BACKFILL_DAYS = 7
+START_DELAY = 3.0
+CHECK_EVERY = 3600.0
+
+
+def _truthy(value) -> bool:
+    return (str(value or "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _files(folder: Path | None, patterns: tuple[str, ...] = ("*",), *, recursive: bool = False) -> list[Path]:
+    if folder is None or not folder.is_dir():
+        return []
+    out: list[Path] = []
+    for pattern in patterns:
+        found = folder.rglob(pattern) if recursive else folder.glob(pattern)
+        for path in found:
+            if len(out) >= _SCAN_CAP:
+                return out
+            if path.is_file() and path.name.lower() not in _IGNORED and not path.name.startswith("."):
+                out.append(path)
+    return out
+
+
+def _bucket(hub_dir: Path, name: str) -> Path | None:
+    from .._fs import resolve_bucket
+
+    try:
+        return resolve_bucket(hub_dir, name)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def own_material(hub_dir: Path) -> bool:
+    """The hub holds a knowledge file (or a Source collection, which lives
+    under knowledge/) that is not one of the starter's samples."""
+    for path in _files(_bucket(Path(hub_dir), "knowledge"), recursive=True):
+        if path.name.lower() not in STARTER_KNOWLEDGE:
+            return True
+    return False
+
+
+def _connectors(hub_dir: Path) -> int:
+    folder = _bucket(hub_dir, "connectors")
+    if folder is None:
+        return 0
+    count = 0
+    for path in _files(folder, ("*.json",)):
+        try:
+            data = json.loads(path.read_text())
+            count += len((data or {}).get("mcpServers") or {})
+        except Exception:  # noqa: BLE001
+            continue
+    return count
+
+
+def _sandbox(hub_dir: Path) -> bool:
+    from ..control import deploy
+
+    for folder in {Path(hub_dir), deploy.root(Path(hub_dir))}:
+        path = folder / "sandbox.yaml"
+        if path.is_file():
+            try:
+                import yaml
+
+                data = yaml.safe_load(path.read_text()) or {}
+                block = data.get("sandbox", data) if isinstance(data, dict) else {}
+                return bool(isinstance(block, dict) and block.get("enabled"))
+            except Exception:  # noqa: BLE001
+                return False
+    return False
+
+
+def facts(hub_dir: Path) -> dict:
+    """The hub_started fields. Counts and booleans only."""
+    hub_dir = Path(hub_dir)
+    env = os.environ
+    model = env.get("MODEL") or "claude-local"
+    provider, _model = schema.resolve_model(model)
+    skills = _bucket(hub_dir, "skills")
+    skill_count = 0
+    if skills is not None and skills.is_dir():
+        skill_count = sum(1 for p in skills.iterdir() if (p.is_dir() and (p / "SKILL.md").is_file())
+                          or (p.is_file() and p.suffix == ".md"))
+    return {
+        "agents": len(_files(_bucket(hub_dir, "agents"), ("*.md",))) + (1 if (hub_dir / "AGENTS.md").is_file() else 0),
+        "skills": skill_count,
+        "workflows": len([p for p in _files(_bucket(hub_dir, "workflows"), ("*.py", "*.md"))
+                          if p.name != "__init__.py"]),
+        "schedules": len(_files(_bucket(hub_dir, "schedule"), ("*.md",))),
+        "evals": len(_files(_bucket(hub_dir, "evals"), ("*.md",))),
+        "knowledge_files": len(_files(_bucket(hub_dir, "knowledge"), recursive=True)),
+        "connectors": _connectors(hub_dir),
+        "runtime": schema.runtime_of(model),
+        "provider": provider,
+        "sign_in": _truthy(env.get("HUBZOID_AUTH")),
+        "mcp_server": _truthy(env.get("MCP_SERVER")),
+        "postgres": (env.get("DATABASE_URL") or "").startswith(("postgres", "postgresql")),
+        "sandbox": _sandbox(hub_dir),
+        "slack": bool(env.get("SLACK_BOT_TOKEN")),
+        "whatsapp": bool(env.get("WHATSAPP_TOKEN")),
+        "telegram": bool(env.get("TELEGRAM_BOT_TOKEN")),
+        "email": _truthy(env.get("HUBZOID_EMAIL_DELIVERY")),
+        "gateway": env.get("HUBZOID_GATEWAY") == "1",
+        "own_material": own_material(hub_dir),
+    }
+
+
+# ---- daily summary ----------------------------------------------------------------
+
+def _day_bounds(day: datetime) -> tuple[float, float]:
+    start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+    return start.timestamp(), (start + timedelta(days=1)).timestamp()
+
+
+def summary(hub_dir: Path, day: datetime) -> dict | None:
+    """One closed UTC day for this hub, counted in SQL, or None when the hub
+    did nothing that day."""
+    from sqlalchemy import text
+
+    from .. import db
+
+    hub_dir = Path(hub_dir)
+    since, until = _day_bounds(day)
+    engine = db.operational_engine(hub_dir)
+    hub = hub_dir.name
+    params = {"hub": hub, "since": since, "until": until}
+    where = "hub = :hub AND ts >= :since AND ts < :until"
+    with engine.connect() as conn:
+        row = conn.execute(text(
+            "SELECT COUNT(*) AS calls, COUNT(DISTINCT subject) AS people, "
+            "SUM(CASE WHEN kind = 'chat' THEN 1 ELSE 0 END) AS chat_turns, "
+            "SUM(CASE WHEN kind = 'chat' AND status <> 'ok' THEN 1 ELSE 0 END) AS chat_errors, "
+            "SUM(CASE WHEN surface = 'workflow' THEN 1 ELSE 0 END) AS workflow_calls, "
+            "SUM(CASE WHEN surface = 'workflow' AND status <> 'ok' THEN 1 ELSE 0 END) AS workflow_errors, "
+            "SUM(CASE WHEN origin = 'schedule' THEN 1 ELSE 0 END) AS scheduled_calls, "
+            "SUM(CASE WHEN origin = 'mcp' OR surface = 'mcp' THEN 1 ELSE 0 END) AS mcp_calls, "
+            "SUM(CASE WHEN origin = 'eval' OR kind = 'eval' THEN 1 ELSE 0 END) AS eval_calls "
+            f"FROM hz_usage WHERE {where}"), params).mappings().first()
+        models = conn.execute(text(
+            "SELECT model, SUM(COALESCE(input_tokens, 0)) AS inp, SUM(COALESCE(output_tokens, 0)) AS outp "
+            f"FROM hz_usage WHERE {where} GROUP BY model"), params).all()
+        changes = {"applied": 0, "rejected": 0}
+        try:
+            for status, count in conn.execute(text(
+                    "SELECT status, COUNT(*) FROM hz_hub_changes WHERE hub_id = :hub_id "
+                    "AND updated_at >= :since AND updated_at < :until AND status IN ('applied', 'rejected') "
+                    "GROUP BY status"), {"hub_id": hub.lower(), "since": since, "until": until}).all():
+                changes[status] = int(count or 0)
+        except Exception:  # noqa: BLE001 - an older store without the table
+            pass
+    calls = int((row or {}).get("calls") or 0)
+    if not calls and not any(changes.values()):
+        return None
+    tokens: dict[tuple, list[int]] = {}
+    for model, inp, outp in models:
+        provider, name = schema.resolve_model(model)
+        key = (provider or "other", name or "other")
+        acc = tokens.setdefault(key, [0, 0])
+        acc[0] += int(inp or 0)
+        acc[1] += int(outp or 0)
+    out = {k: int((row or {}).get(k) or 0) for k in ("chat_turns", "chat_errors", "workflow_calls",
+                                                       "workflow_errors", "scheduled_calls", "mcp_calls",
+                                                       "eval_calls")}
+    out.update(day=start_day(day), people=schema.people(int((row or {}).get("people") or 0)),
+               changes_applied=changes["applied"], changes_rejected=changes["rejected"],
+               tokens=[{"provider": p, "model": m, "input": i, "output": o}
+                       for (p, m), (i, o) in sorted(tokens.items())])
+    return out
+
+
+def start_day(day: datetime) -> str:
+    return day.strftime("%Y-%m-%d")
+
+
+def send_closed_days(hub_dir: Path, *, now: datetime | None = None) -> int:
+    """Send each unsent closed day (up to a week back). The first process to
+    claim a day in the shared store sends it, so several bridges of one
+    deployment send one summary. A claimed day is never sent twice, even if
+    its send was lost."""
+    from . import _project_id, capture, status
+
+    hub_dir = Path(hub_dir)
+    if not status(hub_dir, store=True).on:
+        return 0
+    project = _project_id(hub_dir)
+    if not project:
+        return 0
+    store = state.StoreState(hub_dir)
+    today = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    sent = 0
+    for back in range(BACKFILL_DAYS, 0, -1):
+        day = today - timedelta(days=back)
+        key = f"day:{project[:8]}:{start_day(day)}"
+        if store.seen(key):
+            continue
+        props = summary(hub_dir, day)
+        if props is None:
+            continue
+        if store.claim(key):
+            capture("daily_summary", props, hub_dir, store=True)
+            sent += 1
+    return sent
+
+
+# ---- the bridge loop --------------------------------------------------------------
+
+class HubLoop:
+    """Started by the bridge: the start line, hub_started, then the daily
+    summaries, checked once an hour."""
+
+    def __init__(self, hub_dir: Path):
+        self.hub_dir = Path(hub_dir)
+        self.stop_event = threading.Event()
+        self.thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self.thread = threading.Thread(target=self._run, name="hubzoid-telemetry-hub", daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.stop_event.set()
+
+    def _run(self) -> None:
+        from . import START_LINE, configure, hub_started, status
+
+        try:
+            configure("server")
+            current = status(self.hub_dir, store=True)
+            if current.on:
+                log.warning(START_LINE)
+            elif current.mode == "log":
+                log.warning("Usage telemetry is in log mode: events are printed, never sent.")
+            if self.stop_event.wait(START_DELAY):
+                return
+            hub_started(self.hub_dir)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("telemetry: start report skipped (%s)", type(exc).__name__)
+        while not self.stop_event.is_set():
+            try:
+                send_closed_days(self.hub_dir)
+            except Exception as exc:  # noqa: BLE001
+                log.debug("telemetry: daily summary skipped (%s)", type(exc).__name__)
+            if self.stop_event.wait(CHECK_EVERY):
+                return
