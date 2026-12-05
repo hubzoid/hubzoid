@@ -871,6 +871,18 @@
   }
 }
 
+@keyframes hz-star-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  35%,
+  60% {
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--hz-brand) 20%, transparent),
+      0 0 12px 3px color-mix(in srgb, var(--hz-brand) 35%, transparent);
+  }
+}
 @keyframes hz-fade-in {
   from {
     opacity: 0;
@@ -2644,6 +2656,24 @@
   @media (hover: none) {
     .hz-set-star button {
       opacity: 1;
+    }
+  }
+  .hz-set-star-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 17px;
+    height: 17px;
+    margin: -2px;
+    border-radius: 999px;
+  }
+  /* One gentle glow, once, after a first useful answer (lib/star.ts). With
+     reduced motion it is a still tint for that visit. */
+  .hz-set-star.is-glowing .hz-set-star-icon {
+    color: var(--hz-brand);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .hz-set-star.is-glowing .hz-set-star-icon {
+      animation: hz-star-glow 2.4s ease-in-out 400ms 1 both;
     }
   }
   .hz-set-backlink {

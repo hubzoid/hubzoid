@@ -19,6 +19,7 @@ import { t } from "../i18n/en";
 import { ApiError, errorFrom, get, hubUrl, enc, patch, post, isAbort, zoneHeader } from "../lib/api";
 import { describeError } from "../lib/errors";
 import { formatBytes } from "../lib/format";
+import { hasAnswerText, markAnswered } from "../lib/star";
 import { IdMap, newConversationId, randomId } from "../lib/ids";
 import type { Agent, Conversation, FileRef, RunStatus } from "../lib/types";
 import { attachmentFromFile, fileRefOf, toThreadMessage } from "./convert";
@@ -380,7 +381,9 @@ export class ChatSession {
       } else if (acc.finish === "cancelled") {
         yield { content: acc.snapshot(), status: { type: "incomplete", reason: "cancelled" } };
       } else {
-        yield { content: acc.snapshot(), status: { type: "complete", reason: "stop" } };
+        const content = acc.snapshot();
+        if (hasAnswerText(content)) markAnswered();
+        yield { content, status: { type: "complete", reason: "stop" } };
       }
     } finally {
       // The thread view saves the branch on screen when the run ends (the
@@ -419,7 +422,10 @@ export class ChatSession {
               t.chat.runError,
           ),
         };
-      else yield { content, status: { type: "complete", reason: "stop" } };
+      else {
+        if (hasAnswerText(content)) markAnswered();
+        yield { content, status: { type: "complete", reason: "stop" } };
+      }
       return;
     }
   }

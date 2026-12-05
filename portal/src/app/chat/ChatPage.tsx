@@ -22,6 +22,7 @@ import {
 import { describeError } from "../lib/errors";
 import { displayName, pageTitle } from "../lib/format";
 import { navigate } from "../lib/router";
+import { hasAnswerText, markAnswered } from "../lib/star";
 import type { Agent, Conversation, ConversationDetail } from "../lib/types";
 import { ShareDialog } from "../components/ShareDialog";
 import { announce, toast } from "../components/toast";
@@ -491,6 +492,8 @@ function ChatView({
 
   // The server's title and run endings flow back to the page and the list.
   const wasRunning = useRef(false);
+  const answeredIn = useRef<string | null>(null);
+  const repliesBefore = useRef<Set<string>>(new Set());
   const documentsSeq = useRef(feed.documentsSeq);
   useEffect(
     () =>
@@ -504,12 +507,27 @@ function ChatView({
         // A send still on its way counts: a quick reply can end before this
         // tab ever sees it running.
         const running = !!feed.activeRun || !!feed.pending;
+        const replyIds = () => new Set((feed.snapshot?.messages ?? []).filter((m) => m.role === "assistant").map((m) => m.id));
+        if (running && !wasRunning.current) repliesBefore.current = replyIds();
         if (wasRunning.current && !running && feed.conversationId) {
           session.events.onRunSettled(feed.conversationId);
           announce(t.chat.responseDone);
           void refreshArtifacts("settle");
+          answeredIn.current = feed.conversationId;
         }
         wasRunning.current = running;
+        // A reply this tab watched finished with an answer: the GitHub star
+        // may glow once on the next visit to Settings (lib/star.ts). The
+        // finished reply arrives with the reload after the run settles.
+        if (!running && answeredIn.current && answeredIn.current === feed.conversationId) {
+          // Only a reply that this run added, so a send that failed doesn't
+          // count an older answer.
+          const added = (feed.snapshot?.messages ?? []).filter((m) => m.role === "assistant" && !repliesBefore.current.has(m.id));
+          if (added.some((m) => m.status === "complete" && hasAnswerText(m.content))) {
+            markAnswered();
+            answeredIn.current = null;
+          }
+        }
       }),
     [feed, session, title, refreshArtifacts],
   );
