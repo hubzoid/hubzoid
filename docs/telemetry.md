@@ -72,8 +72,6 @@ HUBZOID_TELEMETRY=log hubzoid doctor
 
 - The first `hubzoid` command on a computer prints a short notice once.
 - A running hub writes one line to its log at start while counts are on.
-- In the web app, administrators and agent managers see a notice once, until
-  they dismiss it. People who only chat never see it.
 - `hubzoid doctor` lists whether counts are on (`telemetry.usage`).
 
 ## What is sent

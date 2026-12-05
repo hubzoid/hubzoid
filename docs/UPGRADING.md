@@ -22,7 +22,7 @@ No database change. Upgrade the package and restart.
 
 | What changes | What to do |
 |---|---|
-| **Anonymous usage counts are on by default** ([what is sent](telemetry.md)). The first command prints a notice once, a hub logs one line at start, and administrators see a notice in the web app once. | Nothing, or turn them off: `hubzoid telemetry off`, or `HUBZOID_TELEMETRY=0` in the hub's `.env` or your provider's settings. When they are off, Hubzoid also turns off the Claude Code CLI's own usage reporting for `claude-local`. |
+| **Anonymous usage counts are on by default** ([what is sent](telemetry.md)). The first command prints a notice once and a hub logs one line at start. | Nothing, or turn them off: `hubzoid telemetry off`, or `HUBZOID_TELEMETRY=0` in the hub's `.env` or your provider's settings. When they are off, Hubzoid also turns off the Claude Code CLI's own usage reporting for `claude-local`. |
 
 ## Upgrading to 2.1.4
 
