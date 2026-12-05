@@ -10,20 +10,12 @@ from sqlalchemy import create_engine, inspect, text
 from typer.testing import CliRunner
 
 from hubzoid import cli, migrations
+from tests._alembic import migrate_to
 
 
 def _to(engine, revision: str) -> None:
     """Bring a store to one revision (as a 2.0 development database is)."""
-    from alembic.runtime.environment import EnvironmentContext
-
-    cfg, script = migrations._script("operational")
-    with EnvironmentContext(cfg, script, fn=lambda rev, ctx: script._upgrade_revs(revision, rev),
-                            destination_rev=revision) as env:
-        with engine.connect() as conn:
-            env.configure(connection=conn, version_table=migrations.STORES["operational"])
-            with env.begin_transaction():
-                env.run_migrations()
-            conn.commit()
+    migrate_to(engine, revision)
 
 
 @pytest.fixture

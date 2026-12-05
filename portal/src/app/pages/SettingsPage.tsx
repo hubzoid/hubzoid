@@ -6,7 +6,7 @@
 // their own navigation, and Agent instructions for administrators. The URL
 // hash names the section, so links and Back work.
 import { lazyChunk } from "../../lib/lazyChunk";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   ArrowLeft,
@@ -38,6 +38,7 @@ import { post } from "../lib/api";
 import { clearDeviceCache } from "../lib/devices";
 import { useApp } from "../lib/app-context";
 import { navigate } from "../lib/router";
+import { REPO, starAllowed, useStar } from "../lib/star";
 import { Button, PageSpinner, cx } from "../components/ui";
 import { toast } from "../components/toast";
 import { AppearanceForm, DataForm, NotificationsForm, PasswordForm, ProfileForm } from "./AccountPage";
@@ -514,45 +515,47 @@ function SectionBody({ item }: { item: Item }) {
   }
 }
 
-const STAR_KEY = "hz.settings.hideStar";
-const REPO = "https://github.com/hubzoid/hubzoid";
-
 /** For people who manage the deployment: the Hubzoid version, and a quiet
- *  invitation to star the project. Each person can hide the star (in this
- *  browser); `hidden_features: [github_star]` in the brand hides it for all. */
+ *  invitation to star the project (lib/star.ts: X hides it for a week, then
+ *  for good; it warms once after a first useful answer).
+ *  `hidden_features: [github_star]` in the brand hides it for all. */
 function About() {
   const app = useApp();
   const version = app.user?.version;
-  const off = app.branding.manifest?.presentation?.hidden_features?.includes("github_star") ?? false;
-  const [hidden, setHidden] = useState(() => {
-    try {
-      return localStorage.getItem(STAR_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const allowed = starAllowed(version, app.branding.manifest?.presentation?.hidden_features);
+  const star = useStar(app.user?.id);
+  const show = allowed && star.visible;
+  const [glow, setGlow] = useState(false);
+  const starRef = useRef<HTMLDivElement>(null);
+  const glowDue = show && star.shouldGlow;
+  useEffect(() => {
+    // Spent only once it is on screen: on a phone the section list can be
+    // hidden while a section is open.
+    const el = starRef.current;
+    if (!glowDue || !el || typeof IntersectionObserver === "undefined") return;
+    const seen = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      seen.disconnect();
+      setGlow(true);
+      star.markGlowed();
+    });
+    seen.observe(el);
+    return () => seen.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [glowDue]);
   if (!version) return null;
+  const hideLabel = star.finalDismiss ? S.hideStarForGood : S.hideStarForNow;
   return (
     <div className="hz-set-about">
-      {!off && !hidden && (
-        <div className="hz-set-star">
-          <a href={REPO} target="_blank" rel="noreferrer">
-            <Star size={13} aria-hidden />
+      {show && (
+        <div ref={starRef} className={glow && !star.state.clicked ? "hz-set-star is-glowing" : "hz-set-star"} data-testid="settings-star">
+          <a href={REPO} target="_blank" rel="noreferrer" onClick={() => star.markClicked()}>
+            <span className="hz-set-star-icon">
+              <Star size={13} aria-hidden />
+            </span>
             {S.star}
           </a>
-          <button
-            type="button"
-            aria-label={S.hideStar}
-            title={S.hideStar}
-            onClick={() => {
-              setHidden(true);
-              try {
-                localStorage.setItem(STAR_KEY, "1");
-              } catch {
-                /* hidden for this visit only */
-              }
-            }}
-          >
+          <button type="button" aria-label={hideLabel} title={hideLabel} onClick={() => star.dismiss()}>
             <X size={12} aria-hidden />
           </button>
         </div>

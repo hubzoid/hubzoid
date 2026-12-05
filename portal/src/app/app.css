@@ -871,6 +871,16 @@
   }
 }
 
+@keyframes hz-star-warm {
+  0%,
+  100% {
+    color: var(--hz-secondary);
+  }
+  35%,
+  65% {
+    color: var(--hz-accent-text);
+  }
+}
 @keyframes hz-fade-in {
   from {
     opacity: 0;
@@ -2644,6 +2654,27 @@
   @media (hover: none) {
     .hz-set-star button {
       opacity: 1;
+    }
+  }
+  .hz-set-star-icon {
+    display: inline-grid;
+    place-items: center;
+  }
+  /* Once, after a first useful answer (lib/star.ts): the row warms to the
+     accent, holds, and cools back. With reduced motion, a still accent star
+     for that visit. */
+  @media (prefers-reduced-motion: no-preference) {
+    .hz-set-star.is-glowing a {
+      animation: hz-star-warm 2s ease-in-out 300ms 1;
+    }
+    /* Pointing at it wins over the animation, so the colour doesn't jump. */
+    .hz-set-star.is-glowing a:hover {
+      animation: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hz-set-star.is-glowing .hz-set-star-icon {
+      color: var(--hz-accent-text);
     }
   }
   .hz-set-backlink {

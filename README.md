@@ -97,6 +97,8 @@ Change one rule and watch the answer follow it:
 
 Then replace the sample with your own material: your rules and notes in `knowledge/`, the assistant's job in `AGENTS.md`, your checks in `evals/`. Only what is in the files is shared. A correction in chat is not saved on its own, and your coding assistant's conversation with you is not saved into the hub. [Authoring a hub](https://github.com/hubzoid/hubzoid/blob/main/docs/authoring-a-hub.md)
 
+If Hubzoid did useful work for you, a [star on GitHub](https://github.com/hubzoid/hubzoid) helps other people find it.
+
 ## Ready-to-use hubs
 
 Complete agents built on Hubzoid, each in its own repository. Each one starts with a labelled sample you can run before connecting anything of your own, and its README says what it needs.

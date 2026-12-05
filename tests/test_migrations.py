@@ -14,6 +14,7 @@ from sqlalchemy import create_engine, inspect, text
 
 from hubzoid import migrations
 from hubzoid.migrations import SchemaError
+from tests._alembic import migrate_to
 
 OPERATIONAL = {"hz_mcp_oauth", "hz_grants", "hz_policy_revision", "hz_identities", "hz_identity_attrs",
                "hz_meta", "hz_access_audit", "hz_workflows", "hz_workflow_kv", "hz_usage",
@@ -246,20 +247,8 @@ def test_access_audit_gains_surface_and_request_id(tmp_path):
 def test_workflow_state_keeps_its_rows_when_owner_joins_the_key(tmp_path):
     """op_0005 rebuilds hz_workflow_kv with an owner column; rows written before
     stay, with owner '' (kept, assigned to no person)."""
-    from alembic.runtime.environment import EnvironmentContext
-
     eng = _sqlite(tmp_path)
-    cfg, script = migrations._script("operational")
-
-    def to_0004(rev, context):
-        return script._upgrade_revs("op_0004", rev)
-
-    with EnvironmentContext(cfg, script, fn=to_0004, destination_rev="op_0004") as env:
-        with eng.connect() as conn:
-            env.configure(connection=conn, version_table=migrations.STORES["operational"])
-            with env.begin_transaction():
-                env.run_migrations()
-            conn.commit()
+    migrate_to(eng, "op_0004")
     with eng.begin() as c:
         c.execute(text("INSERT INTO hz_workflow_kv (hub, workflow, k, v) "
                        "VALUES ('sales', 'digest', 'cursor', '41')"))
@@ -275,20 +264,8 @@ def test_groups_are_dropped_and_their_access_moves_to_the_members(tmp_path):
     """op_0015: each group grant becomes the same grant for each member who is
     not blocked, artifacts shared with a group by name are shared with those
     members, an unknown group share goes, and the group tables are dropped."""
-    from alembic.runtime.environment import EnvironmentContext
-
     eng = _sqlite(tmp_path)
-    cfg, script = migrations._script("operational")
-
-    def to_0014(rev, context):
-        return script._upgrade_revs("op_0014", rev)
-
-    with EnvironmentContext(cfg, script, fn=to_0014, destination_rev="op_0014") as env:
-        with eng.connect() as conn:
-            env.configure(connection=conn, version_table=migrations.STORES["operational"])
-            with env.begin_transaction():
-                env.run_migrations()
-            conn.commit()
+    migrate_to(eng, "op_0014")
     with eng.begin() as c:
         c.execute(text("INSERT INTO hz_groups (id, name, created_at, updated_at) "
                        "VALUES ('g_fin', 'Finance Team', 1, 1)"))
@@ -315,35 +292,15 @@ def test_groups_are_dropped_and_their_access_moves_to_the_members(tmp_path):
 def test_existing_connectors_stay_offered_in_every_known_agent(tmp_path):
     """op_0016: a connector registered before agents offered connectors is
     offered in every agent the store knows, so nothing changes on upgrade."""
-    from alembic.runtime.environment import EnvironmentContext
-
     eng = _sqlite(tmp_path)
-    cfg, script = migrations._script("operational")
-
-    def to_0015(rev, context):
-        return script._upgrade_revs("op_0015", rev)
-
-    with EnvironmentContext(cfg, script, fn=to_0015, destination_rev="op_0015") as env:
-        with eng.connect() as conn:
-            env.configure(connection=conn, version_table=migrations.STORES["operational"])
-            with env.begin_transaction():
-                env.run_migrations()
-            conn.commit()
+    migrate_to(eng, "op_0015")
     with eng.begin() as c:
         c.execute(text("INSERT INTO hz_connectors (id, name, url, created_at, updated_at) "
                        "VALUES ('gmail', 'Gmail', 'https://g.example/mcp', 1, 1)"))
         c.execute(text("INSERT INTO hz_grants (subject, hub, permission) VALUES "
                        "('a@x.org', 'sales', 'use_hub'), ('b@x.org', 'ops', 'use_hub'), "
                        "('root@x.org', '*', 'manage_access')"))
-    def to_0071(rev, context):  # op_0080 later drops the offers: connector files list their agents
-        return script._upgrade_revs("op_0071", rev)
-
-    with EnvironmentContext(cfg, script, fn=to_0071, destination_rev="op_0071") as env:
-        with eng.connect() as conn:
-            env.configure(connection=conn, version_table=migrations.STORES["operational"])
-            with env.begin_transaction():
-                env.run_migrations()
-            conn.commit()
+    migrate_to(eng, "op_0071")  # op_0080 later drops the offers: connector files list their agents
     with eng.connect() as c:
         offers = set(c.execute(text("SELECT connector_id, hub FROM hz_connector_agents")))
     assert offers == {("gmail", "sales"), ("gmail", "ops")}
@@ -419,20 +376,8 @@ def test_ambiguous_phone_upgrade_stops_without_changing_assignments(tmp_path, ot
 def test_op_0018_keeps_connector_rows_and_adds_empty_columns(tmp_path):
     """A store at op_0017 with a connector and a connect link upgrades with
     both rows intact and the three new columns empty."""
-    from alembic.runtime.environment import EnvironmentContext
-
     eng = _sqlite(tmp_path)
-    cfg, script = migrations._script("operational")
-
-    def to_0017(rev, context):
-        return script._upgrade_revs("op_0017", rev)
-
-    with EnvironmentContext(cfg, script, fn=to_0017, destination_rev="op_0017") as env:
-        with eng.connect() as conn:
-            env.configure(connection=conn, version_table=migrations.STORES["operational"])
-            with env.begin_transaction():
-                env.run_migrations()
-            conn.commit()
+    migrate_to(eng, "op_0017")
     with eng.begin() as c:
         c.execute(text("INSERT INTO hz_connectors (id, name, url, created_at, updated_at) "
                        "VALUES ('gmail', 'Gmail', 'https://g.example/mcp', 1, 1)"))

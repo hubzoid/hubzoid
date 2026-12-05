@@ -173,6 +173,23 @@ def fresh_postgres_url(postgres_url):
 
 
 @pytest.fixture(autouse=True)
+def _restore_environment():
+    """Put the process environment back after each test. Code under test loads
+    a hub's settings into os.environ on purpose (settings.load, `hubzoid run`
+    with a deployment file), and a parallel worker runs many test files in one
+    process, so one test's MODEL or DATABASE_URL reached a later test and
+    changed what it saw (`budgets show` read another hub's model)."""
+    saved = dict(os.environ)
+    yield
+    if dict(os.environ) != saved:
+        for key in set(os.environ) - set(saved):
+            del os.environ[key]
+        for key, value in saved.items():
+            if os.environ.get(key) != value:
+                os.environ[key] = value
+
+
+@pytest.fixture(autouse=True)
 def _planned_ports_ignore_this_machine(request, monkeypatch):
     """Port planning skips ports in use on this machine. Unit tests plan the
     same ports wherever they run; a test about busy ports sets its own probe
