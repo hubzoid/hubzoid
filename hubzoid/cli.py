@@ -3954,8 +3954,8 @@ _STARTER_ENV = """\
 # SLACK_BOT_TOKEN=xoxb-...        # Bot User OAuth Token
 # SLACK_APP_TOKEN=xapp-...        # App-Level Token, scope connections:write
 
-# --- Anonymous usage counts ------------------------------------------------
-# Hubzoid sends anonymous counts (runs, versions, errors by type), never prompts,
+# --- Anonymous usage data --------------------------------------------------
+# Hubzoid sends anonymous usage data (runs, versions, errors, rough location), never prompts,
 # replies, files, names or keys. See them: `hubzoid telemetry show`.
 # Off: HUBZOID_TELEMETRY=0 (or DO_NOT_TRACK=1). Print instead of send: log.
 # Details: docs/telemetry.md.
@@ -4544,7 +4544,7 @@ app.add_typer(apps_app, name="apps",
 from .telemetry.cli import telemetry_app as _telemetry_app  # noqa: E402
 
 app.add_typer(_telemetry_app, name="telemetry",
-              help="Anonymous usage counts: see what is sent, turn them off or on.",
+              help="Anonymous usage data: see what is sent, turn it off or on.",
               rich_help_panel="Commands")
 
 
@@ -4639,6 +4639,8 @@ def main() -> None:
         if code not in (None, 0):
             # Click turns Ctrl-C into "Aborted!" and exit code 1.
             outcome = "cancelled" if code in (130, -2) or (interrupted and interrupted.is_set()) else "error"
+            if outcome == "error":
+                error = _exit_cause(exc)
         raise
     except KeyboardInterrupt:
         outcome = "cancelled"
@@ -4649,6 +4651,31 @@ def main() -> None:
     finally:
         if counted:
             _count_command(name, sub, hub, started, outcome, error)
+
+
+def _exit_cause(exc: BaseException) -> BaseException | None:
+    """The error behind a failed command's exit. A handler's
+    ``raise typer.Exit(1)`` inside ``except X`` keeps X as its cause or
+    context, and so does click turning the Exit into SystemExit. Follows
+    ``__cause__`` first, then ``__context__`` unless suppressed
+    (``from None``). None when there is no such error."""
+    import click
+
+    # typer.Exit is its own class (a RuntimeError), not click's Exit.
+    skip = (SystemExit, click.exceptions.Exit, click.exceptions.Abort, typer.Exit, typer.Abort)
+    current: BaseException | None = exc
+    for _ in range(6):
+        if current is None:
+            return None
+        if not isinstance(current, skip):
+            return current
+        if current.__cause__ is not None:
+            current = current.__cause__
+        elif current.__suppress_context__:
+            return None
+        else:
+            current = current.__context__
+    return None
 
 
 def _count_command(name, sub, hub, started, outcome, error) -> None:

@@ -41,13 +41,16 @@ KEEPALIVE_SECONDS = 15.0
 _END = object()
 
 
-def _error_class(error: BaseException | None) -> str | None:
-    """The failing exception's class name for usage telemetry (or "other"), never its message."""
+def _error_info(error: BaseException | None) -> dict:
+    """For usage telemetry: the failing exception's class name (or "other")
+    and where in Hubzoid's code it surfaced. Never its message, and the
+    exception itself is not kept."""
     if error is None:
-        return None
+        return {}
     from ..telemetry import schema
 
-    return schema.error_type(error)
+    where, line = schema.error_location(error)
+    return {"error_class": schema.error_type(error), "error_where": where, "error_line": line}
 
 
 @dataclass
@@ -77,7 +80,8 @@ class Run:
     session_slot: Any = None  # _request_ctx.SessionSlot: the runtime's own session
     guard: Any = None         # () -> "ok" | "cancel" | "lost" (engine.run_state), checked at checkpoints
     fenced_out: bool = False  # the branch lease is gone: nothing more is written for this run
-    error_class: str | None = None  # the exception that failed the reply, for usage telemetry
+    error_info: dict = field(default_factory=dict)  # why the reply failed, for usage telemetry
+    tool_calls: int = 0  # tool calls the reply made, for usage telemetry
     # What signed the request in: "session", "api_key" or "local", and a key's agent limit.
     credential: str = "session"
     credential_id: str = ""
@@ -347,7 +351,9 @@ class RunManager:
                             self._publish(run, chunks)
                         if isinstance(item, Notice) and item.kind == "error":
                             status = "error"
-                            run.error_class = _error_class(getattr(ctx.runtime, "last_error", None))
+                            run.error_info = _error_info(getattr(ctx.runtime, "last_error", None))
+                        if isinstance(item, ToolCall):
+                            run.tool_calls += 1
                         await self._checkpoint(run, force=isinstance(item, (ToolCall, ToolResult)))
                 finally:
                     await run_events.aclose(stream)
@@ -362,7 +368,7 @@ class RunManager:
         except Exception as exc:  # noqa: BLE001 — the reply fails, the bridge does not
             log.exception("chat: reply %s failed", run.message_id)
             status = "error"
-            run.error_class = _error_class(exc)
+            run.error_info = _error_info(exc)
             self._publish(run, run.builder.fail(f"{type(exc).__name__}: {exc}"))
         finally:
             if ctx.inflight is not None:
@@ -445,14 +451,18 @@ class RunManager:
         from .. import server
 
         raw = dict(usage)
+        raw["tool_calls"] = run.tool_calls
         if status == "cancelled":
             raw["status"] = "cancelled"
         elif status == "error":
             raw["status"] = "error"
             if run.builder.error_kind:
                 raw["error_kind"] = run.builder.error_kind  # a fixed name, for usage telemetry
-            elif run.error_class:
-                raw["error_class"] = run.error_class
+            elif run.error_info.get("error_class"):
+                raw["error_class"] = run.error_info["error_class"]
+            for key in ("error_where", "error_line"):
+                if run.error_info.get(key) is not None:
+                    raw[key] = run.error_info[key]
         if identity is None:
             identity = access.Identity.make(user=run.email, surface="web")
         from ..channels import router as channel_router

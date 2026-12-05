@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -25,6 +26,7 @@ _SCAN_CAP = 5000
 BACKFILL_DAYS = 7
 START_DELAY = 3.0
 CHECK_EVERY = 3600.0
+_ROW_CAP = 50_000  # usage rows read per day for timing
 
 
 def _truthy(value) -> bool:
@@ -131,6 +133,7 @@ def facts(hub_dir: Path) -> dict:
         "evals": len(_files(_bucket(hub_dir, "evals"), ("*.md",))),
         "knowledge_files": len(_files(_bucket(hub_dir, "knowledge"), recursive=True)),
         "connectors": _connectors(hub_dir),
+        "tools": len(_files(_bucket(hub_dir, "tools_local"), ("*.py", "*.sh", "*.js", "*.ts"))),
         "runtime": schema.runtime_of(model),
         "provider": provider,
         "sign_in": _truthy(env.get("HUBZOID_AUTH")),
@@ -179,8 +182,22 @@ def summary(hub_dir: Path, day: datetime) -> dict | None:
             "SUM(CASE WHEN origin = 'eval' OR kind = 'eval' THEN 1 ELSE 0 END) AS eval_calls "
             f"FROM hz_usage WHERE {where}"), params).mappings().first()
         models = conn.execute(text(
-            "SELECT model, SUM(COALESCE(input_tokens, 0)) AS inp, SUM(COALESCE(output_tokens, 0)) AS outp "
+            "SELECT model, SUM(COALESCE(input_tokens, 0)) AS inp, SUM(COALESCE(output_tokens, 0)) AS outp, "
+            "SUM(COALESCE(cache_read_tokens, 0)) AS cache "
             f"FROM hz_usage WHERE {where} GROUP BY model"), params).all()
+        # Timing, in Python so SQLite and Postgres agree (no MEDIAN in SQLite).
+        hours: set[int] = set()
+        firsts: list[int] = []
+        turns: list[int] = []
+        for ts, kind, status, dur, first in conn.execute(text(
+                "SELECT ts, kind, status, duration_ms, first_token_ms "
+                f"FROM hz_usage WHERE {where} LIMIT {_ROW_CAP}"), params):
+            hours.add(int(float(ts) // 3600))
+            if kind == "chat" and status == "ok":
+                if first is not None:
+                    firsts.append(int(first))
+                if dur is not None:
+                    turns.append(int(dur))
         changes = {"applied": 0, "rejected": 0}
         try:
             for status, count in conn.execute(text(
@@ -193,20 +210,26 @@ def summary(hub_dir: Path, day: datetime) -> dict | None:
     calls = int((row or {}).get("calls") or 0)
     if not calls and not any(changes.values()):
         return None
+    from ..usage import _percentile
+
     tokens: dict[tuple, list[int]] = {}
-    for model, inp, outp in models:
+    for model, inp, outp, cache in models:
         provider, name = schema.resolve_model(model)
         key = (provider or "other", name or "other")
-        acc = tokens.setdefault(key, [0, 0])
+        acc = tokens.setdefault(key, [0, 0, 0])
         acc[0] += int(inp or 0)
         acc[1] += int(outp or 0)
+        acc[2] += int(cache or 0)
+    median_turn = _percentile(sorted(turns), 50)
     out = {k: int((row or {}).get(k) or 0) for k in ("chat_turns", "chat_errors", "workflow_calls",
                                                        "workflow_errors", "scheduled_calls", "mcp_calls",
                                                        "eval_calls")}
     out.update(day=start_day(day), people=schema.people(int((row or {}).get("people") or 0)),
                changes_applied=changes["applied"], changes_rejected=changes["rejected"],
-               tokens=[{"provider": p, "model": m, "input": i, "output": o}
-                       for (p, m), (i, o) in sorted(tokens.items())])
+               active_hours=len(hours), median_first_token_ms=_percentile(sorted(firsts), 50),
+               median_chat_seconds=None if median_turn is None else median_turn / 1000,
+               tokens=[{"provider": p, "model": m, "input": i, "output": o, "cache_read": c}
+                       for (p, m), (i, o, c) in sorted(tokens.items())])
     return out
 
 
@@ -254,12 +277,21 @@ class HubLoop:
         self.hub_dir = Path(hub_dir)
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
+        self.started = time.monotonic()
 
     def start(self) -> None:
         self.thread = threading.Thread(target=self._run, name="hubzoid-telemetry-hub", daemon=True)
         self.thread.start()
 
     def stop(self) -> None:
+        """Called first in the bridge's shutdown: queue hub_stopped (the send
+        happens in the exit flush), then end the loop."""
+        try:
+            from . import hub_stopped
+
+            hub_stopped(self.hub_dir, time.monotonic() - self.started)
+        except Exception:  # noqa: BLE001
+            pass
         self.stop_event.set()
 
     def _run(self) -> None:

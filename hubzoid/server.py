@@ -804,7 +804,9 @@ def _count_turn(hub_dir, identity, raw: dict | None, started: float, *, outcome:
             Path(hub_dir), kind="task" if raw.get("kind") == "background" else "chat", trigger="chat",
             surface=getattr(identity, "surface", None) or "api",
             model=raw.get("model") or os.environ.get("MODEL"), outcome=outcome,
-            seconds=time.monotonic() - started, error=error, error_type=error_type)
+            seconds=time.monotonic() - started, error=error, error_type=error_type,
+            error_where=raw.get("error_where"), error_line=raw.get("error_line"),
+            tool_calls=raw.get("tool_calls"))
     except Exception:  # noqa: BLE001
         pass
 
