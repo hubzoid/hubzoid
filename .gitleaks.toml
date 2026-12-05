@@ -30,3 +30,11 @@ description = "SHA-256 digests in the parity source map"
 condition = "AND"
 paths = ['''(^|/)docs/parity/sources\.json$''']
 regexes = ['''^[0-9a-f]{64}$''']
+
+# The PostHog project key for usage telemetry (docs/telemetry.md). It is write only:
+# it can send events and read nothing, so it is meant to ship in the code.
+[[allowlists]]
+description = "Usage telemetry's write-only PostHog project key"
+condition = "AND"
+paths = ['''(^|/)hubzoid/telemetry/switch\.py$''']
+regexes = ['''phc_[A-Za-z0-9]+''']
