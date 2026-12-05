@@ -788,7 +788,7 @@ async def _record_turn(hub_dir, identity, chat_id, raw: dict, started: float) ->
     status = str(raw.get("status") or "ok")
     _count_turn(hub_dir, identity, raw, started,
                 outcome="ok" if status == "ok" else ("cancelled" if status in ("cancelled", "stopped") else "error"),
-                error_type=raw.get("error_kind"))
+                error_type=raw.get("error_kind") or raw.get("error_class"))
 
 
 def _count_turn(hub_dir, identity, raw: dict | None, started: float, *, outcome: str,

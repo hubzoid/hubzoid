@@ -100,6 +100,9 @@ def test_chat_turn_outcomes(runs, hub):
     assert [(r["kind"], r["surface"], r["outcome"]) for r in runs] == [
         ("chat", "slack", "ok"), ("chat", "slack", "error"), ("task", "slack", "cancelled")]
     assert runs[1]["error_type"] == "rate_limit" and runs[0]["model"] == "claude-local"
+    asyncio.run(server._record_turn(hub, who, "c1", {"status": "error", "error_class": "TimeoutError"},
+                                    time.monotonic()))
+    assert runs[3]["outcome"] == "error" and runs[3]["error_type"] == "TimeoutError"
 
 
 def test_workflow_counted_once_and_not_when_parked(runs, hub):

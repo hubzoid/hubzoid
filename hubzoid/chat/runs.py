@@ -68,6 +68,7 @@ class Run:
     session_slot: Any = None  # _request_ctx.SessionSlot: the runtime's own session
     guard: Any = None         # () -> "ok" | "cancel" | "lost" (engine.run_state), checked at checkpoints
     fenced_out: bool = False  # the branch lease is gone: nothing more is written for this run
+    error_class: str | None = None  # the exception that failed the reply, for usage telemetry
     # What signed the request in: "session", "api_key" or "local", and a key's agent limit.
     credential: str = "session"
     credential_id: str = ""
@@ -351,6 +352,8 @@ class RunManager:
         except Exception as exc:  # noqa: BLE001 — the reply fails, the bridge does not
             log.exception("chat: reply %s failed", run.message_id)
             status = "error"
+            from ..telemetry import schema as _telemetry_schema
+            run.error_class = _telemetry_schema.error_type(exc)  # a class name or "other", never the message
             self._publish(run, run.builder.fail(f"{type(exc).__name__}: {exc}"))
         finally:
             if ctx.inflight is not None:
@@ -439,6 +442,8 @@ class RunManager:
             raw["status"] = "error"
             if run.builder.error_kind:
                 raw["error_kind"] = run.builder.error_kind  # a fixed name, for usage telemetry
+            elif run.error_class:
+                raw["error_class"] = run.error_class
         if identity is None:
             identity = access.Identity.make(user=run.email, surface="web")
         from ..channels import router as channel_router
