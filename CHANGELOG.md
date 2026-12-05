@@ -3,6 +3,66 @@
 All notable changes to Hubzoid. Versions follow the package version in
 `pyproject.toml`; each release tag `vX.Y.Z` must have a section here.
 
+## [Unreleased]
+
+## [2.2.0]
+
+The agent learns from the people who use it, with review. Each person gets
+their own memory, and the team teaches the agent through learnings a reviewer
+approves. Corrections and ratings become signals, an optional weekly Dreaming
+run suggests improvements, and chats can be reviewed with every read logged.
+Also anonymous usage telemetry, on by default. One database migration
+(`op_0100`, new tables only).
+
+### Added
+- **Memory.** Each person's own notes for an agent, saved only when they ask
+  ("remember that I prefer tables") or tap Keep on an offer. A quiet line
+  under the answer shows what was kept, with Undo. People see, edit, download
+  and delete their notes in Settings, Memory. Notes from the old one-block
+  personal memory are brought in once. [docs/memory.md](docs/memory.md).
+- **Learnings.** Anyone who uses an agent can suggest a change to its
+  knowledge, and a reviewer approves it. The reviewer reads what changes in
+  plain words (Now and After), can Try it first, and approves in one tap,
+  tied to the exact text shown. An approved learning is used from the next
+  answer and saved to the hub's files as one Git commit by Hubzoid. Skills,
+  sub-agents and instructions need a manager. Six settings for the owner, in
+  the database, each change logged. [docs/learnings.md](docs/learnings.md).
+- **Signals and offers.** Corrections, thumbs, regenerates and undos are
+  recorded as signals. When something is worth keeping, one quiet line under
+  the answer offers to remember it for the person or suggest it to the team,
+  and never blocks the chat. Based on shows what an answer read, with Report
+  as wrong. Each person can opt out in Settings, Memory, Privacy.
+  [docs/signals.md](docs/signals.md).
+- **Dreaming.** A weekly run, off until the owner turns it on, that reads how
+  the agent was used and suggests learnings with their evidence, or asks a
+  reviewer when nobody said what is right. It never applies anything.
+  Preview shows the model calls a run would use. [docs/dreaming.md](docs/dreaming.md).
+- **Reviewing conversations.** People granted Review conversations can read
+  chats with an agent, read only. Every chat says so under the message box,
+  every read is logged for the owner, and each person sees who opened their
+  chats. [docs/reviewing-conversations.md](docs/reviewing-conversations.md).
+- **Anonymous usage telemetry, on by default.** Hubzoid sends anonymous
+- **Anonymous usage telemetry, on by default.** Hubzoid sends anonymous
+  usage data (commands, hub starts and stops, finished runs, first-time
+  milestones and one summary per day, with versions, system details, where
+  in Hubzoid's code an error surfaced and a rough location from the IP) so
+  its makers can see whether installs work and what fails. Never prompts,
+  replies, files, names, error messages or keys. Turn it off with
+  `hubzoid telemetry off`, `HUBZOID_TELEMETRY=0` or `DO_NOT_TRACK=1`; it is
+  also off in CI and test runs. `hubzoid telemetry show` prints exactly what
+  is sent, and `HUBZOID_TELEMETRY=log` prints each event instead of sending
+  it. Repeats are folded, so a loop or a restarting hub sends each kind of
+  event 3 times a day and then one counted event an hour at most. Every
+  event and field: [docs/telemetry.md](docs/telemetry.md).
+
+### Changed
+- **The GitHub star comes back after a week.** The first X hides it for 7
+  days and the second for good. It warms once after a first complete answer.
+
+### Fixed
+- **Safari** shows generated pages in the Documents pane. Settings' Back to
+  chat is a full row, and a checkout shows its version.
+
 ## [2.1.4]
 
 Slack answers no longer start with a separate "Accepted" message. No database
