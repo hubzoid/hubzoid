@@ -143,7 +143,7 @@ counts the rest. A run that waits for a person is counted when it finishes.
 | `surface` | `web`, `api`, `slack`, `whatsapp`, `telegram`, `email`, `mcp`, `workflow`, `github` |
 | `runtime`, `provider` | As in `hub_started` |
 | `model` | A public model id from LiteLLM's published model list, `claude-local` or `codex-local`. A custom or private model name becomes `other` |
-| `outcome` | `ok`, `error`, `cancelled`, `stopped` (a workflow that stopped itself cleanly). An eval run with a failed case is `error` |
+| `outcome` | `ok`, `error`, `cancelled`, `stopped` (a workflow that stopped itself cleanly, or a markdown task that ended without finishing its work). An eval run with a failed case is `error` |
 | `duration` | As in `cli_command` |
 | `error_type` | As in `cli_command`, or a fixed failure kind such as `rate_limit` |
 
