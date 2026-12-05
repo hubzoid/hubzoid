@@ -1,0 +1,1 @@
+import{a as e}from"./App-DBIbf8JT.js";export{e as copyText};

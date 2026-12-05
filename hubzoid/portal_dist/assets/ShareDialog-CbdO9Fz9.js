@@ -1,1 +1,0 @@
-import{a as e}from"./App-DMa09Oyz.js";export{e as copyText};
