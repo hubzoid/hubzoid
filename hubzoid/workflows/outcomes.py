@@ -72,6 +72,8 @@ def finished(hub_dir, hub: str, workflow: str, run_id: str, env: dict, *, ok: bo
     work item's clean stop code; the run is ok, and its chat is told why it stopped."""
     hub_dir = Path(hub_dir)
     trigger = env.get("trigger")
+    if not parked:  # a pause is not an outcome
+        _count(hub_dir, run_id, env, ok=ok, error=error, stopped=stopped)
     try:
         from ..artifacts import series
 
@@ -106,6 +108,35 @@ def finished(hub_dir, hub: str, workflow: str, run_id: str, env: dict, *, ok: bo
                             published=list(published or []), tool_wait=tool_wait)
         except Exception:  # noqa: BLE001 - never changes the run's own outcome
             log.exception("workflows: could not post run %s back to its chat", run_id)
+
+
+# How a run started, as usage telemetry names it (schema.TRIGGERS).
+_TELEMETRY_TRIGGERS = {"schedule": "schedule", "personal_schedule": "schedule", "webhook": "event",
+                       "update": "event", "operator": "console", "cli": "cli", "api": "api",
+                       "tool": "tool", "manual": "manual", "chat": "chat", "mcp": "mcp"}
+_counted: dict[str, None] = {}
+
+
+def _count(hub_dir: Path, run_id: str, env: dict, *, ok: bool, error: BaseException | None,
+           stopped: str | None) -> None:
+    """One anonymous run count per run (docs/telemetry.md). A replayed or
+    recovered run that finishes again in this process is not counted twice."""
+    try:
+        if run_id in _counted:
+            return
+        _counted[run_id] = None
+        while len(_counted) > 2000:
+            _counted.pop(next(iter(_counted)))
+        from .. import telemetry
+
+        started = env.get("started_at")
+        seconds = time.time() - started if isinstance(started, (int, float)) and started > 0 else None
+        telemetry.run_finished(hub_dir, kind="workflow",
+                               trigger=_TELEMETRY_TRIGGERS.get(str(env.get("trigger") or "manual"), "other"),
+                               surface="workflow", outcome="stopped" if stopped else ("ok" if ok else "error"),
+                               seconds=seconds, error=None if ok else error)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def links_text(published: list) -> str:

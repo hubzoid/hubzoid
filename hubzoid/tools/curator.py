@@ -1,12 +1,11 @@
-"""Core-shipped hub memory and hub change tools, gated by ``curator``.
+"""Core-shipped hub change tools, gated by ``curator``.
 
 Every hub has them, but the caller needs the ``curator`` grant (shown in the
 Console as Save shared knowledge), or manages the hub, on an allowed surface.
 Installing the tools grants nothing.
 
-* ``remember`` saves something for everyone who uses the hub, ONLY when a
-  person explicitly asks. It edits the topic's file under
-  ``knowledge/_learned/`` with an exact edit (a new file only for a new topic).
+* ``remember`` is no longer here: it is the old name for ``save_learning``
+  (``hubzoid.learnings.tools``), which needs no grant and is reviewed.
 * ``read_hub_file``, ``propose_hub_change`` and ``hub_change_status`` let a
   person change the hub's instructions and knowledge from chat.
 
@@ -23,7 +22,8 @@ from ..capabilities import Capability, register
 # Console row and the guard share one id.
 CURATOR = register(Capability(
     permission="curator", label="Save shared knowledge", group="tools",
-    description="Use remember and propose changes to this agent's instructions and knowledge.",
+    description="Propose and apply direct changes to this agent's instructions and knowledge (hub changes). "
+                "Suggesting a learning needs no grant.",
     surfaces=("chat", "mcp", "workflow"),
 ))
 CURATOR_PERMISSION = CURATOR.permission

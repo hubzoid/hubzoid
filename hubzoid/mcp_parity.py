@@ -32,6 +32,7 @@ import binascii
 import hashlib
 import json
 import logging
+import os
 import time
 import uuid
 from pathlib import Path
@@ -486,6 +487,7 @@ async def run_delegate(hub_dir: Path, agent: str, tool: str, task: str) -> str:
     raw: dict = {}
     status = "error"
     run_id = f"mcp-delegate-{uuid.uuid4().hex}"
+    failure: BaseException | None = None
     rt = runtime.build(hub_dir)
     try:
         await rt.aopen()
@@ -507,12 +509,27 @@ async def run_delegate(hub_dir: Path, agent: str, tool: str, task: str) -> str:
             raw.update(_request_ctx.drain_usage())
         err = getattr(rt, "last_error", None)
         if err is not None:
+            failure = err
             return f"[{tool}: the sub-agent did not finish ({type(err).__name__}). Try again shortly.]"
         status = "ok"
         return text + await asyncio.to_thread(_left_waiting, hub_dir, ident, run_id)
-    except TimeoutError:
+    except TimeoutError as exc:
+        failure = exc
         return f"[{tool}: the sub-agent took longer than {int(DELEGATE_SECONDS)} seconds and was stopped.]"
+    except asyncio.CancelledError:
+        status = "cancelled"
+        raise
+    except Exception as exc:
+        failure = exc
+        raise
     finally:
+        from . import telemetry
+
+        # One anonymous run count per delegated task (docs/telemetry.md).
+        telemetry.run_finished(Path(hub_dir), kind="chat", trigger="mcp", surface="mcp",
+                               model=raw.get("model") or os.environ.get("MODEL"),
+                               outcome=status if status in ("ok", "cancelled") else "error",
+                               seconds=time.monotonic() - started, error=failure)
         await rt.aclose()
         try:
             usage_lib.record(hub_dir, hub=Path(hub_dir).name, surface="mcp", kind="delegate",

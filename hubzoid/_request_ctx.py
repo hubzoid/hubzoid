@@ -444,6 +444,9 @@ class SessionSlot:
         self.model: str | None = None
         #: when set, the only hub tools this run may call (a comparison candidate reads, never acts).
         self.tool_allowlist: list[str] | None = None
+        #: the hub tools this turn has called so far (``access.guard.run_checked``), so a
+        #: rule that needs "no outside content in this turn" can see what came in.
+        self.tools_used: list[str] = []
 
 
 _current_session_slot: ContextVar = ContextVar("hubzoid_session_slot", default=None)
@@ -513,3 +516,43 @@ _DELEGATE_RUN: "ContextVar[str | None]" = ContextVar("hubzoid_delegate_run", def
 
 def delegate_run() -> "str | None":
     return _DELEGATE_RUN.get()
+
+
+# -- what a run read (Based on) -------------------------------------------------------------
+_reads: ContextVar[list | None] = ContextVar("hubzoid_reads", default=None)
+
+
+def record_read(hub_dir, path, text: str) -> None:
+    """Note that this turn gave the agent a hub file (a knowledge note or a skill),
+    with a hash of the text it got and the learnings that applied. A hint of what
+    shaped the answer, not proof. Nothing is kept outside a recorder."""
+    bucket = _reads.get()
+    if bucket is None:
+        slot = _current_session_slot.get()
+        if slot is None:
+            return
+        bucket = getattr(slot, "reads", None)
+        if bucket is None:
+            bucket = slot.reads = []
+    import hashlib
+
+    try:
+        from .learnings import view as learned
+
+        rel = learned.rel_path(hub_dir, path) or str(path)
+        ids = [i.id for i in learned.approved_for(hub_dir, rel)]
+    except Exception:  # noqa: BLE001
+        rel, ids = str(path), []
+    sha = hashlib.sha256((text or "").strip().encode("utf-8")).hexdigest()  # loaders differ in edge whitespace
+    if not any(r["path"] == rel and r["sha"] == sha for r in bucket):
+        bucket.append({"path": rel, "sha": sha, "learnings": ids})
+
+
+@contextmanager
+def read_recorder() -> Iterator[list]:
+    bucket: list = []
+    token = _reads.set(bucket)
+    try:
+        yield bucket
+    finally:
+        _reads.reset(token)
