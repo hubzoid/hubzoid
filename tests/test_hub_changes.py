@@ -120,27 +120,19 @@ def test_a_crash_after_writing_recovers_to_one_commit(hub, monkeypatch):
     assert _git(hub, "log", "--format=%s").splitlines()[:2] == ["a", "start"]
 
 
-def test_remember_edits_the_topic_file_through_a_proposal(hub):
-    from hubzoid.hub_changes.tools import make
+def test_remember_is_now_a_learning_not_a_file_edit(hub):
+    from hubzoid.learnings import service as ls, tools as learning_tools
 
-    tools = {t.name: t for t in make(hub)}
+    tools = {t.name: t for t in learning_tools.make(hub)}
 
-    def call(who, **args):
-        async def go():
-            with identity_scope(Identity.make(who, surface="web")):
-                return await tools["remember"].on_invoke_tool(None, json.dumps(args))
-        return json.loads(asyncio.run(go()))
-
-    first = call(ANA, topic="Billing", text="Refunds over 30 days need a manager.")
-    assert first["hub_change"]["status"] == "pending"
-    hc.decide(hub, first["hub_change"]["id"], actor=OWNER, decision="approve")
-    path = hub / "knowledge" / "_learned" / "billing.md"
-    assert "Refunds over 30 days" in path.read_text() and "name: learned/billing" in path.read_text()
-    fix = call(OWNER, topic="Billing", text="Refunds over 60 days need a manager.",
-               replace="Refunds over 30 days need a manager.")
-    assert fix["hub_change"]["status"] == "pending"           # even a manager's note waits for a click
-    hc.decide(hub, fix["hub_change"]["id"], actor=OWNER, decision="approve")
-    assert "60 days" in path.read_text() and "30 days" not in path.read_text()
+    async def go():
+        with identity_scope(Identity.make(ANA, surface="web")):
+            return await tools["remember"].on_invoke_tool(None, json.dumps(
+                {"topic": "Billing", "text": "Refunds over 30 days need a manager."}))
+    out = json.loads(asyncio.run(go()))
+    assert out["learning"]["status"] == "pending" and hc.list_(hub) == []
+    done = ls.decide(hub, out["learning"]["id"], actor=OWNER, decision="approve")
+    assert done["status"] == "approved" and done["path"] == "knowledge/_learned/billing.md"
 
 
 def test_personal_memory_is_per_person_and_feeds_the_chat(hub):
@@ -219,9 +211,9 @@ def test_deleted_notes_keep_their_revision_so_a_stale_editor_fails(hub):
 def test_unattended_runs_only_suggest(hub):
     from hubzoid.hitl import gate
     from hubzoid.hitl.service import Caller
-    from hubzoid.hub_changes.tools import make
+    from hubzoid.learnings import service as ls, tools as learning_tools
 
-    tools = {t.name: t for t in make(hub)}
+    tools = {t.name: t for t in learning_tools.make(hub)}
     unattended = Caller(account_id=OWNER, email=OWNER, present=False, origin="workflow")
     gate_caller = gate.caller
     try:
@@ -229,7 +221,7 @@ def test_unattended_runs_only_suggest(hub):
         out = asyncio.run(tools["remember"].on_invoke_tool(None, json.dumps({"topic": "t", "text": "x"})))
     finally:
         gate.caller = gate_caller
-    assert out.startswith("Nothing was proposed") and hc.list_(hub) == []
+    assert out.startswith("Nothing was saved") and "unattended" in out and ls.list_(hub) == []
 
 
 def test_commits_are_by_the_approver_and_keep_the_reason_out_of_history(hub, monkeypatch):
