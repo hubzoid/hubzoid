@@ -3,8 +3,9 @@
 // in this browser only: nothing goes to a server and nothing calls GitHub.
 //
 //  - The first X hides it for a week. The second X hides it for good.
-//  - It glows once: the first time Settings opens after this browser has
-//    seen a complete answer from an agent (a first useful result).
+//  - It warms once (the row turns the accent colour and back): the first
+//    time Settings shows it after this browser has seen a complete answer
+//    from an agent (a first useful result).
 //  - A click on the link counts as done: no glow after it, and the account
 //    menu stops offering it. The Settings link stays, since we can't tell
 //    whether they starred.
