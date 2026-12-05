@@ -30,6 +30,7 @@ import {
   Inbox as InboxIcon,
   Settings,
   Share2,
+  Star,
   SquarePen,
   Sun,
   Trash2,
@@ -53,6 +54,7 @@ import { linkClick, navigate, type Route } from "../lib/router";
 import { unreadChats, useNotices } from "../lib/notices";
 import { sidebar as sidebarState, useSidebarState } from "../lib/sidebarState";
 import { useTheme, type ThemeMode } from "../lib/theme";
+import { REPO, starAllowed, useStar } from "../lib/star";
 import type { Agent, Conversation } from "../lib/types";
 import { describeError } from "../lib/errors";
 import { ShareDialog } from "./ShareDialog";
@@ -906,6 +908,8 @@ function AccountMenu({ onArchived }: { onArchived: () => void }) {
   const [signingOut, setSigningOut] = useState(false);
   const name = app.isLocal ? t.account.local : app.user?.name || app.user?.email || "";
   const role = app.isAdmin ? t.account.admin : app.isLocal ? "" : t.account.member;
+  const star = useStar(app.user?.id);
+  const showStar = starAllowed(app.user?.version, app.branding.manifest?.presentation?.hidden_features) && star.inMenu;
 
   const signOut = async () => {
     setSigningOut(true);
@@ -948,6 +952,14 @@ function AccountMenu({ onArchived }: { onArchived: () => void }) {
             <span className="flex-1">{t.account.shortcuts}</span>
             <span className="text-[11.5px] text-mute">?</span>
           </Menu.Item>
+          {showStar && (
+            <Menu.Item className="hz-menu-item" asChild onSelect={() => star.markClicked()}>
+              <a href={REPO} target="_blank" rel="noreferrer" data-testid="menu-star">
+                <Star size={15} aria-hidden />
+                <span className="flex-1">{t.account.star}</span>
+              </a>
+            </Menu.Item>
+          )}
           {!locked && allowed.length > 1 && (
             <>
               <Menu.Separator className="hz-menu-sep" />

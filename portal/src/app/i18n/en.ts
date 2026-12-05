@@ -462,7 +462,8 @@ export const en = {
     instructionsLede: "What this agent follows: its instructions, skills and shared prompts.",
     version: (v: string) => `Hubzoid v${v}`,
     star: "Star on GitHub",
-    hideStar: "Hide the GitHub link",
+    hideStarForNow: "Hide for now",
+    hideStarForGood: "Hide for good",
   },
   account: {
     menu: "Account menu",
@@ -472,6 +473,7 @@ export const en = {
     console: "Settings",
     settings: "Settings",
     shortcuts: "Keyboard shortcuts",
+    star: "Star on GitHub",
     signOut: "Sign out",
     signingOut: "Signing out…",
     signOutFailed: "Couldn't sign out. Check your connection and try again. You are still signed in.",
