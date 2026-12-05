@@ -42,7 +42,6 @@ Also anonymous usage telemetry, on by default. One database migration
   every read is logged for the owner, and each person sees who opened their
   chats. [docs/reviewing-conversations.md](docs/reviewing-conversations.md).
 - **Anonymous usage telemetry, on by default.** Hubzoid sends anonymous
-- **Anonymous usage telemetry, on by default.** Hubzoid sends anonymous
   usage data (commands, hub starts and stops, finished runs, first-time
   milestones and one summary per day, with versions, system details, where
   in Hubzoid's code an error surfaced and a rough location from the IP) so
