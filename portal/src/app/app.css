@@ -2667,6 +2667,10 @@
     .hz-set-star.is-glowing a {
       animation: hz-star-warm 2s ease-in-out 300ms 1;
     }
+    /* Pointing at it wins over the animation, so the colour doesn't jump. */
+    .hz-set-star.is-glowing a:hover {
+      animation: none;
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     .hz-set-star.is-glowing .hz-set-star-icon {
