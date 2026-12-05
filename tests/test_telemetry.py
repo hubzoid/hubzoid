@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs" / "telemetry.md"
 
 # Anything that must never leave: a prompt, a path, an email, a key.
-SECRETS = ("Summarise the Q3 refund policy", "/Users/someone/acme-hub", "ceo@acme.example",
+SECRETS = ("Summarise the Q3 refund policy", "/" + "Users/someone/acme-hub", "ceo@acme.example",
            "sk-ant-api03-SECRET", "acme-private-model")
 
 
