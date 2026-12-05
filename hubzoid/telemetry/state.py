@@ -22,6 +22,7 @@ from pathlib import Path
 log = logging.getLogger("hubzoid.telemetry")
 
 FILE = "telemetry.json"
+FOLDS_FILE = "telemetry-folds.json"  # counts of repeated events (fold.py)
 _PREFIX = "telemetry_"
 
 
@@ -45,9 +46,9 @@ class FileState:
         self.folder = Path(folder) if folder else config_dir()
         self.path = self.folder / FILE
 
-    def read(self) -> dict:
+    def read(self, path: Path | None = None) -> dict:
         try:
-            data = json.loads(self.path.read_text())
+            data = json.loads((path or self.path).read_text())
             return data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             return {}
@@ -60,27 +61,32 @@ class FileState:
             probe = probe.parent
         return os.access(probe, os.W_OK)
 
-    def update(self, change, *, blocking: bool = True) -> dict | None:
+    def update(self, change, *, blocking: bool = True, path: Path | None = None) -> dict | None:
         """Apply ``change(data) -> data`` under a lock; the new data, or None.
         ``blocking=False``: give up at once when another process holds the lock."""
         from .._file_lock import lock, unlock
 
+        path = path or self.path
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             with open(self.folder / "telemetry.lock", "a+") as fh:
                 lock(fh, blocking=blocking)
                 try:
-                    data = change(self.read())
-                    tmp = self.path.with_name(f".{FILE}.{os.getpid()}.tmp")
+                    data = change(self.read(path))
+                    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
                     tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
                     os.chmod(tmp, 0o600)
-                    tmp.replace(self.path)
+                    tmp.replace(path)
                     return data
                 finally:
                     unlock(fh)
         except Exception:  # noqa: BLE001
-            log.debug("telemetry: could not write %s", self.path, exc_info=True)
+            log.debug("telemetry: could not write %s", path, exc_info=True)
             return None
+
+    def update_folds(self, change) -> dict | None:
+        """The counts of repeated events (fold.py), in their own file."""
+        return self.update(change, path=self.folder / FOLDS_FILE)
 
     # -- facts ------------------------------------------------------------------
     def install_id(self, *, create: bool) -> tuple[str | None, bool]:
@@ -211,6 +217,22 @@ class StoreState:
         except Exception:  # noqa: BLE001
             log.debug("telemetry: claim %s failed", name, exc_info=True)
             return False
+
+    def update_folds(self, change) -> dict | None:
+        """The counts of repeated events (fold.py), shared by the deployment's
+        processes. Read past the settings cache. Two processes writing at the
+        same moment can lose a count."""
+        try:
+            from ..auth import settings
+
+            settings._cache.pop(settings._key(self.hub_dir, _PREFIX + "folds"), None)
+            data = json.loads(self._get("folds") or "{}")
+            data = change(data if isinstance(data, dict) else {})
+            self._put("folds", json.dumps(data, separators=(",", ":"), sort_keys=True))
+            return data
+        except Exception:  # noqa: BLE001
+            log.debug("telemetry: could not keep counts in the store", exc_info=True)
+            return None
 
     def seen(self, name: str) -> bool:
         try:

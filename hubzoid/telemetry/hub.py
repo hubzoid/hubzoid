@@ -270,8 +270,8 @@ def send_closed_days(hub_dir: Path, *, now: datetime | None = None) -> int:
 # ---- the bridge loop --------------------------------------------------------------
 
 class HubLoop:
-    """Started by the bridge: the start line, hub_started, then the daily
-    summaries, checked once an hour."""
+    """Started by the bridge: the start line, hub_started, then once an hour
+    the daily summaries and the repeats held back (fold.py)."""
 
     def __init__(self, hub_dir: Path):
         self.hub_dir = Path(hub_dir)
@@ -323,5 +323,8 @@ class HubLoop:
                 send_closed_days(self.hub_dir)
             except Exception as exc:  # noqa: BLE001
                 log.debug("telemetry: daily summary skipped (%s)", type(exc).__name__)
+            from . import send_held
+
+            send_held(self.hub_dir, store=True)  # repeats held an hour or more
             if self.stop_event.wait(CHECK_EVERY):
                 return

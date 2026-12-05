@@ -21,14 +21,11 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import schema, sender, state, switch
+from . import fold, schema, sender, state, switch
 
 log = logging.getLogger("hubzoid.telemetry")
 
 DOCS_URL = "https://github.com/hubzoid/hubzoid/blob/main/docs/telemetry.md"
-RUN_CAP = 200  # run_finished events per process per UTC day; the daily summary counts the rest
-
-_runs: dict[str, int] = {}
 _process_runs = [0]  # finished runs in this process, for hub_stopped (never capped)
 _claimed: set[str] = set()
 _cache: dict = {}
@@ -134,18 +131,6 @@ def run_finished(hub_dir: Path | None, *, kind: str, trigger: str | None = None,
         _process_runs[0] += 1
         if error is not None and error_where is None:
             error_where, error_line = schema.error_location(error)
-        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        count = _runs.get(day, 0) + 1
-        if len(_runs) > 3:
-            _runs.clear()
-        _runs[day] = count
-        if count > RUN_CAP:
-            # Sampled out, but a first-time milestone it reaches still counts.
-            for name in _follow_ups("run_finished", {"kind": kind, "trigger": trigger, "outcome": outcome},
-                                    None):
-                if name not in _claimed:
-                    milestone(name, hub_dir, store=hub_dir is not None)
-            return
         props = {"kind": kind, "trigger": trigger, "surface": surface, "_model": model,
                  "outcome": outcome, "duration": schema.duration(seconds), "seconds": seconds,
                  "error_type": error_type or schema.error_type(error),
@@ -167,6 +152,18 @@ def milestone(name: str, hub_dir: Path | None = None, *, store: bool = False) ->
         capture("milestone", {"name": name}, hub_dir, store=store)
 
 
+def send_held(hub_dir: Path | None = None, *, store: bool = False, force: bool = False) -> None:
+    """Send the repeats held for an hour or more (fold.py). The hub calls this
+    hourly; every event sent does it too. ``force``: everything held, now."""
+    try:
+        values = switch.env(None if store else switch.hub_env(hub_dir))
+        if switch.status(values).mode != "on":
+            return
+        sender.get().put(("held", Path(hub_dir) if hub_dir else None, time.time(), store, force))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 # ---- the sender thread's side -----------------------------------------------------
 
 def _process(item) -> tuple[tuple[str, str] | None, list[dict]]:
@@ -176,7 +173,12 @@ def _process(item) -> tuple[tuple[str, str] | None, list[dict]]:
     if item[0] == "log":
         _print(item[1], item[2])
         return None, []
-    event, props, hub_dir, ts, store = item
+    force = False
+    if item[0] == "held":
+        _tag, hub_dir, ts, store, force = item
+        event, props = None, None
+    else:
+        event, props, hub_dir, ts, store = item
     values = switch.env(None if store else switch.hub_env(hub_dir))
     reads_store = store or state.hosted()
     if not switch.status(values).on or _saved_off(hub_dir, reads_store):
@@ -189,19 +191,49 @@ def _process(item) -> tuple[tuple[str, str] | None, list[dict]]:
     install, created = where.install_id(create=True)
     if not install:
         return None, []
-    raw = props() if callable(props) else dict(props)
     out: list[dict] = []
     if created and _claim(where, "installed"):
         out.append(_envelope("milestone", {"name": "installed"}, install, hub_dir, ts, values, store))
+    if event is None:
+        out += _held(where, dest, install, ts, force)
+        return _last_check(dest, out, hub_dir, reads_store)
+    raw = props() if callable(props) else dict(props)
     if event == "milestone":
         if _claim(where, raw.get("name")):
             out.append(_envelope("milestone", raw, install, hub_dir, ts, values, store))
         return _last_check(dest, out, hub_dir, reads_store)
-    out.append(_envelope(event, raw, install, hub_dir, ts, values, store))
+    resolved = _resolve(event, raw)
+    if event not in fold.FOLDED or fold.note(where, event, resolved, hub_dir, store, ts):
+        out.append(_envelope(event, resolved, install, hub_dir, ts, values, store))
+    # A held repeat still reaches its first-time milestones.
     for name in _follow_ups(event, raw, hub_dir):
         if _claim(where, name):
             out.append(_envelope("milestone", {"name": name}, install, hub_dir, ts, values, store))
+    out += _held(where, dest, install, ts, False)
     return _last_check(dest, out, hub_dir, reads_store)
+
+
+def _held(where, dest, install: str, now: float, force: bool) -> list[dict]:
+    """The due folds that go to this destination, as events. A fold for a
+    hub or switch that is now off, or that sends elsewhere, stays held."""
+    seen: dict = {}
+
+    def accept(held: dict) -> bool:
+        key = (held.get("hub"), bool(held.get("store")))
+        if key not in seen:
+            hub = Path(key[0]) if key[0] else None
+            values = switch.env(None if key[1] else switch.hub_env(hub))
+            ok = switch.status(values).on and tuple(switch.destination(values)[:2]) == tuple(dest) \
+                and not _saved_off(hub, key[1] or state.hosted())
+            seen[key] = (ok, values)
+        return seen[key][0]
+
+    out = []
+    for item in fold.due(where, now, accept, force=force):
+        hub = Path(item["hub"]) if item["hub"] else None
+        values = seen[(item["hub"], item["store"])][1]
+        out.append(_envelope(item["event"], item["props"], install, hub, item["ts"], values, item["store"]))
+    return out
 
 
 def _last_check(dest, events: list[dict], hub_dir: Path | None, store: bool):

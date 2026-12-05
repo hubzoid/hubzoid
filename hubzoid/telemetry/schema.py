@@ -53,6 +53,10 @@ COMMON: dict[str, object] = {
     "ci": "bool",
 }
 
+# On an event that stands for repeats (fold.py): how many, and the slowest.
+# Its other numbers are then totals. Absent means one event.
+FOLD = {"count": "count", "seconds_max": "seconds"}
+
 EVENTS: dict[str, dict[str, object]] = {
     "cli_command": {
         "command": "command",
@@ -64,6 +68,7 @@ EVENTS: dict[str, dict[str, object]] = {
         "error_where": "code_location",
         "error_line": "count",
         "caller": ("enum", CALLERS),
+        **FOLD,
         "model_kind": ("enum", MODEL_KINDS),
         "key_saved": "bool",
         "interactive": "bool",
@@ -89,6 +94,7 @@ EVENTS: dict[str, dict[str, object]] = {
         "email": "bool",
         "gateway": "bool",
         "own_material": "bool",
+        "count": "count",
     },
     "run_finished": {
         "kind": ("enum", RUN_KINDS),
@@ -104,11 +110,13 @@ EVENTS: dict[str, dict[str, object]] = {
         "error_where": "code_location",
         "error_line": "count",
         "tool_calls": "count",
+        **FOLD,
     },
     "hub_stopped": {
         "uptime": "seconds",
         "runs": "count",
         "reason": ("enum", STOP_REASONS),
+        "count": "count",
     },
     "milestone": {
         "name": ("enum", MILESTONES),
@@ -139,7 +147,7 @@ _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 _ERROR = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _WHERE = re.compile(r"^hubzoid(\.[a-z_][a-z0-9_]*){0,8}:[A-Za-z_][A-Za-z0-9_]{0,63}$")
-_MAX_SECONDS = 7 * 24 * 3600
+_MAX_SECONDS = 366 * 24 * 3600  # a day's folded total can pass a week
 _MODEL = re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,79}$")  # only ids from the public table pass
 _MAX_COUNT = 10_000_000
 _MAX_LIST = 50
