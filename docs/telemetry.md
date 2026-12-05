@@ -250,6 +250,9 @@ two seconds.
 To send the events to your own PostHog instead, set
 `HUBZOID_TELEMETRY_URL` and `HUBZOID_TELEMETRY_KEY`.
 
+`HUBZOID_TELEMETRY_TAG=internal` marks events from the Hubzoid team's own
+machines (`internal: true`), so they can be left out of the counts.
+
 ## Questions
 
 Open an issue at [github.com/hubzoid/hubzoid](https://github.com/hubzoid/hubzoid/issues).

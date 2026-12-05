@@ -118,6 +118,10 @@ source of truth.
 - A hub with no remote gets a local commit. A hub with no Git repository keeps
   working from the database, and Settings shows why it is blocked.
 - A push key, when needed, is the operator setting `HUBZOID_LEARNINGS_TOKEN`.
+- A hub built into an image has no checkout to commit to. Set
+  `HUBZOID_LEARNINGS_REPO` to the repository to push to, with
+  `HUBZOID_LEARNINGS_BRANCH` (default `main`) and `HUBZOID_LEARNINGS_SUBDIR`
+  when the hub is a folder inside that repository.
 
 ## Settings
 
