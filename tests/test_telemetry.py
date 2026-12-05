@@ -1,0 +1,416 @@
+"""Usage telemetry (docs/telemetry.md): the switch, what an event may hold,
+the sender, the saved state and the CLI. Events go to a collector on
+localhost, never to the real destination."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from hubzoid import telemetry
+from hubzoid.telemetry import schema, sender, state, switch
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / "docs" / "telemetry.md"
+
+# Anything that must never leave: a prompt, a path, an email, a key.
+SECRETS = ("Summarise the Q3 refund policy", "/Users/someone/acme-hub", "ceo@acme.example",
+           "sk-ant-api03-SECRET", "acme-private-model")
+
+
+# ---- a local collector -----------------------------------------------------------
+
+class Collector:
+    def __init__(self, status: int = 200, delay: float = 0.0):
+        self.batches: list[dict] = []
+        self.status, self.delay = status, delay
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if outer.delay:
+                    time.sleep(outer.delay)
+                try:
+                    outer.batches.append({"path": self.path, "body": json.loads(body),
+                                          "agent": self.headers.get("User-Agent")})
+                except ValueError:
+                    pass
+                self.send_response(outer.status)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *a):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def events(self) -> list[dict]:
+        return [e for b in self.batches for e in b["body"]["batch"]]
+
+    def wait(self, count: int, timeout: float = 5.0) -> list[dict]:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and len(self.events()) < count:
+            time.sleep(0.02)
+        return self.events()
+
+    def close(self):
+        self.server.shutdown()
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """An empty config folder, no off switch set, and a fresh process state."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    for key in ("HUBZOID_TELEMETRY", "DO_NOT_TRACK", "CI", "HUBZOID_TELEMETRY_URL",
+                "HUBZOID_TELEMETRY_KEY", "HUBZOID_TELEMETRY_TAG", "HUBZOID_DATA_DIR", "HUBZOID_AUTH"):
+        monkeypatch.delenv(key, raising=False)
+    sender.reset()
+    telemetry._claimed.clear()
+    telemetry._cache.clear()
+    telemetry._runs.clear()
+    yield tmp_path
+    sender.reset()
+
+
+@pytest.fixture
+def collector(home, monkeypatch):
+    c = Collector()
+    monkeypatch.setenv("HUBZOID_TELEMETRY_URL", c.url)
+    monkeypatch.setenv("HUBZOID_TELEMETRY_KEY", "phc_test")
+    yield c
+    c.close()
+
+
+# ---- the switch ------------------------------------------------------------------
+
+@pytest.mark.parametrize("values, mode", [
+    ({}, "on"),
+    ({"DO_NOT_TRACK": "1"}, "off"),
+    ({"DO_NOT_TRACK": "true", "HUBZOID_TELEMETRY": "1"}, "off"),
+    ({"HUBZOID_TELEMETRY": "0"}, "off"),
+    ({"HUBZOID_TELEMETRY": "false"}, "off"),
+    ({"HUBZOID_TELEMETRY": "OFF"}, "off"),
+    ({"HUBZOID_TELEMETRY": "log"}, "log"),
+    ({"HUBZOID_TELEMETRY": "nonsense"}, "on"),
+    ({"CI": "true"}, "off"),
+    ({"CI": "true", "HUBZOID_TELEMETRY_URL": "http://127.0.0.1:9"}, "on"),
+])
+def test_switch_order(values, mode, monkeypatch):
+    monkeypatch.setattr(switch, "_under_pytest", lambda: False)
+    assert switch.status(values).mode == mode
+
+
+def test_saved_off_wins_over_default(monkeypatch):
+    monkeypatch.setattr(switch, "_under_pytest", lambda: False)
+    got = switch.status({}, saved_off="this computer")
+    assert got.mode == "off" and "telemetry off" in got.reason
+
+
+def test_test_runs_never_reach_our_destination():
+    assert switch.status({}).mode == "off"
+    assert "tests" in switch.status({}).reason
+
+
+def test_destination_default_and_custom():
+    assert switch.destination({}) == (switch.DEFAULT_URL, switch.DEFAULT_KEY, True)
+    assert switch.destination({"HUBZOID_TELEMETRY_URL": "ftp://x"})[2] is True
+    url, key, ours = switch.destination({"HUBZOID_TELEMETRY_URL": "https://ph.example.com/",
+                                         "HUBZOID_TELEMETRY_KEY": "phc_mine"})
+    assert (url, key, ours) == ("https://ph.example.com", "phc_mine", False)
+
+
+def test_hub_env_reads_only_telemetry_keys(tmp_path):
+    (tmp_path / ".env").write_text("HUBZOID_TELEMETRY=0\nANTHROPIC_API_KEY=sk-secret\n")
+    assert switch.hub_env(tmp_path) == {"HUBZOID_TELEMETRY": "0"}
+    assert switch.hub_env(tmp_path / "missing") == {}
+
+
+# ---- what an event may hold ---------------------------------------------------------
+
+def test_clean_keeps_only_listed_fields():
+    props = {"command": "init", "outcome": "ok", "duration": "1_5s", "prompt": SECRETS[0],
+             "path": SECRETS[1], "email": SECRETS[2], "hubzoid_version": "2.1.4", "os": "darwin"}
+    out = schema.clean("cli_command", props)
+    assert set(out) == {"command", "outcome", "duration", "hubzoid_version", "os"}
+
+
+def test_clean_turns_odd_values_into_other():
+    out = schema.clean("cli_command", {"command": "../etc/passwd", "outcome": "exploded",
+                                       "error_type": "Acme Corp Failure!", "model_kind": "my-gateway"})
+    assert out == {"command": "other", "outcome": "other", "error_type": "other", "model_kind": "other"}
+    out = schema.clean("hub_started", {"agents": -3, "skills": True, "sign_in": "yes", "connectors": 10**12})
+    assert out == {"agents": 0, "connectors": 10_000_000}
+
+
+def test_models_from_the_public_list_only():
+    assert schema.resolve_model("claude-local") == ("anthropic", "claude-local")
+    provider, model = schema.resolve_model("openrouter/anthropic/claude-haiku-4.5")
+    assert provider == "openrouter" and model != "other"
+    assert schema.resolve_model("openai/" + SECRETS[4])[1] == "other"
+    assert schema.resolve_model("my-company/llama-finetune-v3")[1] == "other"
+    assert schema.clean("run_finished", {"model": SECRETS[4]})["model"] == "other"
+    assert schema.resolve_model(None) == (None, None)
+
+
+def test_error_types_from_known_modules_only():
+    class AcmeLedgerError(Exception):
+        pass
+
+    AcmeLedgerError.__module__ = "acme_connector.errors"
+    assert schema.error_type(TimeoutError()) == "TimeoutError"
+    assert schema.error_type(AcmeLedgerError()) == "other"
+    assert schema.error_type(None) is None
+
+
+def test_buckets():
+    assert [schema.duration(s) for s in (0.2, 3, 10, 60, 300, 4000)] == list(schema.DURATIONS)
+    assert [schema.people(n) for n in (0, 1, 4, 9, 50)] == list(schema.PEOPLE)
+
+
+def test_docs_list_every_event_and_field():
+    text = DOCS.read_text()
+    for event, fields in schema.EVENTS.items():
+        assert f"`{event}`" in text, event
+        for field in fields:
+            assert f"`{field}`" in text, f"{event}.{field}"
+    for field in schema.COMMON:
+        assert f"`{field}`" in text, field
+    for name in schema.MILESTONES:
+        assert f"`{name}`" in text, name
+
+
+# ---- the saved state --------------------------------------------------------------
+
+def test_file_state_install_id_off_claims_notice(home):
+    files = state.FileState()
+    assert files.install_id(create=False) == (None, False)
+    made, created = files.install_id(create=True)
+    assert created and re.match(r"^[0-9a-f-]{36}$", made)
+    assert files.install_id(create=True) == (made, False)
+    assert oct(files.path.stat().st_mode & 0o777) == "0o600"
+    assert files.claim("first_run") and not files.claim("first_run")
+    assert files.set_disabled(True) and files.disabled()
+    assert state.saved_off(None) == "this computer"
+    files.set_disabled(False)
+    assert state.saved_off(None) is None
+
+
+def test_notice_once(home, monkeypatch):
+    monkeypatch.setattr(switch, "_under_pytest", lambda: False)
+    assert telemetry.cli_notice() == telemetry.NOTICE
+    assert telemetry.cli_notice() is None
+
+
+def test_no_notice_when_off(home, monkeypatch):
+    monkeypatch.setenv("HUBZOID_TELEMETRY", "0")
+    assert telemetry.cli_notice() is None
+    assert not state.FileState().notice_shown()
+
+
+def test_store_state_claims_once_and_off(tmp_path):
+    hub = tmp_path / "store-hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    one, two = state.StoreState(hub), state.StoreState(hub)
+    assert one.claim("milestone:first_run") is True
+    assert two.claim("milestone:first_run") is False
+    install, created = one.install_id(create=True)
+    assert created and two.install_id(create=True) == (install, False)
+    project = one.project_id("store-hub")
+    assert project and two.project_id("store-hub") == project and one.project_id("other") != project
+    assert not one.disabled()
+    assert two.set_disabled(True) and one.disabled()  # no cache: another process's off counts at once
+
+
+# ---- sending ----------------------------------------------------------------------
+
+def test_events_reach_the_collector_clean(collector, home):
+    telemetry.cli_command("init", seconds=2.5, outcome="ok",
+                          extra={"model_kind": "claude-local", "key_saved": False, "interactive": True,
+                                 "prompt": SECRETS[0]})
+    telemetry.flush(5)
+    events = collector.wait(2)
+    names = [e["event"] for e in events]
+    assert names == ["milestone", "cli_command"]
+    assert events[0]["properties"]["name"] == "installed"
+    cmd = events[1]
+    assert cmd["properties"]["command"] == "init" and cmd["properties"]["duration"] == "1_5s"
+    assert cmd["properties"]["$process_person_profile"] is False
+    assert cmd["properties"]["$geoip_disable"] is True
+    assert cmd["distinct_id"] == state.FileState().install_id(create=False)[0]
+    body = json.dumps(collector.batches)
+    for secret in SECRETS:
+        assert secret not in body
+    assert collector.batches[0]["path"] == "/batch/"
+    assert collector.batches[0]["body"]["api_key"] == "phc_test"
+    assert collector.batches[0]["agent"].startswith("hubzoid/")
+
+
+def test_installed_only_once(collector, home):
+    telemetry.cli_command("doctor")
+    telemetry.flush(5)
+    sender.reset()
+    telemetry._claimed.clear()
+    telemetry.cli_command("doctor")
+    telemetry.flush(5)
+    names = [e["event"] for e in collector.wait(3)]
+    assert names.count("milestone") == 1 and names.count("cli_command") == 2
+
+
+def test_off_sends_nothing_at_once(collector, home):
+    telemetry.cli_command("doctor")
+    telemetry.flush(5)
+    collector.wait(2)
+    state.FileState().set_disabled(True)
+    telemetry._cache.clear()
+    telemetry.cli_command("doctor")
+    telemetry.flush(2)
+    time.sleep(0.2)
+    assert [e["event"] for e in collector.events()].count("cli_command") == 1
+
+
+@pytest.mark.parametrize("var, value", [("HUBZOID_TELEMETRY", "0"), ("DO_NOT_TRACK", "1")])
+def test_env_off_never_queues(collector, home, monkeypatch, var, value):
+    monkeypatch.setenv(var, value)
+    telemetry.cli_command("doctor")
+    telemetry.run_finished(None, kind="chat", outcome="ok")
+    telemetry.flush(1)
+    time.sleep(0.2)
+    assert collector.events() == []
+    assert not state.FileState().path.exists()  # not even an install id
+
+
+def test_log_mode_prints_and_sends_nothing(collector, home, monkeypatch, capsys):
+    monkeypatch.setenv("HUBZOID_TELEMETRY", "log")
+    telemetry.cli_command("doctor", outcome="error", error=ValueError("bad " + SECRETS[2]))
+    err = capsys.readouterr().err
+    assert '"event": "cli_command"' in err and '"error_type": "ValueError"' in err
+    assert SECRETS[2] not in err
+    time.sleep(0.2)
+    assert collector.events() == []
+    assert not state.FileState().path.exists()
+
+
+def test_run_finished_and_milestones(collector, home, tmp_path):
+    hub = tmp_path / "my-hub"
+    (hub / "knowledge").mkdir(parents=True)
+    (hub / "AGENTS.md").write_text("# hub\n")
+    (hub / "knowledge" / "refund-policy.md").write_text(SECRETS[0])
+    telemetry.run_finished(None, kind="chat", trigger="chat", surface="web", model="claude-local",
+                           outcome="ok", seconds=12)
+    telemetry.run_finished(None, kind="workflow", trigger="schedule", surface="workflow", outcome="ok",
+                           seconds=1)
+    telemetry.flush(5)
+    events = collector.wait(5)
+    runs = [e["properties"] for e in events if e["event"] == "run_finished"]
+    assert runs[0]["kind"] == "chat" and runs[0]["model"] == "claude-local" and runs[0]["provider"] == "anthropic"
+    milestones = [e["properties"]["name"] for e in events if e["event"] == "milestone"]
+    assert milestones == ["installed", "first_answer", "first_schedule_ran"]
+
+
+def test_run_cap_per_day(collector, home, monkeypatch):
+    monkeypatch.setattr(telemetry, "RUN_CAP", 3)
+    for _ in range(6):
+        telemetry.run_finished(None, kind="chat", outcome="error")
+    telemetry.flush(5)
+    time.sleep(0.2)
+    assert [e["event"] for e in collector.events()].count("run_finished") == 3
+
+
+def test_destination_down_never_blocks(home, monkeypatch):
+    monkeypatch.setenv("HUBZOID_TELEMETRY_URL", "http://127.0.0.1:9")  # nothing listens
+    started = time.monotonic()
+    for _ in range(20):
+        telemetry.cli_command("doctor")
+    assert time.monotonic() - started < 0.5  # queuing never waits on the network
+    started = time.monotonic()
+    telemetry.flush(0.5)
+    assert time.monotonic() - started < 0.8
+
+
+def test_slow_destination_bounded_exit_wait(home, monkeypatch):
+    slow = Collector(delay=5)
+    try:
+        monkeypatch.setenv("HUBZOID_TELEMETRY_URL", slow.url)
+        telemetry.cli_command("doctor")
+        started = time.monotonic()
+        telemetry.flush()  # the CLI's exit wait
+        assert time.monotonic() - started < 0.9
+    finally:
+        slow.close()
+
+
+def test_full_queue_drops(home, monkeypatch):
+    monkeypatch.setattr(sender, "QUEUE_SIZE", 2)
+    s = sender.Sender()
+    s.thread = object()  # no worker: the queue only fills
+    for i in range(5):
+        s.put(i)
+    assert s.queue.qsize() == 2 and s.dropped == 3
+
+
+def test_dependency_env(home, monkeypatch):
+    monkeypatch.setattr(switch, "_under_pytest", lambda: False)
+    assert telemetry.dependency_env() == {}
+    monkeypatch.setenv("HUBZOID_TELEMETRY", "0")
+    assert telemetry.dependency_env() == {"DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1"}
+
+
+# ---- the CLI ------------------------------------------------------------------------
+
+def _cli(args, env, cwd=None):
+    return subprocess.run([sys.executable, "-m", "hubzoid", *args], capture_output=True, text=True,
+                          env=env, cwd=cwd, timeout=120)
+
+
+@pytest.fixture
+def cli_env(home):
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("HUBZOID_TELEMETRY", "CI", "DO_NOT_TRACK", "PYTEST_CURRENT_TEST")}
+    env["XDG_CONFIG_HOME"] = str(home / "config")
+    env["HUBZOID_TELEMETRY_URL"] = "http://127.0.0.1:9"  # on, but nothing listens: never the real one
+    return env
+
+
+def test_cli_off_on_status(cli_env, home):
+    env = {**cli_env, "HUBZOID_TELEMETRY": "log"}
+    got = _cli(["telemetry", "status"], env)
+    assert got.returncode == 0 and "log" in got.stdout
+    got = _cli(["telemetry", "off"], cli_env)
+    assert got.returncode == 0 and "off" in got.stdout
+    assert json.loads((home / "config" / "hubzoid" / "telemetry.json").read_text())["disabled"] is True
+    got = _cli(["telemetry", "status"], cli_env)
+    assert "off" in got.stdout and "telemetry off" in got.stdout
+    got = _cli(["telemetry", "on"], cli_env)
+    assert got.returncode == 0 and "on" in got.stdout
+
+
+def test_cli_wrapper_keeps_exit_codes_and_logs(cli_env):
+    env = {**cli_env, "HUBZOID_TELEMETRY": "log"}
+    got = _cli(["telemetry", "show"], env)
+    assert got.returncode == 0 and '"event": "cli_command"' in got.stdout + got.stderr
+    bad = _cli(["no-such-command"], env)
+    assert bad.returncode == 2
+    line = [x for x in bad.stderr.splitlines() if x.startswith("[hubzoid telemetry]")][-1]
+    props = json.loads(line.split("] ", 1)[1])["properties"]
+    assert props["command"] == "other" and props["outcome"] == "error"
+    ok = _cli(["secrets", "--help"], env)
+    assert "[hubzoid telemetry]" not in ok.stderr  # help is not counted
+
+
+def test_cli_notice_printed_once(cli_env):
+    first = _cli(["version"], cli_env)
+    second = _cli(["version"], cli_env)
+    assert "anonymous usage counts" in first.stderr
+    assert "anonymous usage counts" not in second.stderr

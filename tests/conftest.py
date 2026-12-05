@@ -27,6 +27,9 @@ os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 # Every bridge takes a weekly backup by default. Tests that build an app are
 # about something else; tests/test_backup_verify.py runs the schedule itself.
 os.environ.setdefault("HUBZOID_BACKUPS", "off")
+# Hubzoid's own usage counts never leave a test run, nor a process a test
+# starts. tests/test_telemetry*.py turn them on against a local collector.
+os.environ["HUBZOID_TELEMETRY"] = "0"
 
 # With sign-in off only a connection from this machine is the owner, so the
 # in-process test client connects from 127.0.0.1 (a test may pass `client=`).
