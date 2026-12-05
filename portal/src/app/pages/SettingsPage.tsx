@@ -517,7 +517,7 @@ function SectionBody({ item }: { item: Item }) {
 
 /** For people who manage the deployment: the Hubzoid version, and a quiet
  *  invitation to star the project (lib/star.ts: X hides it for a week, then
- *  for good; it glows once after a first useful answer).
+ *  for good; it warms once after a first useful answer).
  *  `hidden_features: [github_star]` in the brand hides it for all. */
 function About() {
   const app = useApp();

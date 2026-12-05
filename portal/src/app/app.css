@@ -871,16 +871,14 @@
   }
 }
 
-@keyframes hz-star-glow {
+@keyframes hz-star-warm {
   0%,
   100% {
-    box-shadow: 0 0 0 0 transparent;
+    color: var(--hz-secondary);
   }
   35%,
-  60% {
-    box-shadow:
-      0 0 0 3px color-mix(in srgb, var(--hz-brand) 20%, transparent),
-      0 0 12px 3px color-mix(in srgb, var(--hz-brand) 35%, transparent);
+  65% {
+    color: var(--hz-accent-text);
   }
 }
 @keyframes hz-fade-in {
@@ -2661,19 +2659,18 @@
   .hz-set-star-icon {
     display: inline-grid;
     place-items: center;
-    width: 17px;
-    height: 17px;
-    margin: -2px;
-    border-radius: 999px;
   }
-  /* One gentle glow, once, after a first useful answer (lib/star.ts). With
-     reduced motion it is a still tint for that visit. */
-  .hz-set-star.is-glowing .hz-set-star-icon {
-    color: var(--hz-brand);
-  }
+  /* Once, after a first useful answer (lib/star.ts): the row warms to the
+     accent, holds, and cools back. With reduced motion, a still accent star
+     for that visit. */
   @media (prefers-reduced-motion: no-preference) {
+    .hz-set-star.is-glowing a {
+      animation: hz-star-warm 2s ease-in-out 300ms 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
     .hz-set-star.is-glowing .hz-set-star-icon {
-      animation: hz-star-glow 2.4s ease-in-out 400ms 1 both;
+      color: var(--hz-accent-text);
     }
   }
   .hz-set-backlink {
