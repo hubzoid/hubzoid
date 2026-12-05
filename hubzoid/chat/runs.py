@@ -41,6 +41,15 @@ KEEPALIVE_SECONDS = 15.0
 _END = object()
 
 
+def _error_class(error: BaseException | None) -> str | None:
+    """The failing exception's class name for usage telemetry (or "other"), never its message."""
+    if error is None:
+        return None
+    from ..telemetry import schema
+
+    return schema.error_type(error)
+
+
 @dataclass
 class Run:
     message_id: str
@@ -338,6 +347,7 @@ class RunManager:
                             self._publish(run, chunks)
                         if isinstance(item, Notice) and item.kind == "error":
                             status = "error"
+                            run.error_class = _error_class(getattr(ctx.runtime, "last_error", None))
                         await self._checkpoint(run, force=isinstance(item, (ToolCall, ToolResult)))
                 finally:
                     await run_events.aclose(stream)
@@ -352,8 +362,7 @@ class RunManager:
         except Exception as exc:  # noqa: BLE001 — the reply fails, the bridge does not
             log.exception("chat: reply %s failed", run.message_id)
             status = "error"
-            from ..telemetry import schema as _telemetry_schema
-            run.error_class = _telemetry_schema.error_type(exc)  # a class name or "other", never the message
+            run.error_class = _error_class(exc)
             self._publish(run, run.builder.fail(f"{type(exc).__name__}: {exc}"))
         finally:
             if ctx.inflight is not None:

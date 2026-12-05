@@ -346,3 +346,34 @@ async def test_idle_streams_send_keepalives_and_leaving_unsubscribes(monkeypatch
     assert len(run.subscribers) == 1
     await body.aclose()                     # the browser went away
     assert not run.subscribers and run.status == "running"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_reply_is_counted_with_its_error_class(hub, monkeypatch):
+    """Usage telemetry gets the failing exception's class name, never its message."""
+    from hubzoid import telemetry
+    from hubzoid.run_events import Notice
+
+    counted: list[dict] = []
+    monkeypatch.setattr(telemetry, "run_finished", lambda hub_dir, **kw: counted.append(kw))
+    app = build_app()
+    runtime = app.state.chat.runtime
+    agent = app.state.chat.model_label
+
+    async def notice(prompt):  # noqa: ARG001 - how runtimes report a failed turn
+        runtime.last_error = TimeoutError("secret detail")
+        yield Notice(kind="error", text="TimeoutError: secret detail")
+
+    async def raising(prompt):  # noqa: ARG001
+        yield "Half"
+        raise KeyError("secret detail")
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        for n, fn in enumerate((notice, raising)):
+            monkeypatch.setattr(runtime, "stream_events", fn)
+            await client.post("/api/chat", headers=ORIGIN, json=chat_body(
+                f"c_tel0000{n}", "go", agent=agent, message_id=f"m_user0000{n}", assistant_id=f"m_asst0000{n}"))
+    await _until(lambda: len(counted) == 2)
+    assert [(c["outcome"], c["error_type"]) for c in counted] == [("error", "TimeoutError"), ("error", "KeyError")]
+    assert "secret" not in repr(counted)
