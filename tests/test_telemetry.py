@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from hubzoid import telemetry
-from hubzoid.telemetry import schema, sender, state, switch
+from hubzoid.telemetry import fold, schema, sender, state, switch
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs" / "telemetry.md"
@@ -78,7 +78,7 @@ def home(tmp_path, monkeypatch):
     sender.reset()
     telemetry._claimed.clear()
     telemetry._cache.clear()
-    telemetry._runs.clear()
+    fold.reset()
     yield tmp_path
     sender.reset()
 
@@ -220,6 +220,20 @@ def test_no_notice_when_off(home, monkeypatch):
     assert not state.FileState().notice_shown()
 
 
+def test_hosted_folds_are_shared_through_the_store(tmp_path):
+    hub = tmp_path / "store-hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    one, two = state.StoreState(hub), state.StoreState(hub)  # two processes of one deployment
+    day = 1765065600.0
+    sent = [fold.note(one if i % 2 else two, "hub_started", {"agents": 1}, hub, True, day + i)
+            for i in range(5)]
+    assert sent == [True] * fold.FIRST + [False] * 2
+    (item,) = fold.due(one, day + 86400, lambda held: True)
+    assert item["props"] == {"agents": 1, "count": 2} and item["hub"] == str(hub) and item["store"]
+    assert fold.due(two, day + 86400, lambda held: True) == []
+
+
 def test_store_state_claims_once_and_off(tmp_path):
     hub = tmp_path / "store-hub"
     hub.mkdir()
@@ -325,13 +339,55 @@ def test_run_finished_and_milestones(collector, home, tmp_path):
     assert milestones == ["installed", "first_answer", "first_schedule_ran"]
 
 
-def test_run_cap_per_day(collector, home, monkeypatch):
-    monkeypatch.setattr(telemetry, "RUN_CAP", 3)
+def test_repeats_fold_into_one_event_with_a_count(collector, home, monkeypatch):
     for _ in range(6):
-        telemetry.run_finished(None, kind="chat", outcome="error")
+        telemetry.run_finished(None, kind="chat", outcome="error", seconds=2)
+    telemetry.run_finished(None, kind="workflow", outcome="ok", seconds=1)  # another kind: sent
     telemetry.flush(5)
     time.sleep(0.2)
-    assert [e["event"] for e in collector.events()].count("run_finished") == 3
+    runs = [e["properties"] for e in collector.events() if e["event"] == "run_finished"]
+    assert [r["kind"] for r in runs] == ["chat"] * fold.FIRST + ["workflow"]
+    held = json.loads((home / "config" / "hubzoid" / state.FOLDS_FILE).read_text())
+    (rec,) = [r for day in held.values() for r in day.values() if r.get("held")]
+    assert rec["n"] == 6 and rec["held"]["count"] == 3
+    telemetry.send_held(force=True)
+    telemetry.flush(5)
+    folded = [e["properties"] for e in collector.wait(len(runs) + 2) if e["event"] == "run_finished"][-1]
+    assert folded["count"] == 3 and folded["seconds"] == 6 and folded["seconds_max"] == 2
+    assert folded["kind"] == "chat" and folded["outcome"] == "error"
+
+
+def test_folds_are_due_after_an_hour_or_a_closed_day(home):
+    where = state.FileState()
+    day = 1765065600.0
+    for i in range(5):
+        assert fold.note(where, "cli_command", {"command": "status", "seconds": 1.0}, None, False,
+                         day + i) is (i < fold.FIRST)
+    accept = lambda held: True  # noqa: E731
+    assert fold.due(where, day + 60, accept) == []
+    (item,) = fold.due(where, day + 3 + fold.EVERY, accept)
+    assert item["props"] == {"command": "status", "count": 2, "seconds": 2.0, "seconds_max": 1.0}
+    assert fold.note(where, "cli_command", {"command": "status"}, None, False, day + 86400) is True
+    assert fold.due(where, day + 86400, accept) == []
+    assert list(where.read(where.folder / state.FOLDS_FILE)) == ["2025-12-08"]  # the closed day is gone
+
+
+def test_a_fold_for_an_off_destination_stays_held(home):
+    where = state.FileState()
+    for i in range(4):
+        fold.note(where, "cli_command", {"command": "status"}, None, False, 1765065600.0 + i)
+    assert fold.due(where, 1765065600.0 + 86400, lambda held: False) == []
+    assert len(fold.due(where, 1765065600.0 + 86400, lambda held: True)) == 1
+
+
+def test_too_many_kinds_share_one_fold(home, monkeypatch):
+    monkeypatch.setattr(fold, "MAX_KINDS", 2)
+    where = state.FileState()
+    sent = [fold.note(where, "cli_command", {"command": f"c{i}"}, None, False, 1765065600.0 + i)
+            for i in range(2 + fold.FIRST + 2)]
+    assert sent == [True] * (2 + fold.FIRST) + [False] * 2
+    (item,) = fold.due(where, 1765065600.0 + 86400, lambda held: True)
+    assert item["props"] == {"count": 2}
 
 
 def test_destination_down_never_blocks(home, monkeypatch):
@@ -489,14 +545,13 @@ def test_unreadable_hosted_setting_fails_closed(home, tmp_path, monkeypatch):
     assert "could not be read" in state.saved_off(hub, store=True)
 
 
-def test_milestones_still_claimed_past_the_cap(collector, home, monkeypatch):
-    monkeypatch.setattr(telemetry, "RUN_CAP", 1)
-    telemetry.run_finished(None, kind="chat", outcome="error")
-    telemetry.run_finished(None, kind="chat", outcome="ok")  # sampled out, but the first answer
+def test_milestones_still_claimed_when_a_run_is_held(collector, home, monkeypatch):
+    monkeypatch.setattr(fold, "FIRST", 0)
+    telemetry.run_finished(None, kind="chat", outcome="ok")  # held, but the first answer
     telemetry.flush(5)
-    names = [(e["event"], e["properties"].get("name")) for e in collector.wait(3)]
+    names = [(e["event"], e["properties"].get("name")) for e in collector.wait(2)]
     assert ("milestone", "first_answer") in names
-    assert [n for n in names if n[0] == "run_finished"] == [("run_finished", None)]
+    assert [n for n in names if n[0] == "run_finished"] == []
 
 
 def test_notice_skipped_when_lock_is_busy(home, monkeypatch):
