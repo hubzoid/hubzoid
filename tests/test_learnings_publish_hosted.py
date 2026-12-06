@@ -351,6 +351,18 @@ def test_task_files_reach_the_repository_with_no_checkout(hub, mono):
     assert sorted(ch["paths"]) == [".knowledge-sync/findings.md", "knowledge/pricing.md"]
 
 
+def test_the_before_record_does_not_depend_on_who_the_run_acts_as(hub, mono):
+    """The workflow engine records "before" inside the run, which has its own
+    scratch folder per person, and hands over in a later step from a fresh task."""
+    during = _task(commit=["knowledge"])
+    during.state_rel = ".hubzoid/schedule/refresh@ana-example-org"
+    schedule_publish.remember(hub, during)
+    (hub / "knowledge" / "pricing.md").write_text("Rewritten in the run.\n")
+    ch = schedule_publish.hand_over(hub, _task(commit=["knowledge"]), "schedule(refresh): notes refreshed")
+    assert ch["paths"] == ["knowledge/pricing.md"]
+    assert _show(mono, f"main:{SUB}/knowledge/pricing.md") == "Rewritten in the run.\n"
+
+
 def test_task_with_no_changes_hands_nothing_over(hub, mono):
     res = _run(hub, _task(commit=["knowledge"]), lambda: None)
     assert res.ok and hc.list_(hub) == [] and publisher.attempts(hub) == []
@@ -389,6 +401,27 @@ def test_a_second_run_before_the_merge_goes_on_top_of_the_first(hub, mono, tmp_p
     _merge(mono, branch, tmp_path)
     publisher.run_now(hub, actor=OWNER)
     assert {c["status"] for c in hc.list_(hub)} == {"applied"}
+
+
+def test_a_learning_goes_on_top_of_a_task_file_once_that_has_merged(hub, mono, tmp_path):
+    """The task wrote the file on disk, which does not hold an approved learning
+    yet. Its whole file goes first. The learning follows once that has merged."""
+    _settings(hub, "learning:\n  publish: pull_request\n")
+    _approve(hub)
+    note = hub / "knowledge" / "pricing.md"
+    assert _run(hub, _task(commit=["knowledge"]), lambda: note.write_text(note.read_text() + "\nRefreshed.\n")).ok
+    branch = f"hubzoid/publish/{SUB}"
+    on_branch = _show(mono, f"{branch}:{SUB}/knowledge/pricing.md")
+    assert "Refreshed." in on_branch and PRICE in on_branch          # the learning waits
+    assert "second check" in learnings.read_text(hub, "knowledge/pricing.md")    # and still works
+
+    _merge(mono, branch, tmp_path)
+    out = publisher.run_now(hub, actor=OWNER)
+    assert out["state"] == "pushed", out
+    on_branch = _show(mono, f"{branch}:{SUB}/knowledge/pricing.md")
+    assert "Refreshed." in on_branch and "need a second check." in on_branch and PRICE not in on_branch
+    assert hc.list_(hub)[0]["status"] == "applied"
+    assert [a["state"] for a in publisher.attempts(hub)].count("failed") == 0
 
 
 def test_a_run_that_did_not_finish_is_included_by_the_one_that_does(hub, mono):

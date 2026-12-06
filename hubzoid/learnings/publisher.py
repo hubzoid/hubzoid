@@ -331,13 +331,17 @@ def compose(root: Path, snap: dict) -> tuple[dict[str, str | None], list[dict], 
     return files, left_out, written
 
 
-def check_diff(root: Path, files: dict[str, str | None], snap: dict) -> None:
-    """Only the snapshot's paths, and for a learning only the body changes."""
+def check_diff(root: Path, files: dict[str, str | None], snap: dict, landed: frozenset[int] = frozenset()) -> None:
+    """Only the snapshot's paths, and for a learning only the body changes.
+    ``landed`` are hub changes whose text the files already hold: they write
+    nothing now, so a learning may change their files again."""
     allowed_learning = set(snap["learnings"])
     # Several approved changes may name one file (a second made on top of the
     # first): what is written must be the exact text of one of them.
     allowed_change: dict[str, list[str | None]] = {}
     for ch in snap["changes"]:
+        if ch["id"] in landed:
+            continue
         for f in ch.get("files") or []:
             allowed_change.setdefault(f["path"], []).append(f.get("text"))
     for rel, text in files.items():
@@ -523,9 +527,11 @@ def _local(hub_dir: Path, pid: int, t: dict) -> dict:
         snap = snapshot(hub_dir)
         snap["hub"] = hub_id(hub_dir)
         files, left_out, written = compose(hub_dir, snap)
-        _mark_changes_applied(hub_dir, snap, [w for w in written if w.get("landed")], None)
+        done = [w for w in written if w.get("landed")]     # already in the files: marked once this attempt ends
+        landed = frozenset(w["hub_change"] for w in done)
         written = [w for w in written if not w.get("landed")]
         if not files:
+            _mark_changes_applied(hub_dir, snap, done, None)
             return _finish(hub_dir, pid, "nothing", target="local", items_json=json.dumps(snap["meta"]),
                            problem=_left(left_out))
         rels = [f"{sub}/{r}" if sub else r for r in files]
@@ -534,13 +540,14 @@ def _local(hub_dir: Path, pid: int, t: dict) -> dict:
             return _finish(hub_dir, pid, "blocked", target="local",
                            problem="These files have local changes that are not committed: "
                                    + ", ".join(sorted(files)) + ". Commit or discard them, then publish again.")
-        check_diff(hub_dir, files, snap)
+        check_diff(hub_dir, files, snap, landed)
         if not _still_current(hub_dir, snap):
             return _requeue(hub_dir, pid)
         _write(hub_dir, files)
         _git(top, env, secrets, "add", "-A", "--", *rels)
         _git(top, env, secrets, "commit", "-q", "-m", _message(snap, pid, written), "--", *rels)
         sha = _git(top, env, secrets, "rev-parse", "HEAD").strip()
+    _mark_changes_applied(hub_dir, snap, done, None)
     _mark_changes_applied(hub_dir, snap, written, sha)
     view.invalidate(hub_dir)
     return _finish(hub_dir, pid, "committed", target="local", branch=t.get("branch"), commit_sha=sha,
@@ -571,10 +578,14 @@ def _push(hub_dir: Path, pid: int, t: dict) -> dict:
                 # out fresh each run, so a retire or a change merged meanwhile is
                 # reflected there too.
                 files, left_out, written = compose(root, snap)
-                # A change the branch already holds (its pull request merged) is done.
-                _mark_changes_applied(hub_dir, snap, [w for w in written if w.get("landed")], None)
+                # A change the branch already holds (its pull request merged) is
+                # done. It is marked once this attempt ends, so the snapshot
+                # stays what was approved until then.
+                done = [w for w in written if w.get("landed")]
+                landed = frozenset(w["hub_change"] for w in done)
                 written = [w for w in written if not w.get("landed")]
                 if not files:
+                    _mark_changes_applied(hub_dir, snap, done, None)
                     sha = None
                     if pub:
                         # Nothing differs from main: the publish branch follows main
@@ -582,7 +593,7 @@ def _push(hub_dir: Path, pid: int, t: dict) -> dict:
                         sha = _push_publish_branch(work, env, secrets, pub, only_if_exists=True)
                     return _finish(hub_dir, pid, "nothing", target=_safe_url(url), branch=pub or branch,
                                    commit_sha=sha, items_json=json.dumps(snap["meta"]), problem=_left(left_out))
-                check_diff(root, files, snap)
+                check_diff(root, files, snap, landed)
                 rels = _write(root, files)
                 rels = [f"{sub}/{r}" if sub else r for r in rels]
                 _git(work, env, secrets, "add", "-A", "--", *rels)
@@ -608,6 +619,7 @@ def _push(hub_dir: Path, pid: int, t: dict) -> dict:
                         continue   # another commit landed: start again from a fresh clone
                     raise
                 break
+        _mark_changes_applied(hub_dir, snap, done, None)
         problem = _left(left_out)
         where = _safe_url(url)
         if pub:
