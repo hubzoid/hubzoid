@@ -15,13 +15,20 @@ One attempt:
    person's name) with the attempt id, ids, revisions and digests as trailers.
 6. Push normally. Never a rebase, never a force push. If another commit landed
    in between, start again from step 2. With a protected branch, push the
-   publish branch instead: always main plus what is waiting, as a normal merge.
+   hub's own publish branch instead (always main plus what is waiting, as a
+   normal merge) and open the pull request when there is none.
 7. Fast-forward the hub's own folder when it is clean, so a laptop sees the
    files too. A folder with local changes is left alone.
 
+``learning.publish`` in hubzoid.yaml picks the way: ``auto`` (push, and a
+pull request when the push is refused), ``push`` or ``pull_request``. In a
+repository that holds several hubs each hub has its own publish branch, so one
+hub never drops what another has waiting.
+
 A repository with no remote gets a local commit of only those files in the hub
-folder, when they have no local changes. With no repository at all the attempt
-is Blocked with the reason, and the learnings keep working from the database.
+folder, when they have no local changes. With no repository at all, or with no
+Git installed, the attempt is Blocked with the reason, and the learnings keep
+working from the database.
 
 Git runs with no hooks, no system or global configuration, no credential
 helpers, no prompts and a time limit. A push key (``HUBZOID_LEARNINGS_TOKEN``,
@@ -51,6 +58,11 @@ logger = logging.getLogger(__name__)
 GIT_TIMEOUT = 120
 AUTHOR = ("Hubzoid", "learnings@hubzoid.invalid")
 TRAILER = "Hubzoid-Publish"
+PUBLISH_BRANCH = "hubzoid/publish"
+PR_LABEL = "hubzoid"
+# A running attempt notes the time before every clone. One with no note for
+# this long has no process behind it, and a restart may take it over.
+ABANDONED_AFTER = 15 * 60
 
 
 class GitFailed(Exception):
@@ -79,8 +91,9 @@ def target(hub_dir: Path) -> dict:
     hub_dir = Path(hub_dir).resolve()
     lim = switches.limits(hub_dir)
     url = (os.environ.get("HUBZOID_LEARNINGS_REPO") or "").strip()
-    out = {"mode": "none", "url": None, "branch": None, "subdir": "", "repo": None,
-           "publish_branch": lim.publish_branch or None, "token": bool(os.environ.get("HUBZOID_LEARNINGS_TOKEN"))}
+    out = {"mode": "none", "url": None, "branch": None, "subdir": "", "repo": None, "hub": hub_id(hub_dir),
+           "publish": lim.publish, "publish_branch": lim.publish_branch or None,
+           "token": bool(os.environ.get("HUBZOID_LEARNINGS_TOKEN"))}
     top = _toplevel(hub_dir)
     if top is not None:
         out["repo"] = str(top)
@@ -103,11 +116,33 @@ def target(hub_dir: Path) -> dict:
     return out
 
 
+def publish_branch(t: dict) -> str:
+    """The hub's own publish branch. In a repository that holds several hubs the
+    hub's folder is part of the name: an attempt writes main plus this hub's
+    waiting changes, so a shared branch would drop every other hub's."""
+    name = t.get("publish_branch")
+    sub = "/".join(_ref_part(p) for p in (t.get("subdir") or "").split("/") if p)
+    if sub:
+        return f"{name or PUBLISH_BRANCH}/{sub}"
+    return name or f"{PUBLISH_BRANCH}/{_ref_part(t.get('hub') or 'hub')}"
+
+
+def _ref_part(text: str) -> str:
+    import re
+
+    return re.sub(r"[^A-Za-z0-9_-]+", "-", text).strip("-") or "hub"
+
+
+def _by_pull_request(t: dict) -> bool:
+    """Naming a publish branch has always meant "publish there"; it still does."""
+    return t["publish"] == "pull_request" or (t["publish"] == "auto" and bool(t.get("publish_branch")))
+
+
 def describe(hub_dir: Path) -> str:
     t = target(hub_dir)
     if t["mode"] == "push":
         where = _safe_url(t["url"])
-        b = t["publish_branch"] or t["branch"]
+        b = publish_branch(t) if _by_pull_request(t) else t["branch"]
         return f"{where}, branch {b}" + (f", folder {t['subdir']}" if t["subdir"] else "")
     if t["mode"] == "local":
         return f"a local commit in {t['repo']} (no remote)"
@@ -251,27 +286,47 @@ def compose(root: Path, snap: dict) -> tuple[dict[str, str | None], list[dict], 
                 written.append({"id": i.id, "path": rel})
         if new != raw.replace("\r\n", "\n"):
             files[rel] = new
+    from ..hub_changes.service import _sha
+
+    # Oldest first, each on top of the one before: a second change to a file
+    # was made on the first one's text, which the repository may not have yet.
+    staged: dict[str, str | None] = {}
+    approved: dict[str, list[tuple[int, str | None]]] = {}
     for ch in snap["changes"]:
+        for f in ch.get("files") or []:
+            approved.setdefault(f["path"], []).append(
+                (ch["id"], _sha(None if f.get("text") is None else f["text"].encode())))
+    for ch in sorted(snap["changes"], key=lambda c: c["id"]):
         ok = True
         planned: dict[str, str | None] = {}
         for f in ch.get("files") or []:
-            p = root / f["path"]
-            cur = p.read_bytes() if p.is_file() else None
-            from ..hub_changes.service import _sha
-
+            if f["path"] in staged:
+                text = staged[f["path"]]
+                cur = None if text is None else text.encode()
+            else:
+                p = root / f["path"]
+                cur = p.read_bytes() if p.is_file() else None
             want = _sha(None if f.get("text") is None else f["text"].encode())
-            if _sha(cur) != f.get("base_sha") and _sha(cur) != want:
+            if _sha(cur) == want:
+                continue                      # this file already has the approved text
+            if any(cid > ch["id"] and sha == _sha(cur) for cid, sha in approved[f["path"]]):
+                continue                      # it already has a later approved change's text
+            if _sha(cur) != f.get("base_sha"):
                 ok = False
                 break
             planned[f["path"]] = f.get("text")
-        if ok:
-            files.update(planned)
-            written.append({"hub_change": ch["id"], "paths": list(planned)})
-        else:
+        if not ok:
             left_out.append({"hub_change": ch["id"], "reason": "the file changed since it was approved"})
+            continue
+        staged.update(planned)
+        files.update(planned)
+        # Nothing left to write: the change is in the files already (its pull
+        # request merged, or an earlier attempt pushed it).
+        written.append({"hub_change": ch["id"], "paths": [f["path"] for f in ch.get("files") or []],
+                        "landed": not planned})
     # A hub change replaces whole files: a learning on the same file waits for the
     # next publish, which writes it on top of the changed file.
-    changed = {p for w in written if "hub_change" in w for p in w["paths"]}
+    changed = {p for w in written if "hub_change" in w and not w["landed"] for p in w["paths"]}
     written = [w for w in written if "hub_change" in w or w["path"] not in changed]
     return files, left_out, written
 
@@ -279,11 +334,15 @@ def compose(root: Path, snap: dict) -> tuple[dict[str, str | None], list[dict], 
 def check_diff(root: Path, files: dict[str, str | None], snap: dict) -> None:
     """Only the snapshot's paths, and for a learning only the body changes."""
     allowed_learning = set(snap["learnings"])
-    allowed_change = {f["path"]: f for ch in snap["changes"] for f in (ch.get("files") or [])}
+    # Several approved changes may name one file (a second made on top of the
+    # first): what is written must be the exact text of one of them.
+    allowed_change: dict[str, list[str | None]] = {}
+    for ch in snap["changes"]:
+        for f in ch.get("files") or []:
+            allowed_change.setdefault(f["path"], []).append(f.get("text"))
     for rel, text in files.items():
         if rel in allowed_change:
-            want = allowed_change[rel].get("text")
-            if text != want:
+            if text not in allowed_change[rel]:
                 raise ValueError(f"{rel}: not the approved text")
             continue
         if rel not in allowed_learning:
@@ -298,7 +357,7 @@ def check_diff(root: Path, files: dict[str, str | None], snap: dict) -> None:
 
 def _message(snap: dict, attempt: int, written: list[dict]) -> str:
     n_l = sum(1 for w in written if "id" in w)
-    n_c = sum(1 for w in written if "hub_change" in w)
+    n_c = sum(1 for w in written if "hub_change" in w and not w.get("landed"))
     parts = []
     if n_l:
         parts.append(f"{n_l} approved learning{'s' if n_l != 1 else ''}")
@@ -432,6 +491,11 @@ def _attempt(hub_dir: Path, pid: int, *, requested_by: str) -> dict:
     hub_dir = Path(hub_dir).resolve()
     t = target(hub_dir)
     try:
+        if shutil.which("git") is None:
+            return _finish(hub_dir, pid, "blocked", target="none",
+                           problem="Git is not installed where this hub runs, so nothing can be published. "
+                                   "Approved learnings keep working from the database. Install git "
+                                   "(the Hubzoid image has it from 2.2.0).")
         if t["mode"] == "none":
             return _finish(hub_dir, pid, "blocked", target="none",
                            problem="The hub folder is not a Git repository, so there is nowhere to publish. "
@@ -459,8 +523,9 @@ def _local(hub_dir: Path, pid: int, t: dict) -> dict:
         snap = snapshot(hub_dir)
         snap["hub"] = hub_id(hub_dir)
         files, left_out, written = compose(hub_dir, snap)
+        _mark_changes_applied(hub_dir, snap, [w for w in written if w.get("landed")], None)
+        written = [w for w in written if not w.get("landed")]
         if not files:
-            _mark_changes_applied(hub_dir, snap, written, None)
             return _finish(hub_dir, pid, "nothing", target="local", items_json=json.dumps(snap["meta"]),
                            problem=_left(left_out))
         rels = [f"{sub}/{r}" if sub else r for r in files]
@@ -484,36 +549,45 @@ def _local(hub_dir: Path, pid: int, t: dict) -> dict:
 
 def _push(hub_dir: Path, pid: int, t: dict) -> dict:
     url, branch, sub = t["url"], t["branch"] or "main", t["subdir"]
-    pub = t["publish_branch"]
+    pub = publish_branch(t) if _by_pull_request(t) else None
     tmp = Path(tempfile.mkdtemp(prefix="hz-publish-"))
     try:
         with _git_session(url) as (env, secrets):
-            for attempt in range(4):
+            for attempt in range(5):
+                _beat(hub_dir, pid)
                 snap = snapshot(hub_dir)
                 snap["hub"] = hub_id(hub_dir)
                 work = tmp / f"w{attempt}"
                 _git(tmp, env, secrets, "clone", "-q", "--no-tags", "--single-branch", "--branch", branch, url,
                      str(work))
                 root = work / sub if sub else work
+                if not (root / "AGENTS.md").is_file():
+                    where = f"folder {sub}" if sub else "the top folder"
+                    return _finish(hub_dir, pid, "blocked", target=_safe_url(url),
+                                   problem=f"{where.capitalize()} of the repository is not this agent (it has "
+                                           "no AGENTS.md), so nothing was written. Set HUBZOID_LEARNINGS_SUBDIR "
+                                           "to the agent's folder in the repository.")
                 # With a publish branch: always main plus what is waiting, worked
                 # out fresh each run, so a retire or a change merged meanwhile is
                 # reflected there too.
                 files, left_out, written = compose(root, snap)
+                # A change the branch already holds (its pull request merged) is done.
+                _mark_changes_applied(hub_dir, snap, [w for w in written if w.get("landed")], None)
+                written = [w for w in written if not w.get("landed")]
                 if not files:
                     sha = None
                     if pub:
                         # Nothing differs from main: the publish branch follows main
                         # (a learning retired before its merge leaves it).
                         sha = _push_publish_branch(work, env, secrets, pub, only_if_exists=True)
-                    else:
-                        _mark_changes_applied(hub_dir, snap, written, None)
                     return _finish(hub_dir, pid, "nothing", target=_safe_url(url), branch=pub or branch,
                                    commit_sha=sha, items_json=json.dumps(snap["meta"]), problem=_left(left_out))
                 check_diff(root, files, snap)
                 rels = _write(root, files)
                 rels = [f"{sub}/{r}" if sub else r for r in rels]
                 _git(work, env, secrets, "add", "-A", "--", *rels)
-                _git(work, env, secrets, "commit", "-q", "-m", _message(snap, pid, written))
+                message = _message(snap, pid, written)
+                _git(work, env, secrets, "commit", "-q", "-m", message)
                 if not _still_current(hub_dir, snap):
                     return _requeue(hub_dir, pid)
                 try:
@@ -523,24 +597,95 @@ def _push(hub_dir: Path, pid: int, t: dict) -> dict:
                         _git(work, env, secrets, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
                         sha = _git(work, env, secrets, "rev-parse", "HEAD").strip()
                 except GitFailed as exc:
-                    if exc.stale and not exc.auth and attempt < 3:
+                    if exc.auth and not pub and t["publish"] == "auto" and attempt < 4:
+                        # The branch does not take a push from Hubzoid (a protected
+                        # branch): publish through a pull request instead. If Hubzoid
+                        # may not push at all, that push is refused too and the
+                        # attempt is Blocked.
+                        pub = publish_branch(t)
+                        continue
+                    if exc.stale and not exc.auth and attempt < 4:
                         continue   # another commit landed: start again from a fresh clone
                     raise
                 break
-        if not pub:
-            # With a publish branch the changes are not in main until a person
-            # merges it: they stay queued, and every attempt includes them again.
-            _mark_changes_applied(hub_dir, snap, written, sha)
         problem = _left(left_out)
-        if not pub:
+        where = _safe_url(url)
+        if pub:
+            # With a publish branch the changes are not in main until the pull
+            # request merges: they stay queued, and every attempt includes them again.
+            link, note = _pull_request(t, pub, branch, message)
+            where = link or where
+            problem = "; ".join(x for x in (problem, note) if x)
+        else:
+            _mark_changes_applied(hub_dir, snap, written, sha)
             ff = _fast_forward(hub_dir, t)
             if ff:
                 problem = "; ".join(x for x in (problem, ff) if x)
         view.invalidate(hub_dir)
-        return _finish(hub_dir, pid, "pushed", target=_safe_url(url), branch=pub or branch, commit_sha=sha,
+        return _finish(hub_dir, pid, "pushed", target=where, branch=pub or branch, commit_sha=sha,
                        items_json=json.dumps(snap["meta"]), problem=problem or None)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _beat(hub_dir: Path, pid: int) -> None:
+    """Note that this attempt is still being worked on (see ``recover``)."""
+    with ensure(hub_dir).begin() as c:
+        c.execute(publishes.update().where(publishes.c.id == pid, publishes.c.state == "running")
+                  .values(started_at=now()))
+
+
+# -- the pull request ----------------------------------------------------------------------
+def _github_repo(url: str | None) -> str | None:
+    """``owner/name`` for a github.com HTTPS address, else None."""
+    import re
+
+    m = re.match(r"https://(?:[^/@]*@)?github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$", (url or "").strip())
+    return f"{m.group(1)}/{m.group(2)}" if m else None
+
+
+def _pull_request(t: dict, pub: str, base: str, message: str) -> tuple[str | None, str | None]:
+    """Open the pull request for the publish branch when there is none, and label
+    it so the repository's own automation can recognise it. GitHub only, with the
+    push key. Returns its link, or a note saying what a person does. Never raises:
+    the branch is pushed either way. Merging is the repository's job."""
+    repo = _github_repo(t.get("url"))
+    token = os.environ.get("HUBZOID_LEARNINGS_TOKEN") or ""
+    if not repo or not token:
+        return None, None      # another host, or no key: the branch is ready for a person
+    import httpx
+
+    api = (os.environ.get("HUBZOID_GITHUB_API_URL") or "https://api.github.com").rstrip("/")
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "hubzoid"}
+    owner = repo.split("/")[0]
+    title = message.splitlines()[0]
+    if t.get("subdir"):
+        title += f" ({t['subdir']})"
+    body = ("Hubzoid opened this pull request. It holds what was approved in the agent and is waiting to "
+            f"reach `{base}`: approved learnings, approved hub changes and files written by scheduled tasks.\n\n"
+            "Hubzoid keeps the branch up to date, so there is nothing to edit here. Merge it, then deploy.\n")
+    try:
+        with httpx.Client(base_url=api, headers=headers, timeout=20) as c:
+            r = c.get(f"/repos/{repo}/pulls", params={"head": f"{owner}:{pub}", "base": base, "state": "open"})
+            r.raise_for_status()
+            found = r.json()
+            if found:
+                return found[0].get("html_url"), None
+            r = c.post(f"/repos/{repo}/pulls", json={"title": title, "head": pub, "base": base, "body": body})
+            r.raise_for_status()
+            pr = r.json()
+            try:
+                c.post(f"/repos/{repo}/issues/{pr['number']}/labels", json={"labels": [PR_LABEL]}).raise_for_status()
+            except Exception:  # noqa: BLE001 - the pull request is open; the label is a convenience
+                logger.warning("publisher: could not label pull request %s", pr.get("html_url"))
+            return pr.get("html_url"), None
+    except Exception as exc:  # noqa: BLE001
+        from .. import redaction
+
+        why = redaction.scrub_text(str(exc), secrets=[token])[:200]
+        logger.warning("publisher: could not open the pull request for %s: %s", pub, why)
+        return None, f"Branch {pub} is pushed, but the pull request could not be opened ({why}). Open it by hand."
 
 
 def _push_publish_branch(work: Path, env: dict, secrets: list[str], pub: str, *,
@@ -663,32 +808,68 @@ def status(hub_dir: Path) -> dict:
         except Exception:  # noqa: BLE001
             continue
     return {"on": switches.on(hub_dir, "publishing"), "where": describe(hub_dir), "mode": t["mode"],
-            "branch": t.get("publish_branch") or t.get("branch"), "waiting": waiting,
+            "branch": (publish_branch(t) if t["mode"] == "push" and _by_pull_request(t) else t.get("branch")),
+            "waiting": waiting,
             "last": last_finished(hub_dir), "push_setting_ignored": bool(os.environ.get("HUBZOID_HUB_CHANGES_PUSH"))
             and switches.on(hub_dir, "publishing")}
 
 
-def recover(hub_dir: Path) -> None:
-    """After a restart: an attempt left running is checked against the remote by
-    its trailer, so a push that landed is recorded once and never repeated."""
+def retry_waiting(hub_dir: Path, *, every: float = 6 * 3600) -> int | None:
+    """Queue an attempt when a hub change is still waiting and nothing has run
+    for a while. Nothing watches the repository, so this is how a change whose
+    pull request merged is marked done, and how one made on top of it follows."""
+    if not switches.on(hub_dir, "publishing") or target(hub_dir)["mode"] != "push":
+        return None
     hid = hub_id(hub_dir)
     with ensure(hub_dir).connect() as c:
-        rows = c.execute(sa.select(publishes).where(publishes.c.hub_id == hid,
-                                                    publishes.c.state == "running")).all()
+        last = c.execute(sa.select(publishes).where(publishes.c.hub_id == hid)
+                         .order_by(publishes.c.id.desc()).limit(1)).first()
+    if last is None or last.state not in ("pushed", "nothing") or (last.finished_at or 0) > now() - every:
+        return None
+    from ..hub_changes import service as hc
+
+    if not hc.list_(hub_dir, status="queued", limit=1):
+        return None
+    return queue(hub_dir, requested_by="hubzoid")
+
+
+def recover(hub_dir: Path, *, abandoned_after: float = ABANDONED_AFTER) -> None:
+    """An attempt left running with no process behind it is checked against the
+    remote by its trailer, so a push that landed is recorded once and never
+    repeated. Only an abandoned attempt is taken: one this process is running,
+    or another copy of the hub noted as live in the last 15 minutes, is left alone."""
+    hid = hub_id(hub_dir)
+    with ensure(hub_dir).connect() as c:
+        rows = c.execute(sa.select(publishes).where(
+            publishes.c.hub_id == hid, publishes.c.state == "running",
+            sa.or_(publishes.c.started_at.is_(None), publishes.c.started_at < now() - abandoned_after))).all()
     for r in rows:
+        # Take it only if nobody noted progress since it was read.
+        with ensure(hub_dir).begin() as c:
+            took = c.execute(publishes.update().where(
+                publishes.c.id == r.id, publishes.c.state == "running",
+                publishes.c.started_at.is_(None) if r.started_at is None else publishes.c.started_at == r.started_at)
+                .values(started_at=now())).rowcount
+        if took != 1:
+            continue
         found = None
         t = target(hub_dir)
         if t["mode"] == "push":
             tmp = Path(tempfile.mkdtemp(prefix="hz-recover-"))
             try:
                 with _git_session(t["url"]) as (env, secrets):
-                    b = t["publish_branch"] or t["branch"] or "main"
-                    _git(tmp, env, secrets, "clone", "-q", "--bare", "--single-branch", "--branch", b, t["url"],
-                         str(tmp / "r"))
-                    found = _git(tmp / "r", env, secrets, "log", "-1", "--format=%H",
-                                 f"--grep={TRAILER}: {hid}-{r.id}", b).strip() or None
-            except GitFailed:
-                found = None
+                    # The commit is on the branch itself, or on the publish branch
+                    # (set, or fallen back to when the push was refused).
+                    for n, b in enumerate((t["branch"] or "main", publish_branch(t))):
+                        try:
+                            _git(tmp, env, secrets, "clone", "-q", "--bare", "--single-branch", "--branch", b,
+                                 t["url"], str(tmp / f"r{n}"))
+                            found = _git(tmp / f"r{n}", env, secrets, "log", "-1", "--format=%H",
+                                         f"--grep={TRAILER}: {hid}-{r.id}", b).strip() or None
+                        except GitFailed:
+                            found = None
+                        if found:
+                            break
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
         elif t["mode"] == "local":

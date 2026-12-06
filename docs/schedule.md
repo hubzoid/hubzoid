@@ -191,6 +191,26 @@ makes no commit and pushes nothing, so it never publishes other local
 commits. A rebase conflict aborts cleanly: the
 commit stays local, the run is recorded as `error`, a human resolves.
 
+**A hub with no Git checkout** (one built into an image) has nothing to
+commit to. When publishing points at a repository (`HUBZOID_LEARNINGS_REPO`,
+see [learnings.md](learnings.md)), Hubzoid hands the changed files under
+`commit:` to the publisher instead. The hub uses them at once. They reach the
+repository in the publisher's commit, by a push or a pull request.
+
+- Hubzoid notes what each file was before the run. The publisher writes a
+  file only if the repository still has that text. If someone changed it
+  there meanwhile, the whole run's change is left out and reported as needing
+  review. Nothing is overwritten blindly.
+- Text files only, at most 100 files and 1 MB a file from one run. Never
+  access, approval or run settings, workflow code or tools, and never a file
+  that looks like it holds a key. A run that breaks one of these ends as
+  `error` and hands nothing over.
+- A run that did not finish hands nothing over. The run that ends `DONE`
+  hands over everything written since.
+- Deploy after the publish merges. A hub restarted on the old image gets the
+  old files back, and the next run would then start from them.
+- `push:` has no effect here: the publish setting decides.
+
 The scoping is the safety property for unattended servers: a dirty tree
 elsewhere (source clones in `raw_data/`, a stray `.webui_secret_key`, local
 edits) is **never** swept into the commit. The agent itself cannot commit or

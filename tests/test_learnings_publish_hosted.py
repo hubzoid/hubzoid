@@ -1,0 +1,448 @@
+"""Publishing from a hub with no Git checkout (built into an image): the hub's
+own publish branch in a shared repository, the pull request, a refused push,
+restart recovery, and a scheduled task's files through the publisher."""
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from hubzoid import learnings, schedule_publish, schedule_runner as runner, scheduling as sch
+from hubzoid.hub_changes import service as hc
+from hubzoid.learnings import publisher, service as ls, view
+from hubzoid.learnings.store import ensure, hub_id, now, publishes
+from tests.chat_helpers import make_hub
+
+OWNER, ANA, REV = "owner@example.org", "ana@example.org", "rev@example.org"
+PRICE = "Orders over 5,000 need one check."
+SUB = "Sales/price-agent"
+
+pytestmark = pytest.mark.slow
+
+
+def _git(path, *args):
+    return subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True, check=True).stdout
+
+
+def _show(remote, ref_path):
+    r = subprocess.run(["git", "--git-dir", str(remote), "show", ref_path], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def _branches(remote):
+    return set(subprocess.run(["git", "--git-dir", str(remote), "for-each-ref", "--format=%(refname:short)",
+                               "refs/heads"], capture_output=True, text=True).stdout.split())
+
+
+@pytest.fixture
+def hub(tmp_path, monkeypatch):
+    """A hub with no checkout, like one built into an image."""
+    monkeypatch.setenv("HUBZOID_LEARNINGS_PUBLISH_SYNC", "1")
+    hub = make_hub(tmp_path, monkeypatch, name="price-agent")
+    (hub / "knowledge").mkdir(exist_ok=True)
+    (hub / "knowledge" / "pricing.md").write_text(f"---\nname: pricing\ndescription: Prices\n---\n\n# Pricing\n\n{PRICE}\n")
+    from hubzoid import access, migrations
+    from hubzoid.db import operational_engine
+
+    migrations.upgrade(operational_engine(hub), "operational")
+    gs = access.store_for(hub)
+    gs.grant(OWNER, hub.name, "manage_access", actor="t")
+    gs.grant(REV, hub.name, "review_learnings", actor="t")
+    for who in (OWNER, ANA, REV):
+        gs.grant(who, hub.name, "use_hub", actor="t")
+    view.invalidate(hub)
+    return hub
+
+
+@pytest.fixture
+def mono(hub, tmp_path, monkeypatch):
+    """A repository that holds several hubs, this one in the folder SUB."""
+    bare = tmp_path / "mono.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True)
+    seed = tmp_path / "seed"
+    subprocess.run(["git", "clone", "-q", str(bare), str(seed)], check=True, capture_output=True)
+    for folder in (SUB, "Ops/other-agent"):
+        dest = seed / folder
+        shutil.copytree(hub, dest, ignore=shutil.ignore_patterns(".hubzoid", ".env*", "*.db*"))
+    _git(seed, "add", "-A")
+    _git(seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "start")
+    _git(seed, "push", "-q", "origin", "HEAD:main")
+    monkeypatch.setenv("HUBZOID_LEARNINGS_REPO", str(bare))
+    monkeypatch.setenv("HUBZOID_LEARNINGS_SUBDIR", SUB)
+    return bare
+
+
+def _settings(hub, text):
+    (hub / "hubzoid.yaml").write_text(text)
+
+
+def _approve(hub, **kw):
+    args = dict(actor=ANA, via="chat", path="knowledge/pricing.md", kind="correct", title="Second check",
+                find_text=PRICE, new_text="Orders over 5,000 need a second check.", origin="own_words")
+    args.update(kw)
+    ch = ls.suggest(hub, **args)
+    ls.decide(hub, ch["id"], actor=REV, decision="approve")
+    return ch
+
+
+def _protect_main(remote):
+    hook = remote / "hooks" / "pre-receive"
+    hook.write_text('#!/bin/sh\nwhile read old new ref; do\n  if [ "$ref" = "refs/heads/main" ]; then\n'
+                    '    echo "protected branch hook declined" >&2; exit 1\n  fi\ndone\n')
+    hook.chmod(0o755)
+
+
+def _merge(remote, branch, tmp_path):
+    """What a person or the repository's automation does: merge the publish branch into main."""
+    work = tmp_path / f"merge-{len(list(tmp_path.iterdir()))}"
+    subprocess.run(["git", "clone", "-q", str(remote), str(work)], check=True, capture_output=True)
+    _git(work, "-c", "user.name=m", "-c", "user.email=m@m", "merge", "-q", "--no-ff", "-m", "merge", f"origin/{branch}")
+    hook = remote / "hooks" / "pre-receive"
+    held = hook.read_text() if hook.exists() else None
+    if held:
+        hook.unlink()
+    _git(work, "push", "-q", "origin", "HEAD:main")
+    if held:
+        hook.write_text(held)
+        hook.chmod(0o755)
+
+
+# -- the publish branch --------------------------------------------------------------------
+def test_push_goes_straight_to_main_when_allowed(hub, mono):
+    _approve(hub)
+    last = publisher.last_finished(hub)
+    assert last["state"] == "pushed" and last["branch"] == "main", last
+    assert "second check" in _show(mono, f"main:{SUB}/knowledge/pricing.md")
+    assert PRICE in _show(mono, "main:Ops/other-agent/knowledge/pricing.md")     # only this hub's folder
+    assert _branches(mono) == {"main"}
+
+
+def test_each_hub_has_its_own_publish_branch(hub, mono, monkeypatch):
+    _settings(hub, "learning:\n  publish: pull_request\n")
+    _approve(hub)
+    mine = f"hubzoid/publish/{SUB}"
+    assert publisher.last_finished(hub)["branch"] == mine
+    assert "second check" in _show(mono, f"{mine}:{SUB}/knowledge/pricing.md")
+    assert PRICE in _show(mono, f"main:{SUB}/knowledge/pricing.md")
+    tip = _git(mono, "rev-parse", mine).strip()
+
+    # Another hub of the same repository publishes: this hub's branch is untouched.
+    monkeypatch.setenv("HUBZOID_LEARNINGS_SUBDIR", "Ops/other-agent")
+    assert publisher.run_now(hub, actor=OWNER)["branch"] == "hubzoid/publish/Ops/other-agent"
+    assert _git(mono, "rev-parse", mine).strip() == tip
+    assert "second check" in _show(mono, "hubzoid/publish/Ops/other-agent:Ops/other-agent/knowledge/pricing.md")
+    assert PRICE in _show(mono, f"hubzoid/publish/Ops/other-agent:{SUB}/knowledge/pricing.md")
+
+
+def test_a_named_publish_branch_gets_the_folder_too(hub, mono):
+    _settings(hub, "learning:\n  publish_branch: learnings\n")
+    _approve(hub)
+    assert publisher.last_finished(hub)["branch"] == f"learnings/{SUB}"
+    assert publisher.status(hub)["branch"] == f"learnings/{SUB}"
+
+
+def test_a_refused_push_falls_back_to_the_publish_branch(hub, mono):
+    _protect_main(mono)
+    _approve(hub)
+    last = publisher.last_finished(hub)
+    assert last["state"] == "pushed" and last["branch"] == f"hubzoid/publish/{SUB}", last
+    assert PRICE in _show(mono, f"main:{SUB}/knowledge/pricing.md")
+    assert "second check" in _show(mono, f"hubzoid/publish/{SUB}:{SUB}/knowledge/pricing.md")
+
+
+def test_push_only_is_blocked_by_a_refused_push(hub, mono):
+    _settings(hub, "learning:\n  publish: push\n")
+    _protect_main(mono)
+    _approve(hub)
+    last = publisher.last_finished(hub)
+    assert last["state"] == "blocked" and "may not push" in last["problem"], last
+    assert _branches(mono) == {"main"}
+
+
+def test_wrong_folder_is_blocked_and_writes_nothing(hub, mono, monkeypatch):
+    monkeypatch.setenv("HUBZOID_LEARNINGS_SUBDIR", "Sales")          # a folder, but not an agent
+    before = _git(mono, "rev-parse", "main")
+    _approve(hub)
+    last = publisher.last_finished(hub)
+    assert last["state"] == "blocked" and "HUBZOID_LEARNINGS_SUBDIR" in last["problem"], last
+    assert _git(mono, "rev-parse", "main") == before and _branches(mono) == {"main"}
+
+
+def test_no_git_is_blocked_with_a_plain_reason(hub, mono, monkeypatch):
+    monkeypatch.setattr(publisher.shutil, "which", lambda name: None)
+    _approve(hub)
+    last = publisher.last_finished(hub)
+    assert last["state"] == "blocked" and "Git is not installed" in last["problem"], last
+
+
+# -- the pull request ----------------------------------------------------------------------
+class _GitHub:
+    """A stand-in for the three GitHub calls the publisher makes."""
+
+    def __init__(self, fail=False):
+        self.calls, self.open, self.fail = [], [], fail
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _reply(self, code, doc):
+                data = json.dumps(doc).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                outer.calls.append(("GET", self.path, self.headers.get("Authorization"), None))
+                self._reply(500, {}) if outer.fail else self._reply(200, outer.open)
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                outer.calls.append(("POST", self.path, self.headers.get("Authorization"), body))
+                if self.path.endswith("/pulls"):
+                    pr = {"number": 7, "html_url": "https://github.com/acme/hubs/pull/7"}
+                    outer.open.append(pr)
+                    return self._reply(201, pr)
+                self._reply(200, [])
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def close(self):
+        self.server.shutdown()
+
+
+@pytest.fixture
+def github(monkeypatch):
+    gh = _GitHub()
+    monkeypatch.setenv("HUBZOID_GITHUB_API_URL", gh.url)
+    monkeypatch.setenv("HUBZOID_LEARNINGS_TOKEN", "tok-should-not-leak-123")
+    yield gh
+    gh.close()
+
+
+def test_github_address_is_recognised():
+    assert publisher._github_repo("https://github.com/acme/hubs.git") == "acme/hubs"
+    assert publisher._github_repo("https://x-access-token@github.com/acme/hubs") == "acme/hubs"
+    assert publisher._github_repo("https://gitlab.com/acme/hubs.git") is None
+    assert publisher._github_repo("/srv/git/hubs.git") is None
+    assert publisher._github_repo("https://github.com.evil.example/acme/hubs") is None
+
+
+def test_pull_request_is_opened_once_and_labelled(hub, mono, github, monkeypatch):
+    monkeypatch.setattr(publisher, "_github_repo", lambda url: "acme/hubs")
+    _protect_main(mono)
+    _approve(hub)
+    last = publisher.last_finished(hub)
+    assert last["state"] == "pushed" and last["target"] == "https://github.com/acme/hubs/pull/7", last
+    kinds = [(m, p.split("?")[0]) for m, p, _, _ in github.calls]
+    assert kinds == [("GET", "/repos/acme/hubs/pulls"), ("POST", "/repos/acme/hubs/pulls"),
+                     ("POST", "/repos/acme/hubs/issues/7/labels")]
+    opened = github.calls[1][3]
+    assert opened["head"] == f"hubzoid/publish/{SUB}" and opened["base"] == "main"
+    assert opened["title"] == f"Hubzoid: publish 1 approved learning ({SUB})"
+    assert github.calls[2][3] == {"labels": ["hubzoid"]}
+    assert all(auth == "Bearer tok-should-not-leak-123" for _, _, auth, _ in github.calls)
+    assert all("tok-should-not-leak" not in path for _, path, _, _ in github.calls)
+
+    # A second publish updates the branch and finds the open pull request: no second one.
+    _approve(hub, kind="add", find_text=None, new_text="Refunds over 1,000 need a note.", title="Refund note")
+    assert publisher.last_finished(hub)["target"] == "https://github.com/acme/hubs/pull/7"
+    assert [m for m, p, _, _ in github.calls if p.endswith("/pulls")] == ["POST"]
+    assert "tok-should-not-leak" not in str(publisher.attempts(hub))
+
+
+def test_a_failed_pull_request_call_still_leaves_the_branch(hub, mono, github, monkeypatch):
+    monkeypatch.setattr(publisher, "_github_repo", lambda url: "acme/hubs")
+    github.fail = True
+    _settings(hub, "learning:\n  publish: pull_request\n")
+    _approve(hub)
+    last = publisher.last_finished(hub)
+    assert last["state"] == "pushed" and "Open it by hand" in last["problem"], last
+    assert "tok-should-not-leak" not in last["problem"]
+    assert "second check" in _show(mono, f"hubzoid/publish/{SUB}:{SUB}/knowledge/pricing.md")
+
+
+# -- restart recovery ----------------------------------------------------------------------
+def _running(hub, started):
+    with ensure(hub).begin() as c:
+        return c.execute(publishes.insert().values(hub_id=hub_id(hub), state="running", created_at=now(),
+                                                   started_at=started)).inserted_primary_key[0]
+
+
+def test_a_start_leaves_a_live_attempt_alone_and_takes_an_abandoned_one(hub, mono):
+    live = _running(hub, now() - 60)                 # another copy of the hub is on it
+    publisher.recover(hub)
+    assert {a["id"]: a["state"] for a in publisher.attempts(hub)}[live] == "running"
+
+    gone = _running(hub, now() - publisher.ABANDONED_AFTER - 60)
+    publisher.recover(hub)
+    states = {a["id"]: a["state"] for a in publisher.attempts(hub)}
+    assert states[live] == "running" and states[gone] == "failed"
+    assert "Interrupted" in {a["id"]: a for a in publisher.attempts(hub)}[gone]["problem"]
+
+
+# -- hub changes through a pull request ----------------------------------------------------
+def test_a_hub_change_is_done_once_its_pull_request_merges(hub, mono, tmp_path):
+    _settings(hub, "learning:\n  publish: pull_request\n")
+    ch = hc.propose(hub, title="Add a returns note", edits=[{"path": "knowledge/returns.md",
+                                                             "content": "# Returns\n\nAsk for the order number.\n"}],
+                    actor=OWNER, via="chat", reason="Asked in chat", present=False)
+    hc.decide(hub, ch["id"], actor=OWNER, decision="approve")
+    assert hc.get(hub, ch["id"])["status"] == "queued"           # waiting for the merge
+    branch = f"hubzoid/publish/{SUB}"
+    assert "order number" in _show(mono, f"{branch}:{SUB}/knowledge/returns.md")
+
+    _merge(mono, branch, tmp_path)
+    out = publisher.run_now(hub, actor=OWNER)
+    assert out["state"] == "nothing", out
+    assert hc.get(hub, ch["id"])["status"] == "applied"
+
+
+# -- a scheduled task's files --------------------------------------------------------------
+def _task(name="refresh", **kw):
+    return sch.ScheduledTask(name=name, schedule="0 3 * * *", cron=sch.parse_cron("0 3 * * *"),
+                             body="do the thing", **kw)
+
+
+def _factory(worker):
+    def factory(hub_dir, task, emit):
+        return worker
+    return factory
+
+
+def _run(hub, task, write):
+    class Worker:
+        async def run(self, prompt):
+            write()
+            return "STATUS: DONE - notes refreshed"
+
+    return asyncio.run(runner.run_task(hub, task, runtime_factory=_factory(Worker())))
+
+
+def test_task_files_reach_the_repository_with_no_checkout(hub, mono):
+    t = _task(commit=["knowledge", ".knowledge-sync/findings.md"])
+
+    def write():
+        p = hub / "knowledge" / "pricing.md"
+        p.write_text(p.read_text() + "\nRefreshed on Monday.\n")
+        (hub / ".knowledge-sync").mkdir(exist_ok=True)
+        (hub / ".knowledge-sync" / "findings.md").write_text("Nothing to recheck.\n")
+        (hub / "AGENTS.md").write_text((hub / "AGENTS.md").read_text() + "\nstray edit\n")   # not under commit:
+
+    res = _run(hub, t, write)
+    assert res.ok, res.error
+    assert "Refreshed on Monday." in _show(mono, f"main:{SUB}/knowledge/pricing.md")
+    assert _show(mono, f"main:{SUB}/.knowledge-sync/findings.md") == "Nothing to recheck.\n"
+    assert "stray edit" not in _show(mono, f"main:{SUB}/AGENTS.md")
+    log = _git(mono, "log", "-1", "--format=%an|%s", "main").strip()
+    assert log == "Hubzoid|Hubzoid: publish 1 approved hub change"
+    [ch] = hc.list_(hub)
+    assert ch["status"] == "applied" and ch["proposed_by"] == "schedule:refresh" and ch["proposed_via"] == "schedule"
+    assert sorted(ch["paths"]) == [".knowledge-sync/findings.md", "knowledge/pricing.md"]
+
+
+def test_task_with_no_changes_hands_nothing_over(hub, mono):
+    res = _run(hub, _task(commit=["knowledge"]), lambda: None)
+    assert res.ok and hc.list_(hub) == [] and publisher.attempts(hub) == []
+
+
+def test_task_never_overwrites_a_change_made_in_the_repository(hub, mono, tmp_path):
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(mono), str(other)], check=True, capture_output=True)
+    edited = other / SUB / "knowledge" / "pricing.md"
+    edited.write_text(edited.read_text() + "\nA person added this in Git.\n")
+    _git(other, "-c", "user.name=o", "-c", "user.email=o@o", "commit", "-qam", "edit")
+    _git(other, "push", "-q", "origin", "HEAD:main")
+
+    def write():
+        (hub / "knowledge" / "pricing.md").write_text("The task rewrote the whole note.\n")
+        (hub / "knowledge" / "new.md").write_text("A new note.\n")
+
+    res = _run(hub, _task(commit=["knowledge"]), write)
+    assert res.ok, res.error
+    last = publisher.last_finished(hub)
+    assert "the file changed since it was approved" in (last["problem"] or ""), last
+    assert "A person added this in Git." in _show(mono, f"main:{SUB}/knowledge/pricing.md")
+    assert _show(mono, f"main:{SUB}/knowledge/new.md") is None           # one change: all of it or none
+    assert hc.list_(hub)[0]["status"] == "queued"
+
+
+def test_a_second_run_before_the_merge_goes_on_top_of_the_first(hub, mono, tmp_path):
+    _settings(hub, "learning:\n  publish: pull_request\n")
+    t = _task(commit=["knowledge"])
+    note = hub / "knowledge" / "pricing.md"
+    assert _run(hub, t, lambda: note.write_text("First run.\n")).ok
+    assert _run(hub, t, lambda: note.write_text("Second run.\n")).ok
+    branch = f"hubzoid/publish/{SUB}"
+    assert _show(mono, f"{branch}:{SUB}/knowledge/pricing.md") == "Second run.\n"
+    assert not (publisher.last_finished(hub)["problem"] or "")
+    _merge(mono, branch, tmp_path)
+    publisher.run_now(hub, actor=OWNER)
+    assert {c["status"] for c in hc.list_(hub)} == {"applied"}
+
+
+def test_a_run_that_did_not_finish_is_included_by_the_one_that_does(hub, mono):
+    t = _task(commit=["knowledge"], max_rounds=1)
+
+    class Half:
+        async def run(self, prompt):
+            (hub / "knowledge" / "half.md").write_text("First half.\n")
+            return "STATUS: CONTINUE - more to do"
+
+    first = asyncio.run(runner.run_task(hub, t, runtime_factory=_factory(Half())))
+    assert first.result == "incomplete" and hc.list_(hub) == []
+    assert _run(hub, t, lambda: (hub / "knowledge" / "rest.md").write_text("The rest.\n")).ok
+    assert sorted(hc.list_(hub)[0]["paths"]) == ["knowledge/half.md", "knowledge/rest.md"]
+    assert _show(mono, f"main:{SUB}/knowledge/half.md") == "First half.\n"
+
+
+def test_a_file_a_deploy_replaced_between_runs_starts_from_what_it_is_now(hub, mono):
+    t = _task(commit=["knowledge"])
+    schedule_publish.remember(hub, t)
+    schedule_publish.run_ended(hub, t)                                   # a run that did not finish
+    (hub / "knowledge" / "pricing.md").write_text("A deploy put a newer note here.\n")
+    assert _run(hub, t, lambda: (hub / "knowledge" / "extra.md").write_text("Extra.\n")).ok
+    assert hc.list_(hub)[0]["paths"] == ["knowledge/extra.md"]
+
+
+@pytest.mark.parametrize("name,data,needle", [
+    ("knowledge/logo.png", b"\x89PNG\r\n\x1a\n\xff\xfe", "not a text file"),
+    ("knowledge/keys.md", b"token: ghp_" + b"a" * 36 + b"\n", "password or key"),
+    ("knowledge/big.md", b"x" * 1_000_001, "too large"),
+])
+def test_task_files_that_cannot_be_published_fail_the_run_and_queue_nothing(hub, mono, name, data, needle):
+    res = _run(hub, _task(commit=["knowledge"]), lambda: (hub / name).write_bytes(data))
+    assert res.result == "error" and needle in res.error, res.error
+    assert hc.list_(hub) == [] and _branches(mono) == {"main"}
+
+
+def test_task_may_not_publish_settings(hub, mono):
+    res = _run(hub, _task(commit=["access.yaml"]), lambda: (hub / "access.yaml").write_text("everyone: admin\n"))
+    assert res.result == "error" and "can't be published by a task" in res.error
+
+
+def test_without_a_repository_setting_the_old_error_names_the_fix(hub):
+    res = _run(hub, _task(commit=["knowledge"]), lambda: (hub / "knowledge" / "x.md").write_text("x\n"))
+    assert res.result == "error" and "HUBZOID_LEARNINGS_REPO" in res.error
+
+
+# -- a hub's own tools ---------------------------------------------------------------------
+def test_read_text_gives_a_tool_what_the_agent_reads(hub, monkeypatch):
+    monkeypatch.setattr(publisher, "queue", lambda *a, **k: None)        # approved, not yet in the files
+    assert learnings.read_text(hub, "knowledge/pricing.md") == (hub / "knowledge" / "pricing.md").read_text()
+    _approve(hub)
+    text = learnings.read_text(hub, hub / "knowledge" / "pricing.md")
+    assert "need a second check." in text and PRICE not in text and text.startswith("---\nname: pricing")
+    assert PRICE in (hub / "knowledge" / "pricing.md").read_text()
+    assert learnings.read_text(hub, "knowledge/missing.md") is None
+    assert learnings.read_text(hub, "../outside.md") is None

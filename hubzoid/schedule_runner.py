@@ -189,8 +189,11 @@ def _git(top: Path, *args: str) -> str:
 def repo_toplevel(path: Path) -> Path | None:
     """Work-tree root containing `path` (the hub may be the repo root or a
     subdir of a larger agents repo), or None when not in a repo."""
-    r = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"],
-                       capture_output=True, text=True, check=False)
+    try:
+        r = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"],
+                           capture_output=True, text=True, check=False)
+    except OSError:   # no git installed: not in a repo, as far as a commit goes
+        return None
     return Path(r.stdout.strip()) if r.returncode == 0 else None
 
 
@@ -212,7 +215,8 @@ def commit_paths(hub_dir: Path, rel_paths: list[str], message: str,
     if top is None:
         raise RuntimeError(
             f"{hub_dir} is not inside a git repository; cannot commit. "
-            "Clone/init the hub's repo, or drop `commit:` from the task."
+            "Clone/init the hub's repo, set HUBZOID_LEARNINGS_REPO so Hubzoid "
+            "publishes the files, or drop `commit:` from the task."
         )
     specs = [
         os.path.relpath(hub_dir / p, top)
@@ -365,6 +369,25 @@ def _capture_commit(hub_dir: Path, task: ScheduledTask, result: "RunResult",
     agent's DONE note for LLM tasks, or `ran <cmd>` for script tasks).
     """
     msg = commit_message(task, result.summary, started_dt.isoformat())
+    from . import schedule_publish
+
+    if schedule_publish.wanted(hub_dir):
+        # No checkout to commit to (a hub built into an image): the changed
+        # files go to the publisher, which writes them to the repository.
+        try:
+            change = schedule_publish.hand_over(hub_dir, task, msg)
+        except RuntimeError as exc:
+            result.result = "error"
+            result.error = str(exc)
+            rlog.emit(event="error", where="publish", error=str(exc))
+            log.error("schedule[%s] could not hand its files to the publisher: %s", task.name, exc)
+        else:
+            if change:
+                rlog.emit(event="publish_queued", change=change["id"], paths=change["paths"], message=msg)
+            else:
+                rlog.emit(event="commit_skip", reason="no changes in declared paths")
+                log.info("schedule[%s] nothing to publish", task.name)
+        return
     try:
         sha = commit_paths(hub_dir, task.commit, msg, push=task.push)
     except RuntimeError as exc:
@@ -613,6 +636,19 @@ async def run_task(hub_dir: Path, task: ScheduledTask, *,
                                events=events or [])
 
 
+def _note_unpublished(hub_dir: Path, task: ScheduledTask, publishes: bool, result: "RunResult") -> None:
+    """A run that did not finish hands nothing to the publisher: what it wrote
+    is kept for the run that does (see `schedule_publish`)."""
+    if not publishes or result.result == "done":
+        return
+    try:
+        from . import schedule_publish
+
+        schedule_publish.run_ended(hub_dir, task)
+    except Exception:  # noqa: BLE001
+        log.exception("schedule[%s] could not note the files after the run", task.name)
+
+
 async def _run_task(hub_dir: Path, task: ScheduledTask, *,
                     runtime_factory: Callable, capture: bool,
                     events: list[str]) -> RunResult:
@@ -639,6 +675,18 @@ async def _run_task(hub_dir: Path, task: ScheduledTask, *,
               legacy_permissions_not_held=ident.get("legacy_permissions") or [])
     log.info("schedule[%s] run start (timeout=%ss, max_rounds=%s) — log: %s",
              task.name, task.timeout, task.max_rounds, log_path)
+    # A hub with no Git checkout publishes its `commit:` files through the
+    # publisher, which needs to know what each file was before this run.
+    publishes = False
+    if task.commit:
+        try:
+            from . import schedule_publish
+
+            publishes = schedule_publish.wanted(hub_dir)
+            if publishes:
+                schedule_publish.remember(hub_dir, task)
+        except Exception:  # noqa: BLE001 - the run goes on; the hand-over reports it
+            log.exception("schedule[%s] could not record the files before the run", task.name)
     state.record_fired(task.name, started_dt, result="running",
                        run_log=str(log_path))
 
@@ -660,6 +708,7 @@ async def _run_task(hub_dir: Path, task: ScheduledTask, *,
             log.exception("schedule[%s] script run crashed", task.name)
         finally:
             result.duration_s = time.monotonic() - started
+            _note_unpublished(hub_dir, task, publishes, result)
             state.record_fired(task.name, started_dt, result=result.result,
                                run_log=str(log_path))
             rlog.emit(event="run_end", result=result.result, rounds=result.rounds,
@@ -799,6 +848,7 @@ async def _run_task(hub_dir: Path, task: ScheduledTask, *,
             await rt.aclose()
 
     result.duration_s = time.monotonic() - started
+    _note_unpublished(hub_dir, task, publishes, result)
     state.record_fired(task.name, started_dt, result=result.result,
                        run_log=str(log_path))
     rlog.emit(event="run_end", result=result.result, rounds=result.rounds,

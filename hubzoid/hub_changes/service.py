@@ -55,7 +55,7 @@ changes = sa.Table(
     sa.Column("files_json", sa.Text, nullable=False),
     sa.Column("digest", sa.String(80), nullable=False),
     sa.Column("proposed_by", sa.String(320), nullable=False),
-    sa.Column("proposed_via", sa.String(24), nullable=False),  # chat | workflow | mcp | api | cli
+    sa.Column("proposed_via", sa.String(24), nullable=False),  # chat | workflow | mcp | api | cli | schedule
     sa.Column("conversation_id", sa.String(64)),
     sa.Column("undoes", sa.Integer),
     sa.Column("decided_by", sa.String(320)),
@@ -357,6 +357,32 @@ def _queue(hub_dir: Path, ch: dict, actor: str, note: str | None) -> dict:
     except Exception:  # noqa: BLE001 - the change stays queued; the next run takes it
         log.exception("hub change #%s: could not queue the publisher", ch["id"])
     return get(hub_dir, ch["id"])
+
+
+def record_written(hub_dir: Path, *, title: str, files: list[dict], actor: str, note: str) -> dict:
+    """Files a scheduled task already wrote in the hub folder, queued for the
+    publisher as one change: ``[{path, base_sha, base_text, text}]``. Nothing is
+    reviewed here. Which paths a task may write is the builder's decision, in
+    the task's own file (see ``schedule_publish``)."""
+    title = " ".join(str(title or "").split())[:300] or "Scheduled task"
+    digest = canonical.digest({"files": [{"path": f["path"], "base": f["base_sha"], "text": f["text"]}
+                                         for f in files]})
+    now = time.time()
+    with engine(hub_dir).begin() as c:
+        cid = c.execute(changes.insert().values(
+            hub_id=hub_id(hub_dir), title=title, status="queued", revision=1, files_json=json.dumps(files),
+            digest=digest, proposed_by=actor, proposed_via="schedule", decided_by=actor, note=note,
+            created_at=now, updated_at=now)).inserted_primary_key[0]
+    log.info("hub change #%s written by %s: %s", cid, actor, ", ".join(f["path"] for f in files))
+    try:
+        from ..learnings import log as activity, publisher
+
+        activity.record(hub_dir, actor=actor, via="schedule", action="approved", kind="hub_change", target=cid,
+                        detail={"digest": digest})
+        publisher.queue(hub_dir, requested_by=actor)
+    except Exception:  # noqa: BLE001 - the change stays queued; the next run takes it
+        log.exception("hub change #%s: could not queue the publisher", cid)
+    return get(hub_dir, cid)
 
 
 def mark_published(hub_dir: Path, change_id: int, sha: str | None) -> None:

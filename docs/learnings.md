@@ -113,15 +113,96 @@ source of truth.
 - One commit by Hubzoid (never a person's name), with the learning ids,
   revisions and digests as trailers.
 - A normal push. Never a rebase, never a force push.
-- If `main` is protected, set `learning.publish_branch` and Hubzoid keeps that
-  branch as `main` plus what is waiting, ready for a pull request.
-- A hub with no remote gets a local commit. A hub with no Git repository keeps
-  working from the database, and Settings shows why it is blocked.
+- A hub with no remote gets a local commit. A hub with no Git repository, or
+  a machine with no Git installed, keeps working from the database, and
+  Settings shows why it is blocked.
 - A push key, when needed, is the operator setting `HUBZOID_LEARNINGS_TOKEN`.
 - A hub built into an image has no checkout to commit to. Set
   `HUBZOID_LEARNINGS_REPO` to the repository to push to, with
   `HUBZOID_LEARNINGS_BRANCH` (default `main`) and `HUBZOID_LEARNINGS_SUBDIR`
-  when the hub is a folder inside that repository.
+  when the hub is a folder inside that repository. Hubzoid does not guess the
+  folder. If it is not this agent's folder (it has no `AGENTS.md`), the
+  attempt is blocked and nothing is written.
+
+The same commit carries approved hub changes and the files a scheduled task
+wrote on a hub with no checkout ([schedule.md](schedule.md)).
+
+### Push or pull request
+
+`learning.publish` in `hubzoid.yaml` picks how the commit reaches the branch.
+
+| Value | What happens |
+|---|---|
+| `auto` (default) | Push to the branch. If the repository refuses the push, as a protected `main` does, publish through a pull request instead. |
+| `push` | Always push to the branch. A refused push is shown as blocked. |
+| `pull_request` | Always publish through a pull request. |
+
+Publishing through a pull request:
+
+- Hubzoid pushes the agent's **publish branch**: `main` plus what is waiting,
+  worked out fresh on every attempt. It is `hubzoid/publish/<agent>`. When
+  the repository holds several agents it is
+  `hubzoid/publish/<the agent's folder>`, so each agent has its own branch
+  and none drops what another has waiting. `learning.publish_branch` changes
+  the first part of the name. Setting it also means "publish through a pull
+  request", as it always has.
+- On GitHub, with `HUBZOID_LEARNINGS_TOKEN` set, Hubzoid opens the pull
+  request when there is none and labels it `hubzoid`. Settings shows its
+  link. The key needs to push branches and open pull requests (Contents and
+  Pull requests, read and write). On another Git host the branch is pushed
+  and a person opens the pull request.
+- Approved learnings keep working from the database the whole time. A hub
+  change is marked done when its pull request has merged, checked every few
+  hours and at the next publish.
+- Merging is the repository's job, and so is deploying after the merge.
+
+To merge these pull requests with no one involved, let the repository do it
+once its checks pass. An example GitHub Action:
+
+```yaml
+name: Merge Hubzoid publishes
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  merge:
+    if: >-
+      startsWith(github.head_ref, 'hubzoid/publish/') &&
+      contains(github.event.pull_request.labels.*.name, 'hubzoid') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh pr merge --auto --squash "$PR"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+```
+
+It needs "Allow auto-merge" on the repository and at least one required
+check on the branch. If the branch also requires an approval, the Action has
+to give it (`gh pr review --approve "$PR"`, with "Allow GitHub Actions to
+create and approve pull requests" on). What keeps this safe is the
+repository's own rules: who may push to `hubzoid/publish/**`, and the checks
+a pull request must pass. A label alone proves nothing.
+
+### A hub's own tools
+
+A tool in `tools_local/` that reads a knowledge or skill file straight from
+disk does not see a learning that is approved and not yet in the files. Read
+through Hubzoid instead:
+
+```python
+from hubzoid import learnings
+
+text = learnings.read_text(hub_dir, "knowledge/pricing.md")
+```
+
+It returns the file as the agent reads it, with the approved learnings
+applied, or `None` when there is no such file.
+
 
 ## Settings
 
@@ -164,7 +245,8 @@ turns a guard off.
 ```yaml
 learning:
   suggest: everyone          # or: granted
-  publish_branch: ""         # e.g. hubzoid/learnings when main is protected
+  publish: auto              # or: push, pull_request
+  publish_branch: ""         # the first part of the publish branch's name
   locked: [knowledge/legal]  # paths a learning never changes
   expire_days: 30            # a pending learning expires after this
   retention_days: 180        # signals, offers and read logs are kept this long

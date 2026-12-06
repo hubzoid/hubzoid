@@ -124,6 +124,7 @@ def set_(hub_dir: Path, key: str, value: bool, *, actor: str, via: str, credenti
 @dataclass
 class Limits:
     suggest: str = "everyone"            # everyone | granted
+    publish: str = "auto"                # auto | push | pull_request
     publish_branch: str = ""
     locked: list[str] = field(default_factory=list)
     expire_days: int = 30
@@ -170,6 +171,8 @@ def limits(hub_dir: Path) -> Limits:
 
     if block.get("suggest") in ("everyone", "granted"):
         lim.suggest = block["suggest"]
+    if block.get("publish") in ("auto", "push", "pull_request"):
+        lim.publish = block["publish"]
     if isinstance(block.get("publish_branch"), str):
         lim.publish_branch = block["publish_branch"].strip()
     if isinstance(block.get("locked"), list):
