@@ -175,7 +175,15 @@ def register(DBOS, hub_dir: Path, hub_name: str) -> None:
     @DBOS.step()
     def commit(task_name: str, overrides: dict, summary: str, started: str) -> str | None:
         task = _task(task_name, overrides)
-        return runner.commit_paths(hub_dir, task.commit, runner.commit_message(task, summary, started))
+        message = runner.commit_message(task, summary, started)
+        from .. import schedule_publish
+
+        if schedule_publish.wanted(hub_dir):
+            # No checkout (a hub built into an image): the publisher writes the
+            # files to the repository. No sha here, so the push step is skipped.
+            schedule_publish.hand_over(hub_dir, task, message)
+            return None
+        return runner.commit_paths(hub_dir, task.commit, message)
 
     @DBOS.step(retries_allowed=True, max_attempts=2)
     def push() -> None:

@@ -42,12 +42,13 @@
 # not start.
 FROM python:3.12-slim-trixie
 
-# Every Python dependency ships wheels for amd64 and arm64. The one system
-# package is the PostgreSQL client, for `hubzoid backup` of a deployment on
-# PostgreSQL: pg_dump must be the server's major version or newer (Debian 13
-# ships 17).
+# Every Python dependency ships wheels for amd64 and arm64. Two system
+# packages: the PostgreSQL client, for `hubzoid backup` of a deployment on
+# PostgreSQL (pg_dump must be the server's major version or newer, Debian 13
+# ships 17), and Git, which the publisher uses to write approved learnings,
+# hub changes and scheduled-task files to the hub's repository.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends postgresql-client \
+    && apt-get install -y --no-install-recommends postgresql-client git \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PATH=/home/hubzoid/.local/bin:$PATH \

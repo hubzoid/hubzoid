@@ -79,9 +79,16 @@ async def loop(hub_dir: Path, chat_ctx=None, *, every: float = 60.0) -> None:
     except Exception:  # noqa: BLE001
         seen = ()
     last_hourly = 0.0
+    last_publish_check = time.monotonic()
     while True:
         try:
             await asyncio.sleep(every)
+            if time.monotonic() - last_publish_check > 300:
+                # A publish another copy of the hub left behind, and a hub change
+                # still waiting for its pull request to merge.
+                last_publish_check = time.monotonic()
+                await asyncio.to_thread(publisher.recover, hub_dir)
+                await asyncio.to_thread(publisher.retry_waiting, hub_dir)
             cur = await asyncio.to_thread(manager_revision, hub_dir)
             if cur != seen:
                 seen = cur
