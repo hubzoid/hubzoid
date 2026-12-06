@@ -625,7 +625,11 @@ out. Slack and email receivers may still see a duplicate after an ambiguous
 transport failure.
 
 The edge independently watches engine readiness and sends stale and recovered
-alerts. `GET /healthz/workflows` returns 503 if a configured hub is unhealthy,
+alerts. It never reads a hub's secret: for these two alerts a destination
+variable (`HUBZOID_ALERT_URL` and `HUBZOID_ALERT_SECRET` included) must be in
+the edge's own environment or the hub's `.env`. With none it sends nothing and
+logs one line when an engine stops.
+`GET /healthz/workflows` returns 503 if a configured hub is unhealthy,
 without exposing hub names or errors. Monitor this URL **externally** and
 supervise the process: an edge cannot report its own host's death. Bridge
 liveness remains separate from workflow health. This endpoint requires the

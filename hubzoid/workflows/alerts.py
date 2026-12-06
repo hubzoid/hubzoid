@@ -18,12 +18,18 @@ from . import events
 
 log = logging.getLogger(__name__)
 DELIVERY = 'hz_alert_delivery'
+# Recorded and sent by the edge (monitor.py), never by the hub itself: a
+# stopped hub cannot report its own outage.
+ENGINE_KINDS = ('engine_stale', 'engine_recovered')
 
 
-def _env(hub_dir, key):
+def _env(hub_dir, key, *, secrets=True):
+    """`key` from the hub's layers, else this process's environment. The edge
+    passes `secrets=False`: the hub's `.env`, then its own environment. It
+    never reads a hub's secret."""
     from pathlib import Path
     from ..config_secrets import resolve_key
-    value, _ = resolve_key(Path(hub_dir), key)
+    value, _ = resolve_key(Path(hub_dir), key, secrets=secrets)
     return value if value is not None else os.environ.get(key, '')
 
 
@@ -47,9 +53,11 @@ def _selected(hub_dir, workflow=None):
     return selected
 
 
-def destinations(hub_dir, workflow=None):
+def destinations(hub_dir, workflow=None, *, edge=False):
+    """`edge=True` (the engine alerts) reads the fallback as the edge does,
+    without a hub's secret."""
     selected = _selected(hub_dir, workflow)
-    if selected is None and _env(hub_dir, 'HUBZOID_ALERT_URL'):
+    if selected is None and _env(hub_dir, 'HUBZOID_ALERT_URL', secrets=not edge):
         selected = [{'webhook': 'HUBZOID_ALERT_URL'}]
     return selected or []
 
@@ -66,8 +74,13 @@ def record(hub_dir, hub, kind, source, payload):
         link += '/'+quote(payload['workflow'],safe='')+'/'+quote(payload['run_id'],safe='')
     data.update(hub=hub, kind=kind, url=link)
     data = redact(data)
-    targets = destinations(hub_dir, payload.get('workflow'))
+    targets = destinations(hub_dir, payload.get('workflow'), edge=kind in ENGINE_KINDS)
     if not targets:
+        if kind == 'engine_stale' and _selected(hub_dir) is None:
+            # Not turned off, only never set where the edge can read it: say so, once per outage.
+            log.warning("The workflow engine of %s stopped and no alert was sent: the edge has no alert "
+                        "destination it can read. Set HUBZOID_ALERT_URL in the edge's environment or the "
+                        "hub's .env (the edge never reads a hub's secret).", hub)
         return  # off: nothing configured, or turned off with an empty list
     with events._engine(hub_dir).begin() as conn:
         for target in targets:
@@ -101,15 +114,17 @@ async def send(hub_dir, row):
         return
     key = 'slack' if 'slack' in target else 'webhook'
     ref = target.get(key, '')
-    url = ref if ref.startswith(('https://','http://')) else _env(hub_dir, ref)
+    secrets = payload['kind'] not in ENGINE_KINDS  # the edge sends those, without a hub's secret
+    url = ref if ref.startswith(('https://','http://')) else _env(hub_dir, ref, secrets=secrets)
     if not url:
-        raise ValueError('Alert destination environment variable is missing')
+        raise ValueError('Alert destination environment variable is missing'
+                         + ('' if secrets else " from the edge's environment and the hub's .env"))
     from ..ui.branding_store import brand_name
     content = {'text': f"{brand_name(hub_dir)} {payload['kind']}: {payload.get('workflow',payload['hub'])}\n{payload['url']}"} if key == 'slack' else payload
     body = json.dumps(content,separators=(',',':')).encode()
     stamp = str(int(time.time()))
     headers = {'Content-Type':'application/json','Idempotency-Key':row['id'],'X-Hubzoid-Timestamp':stamp}
-    secret = _env(hub_dir, 'HUBZOID_ALERT_SECRET')
+    secret = _env(hub_dir, 'HUBZOID_ALERT_SECRET', secrets=secrets)
     if secret and key == 'webhook':
         headers['X-Hubzoid-Signature'] = 'sha256='+hmac.new(secret.encode(),stamp.encode()+b'.'+body,hashlib.sha256).hexdigest()
     async with asyncio.timeout(15):

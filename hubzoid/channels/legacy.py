@@ -13,9 +13,10 @@ supervisor. Each is on when the hub has a file for it in ``channels/``::
 
 ``provider: whatsapp_inbound`` (``WHATSAPP_*``), ``telegram``
 (``TELEGRAM_*``) and ``webhook`` (``WEBHOOK_INBOUND_*``) do the same. Their
-secrets stay in ``.env``; a file whose secrets are missing leaves that channel
-off and says which are missing. 2.0 connections (``hubzoid.channels.config``)
-never see these files.
+secrets stay in ``.env``, or in the hub's secret when the hub's own process
+plans them (``hubzoid run <hub>``, alone or ``--behind``); a file whose secrets
+are missing leaves that channel off and says which are missing. 2.0
+connections (``hubzoid.channels.config``) never see these files.
 
 For one release, a hub whose ``.env`` has a 1.x channel's settings but no file
 still starts it, with a notice naming the file to add.

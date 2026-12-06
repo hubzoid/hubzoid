@@ -32,8 +32,8 @@ class GatewayBackend:
     mcp_public_url: str = ""
     mcp: bool = False  # hub serves /mcp (MCP_SERVER=true in its .env)
     # WhatsApp/Telegram inbound: True when this hub's .env configures a webhook
-    # surface. The gateway edge then forwards /webhooks/* to its loopback inbound
-    # server.
+    # surface, or names where its inbound server runs (HUBZOID_INBOUND_UPSTREAM).
+    # The gateway edge then forwards /webhooks/* to its inbound server.
     inbound: bool = False
     inbound_port: int = 0  # the hub's loopback inbound server port (0 = unset)
     # Per-hub display name (AGENTS.md `name:`, falls back to the folder name),
@@ -322,7 +322,11 @@ def plan(hub_dirs: list[Path], *, load=settingslib.load, is_free=None, public_ba
         # bind, so the edge could reach only one. Caught here with the same
         # posture as the bridge-port guard: each inbound hub needs a distinct
         # HUBZOID_INBOUND_PORT in its own .env.
-        inbound_on = _inbound_enabled(hub_dir)
+        # A hub that names its inbound address is forwarded to, whatever its
+        # .env holds: its channel settings may live in its secret, which the
+        # gateway never reads. The hub's inbound server checks every request
+        # and answers 404 for a channel it does not run.
+        inbound_on = _inbound_enabled(hub_dir) or bool(inbound_upstream)
         inbound_port = _inbound_port_for(hub_dir)
         if inbound_on and upstream and not inbound_upstream:
             raise ValueError(f"gateway: hub {hub_dir.name} sets {UPSTREAM_ENV} and runs an inbound "

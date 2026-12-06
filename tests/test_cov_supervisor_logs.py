@@ -42,3 +42,17 @@ def test_output_is_copied_to_the_log_and_the_supervisor_output(tmp_path, monkeyp
     assert out.getvalue().startswith("[ops] started\n[ops] ready ")
     sv._pump(SimpleNamespace(stdout=None), "ops", sink)                # no output stream: nothing to copy
     sv._pump(SimpleNamespace(stdout=42), "ops", sink)                  # not iterable: swallowed
+
+
+def test_a_json_line_is_printed_without_the_unit_name(tmp_path, monkeypatch):
+    import json
+
+    out = io.StringIO()
+    monkeypatch.setattr(sv.sys, "stdout", out)
+    record = json.dumps({"level": "info", "logger": "hubzoid.edge", "message": "ready"})
+    lines = [record + "\n", "plain text\n", "{not json}\n", "[1, 2]\n"]
+    sv._pump(SimpleNamespace(stdout=[line.encode() for line in lines]), "edge", sv._Log(tmp_path / "edge.log"))
+    printed = out.getvalue().splitlines()
+    assert json.loads(printed[0]) == json.loads(record)     # valid JSON, as the process wrote it
+    assert printed[1:] == ["[edge] plain text", "[edge] {not json}", "[edge] [1, 2]"]
+    assert (tmp_path / "edge.log").read_text() == "".join(lines)   # the unit's log file is unchanged

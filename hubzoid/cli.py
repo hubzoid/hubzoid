@@ -997,7 +997,14 @@ def _run_hub_service(hub: Path, bridge_cmd, bridge_env, *, br_port: int, bridge_
             console.print("[red]bridge failed to come up[/red]")
             raise typer.Exit(1)
         console.print("[green]→ bridge[/green]  ready")
-        for spec in _channel_specs(hub, bridge_env):
+        specs = _channel_specs(hub, bridge_env)
+        from . import gateway as gateway_lib
+
+        if any("inbound" in s.cmd for s in specs) and not gateway_lib._own_env_value(
+                hub, gateway_lib.INBOUND_UPSTREAM_ENV):
+            console.print(f"[yellow]→ inbound[/yellow] the edge forwards /webhooks/<hub> to this service only "
+                          f"when {escape(hub.name)}/.env sets {gateway_lib.INBOUND_UPSTREAM_ENV}.")
+        for spec in specs:
             children.append(subprocess.Popen(spec.cmd, env=spec.env, start_new_session=False))
         _wait_any(children)
     finally:
@@ -2011,11 +2018,16 @@ def _channel_specs(hub_dir: Path, env: dict, *, inbound_port: int | None = None)
     (hubzoid.channels.legacy): the Slack app and the inbound server. They run
     and restart with their hub. Problems (a missing secret) are printed and
     leave that channel off."""
+    from . import config_secrets
     from . import gateway as gateway_lib
     from . import supervisor as sup_lib
     from .channels import legacy
 
-    plan = legacy.plan(hub_dir, {**os.environ, **gateway_lib._own_env(hub_dir)})
+    # What the channel's own process will read: the hub's layers as this
+    # process loaded them (its secret over its .env). A gateway loads a hub's
+    # files only, so there the settings must be in the hub's .env.
+    layered = config_secrets.loaded(hub_dir) or gateway_lib._own_env(hub_dir)
+    plan = legacy.plan(hub_dir, {**os.environ, **layered})
     for note in plan.notes:
         console.print(f"[yellow]→ channels[/yellow] {escape(note)}")
     for problem in plan.problems:
