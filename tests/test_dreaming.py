@@ -143,6 +143,43 @@ def test_rate_limit_pauses_and_scheduler_waits(hub, monkeypatch):
     assert scheduler.tick(hub) is None        # not due again for a week
 
 
+def test_two_copies_of_a_hub_start_one_run(hub):
+    """A deploy overlaps two copies and both find Dreaming due. One starts the
+    run. The other is told it is busy, so the model is paid for once."""
+    import threading
+
+    from sqlalchemy import event
+
+    from hubzoid.learnings.store import ensure
+
+    eng, at_insert, go, out = ensure(hub), threading.Event(), threading.Event(), []
+
+    def pause(conn, cursor, statement, *rest):     # the first copy stops between its check and its insert
+        if statement.startswith("INSERT INTO hz_dream_runs") and threading.current_thread().name == "first":
+            at_insert.set()
+            go.wait(10)
+
+    def start():
+        try:
+            out.append(dream.start(hub, requested_by="owner@example.org"))
+        except dream.DreamError as exc:
+            out.append(exc.code)
+
+    first, second = threading.Thread(target=start, name="first"), threading.Thread(target=start, name="second")
+    event.listen(eng, "before_cursor_execute", pause)
+    try:
+        first.start()
+        assert at_insert.wait(10)
+        second.start()
+        second.join(0.5)                           # it waits for the first copy's claim
+        go.set()
+        first.join(10)
+        second.join(10)
+    finally:
+        event.remove(eng, "before_cursor_execute", pause)
+    assert sorted(out, key=str) == [1, "busy"] and len(dream.list_runs(hub)) == 1
+
+
 def test_nudge_when_off(hub):
     assert dream.nudge(hub) is None
     _corrections(hub, 10, ["ana", "ben", "cy"])

@@ -54,11 +54,43 @@ Also anonymous usage telemetry, on by default. One database migration
   event 3 times a day and then one counted event an hour at most. Every
   event and field: [docs/telemetry.md](docs/telemetry.md).
 
+- **Publishing from a hub with no Git checkout.** A hub built into an image
+  now keeps what it changes about itself. The image has Git. With a
+  protected `main` Hubzoid publishes through a pull request: it pushes the
+  agent's own branch (`hubzoid/publish/<agent's folder>`) and, on GitHub,
+  opens and labels the pull request. `learning.publish` picks `auto`,
+  `push` or `pull_request`. In a repository that holds several agents each
+  has its own branch, so one never drops what another has waiting. Merging
+  stays the repository's job, with an example Action in
+  [docs/learnings.md](docs/learnings.md).
+- **Scheduled tasks publish the same way.** A task with `commit:` on a hub
+  with no checkout hands its changed files to the publisher instead of
+  failing. A file someone changed in the repository meanwhile is never
+  overwritten. [docs/schedule.md](docs/schedule.md).
+- **`hubzoid.learnings.read_text`** gives a hub's own tool a file as the
+  agent reads it, with approved learnings applied.
+
 ### Changed
+- **Channel keys can live in a hub's secret.** The edge forwards
+  `/webhooks/<hub>/...` to any hub whose `.env` names
+  `HUBZOID_INBOUND_UPSTREAM`, and a hub run on its own reads its WhatsApp,
+  Telegram, webhook and Slack keys through its settings layers. The edge
+  never reads a hub's secret.
+- **Deploys.** [docs/DEPLOYING.md](docs/DEPLOYING.md) says what each part
+  does while two copies of one hub overlap, and how to deploy that way.
 - **The GitHub star comes back after a week.** The first X hides it for 7
   days and the second for good. It warms once after a first complete answer.
 
 ### Fixed
+- **The edge's workflow monitor no longer reads a hub's secret.** It failed
+  every cycle where it was refused, and the "workflows stopped" alert never
+  went out. It now uses the edge's own alert settings or the hub's `.env`,
+  and says so once when there are none.
+- **JSON log lines stay JSON under `hubzoid run`.** A line from a hub or the
+  edge is printed as it is, without `[name]` in front.
+- **Two copies of one hub during a deploy.** A copy no longer treats a
+  channel reply the other copy is sending, or a publish it is running, as
+  interrupted, and Dreaming cannot start twice.
 - **Safari** shows generated pages in the Documents pane. Settings' Back to
   chat is a full row, and a checkout shows its version.
 

@@ -630,11 +630,15 @@ def list_runs(hub_dir: Path, limit: int = 20) -> list[dict]:
 
 def start(hub_dir: Path, *, requested_by: str, dry_run: bool = False, since_days: int | None = None,
           conversation_id: str | None = None, focus: str | None = None, scope: str = "team") -> int:
-    """Create the run row. One at a time per hub."""
-    from ..learnings.store import dream_runs, ensure, hub_id, now
+    """Create the run row. One at a time per hub: the busy check and the
+    insert are one serialized step, so when two copies of a hub both find
+    Dreaming due (a deploy that overlaps them), one starts and the other is
+    told it is busy."""
+    from ..learnings.store import dream_runs, hub_id, now
+    from ..work_items.store import locked
 
     hid = hub_id(hub_dir)
-    with ensure(hub_dir).begin() as c:
+    with locked(hub_dir, f"dreaming:{hid}") as c:
         busy = c.execute(sa.select(dream_runs.c.id).where(dream_runs.c.hub_id == hid,
                                                           dream_runs.c.state.in_(("queued", "running")),
                                                           dream_runs.c.created_at > now() - RUN_TIMEOUT * 2)).first()

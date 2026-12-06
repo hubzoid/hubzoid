@@ -13,7 +13,7 @@ import pytest
 
 from hubzoid import db
 from hubzoid.work_items import Reconciled, Route, config, operations, service, store
-from hubzoid.work_items.errors import NotSent, Parked, Rejected, WorkItemError
+from hubzoid.work_items.errors import InFlight, NotSent, Parked, Rejected, WorkItemError
 from hubzoid.workflows import context
 from hubzoid.workflows.identity import RunIdentity
 
@@ -459,6 +459,67 @@ def test_resolution_race_and_late_result(hub_dir):
     with run_ctx(hub_dir, item):
         assert operations.run(name="mail", target={"to": "c"}, arguments={}, recovery="escalate",
                               actions="probe.call", dispatch=Sender())["resolved_by_person"] is True
+
+
+def test_a_send_in_flight_in_another_copy_is_not_recovered(hub_dir):
+    """Two copies of a hub overlap during a deploy and both post the same
+    reply. The second caller leaves the live send alone and sends nothing."""
+    item = ops_item(hub_dir)
+    args = dict(name="post", target={"t": 1}, arguments={}, recovery="escalate", actions="probe.call")
+    second = Sender()
+
+    def first(_args):
+        with run_ctx(hub_dir, item):     # the other copy asks while this send is in flight
+            with pytest.raises(InFlight):
+                operations.run(dispatch=second, **args)
+        return {"message_id": "m-live"}
+
+    with run_ctx(hub_dir, item):
+        assert operations.run(dispatch=first, **args) == {"message_id": "m-live"}
+        assert operations.run(dispatch=second, **args) == {"message_id": "m-live"}   # the record answers
+    row = store.list_ops(hub_dir, "desk")[0]
+    assert second.calls == [] and row["state"] == "succeeded" and len(row["attempts_json"]) == 1
+
+
+def test_an_abandoned_send_is_still_recovered(hub_dir, monkeypatch):
+    class Died(BaseException):
+        """The process stopped inside the call: no outcome was recorded."""
+
+    class Owner:
+        def assert_owned(self):
+            pass
+
+    item = ops_item(hub_dir)
+    args = dict(name="post", target={"t": 1}, arguments={}, recovery="escalate", actions="probe.call")
+
+    def dead():
+        with run_ctx(hub_dir, item):
+            with pytest.raises(Died):
+                operations.run(dispatch=Sender(Died()), **args)
+        row = store.list_ops(hub_dir, "desk")[0]
+        assert row["state"] == "sending" and row["attempts_json"][-1]["state"] == "sending"
+        return row
+
+    def recovers(scope):
+        send = Sender()
+        with scope:
+            with pytest.raises(Parked) as parked:
+                operations.run(dispatch=send, **args)
+        assert parked.value.kind == "ambiguous" and send.calls == []
+
+    row = dead()
+    with run_ctx(hub_dir, item):
+        with pytest.raises(InFlight):        # it may still be in flight elsewhere
+            operations.run(dispatch=Sender(), **args)
+    # A run of the hub's one workflow engine takes it at once: the earlier owner is gone.
+    ident = RunIdentity(OWNER, None, "test", OWNER).to_dict()
+    recovers(context.run_scope(hub="desk", workflow="desk", hub_dir=hub_dir, engine=db.operational_engine(hub_dir),
+                               identity=ident, run_id="run-1", owner=Owner(), work={"item": item, "stage": None}))
+    # Anyone else takes it once it is older than the lease.
+    store.update_op(hub_dir, row["id"], state="sending", error=None)
+    monkeypatch.setattr(operations.time, "time", lambda: row["attempts_json"][-1]["started"]
+                        + operations.SENDING_LEASE_SECONDS + 1)
+    recovers(run_ctx(hub_dir, item))
 
 
 def test_view_hides_payloads_from_managers(hub_dir):

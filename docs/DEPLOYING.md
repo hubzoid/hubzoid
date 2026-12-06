@@ -66,7 +66,7 @@ environment, or a hub's `.env` for that hub only.
 | `HUBZOID_DB_POOL_RECYCLE` | no recycling | Seconds before a connection is replaced. Set it below the idle timeout of the database or a proxy. |
 | `HUBZOID_DB_POOL_TIMEOUT` | 30 | Seconds to wait for a free connection. |
 | `HUBZOID_DB_CONNECT_TIMEOUT` | driver default | Seconds to open a connection. |
-| `HUBZOID_LOG_FORMAT` | `text` | `json` writes one JSON object per log line, for CloudWatch Logs Insights or a SIEM. |
+| `HUBZOID_LOG_FORMAT` | `text` | `json` writes one JSON object per log line, for CloudWatch Logs Insights or a SIEM. Under `hubzoid run` a JSON line from a hub or the edge is printed as it is. Text lines keep the `[name]` in front. |
 | `HUBZOID_AUDIT` | `off` | `log`, `db` or `both` records every tool call, sign-in and admin change. See [the audit log](AUDIT.md). |
 | `HUBZOID_BACKUPS` | `weekly` | `daily`, `weekly` or `off`. See [scheduled backups](BACKUP.md#scheduled-backups). |
 | `HUBZOID_IN_APP_EDITING` | off | See [in-app editing](#in-app-editing). |
@@ -951,6 +951,21 @@ checks its `/healthz` every 5 seconds. After two missed checks people see
 "This agent is restarting" and the other hubs keep working. `hubzoid restart
 <hub>` says to restart it in its own service.
 
+The edge forwards `/webhooks/<hub>/...` to `HUBZOID_INBOUND_UPSTREAM` whenever
+that line is set. The channel keys themselves (`WHATSAPP_*`, `TELEGRAM_*`,
+`WEBHOOK_INBOUND_*`, `SLACK_*`) can stay in the hub's secret: the hub service
+reads them, and the edge never reads a hub's secret. For the same reason the
+edge sends the "workflows stopped" and "workflows are back" alerts from its
+own settings: put `HUBZOID_ALERT_URL` (and `HUBZOID_ALERT_SECRET`) in the
+edge's environment, the deployment secret or the hub's `.env`.
+
+A hub service has no Git checkout, so what the hub changes about itself
+(approved learnings, approved hub changes, the files a scheduled task commits)
+is written to its repository by Hubzoid. Set `HUBZOID_LEARNINGS_REPO`,
+`HUBZOID_LEARNINGS_SUBDIR` and `HUBZOID_LEARNINGS_TOKEN` for each hub service:
+see [learnings.md](learnings.md#publishing). Deploy after a publish merges, so
+the image has the files the hub is already using.
+
 Each hub service runs:
 
 ```bash
@@ -984,11 +999,58 @@ at start, so it needs write access. The edge reads each hub's `AGENTS.md`,
 
 ### Deploys
 
-Hubzoid runs one copy of each hub. Configure the orchestrator to stop the old
-task before it starts the new one (ECS: `minimumHealthyPercent` 0 and
-`maximumPercent` 100 for each hub service). A brief overlap is safe for
-workflows and chat replies, which the database guards, but people connected
-to the old copy see their live reply only when it ends.
+Hubzoid runs one copy of each hub. The simple deploy stops the old task
+before it starts the new one (ECS: `minimumHealthyPercent` 0 and
+`maximumPercent` 100 for each hub service). People see "This agent is
+restarting" until the new copy is up.
+
+A hub that runs as its own service can instead overlap for a short time: the
+new copy starts while the old one still runs. This is for a deploy only. Two
+copies are not a way to run a hub, and an overlap is not zero downtime. While
+two copies of one hub run, each part behaves like this:
+
+| Part | With two copies of one hub |
+|---|---|
+| Workflows and scheduled jobs | Safe. One copy owns the hub's workflow engine, through a database lock and a 90 second lease. The other copy runs no workflow and fires no scheduled job. It asks again every 15 seconds, and chat on it works meanwhile. |
+| Chat | Safe. A reply is written by the copy that started it, under a lease in the database. The other copy leaves it alone. A person whose browser reaches the other copy sees that reply when it ends, not while it is written. |
+| Slack (Socket Mode) | Slack gives each event to one of the open connections, so each copy receives some of them. Each event is stored once and routed by one copy. Slack promises no order across connections. The older Slack app (1.x) remembers a thread's files in each process, so the other copy fetches them again. |
+| WhatsApp, Telegram and webhooks | Each message is taken once, through a marker file in the hub's data folder, which both copies must share. Two messages from one chat can reach different copies. These do not wait for each other, so the second may not see the first in its history. A WhatsApp or Telegram message is acknowledged before it is processed, so a copy killed in between loses it. A generic webhook event is acknowledged only after it is stored. |
+| Sending a reply to a channel | Safe. Each part of a reply is one recorded write. When both copies reach the same reply, one sends it. The other sends nothing and reads the result on a later pass. If the sending copy dies during the call, the reply is looked for at the provider or marked uncertain about 2 minutes later. It is not sent again unless a person asks for that. |
+| Publishing learnings | Safe. Both copies may try a publish. One does it and the other finds nothing to do. A publish cut off by a stop is taken up again only once it is abandoned. |
+| Dreaming | Safe. One copy starts the run and the other is told Dreaming is busy, so the model is paid for once. |
+| MCP sessions | A session lives in the copy that opened it. When the old copy stops, the assistant opens a new one. With `MCP_STATELESS=true` there is no session to lose, and no question through MCP. |
+| The edge | One copy only. Its supervisor holds a lock on the deployment's state folder, and a second `hubzoid run` there refuses to start. A hub started with `--behind` is outside that supervisor: the edge routes to it and checks its health, but your orchestrator starts, stops and restarts it. |
+| Database upgrades | One copy upgrades at a time. The other waits for it. See the last paragraph for two versions on one database. |
+
+To deploy a hub with an overlap (ECS: `minimumHealthyPercent` 100 and
+`maximumPercent` 200 for that hub's service):
+
+1. Start the new copy. It upgrades the database if the release needs it.
+2. Wait until its `/readyz` answers 200.
+3. Stop the old copy with the orchestrator's normal stop (SIGTERM), not a
+   kill. It gives up the workflow engine and closes its databases. What has
+   not ended after 8 seconds is killed.
+4. The new copy takes over workflows and scheduled jobs on its next try:
+   within about 15 seconds of a clean stop. If the old copy was killed on
+   PostgreSQL, its lease must run out first, so allow 2 minutes.
+
+Guaranteed during an overlap: a workflow or scheduled job never runs in both
+copies, a channel reply and a learning publish are not done twice, and
+Dreaming runs once.
+
+Not guaranteed: workflows and scheduled jobs pause between step 3 and step 4.
+Work the old copy had not finished when it stopped is handled as after a
+crash. A workflow continues from its last saved step under the new copy. A
+chat reply still being written is marked interrupted and is not run again. A
+WhatsApp or Telegram message still being processed is lost. MCP sessions are
+opened again.
+
+Do not overlap:
+
+- The edge. Stop the old one first.
+- A release that removes or renames a table or column the old version still
+  uses: an upgrade that skips a release, or one from before 2.0.9. Stop the
+  old copy first.
 
 A new version upgrades the database when it starts, while the old version may
 still run. From 2.0.9, a release only adds tables and columns, and removes

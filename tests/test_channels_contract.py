@@ -323,6 +323,25 @@ def test_post_key_is_sent_once(hub_dir, fake):
     assert [s["text"] for s in fake.sent] == ["All done."]
 
 
+def test_a_second_copy_leaves_a_reply_being_sent_alone(hub_dir, fake, monkeypatch):
+    """Two copies of a hub overlap during a deploy and both routers post the
+    same reply. The second sends nothing, tries again and reads the record."""
+    conn = applied(hub_dir)
+    thread = _thread(hub_dir, conn)
+    real, during = fake.reply, []
+
+    def slow(*a, **kw):      # the other copy's pass arrives while this send is in flight
+        during.extend(replies.post(conn, thread, kind="result", text="All done.", key="r1"))
+        return real(*a, **kw)
+
+    monkeypatch.setattr(fake, "reply", slow)
+    first = replies.post(conn, thread, kind="result", text="All done.", key="r1")
+    assert replies.delivered(first) and router._outcome(during) is None     # owed still: the next pass asks again
+    monkeypatch.setattr(fake, "reply", real)
+    assert replies.delivered(replies.post(conn, thread, kind="result", text="All done.", key="r1"))
+    assert [s["text"] for s in fake.sent] == ["All done."]
+
+
 def test_post_key_content_conflict(hub_dir, fake):
     conn = applied(hub_dir)
     thread = _thread(hub_dir, conn)

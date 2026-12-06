@@ -23,6 +23,13 @@ An interrupted `sending` is recovered by the operation's class:
   (with the result), `safe_to_retry` (proof it never happened) or `unknown`.
 * ``escalate``: never guess. The operation becomes `ambiguous`.
 
+A `sending` attempt with no recorded outcome is recovered only once it is
+abandoned. During a deploy two copies of a hub can run for a short time, and
+the other copy may be making that call right now. It is abandoned when the
+caller is a run of the hub's one workflow engine (the earlier owner is gone),
+or when it started more than `SENDING_LEASE_SECONDS` ago. Until then a second
+caller gets `InFlight` and sends nothing.
+
 An ambiguous operation stops the work. Only the person who asked for the work
 decides: done (with evidence), retry (accepting the risk of a duplicate) or
 abandon. An empty search result is never proof that something was not sent.
@@ -43,9 +50,12 @@ from typing import Any, Callable
 from .. import redaction
 from . import config as config_lib
 from . import store
-from .errors import NotSent, Parked, Rejected, WorkItemError
+from .errors import InFlight, NotSent, Parked, Rejected, WorkItemError
 
 RECOVERY = ("idempotent", "provider_key", "reconcile", "escalate")
+#: an attempt with no recorded outcome is left alone this long: another copy of
+#: the hub may be sending it (the channel router's stale-claim window)
+SENDING_LEASE_SECONDS = 120
 APPLIED, SAFE_TO_RETRY, UNKNOWN = "applied", "safe_to_retry", "unknown"
 
 
@@ -262,6 +272,9 @@ def _drive(ctx, row, fn, arguments, reconcile, target_version):
         if state == "ambiguous":
             _park(ctx, row, "ambiguous", _UNKNOWN)
         if state == "sending":
+            if not _abandoned(ctx, row):
+                raise InFlight("Another process is sending this right now. This call sent nothing. "
+                               "Try again shortly.")
             resend, row = _recover(ctx, row, reconcile)
             if not resend:                    # settled by the check, or now ambiguous
                 continue
@@ -317,6 +330,23 @@ def _claim(hub_dir, row, from_states):
     return store.update_op(hub_dir, row["id"], expected_revision=row["revision"],
                            expect_state=from_states, state="sending", attempts_json=attempts,
                            error=None)
+
+
+def _abandoned(ctx, row) -> bool:
+    """Whether the last attempt of a `sending` operation is over, so it may be
+    recovered. One with no recorded outcome may be in flight in another copy
+    of the hub. A run of the hub's one workflow engine may take it: only the
+    owner runs workflows, so the attempt is an earlier owner's. Anyone else
+    (a channel reply, which every copy posts) waits out the lease."""
+    last = (row.get("attempts_json") or [{}])[-1]
+    if last.get("state") != "sending":
+        return True                       # its outcome was recorded: nothing is in flight
+    from ..workflows import context, runtime
+
+    if ctx.run_id and (ctx.owner or runtime._OWNER) is not None:
+        context._owned(ctx)
+        return True
+    return time.time() - float(last.get("started") or 0) >= SENDING_LEASE_SECONDS
 
 
 def _recover(ctx, row, reconcile):
