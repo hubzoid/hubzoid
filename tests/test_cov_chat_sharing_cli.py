@@ -8,7 +8,16 @@ from __future__ import annotations
 
 import json
 
+from typer.testing import CliRunner
+
+from hubzoid.cli import app
 from tests.test_cov_chat_engine_cli import cli, client, created, hub, send  # noqa: F401
+
+
+def copy_link(token, hub_dir):
+    """`hubzoid chat shares copy`, with `--` so a token starting with "-" is not read as an option."""
+    r = CliRunner().invoke(app, ["chat", "shares", "copy", "--json", "--", token, str(hub_dir)], catch_exceptions=False)
+    return r.exit_code, json.loads(r.output)
 
 
 def test_links_from_preview_to_revoke(hub, client, tmp_path):  # noqa: F811
@@ -31,7 +40,7 @@ def test_links_from_preview_to_revoke(hub, client, tmp_path):  # noqa: F811
     assert code == 0 and made["id"] in [s["id"] for s in every["items"]]
     assert all("url" not in s or token not in str(s.get("url")) for s in every["items"])
 
-    code, copy = cli("shares", "copy", token, str(hub))
+    code, copy = copy_link(token, hub)
     assert code == 0 and copy["new_conversation_id"] != cid
 
     change = tmp_path / "change.json"
@@ -40,7 +49,7 @@ def test_links_from_preview_to_revoke(hub, client, tmp_path):  # noqa: F811
     assert code == 0 and changed["allow_copy"] is False
     code, out = cli("shares", "revoke", made["id"], str(hub), "--expected-revision", str(changed["revision"]))
     assert code == 0 and out == {"revoked": made["id"]}
-    code, gone = cli("shares", "copy", token, str(hub))
+    code, gone = copy_link(token, hub)
     assert code != 0 and gone["detail"]["code"] == "not_found"
 
 
