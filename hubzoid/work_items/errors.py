@@ -74,6 +74,12 @@ class NotSent(Exception):
     no connection, a validation error before sending. It is safe to try again."""
 
 
+class InFlight(NotSent):
+    """Another process is sending this operation right now (two copies of a
+    hub during a deploy). This call sent nothing. Calling again later returns
+    the recorded result, or recovers the attempt once it is abandoned."""
+
+
 class Rejected(Exception):
     """Raise from a dispatch function when the other system definitely refused
     the request. It was not applied and will not be retried automatically."""
