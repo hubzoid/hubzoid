@@ -11,7 +11,7 @@ publisher writes a file only when the repository still has that text, so a
 change someone made there meanwhile is never overwritten: the file is left out
 and reported.
 
-The record of "before" lives in the task's scratch folder and outlives a run
+The record of "before" lives in the hub's state folder and outlives a run
 that did not finish, like a dirty working tree: the next run that ends Done
 hands over everything since. A file that changed between runs (a deploy put a
 newer one there) starts again from what it is now.
@@ -39,9 +39,13 @@ def wanted(hub_dir: Path) -> bool:
 
 
 def _base_dir(hub_dir: Path, task) -> Path:
+    """One record per task, whoever the run acts as: the files are the hub's.
+    Not in the task's scratch folder, which is per person and which the task's
+    agent may write."""
     from .datadir import resolve
+    from .scheduling import STATE_DIRNAME
 
-    return resolve(Path(hub_dir), task.scratch_rel) / "commit-base"
+    return resolve(Path(hub_dir), f"{STATE_DIRNAME}/schedule-publish/{task.name}")
 
 
 def _scan(hub_dir: Path, rel_paths: list[str]) -> dict[str, Path]:
