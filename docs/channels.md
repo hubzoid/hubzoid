@@ -286,6 +286,12 @@ A file whose settings are missing stays off, and the start says which are
 missing. For this release a hub whose `.env` alone has those settings still
 starts the channel, with a notice naming the file to add.
 
+A hub run with `hubzoid run <hub>`, alone or as its own service (`--behind`),
+also reads these settings from its secret (`HUBZOID_HUB_SECRET_NAME`). As its
+own service it names `HUBZOID_INBOUND_UPSTREAM` in its `.env`: the edge
+forwards `/webhooks/<hub>/...` there and never reads the hub's secret. A hub
+that a deployment file starts on the same machine keeps them in its `.env`.
+
 ## Troubleshooting
 
 | Symptom | Next step |

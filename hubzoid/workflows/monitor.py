@@ -53,5 +53,5 @@ async def poll(hubs, status):
                 raise
             except Exception:
                 status[str(hub_dir)] = False
-                log.exception('Workflow health monitor failed; will retry')
+                log.exception('Workflow health monitor failed for %s; will retry', Path(hub_dir).name)
         await asyncio.sleep(15)

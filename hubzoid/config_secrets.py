@@ -679,10 +679,12 @@ def child_env_overrides(env: Mapping[str, str], *, bedrock: bool | None = None) 
 # Reporting (names and sources, never values)
 # ---------------------------------------------------------------------------
 def _layers(hub_dir: Path, env: Mapping[str, str], *, fetch_secrets: bool,
-            strict: bool) -> list[tuple[str, str, Mapping[str, str]]]:
+            strict: bool, restricted: bool = True) -> list[tuple[str, str, Mapping[str, str]]]:
     """The hub's layers, lowest first: (layer, source, values). The same order
     `apply_layers` applies them in. `strict` raises SecretFetchError for a named
-    secret that cannot be read; otherwise that secret is left out."""
+    secret that cannot be read; otherwise that secret is left out. With
+    `restricted` false the restricted layers are left out, and their secret is
+    never fetched."""
     hub_file = _read_file(hub_dir / ".env")
     restricted_file = _read_file(hub_dir / "restricted" / ".env")
     ptrs = {p.layer: p for p in pointers(hub_dir, env)}
@@ -712,6 +714,8 @@ def _layers(hub_dir: Path, env: Mapping[str, str], *, fetch_secrets: bool,
     hub_secret = secret(HUB)
     if hub_secret:
         layers.append((L_HUB_SECRET, *hub_secret))
+    if not restricted:
+        return layers
     layers.append((L_RESTRICTED, str(hub_dir / "restricted" / ".env"), restricted_file))
     restricted_secret = secret(RESTRICTED)
     if restricted_secret:
@@ -732,19 +736,33 @@ def applied(hub_dir: Path) -> dict[str, str]:
     return out
 
 
-def resolve_key(hub_dir: Path, key: str, *, env: Mapping[str, str] | None = None) -> tuple[str | None, str | None]:
+def loaded(hub_dir: Path) -> dict[str, str]:
+    """The values this process's latest load of the hub applied, a later layer
+    over an earlier one, without the restricted layers. Empty when this
+    process never loaded the hub. A load without secrets holds the files only."""
+    record = _loads.get(str(Path(hub_dir).resolve()))
+    out: dict[str, str] = {}
+    if record is not None:
+        for layer in record.order:
+            if layer not in _RESTRICTED_ONLY:
+                out.update(record.values[layer])
+    return out
+
+
+def resolve_key(hub_dir: Path, key: str, *, env: Mapping[str, str] | None = None,
+                secrets: bool = True) -> tuple[str | None, str | None]:
     """(value, layer) for `key` from the hub's files and secrets, with the same
     precedence `apply_layers` uses (a hub secret over the hub `.env`; for a
     standalone hub the deployment secret over its `.env`). Restricted layers
-    are not consulted. (None, None) when no file or secret sets it: the caller
-    then looks at the deployment's own environment. Raises SecretFetchError
-    when a named secret cannot be read, never guessing around it."""
+    are not consulted, and the restricted secret is not fetched. (None, None)
+    when no file or secret sets it: the caller then looks at the deployment's
+    own environment. Raises SecretFetchError when a named secret cannot be
+    read, never guessing around it. `secrets=False` reads the hub's `.env`
+    only and never calls AWS: the edge, which may not read a hub's secret."""
     hub_dir = Path(hub_dir)
     env = _start_env() if env is None else dict(env)
     found: tuple[str | None, str | None] = (None, None)
-    for layer, _source, values in _layers(hub_dir, env, fetch_secrets=True, strict=True):
-        if layer in (L_RESTRICTED, L_RESTRICTED_SECRET):
-            continue
+    for layer, _source, values in _layers(hub_dir, env, fetch_secrets=secrets, strict=True, restricted=False):
         value = (values.get(key) or "").strip()
         if value:
             found = (value, layer)

@@ -146,6 +146,16 @@ def log_for(name: str, log_dir: Path | None) -> _Log:
     return _logs[key]
 
 
+def _json_line(line: str) -> bool:
+    """Whether a line is one JSON object (HUBZOID_LOG_FORMAT=json, audit records)."""
+    if not line.startswith("{"):
+        return False
+    try:
+        return isinstance(json.loads(line), dict)
+    except (ValueError, RecursionError):
+        return False
+
+
 def _pump(proc, name: str, sink: _Log) -> None:
     stream = getattr(proc, "stdout", None)
     if stream is None:
@@ -155,7 +165,9 @@ def _pump(proc, name: str, sink: _Log) -> None:
             line = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
             sink.write(line)
             try:
-                sys.stdout.write(f"[{name}] {line}")
+                # A JSON line goes out as it is: a name in front would stop log
+                # tools reading it. It carries its own logger, and hub when known.
+                sys.stdout.write(line if _json_line(line) else f"[{name}] {line}")
                 sys.stdout.flush()
             except (OSError, ValueError):
                 pass
