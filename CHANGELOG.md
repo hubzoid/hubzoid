@@ -67,12 +67,17 @@ Also anonymous usage telemetry, on by default. One database migration
   with no checkout hands its changed files to the publisher instead of
   failing. A file someone changed in the repository meanwhile is never
   overwritten. [docs/schedule.md](docs/schedule.md).
-- **Publishing says where it stands.** Settings, Learnings shows what is
-  waiting for a pull request, with its link, or why the last attempt was
-  blocked, and Retry says what happened instead of "Saved to files" every
-  time. `hubzoid learning status`, `hubzoid learnings publish` and
-  `hubzoid doctor` say the same in one plain line. `hubzoid schedule run`
-  says when a task's files were sent for publishing.
+- **Publishing says where it stands.** Settings, Learnings says in plain
+  words when approved learnings are sent for review and not saved to files
+  yet, or that the last attempt could not save, and Retry says what
+  happened instead of "Saved to files" every time. For whoever runs the
+  hub, `hubzoid learning status`, `hubzoid learnings publish` and
+  `hubzoid doctor` name the pull request or the reason in one line.
+  `hubzoid schedule run` says when a task's files were sent for publishing.
+- **A learning and a hub change on the same file go in one publish.** The
+  approved learnings are written on top of the change's text, so a file
+  needs one pull request, not two. A file that differs from the approved
+  text only by approved learnings counts as holding it.
 - **`hubzoid.learnings.read_text`** gives a hub's own tool a file as the
   agent reads it, with approved learnings applied.
 

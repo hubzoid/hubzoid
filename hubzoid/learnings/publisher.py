@@ -261,27 +261,108 @@ def _still_current(hub_dir: Path, snap: dict) -> bool:
     return sorted(map(key, fresh["meta"])) == sorted(map(key, snap["meta"]))
 
 
+def _new_from_adds(rel: str, items: list) -> tuple[str | None, dict[int, str]]:
+    """A new knowledge file made of the approved additions for a topic with no
+    file, or None when there is nothing to write."""
+    adds = [i for i in items if i.kind == "add"]
+    body, st = view.apply("", adds)
+    if not rel.startswith("knowledge/") or not body.strip():
+        return None, st
+    title = next((i.title for i in adds), PurePosixPath(rel).stem)
+    return view.new_file_text(rel, title.removeprefix("Learned: "), body), st
+
+
+def _holds(cur: bytes | None, text: str | None, items: list) -> bool:
+    """The file holds ``text``, give or take the approved learnings for it. A
+    file published with learnings on top of a change's text still holds that
+    change. Whenever this is true, writing the learnings on the file and on
+    ``text`` gives the same file, so nothing is lost by treating them as one."""
+    from ..hub_changes.service import _sha
+
+    if _sha(cur) == _sha(None if text is None else text.encode()):
+        return True
+    if cur is None or text is None or not items:
+        return False
+    try:
+        have = cur.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return view.full_file(have, items)[0] == view.full_file(text, items)[0]
+
+
 def compose(root: Path, snap: dict) -> tuple[dict[str, str | None], list[dict], list[dict]]:
     """The files to write under ``root`` (path -> text, None to delete), what was
-    left out (needs review) and what changed."""
-    files: dict[str, str | None] = {}
+    left out (needs review) and what changed.
+
+    Approved hub changes go first, since each replaces whole files. The
+    approved learnings are then written on top of that text, so one publish
+    carries both."""
+    from ..hub_changes.service import _sha
+
+    learned: dict[str, list] = snap["learnings"]
     left_out, written = [], []
-    for rel, items in snap["learnings"].items():
-        p = root / rel
-        raw = p.read_text(encoding="utf-8") if p.is_file() else None
+    # Oldest first, each on top of the one before: a second change to a file
+    # was made on the first one's text, which the repository may not have yet.
+    staged: dict[str, str | None] = {}
+    approved: dict[str, list[tuple[int, str | None]]] = {}
+    for ch in snap["changes"]:
+        for f in ch.get("files") or []:
+            approved.setdefault(f["path"], []).append((ch["id"], f.get("text")))
+    for ch in sorted(snap["changes"], key=lambda c: c["id"]):
+        ok = True
+        planned: dict[str, str | None] = {}
+        rides = False       # some file has its text only because an earlier waiting change writes it
+        for f in ch.get("files") or []:
+            items = learned.get(f["path"]) or []
+            in_repo = f["path"] not in staged
+            if in_repo:
+                p = root / f["path"]
+                cur = p.read_bytes() if p.is_file() else None
+            else:
+                text = staged[f["path"]]
+                cur = None if text is None else text.encode()
+            if _holds(cur, f.get("text"), items):       # this file already has the approved text
+                rides = rides or not in_repo
+                continue
+            if _sha(cur) == f.get("base_sha") or (
+                    in_repo and f.get("base_text") is not None and _holds(cur, f["base_text"], items)):
+                planned[f["path"]] = f.get("text")
+                continue
+            # Not the text it was made on. The repository may already hold a
+            # later approved change, made on top of this one: then this one is in.
+            if in_repo and any(cid > ch["id"] and _holds(cur, text, items) for cid, text in approved[f["path"]]):
+                continue
+            ok = False
+            break
+        if not ok:
+            left_out.append({"hub_change": ch["id"], "reason": "the file changed since it was approved"})
+            continue
+        staged.update(planned)
+        # Nothing left to write and nothing waiting on an earlier change: it is
+        # in the repository already (its pull request merged, or an earlier
+        # attempt pushed it).
+        written.append({"hub_change": ch["id"], "paths": [f["path"] for f in ch.get("files") or []],
+                        "landed": not planned and not rides})
+    # A file a change writes is exactly its approved text, unless a learning
+    # changes it below.
+    files: dict[str, str | None] = dict(staged)
+    for rel, items in learned.items():
+        if rel in staged:
+            raw = staged[rel]
+        else:
+            p = root / rel
+            raw = p.read_text(encoding="utf-8") if p.is_file() else None
         if raw is None:
             if not rel.startswith("knowledge/"):
                 left_out.extend({"id": i.id, "reason": "the file is gone"} for i in items)
                 continue
-            adds = [i for i in items if i.kind == "add"]
-            body, st = view.apply("", adds)
+            text, st = _new_from_adds(rel, items)
             for i in items:
                 if i.kind != "add":
                     left_out.append({"id": i.id, "reason": "the file is gone"})
-            if body.strip():
-                title = next((i.title for i in adds), PurePosixPath(rel).stem)
-                files[rel] = view.new_file_text(rel, title.removeprefix("Learned: "), body)
-                written.extend({"id": i.id, "path": rel} for i in adds if st.get(i.id) == view.LIVE)
+            if text is not None:
+                files[rel] = text
+                written.extend({"id": i.id, "path": rel} for i in items if i.kind == "add" and st.get(i.id) == view.LIVE)
             continue
         new, st = view.full_file(raw, items)
         for i in items:
@@ -291,55 +372,6 @@ def compose(root: Path, snap: dict) -> tuple[dict[str, str | None], list[dict], 
                 written.append({"id": i.id, "path": rel})
         if new != raw.replace("\r\n", "\n"):
             files[rel] = new
-    from ..hub_changes.service import _sha
-
-    # Oldest first, each on top of the one before: a second change to a file
-    # was made on the first one's text, which the repository may not have yet.
-    staged: dict[str, str | None] = {}
-    approved: dict[str, list[tuple[int, str | None]]] = {}
-    for ch in snap["changes"]:
-        for f in ch.get("files") or []:
-            approved.setdefault(f["path"], []).append(
-                (ch["id"], _sha(None if f.get("text") is None else f["text"].encode())))
-    for ch in sorted(snap["changes"], key=lambda c: c["id"]):
-        ok = True
-        planned: dict[str, str | None] = {}
-        rides = False       # some file has its text only because an earlier waiting change writes it
-        for f in ch.get("files") or []:
-            in_repo = f["path"] not in staged
-            if in_repo:
-                p = root / f["path"]
-                cur = p.read_bytes() if p.is_file() else None
-            else:
-                text = staged[f["path"]]
-                cur = None if text is None else text.encode()
-            want = _sha(None if f.get("text") is None else f["text"].encode())
-            if _sha(cur) == want:             # this file already has the approved text
-                rides = rides or not in_repo
-                continue
-            if _sha(cur) == f.get("base_sha"):
-                planned[f["path"]] = f.get("text")
-                continue
-            # Not the text it was made on. The repository may already hold a
-            # later approved change, made on top of this one: then this one is in.
-            if in_repo and any(cid > ch["id"] and sha == _sha(cur) for cid, sha in approved[f["path"]]):
-                continue
-            ok = False
-            break
-        if not ok:
-            left_out.append({"hub_change": ch["id"], "reason": "the file changed since it was approved"})
-            continue
-        staged.update(planned)
-        files.update(planned)
-        # Nothing left to write and nothing waiting on an earlier change: it is
-        # in the repository already (its pull request merged, or an earlier
-        # attempt pushed it).
-        written.append({"hub_change": ch["id"], "paths": [f["path"] for f in ch.get("files") or []],
-                        "landed": not planned and not rides})
-    # A hub change replaces whole files: a learning on the same file waits for the
-    # next publish, which writes it on top of the changed file.
-    changed = {p for w in written if "hub_change" in w and not w["landed"] for p in w["paths"]}
-    written = [w for w in written if "hub_change" in w or w["path"] not in changed]
     return files, left_out, written
 
 
@@ -349,7 +381,8 @@ def check_diff(root: Path, files: dict[str, str | None], snap: dict, landed: fro
     nothing now, so a learning may change their files again."""
     allowed_learning = set(snap["learnings"])
     # Several approved changes may name one file (a second made on top of the
-    # first): what is written must be the exact text of one of them.
+    # first): what is written must be the exact text of one of them, or that
+    # text with the approved learnings for the file on top.
     allowed_change: dict[str, list[str | None]] = {}
     for ch in snap["changes"]:
         if ch["id"] in landed:
@@ -358,7 +391,15 @@ def check_diff(root: Path, files: dict[str, str | None], snap: dict, landed: fro
             allowed_change.setdefault(f["path"], []).append(f.get("text"))
     for rel, text in files.items():
         if rel in allowed_change:
-            if text not in allowed_change[rel]:
+            ok = text in allowed_change[rel]
+            items = snap["learnings"].get(rel) or []
+            if not ok and items:
+                for t in allowed_change[rel]:
+                    on_top = _new_from_adds(rel, items)[0] if t is None else view.full_file(t, items)[0]
+                    if on_top is not None and text == on_top:
+                        ok = True
+                        break
+            if not ok:
                 raise ValueError(f"{rel}: not the approved text")
             continue
         if rel not in allowed_learning:

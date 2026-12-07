@@ -67,6 +67,12 @@ feature does not publish on the deployment it was built for.
   `HUBZOID_LEARNINGS_TOKEN`). The pull request is labelled `hubzoid`. The
   attempt records its link. On another Git host the branch is pushed and the
   attempt says a person opens the pull request.
+- **One publish carries a learning and a hub change on the same file.** The
+  approved learnings are written on top of the change's text, so a file
+  needs one pull request, not two.
+- **In the web app, publishing is described in plain words.** It never says
+  "pull request", "branch" or "repository" and shows no link. Those are
+  for whoever runs the hub, in the CLI.
 - Merging is the repository's job. The docs carry a small example GitHub
   Action that merges a `hubzoid` pull request after the checks pass.
 - **Each hub gets its own publish branch** in a repository that holds

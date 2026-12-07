@@ -403,25 +403,62 @@ def test_a_second_run_before_the_merge_goes_on_top_of_the_first(hub, mono, tmp_p
     assert {c["status"] for c in hc.list_(hub)} == {"applied"}
 
 
-def test_a_learning_goes_on_top_of_a_task_file_once_that_has_merged(hub, mono, tmp_path):
+def test_a_learning_and_a_task_file_go_in_one_publish(hub, mono, tmp_path):
     """The task wrote the file on disk, which does not hold an approved learning
-    yet. Its whole file goes first. The learning follows once that has merged."""
+    yet. One publish carries the task's text with the learning on top, and the
+    merge is seen as both being in."""
     _settings(hub, "learning:\n  publish: pull_request\n")
     _approve(hub)
     note = hub / "knowledge" / "pricing.md"
     assert _run(hub, _task(commit=["knowledge"]), lambda: note.write_text(note.read_text() + "\nRefreshed.\n")).ok
     branch = f"hubzoid/publish/{SUB}"
     on_branch = _show(mono, f"{branch}:{SUB}/knowledge/pricing.md")
-    assert "Refreshed." in on_branch and PRICE in on_branch          # the learning waits
-    assert "second check" in learnings.read_text(hub, "knowledge/pricing.md")    # and still works
+    assert "Refreshed." in on_branch and "need a second check." in on_branch and PRICE not in on_branch
+    assert hc.list_(hub)[0]["status"] == "queued"                        # not in main yet
 
     _merge(mono, branch, tmp_path)
+    tip = _show(mono, f"{branch}:{SUB}/knowledge/pricing.md")
     out = publisher.run_now(hub, actor=OWNER)
-    assert out["state"] == "pushed", out
+    assert out["state"] == "nothing", out                                # nothing more to send
+    assert _show(mono, f"main:{SUB}/knowledge/pricing.md") == tip
+    assert hc.list_(hub)[0]["status"] == "applied"
+    assert publisher.status(hub)["waiting_for_merge"] is None
+    assert [a["state"] for a in publisher.attempts(hub)].count("failed") == 0
+
+
+def test_a_learning_approved_after_the_merge_does_not_hold_the_task_file_back(hub, mono, tmp_path):
+    """Main holds the task's text with the first learning on top. A second
+    learning for the same file is approved before the hub has seen the merge:
+    the task's change is still seen as in, and only the new learning is sent."""
+    _settings(hub, "learning:\n  publish: pull_request\n")
+    _approve(hub)
+    note = hub / "knowledge" / "pricing.md"
+    assert _run(hub, _task(commit=["knowledge"]), lambda: note.write_text(note.read_text() + "\nRefreshed.\n")).ok
+    branch = f"hubzoid/publish/{SUB}"
+    _merge(mono, branch, tmp_path)
+    _approve(hub, kind="add", title="Late note", find_text=None, new_text="Ask twice for late orders.")
+    publisher.run_now(hub, actor=OWNER)
+    assert hc.list_(hub)[0]["status"] == "applied"
+    on_branch = _show(mono, f"{branch}:{SUB}/knowledge/pricing.md")
+    assert "Refreshed." in on_branch and "need a second check." in on_branch and "late orders" in on_branch
+    assert not [a for a in publisher.attempts(hub) if a["state"] in ("failed", "blocked")]
+
+
+def test_a_task_file_made_on_the_old_image_goes_on_main_that_has_a_merged_learning(hub, mono, tmp_path):
+    """The learning's pull request has merged but the hub still runs the old
+    files. A task then changes that file. Main differs from what the task
+    started from only by the learning, so the task's text is still written."""
+    _settings(hub, "learning:\n  publish: pull_request\n")
+    _approve(hub)
+    branch = f"hubzoid/publish/{SUB}"
+    assert publisher.run_now(hub, actor=OWNER)["state"] == "pushed"
+    _merge(mono, branch, tmp_path)
+    note = hub / "knowledge" / "pricing.md"
+    assert PRICE in note.read_text()                                     # the hub's own file is the old one
+    assert _run(hub, _task(commit=["knowledge"]), lambda: note.write_text(note.read_text() + "\nRefreshed.\n")).ok
     on_branch = _show(mono, f"{branch}:{SUB}/knowledge/pricing.md")
     assert "Refreshed." in on_branch and "need a second check." in on_branch and PRICE not in on_branch
-    assert hc.list_(hub)[0]["status"] == "applied"
-    assert [a["state"] for a in publisher.attempts(hub)].count("failed") == 0
+    assert not [a for a in publisher.attempts(hub) if a["state"] in ("failed", "blocked")]
 
 
 def test_a_run_that_did_not_finish_is_included_by_the_one_that_does(hub, mono):
