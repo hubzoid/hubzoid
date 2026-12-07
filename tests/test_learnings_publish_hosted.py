@@ -659,3 +659,47 @@ def datadir_mod():
     from hubzoid import datadir
 
     return datadir
+
+
+# -- what a person is told -----------------------------------------------------------------
+def test_status_says_what_a_publish_is_waiting_on(hub, mono, github, monkeypatch):
+    monkeypatch.setattr(publisher, "_github_repo", lambda url: "acme/hubs")
+    _settings(hub, "learning:\n  publish: pull_request\n")
+    assert publisher.status(hub)["waiting_for_merge"] is None
+    _approve(hub)
+    st = publisher.status(hub)
+    assert st["waiting_for_merge"] == {"branch": f"hubzoid/publish/{SUB}", "into": "main",
+                                       "pull_request": "https://github.com/acme/hubs/pull/7"}
+    line = publisher.outcome_line(publisher.last_finished(hub))
+    assert "pull request is merged: https://github.com/acme/hubs/pull/7" in line and "tok-should-not-leak" not in line
+
+    from hubzoid import doctor
+
+    check = doctor._learning_store(hub)
+    assert check.status == "info" and "Waiting for branch" in check.summary and "/pull/7" in check.summary
+
+
+def test_a_blocked_attempt_is_said_in_plain_words(hub, mono, monkeypatch):
+    monkeypatch.setenv("HUBZOID_LEARNINGS_SUBDIR", "Sales")
+    _approve(hub)
+    line = publisher.outcome_line(publisher.last_finished(hub))
+    assert line.startswith("Blocked: ") and "HUBZOID_LEARNINGS_SUBDIR" in line
+    from hubzoid import doctor
+
+    check = doctor._learning_store(hub)
+    assert check.status == "warn" and "did not go through" in check.summary
+    assert publisher.outcome_line({"state": "nothing"}) == "Nothing new to write."
+
+
+def test_a_task_run_says_its_files_were_sent_for_publishing(hub, mono):
+    res = _run(hub, _task(commit=["knowledge"]), lambda: (hub / "knowledge" / "x.md").write_text("x\n"))
+    assert res.ok and res.publish_change == hc.list_(hub)[0]["id"] and res.commit_sha is None
+
+
+def test_a_start_checks_changes_that_were_waiting_for_a_merge(hub, mono, tmp_path):
+    _settings(hub, "learning:\n  publish: pull_request\n")
+    assert _run(hub, _task(commit=["knowledge"]), lambda: (hub / "knowledge" / "x.md").write_text("x\n")).ok
+    assert publisher.retry_waiting(hub) is None                           # just ran: nothing to do for hours
+    _merge(mono, f"hubzoid/publish/{SUB}", tmp_path)
+    assert publisher.retry_waiting(hub, every=0) is not None              # what a start does
+    assert hc.list_(hub)[0]["status"] == "applied"

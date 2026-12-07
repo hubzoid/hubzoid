@@ -61,6 +61,8 @@ export type Publish = {
   mode: string;
   branch: string | null;
   waiting: number;
+  /** Approved work sits on a branch until it is merged. */
+  waiting_for_merge?: { branch: string; into: string; pull_request: string | null } | null;
   last: { at?: number; state?: string; problem?: string | null } | null;
   push_setting_ignored?: boolean;
   attempts?: { at: number; state: string; problem?: string | null }[];

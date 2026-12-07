@@ -75,6 +75,7 @@ class RunResult:
     duration_s: float = 0.0
     run_log: Path | None = None
     commit_sha: str | None = None
+    publish_change: int | None = None   # a hub with no checkout: the hub change its files were handed over as
     summary: str = ""
     error: str = ""
 
@@ -383,6 +384,7 @@ def _capture_commit(hub_dir: Path, task: ScheduledTask, result: "RunResult",
             log.error("schedule[%s] could not hand its files to the publisher: %s", task.name, exc)
         else:
             if change:
+                result.publish_change = change["id"]
                 rlog.emit(event="publish_queued", change=change["id"], paths=change["paths"], message=msg)
             else:
                 rlog.emit(event="commit_skip", reason="no changes in declared paths")

@@ -3318,6 +3318,9 @@ def schedule_run(
     console.print(f"[dim]run log: {outcome.get('run_log')}[/dim]")
     if outcome.get("result") == "done":
         sha = f" · committed {outcome['commit_sha'][:10]}" if outcome.get("commit_sha") else ""
+        if outcome.get("publish_change"):
+            sha = (f" · its files are sent for publishing (change #{outcome['publish_change']}; "
+                   "`hubzoid learning status` shows where they go)")
         console.print(f"[green]✓ done in {outcome.get('rounds')} round(s)[/green]: "
                       f"{outcome.get('summary') or '(no summary)'}{sha}")
     else:

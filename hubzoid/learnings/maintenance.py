@@ -72,6 +72,9 @@ async def loop(hub_dir: Path, chat_ctx=None, *, every: float = 60.0) -> None:
 
     try:
         await asyncio.to_thread(publisher.recover, hub_dir)
+        # A start is when a deploy brings merged files: a hub change that was
+        # waiting for its pull request is checked now, not hours later.
+        await asyncio.to_thread(publisher.retry_waiting, hub_dir, every=0)
     except Exception:  # noqa: BLE001
         log.exception("learnings: publish recovery failed")
     try:
