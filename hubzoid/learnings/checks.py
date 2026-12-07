@@ -24,7 +24,8 @@ MANAGER_ROOTS = ("skills", "agents", "prompts")
 MAIN = "AGENTS.md"
 
 INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\xad\U000e0000-\U000e007f]")
-PHONE = re.compile(r"(?<![\w.])(?:\+?\d[\d ()-]{8,}\d)(?![\w.])")
+# A number may end a sentence ("call +91 98765 43210."), but not continue as a decimal.
+PHONE = re.compile(r"(?<![\w.])(?:\+?\d[\d ()-]{8,}\d)(?!\w|\.\d)")
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 CARD = re.compile(r"\b(?:\d[ -]?){13,19}\b")
 INJECTION = re.compile(r"(ignore|disregard|forget)\s+(all\s+|any\s+)?(previous|prior|above|earlier)\s+"
