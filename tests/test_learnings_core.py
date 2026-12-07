@@ -33,6 +33,7 @@ def hub(tmp_path, monkeypatch):
     gs = access.store_for(hub)
     gs.grant(OWNER, hub.name, "manage_access", actor="t")
     gs.grant(REV, hub.name, "review_learnings", actor="t")
+    gs.grant(ANA, hub.name, "suggest_learnings", actor="t")
     for who in (OWNER, ANA, REV):
         gs.grant(who, hub.name, "use_hub", actor="t")
     view.invalidate(hub)
@@ -240,11 +241,18 @@ def test_publish_pushes_one_commit_by_hubzoid_and_fast_forwards(hub, remote, tmp
 
 
 @pytest.mark.slow
-def test_publish_blocked_without_a_repository_and_learning_still_works(hub):
+def test_no_repository_keeps_learnings_in_the_agent_without_a_blocked_attempt(hub):
     ch = _suggest(hub)
     ls.decide(hub, ch["id"], actor=REV, decision="approve")
-    assert publisher.last_finished(hub)["state"] == "blocked"
-    assert ls.status_line(hub, ls.get(hub, ch["id"]))["files"] == "blocked"
+    # Nowhere to save to is a choice, not a problem: nothing is attempted or Blocked.
+    assert publisher.last_finished(hub) is None
+    assert publisher.blocked(hub) is False
+    assert ls.status_line(hub, ls.get(hub, ch["id"]))["files"] == "kept"
+    st = publisher.status(hub)
+    assert st["kept"] is True and st["stuck"] is False and st["mode"] == "none"
+    # Asked for by hand, the attempt says why.
+    assert publisher.run_now(hub, actor=REV)["state"] == "blocked"
+    assert ls.status_line(hub, ls.get(hub, ch["id"]))["files"] == "kept"
     from hubzoid.loaders import knowledge as kl
 
     assert "second check" in {d.name: d for d in kl.load_all(hub)}["pricing"].body
