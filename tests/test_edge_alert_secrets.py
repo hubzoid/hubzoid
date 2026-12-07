@@ -122,3 +122,19 @@ def test_one_hubs_failure_does_not_stop_the_check_of_the_others(tmp_path, monkey
 
     asyncio.run(one_pass())
     assert status == {str(broken): False, str(fine): True}
+
+
+def test_reading_a_key_for_the_edge_never_opens_the_restricted_file(tmp_path, monkeypatch):
+    """The edge may not be able to read a hub's restricted folder at all."""
+    from hubzoid import config_secrets
+
+    hub = tmp_path / "hub"
+    (hub / "restricted").mkdir(parents=True)
+    (hub / ".env").write_text("HUBZOID_ALERT_URL=https://alerts.example.org/hook\n")
+    (hub / "restricted" / ".env").write_text("HUBZOID_RESTRICTED_SECRET_NAME=prod/hub/restricted\n")
+    opened = []
+    real = config_secrets._read_file
+    monkeypatch.setattr(config_secrets, "_read_file", lambda p: (opened.append(p), real(p))[1])
+    value, _layer = config_secrets.resolve_key(hub, "HUBZOID_ALERT_URL", env={}, secrets=False)
+    assert value == "https://alerts.example.org/hook"
+    assert all("restricted" not in p.parts for p in opened), opened

@@ -128,9 +128,14 @@ def publish_branch(t: dict) -> str:
 
 
 def _ref_part(text: str) -> str:
+    """One folder name as part of a branch name. A name that had to be changed
+    carries a short mark of the original, so two folders (``price.agent`` and
+    ``price-agent``) never share a branch."""
+    import hashlib
     import re
 
-    return re.sub(r"[^A-Za-z0-9_-]+", "-", text).strip("-") or "hub"
+    clean = re.sub(r"[^A-Za-z0-9_-]+", "-", text).strip("-") or "hub"
+    return clean if clean == text else f"{clean}-{hashlib.sha256(text.encode()).hexdigest()[:6]}"
 
 
 def _by_pull_request(t: dict) -> bool:
@@ -241,7 +246,7 @@ def snapshot(hub_dir: Path) -> dict:
     try:
         from ..hub_changes import service as hc
 
-        for ch in hc.list_(hub_dir, status="queued"):
+        for ch in hc.list_(hub_dir, status="queued", limit=None):
             changes.append(ch)
             meta.append({"kind": "hub_change", "id": ch["id"], "revision": ch["revision"], "digest": ch["digest"],
                          "path": ",".join(ch["paths"])})
@@ -299,31 +304,38 @@ def compose(root: Path, snap: dict) -> tuple[dict[str, str | None], list[dict], 
     for ch in sorted(snap["changes"], key=lambda c: c["id"]):
         ok = True
         planned: dict[str, str | None] = {}
+        rides = False       # some file has its text only because an earlier waiting change writes it
         for f in ch.get("files") or []:
-            if f["path"] in staged:
-                text = staged[f["path"]]
-                cur = None if text is None else text.encode()
-            else:
+            in_repo = f["path"] not in staged
+            if in_repo:
                 p = root / f["path"]
                 cur = p.read_bytes() if p.is_file() else None
+            else:
+                text = staged[f["path"]]
+                cur = None if text is None else text.encode()
             want = _sha(None if f.get("text") is None else f["text"].encode())
-            if _sha(cur) == want:
-                continue                      # this file already has the approved text
-            if any(cid > ch["id"] and sha == _sha(cur) for cid, sha in approved[f["path"]]):
-                continue                      # it already has a later approved change's text
-            if _sha(cur) != f.get("base_sha"):
-                ok = False
-                break
-            planned[f["path"]] = f.get("text")
+            if _sha(cur) == want:             # this file already has the approved text
+                rides = rides or not in_repo
+                continue
+            if _sha(cur) == f.get("base_sha"):
+                planned[f["path"]] = f.get("text")
+                continue
+            # Not the text it was made on. The repository may already hold a
+            # later approved change, made on top of this one: then this one is in.
+            if in_repo and any(cid > ch["id"] and sha == _sha(cur) for cid, sha in approved[f["path"]]):
+                continue
+            ok = False
+            break
         if not ok:
             left_out.append({"hub_change": ch["id"], "reason": "the file changed since it was approved"})
             continue
         staged.update(planned)
         files.update(planned)
-        # Nothing left to write: the change is in the files already (its pull
-        # request merged, or an earlier attempt pushed it).
+        # Nothing left to write and nothing waiting on an earlier change: it is
+        # in the repository already (its pull request merged, or an earlier
+        # attempt pushed it).
         written.append({"hub_change": ch["id"], "paths": [f["path"] for f in ch.get("files") or []],
-                        "landed": not planned})
+                        "landed": not planned and not rides})
     # A hub change replaces whole files: a learning on the same file waits for the
     # next publish, which writes it on top of the changed file.
     changed = {p for w in written if "hub_change" in w and not w["landed"] for p in w["paths"]}
@@ -508,10 +520,20 @@ def _attempt(hub_dir: Path, pid: int, *, requested_by: str) -> dict:
         if t["mode"] == "local":
             return _local(hub_dir, pid, t)
         return _push(hub_dir, pid, t)
+    except _TakenOver:
+        logger.warning("publisher: attempt %s was closed as abandoned while it ran; it stops here", pid)
+        with ensure(hub_dir).connect() as c:
+            return public(c.execute(sa.select(publishes).where(publishes.c.id == pid)).first())
     except GitFailed as exc:
         state = "blocked" if exc.auth else "failed"
-        return _finish(hub_dir, pid, state, target=_safe_url(t.get("url")) or t["mode"],
-                       problem=("Hubzoid may not push to this repository: " if exc.auth else "") + str(exc)[:900])
+        problem = ("Hubzoid may not push to this repository: " if exc.auth else "") + str(exc)[:900]
+        if "cannot lock ref" in exc.output or "directory file conflict" in exc.output:
+            # Git keeps branch names like folders: `a` and `a/b` can't both exist.
+            state = "blocked"
+            problem = (f"The repository already has a branch whose name is in the way of {publish_branch(t)} "
+                       "(Git can't have both `a` and `a/b`). Delete or rename that branch, or set another "
+                       "learning.publish_branch in hubzoid.yaml.")
+        return _finish(hub_dir, pid, state, target=_safe_url(t.get("url")) or t["mode"], problem=problem)
     except Exception as exc:  # noqa: BLE001
         logger.exception("publisher: attempt %s failed", pid)
         return _finish(hub_dir, pid, "failed", target=_safe_url(t.get("url")) or t["mode"], problem=str(exc)[:900])
@@ -524,6 +546,7 @@ def _local(hub_dir: Path, pid: int, t: dict) -> dict:
     top = Path(t["repo"])
     sub = t["subdir"]
     with write_lock(hub_dir), _repo_lock(top), _git_session(None) as (env, secrets):
+        _beat(hub_dir, pid)      # the wait for the locks may have been long
         snap = snapshot(hub_dir)
         snap["hub"] = hub_id(hub_dir)
         files, left_out, written = compose(hub_dir, snap)
@@ -601,6 +624,7 @@ def _push(hub_dir: Path, pid: int, t: dict) -> dict:
                 _git(work, env, secrets, "commit", "-q", "-m", message)
                 if not _still_current(hub_dir, snap):
                     return _requeue(hub_dir, pid)
+                _beat(hub_dir, pid)      # still this worker's attempt, right before it pushes
                 try:
                     if pub:
                         sha = _push_publish_branch(work, env, secrets, pub)
@@ -640,11 +664,19 @@ def _push(hub_dir: Path, pid: int, t: dict) -> dict:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+class _TakenOver(Exception):
+    """The attempt is no longer this worker's: ``recover`` closed it."""
+
+
 def _beat(hub_dir: Path, pid: int) -> None:
-    """Note that this attempt is still being worked on (see ``recover``)."""
+    """Note that this attempt is still being worked on (see ``recover``). Raises
+    when the attempt is no longer running: it was closed as abandoned, and the
+    attempt queued in its place does the work."""
     with ensure(hub_dir).begin() as c:
-        c.execute(publishes.update().where(publishes.c.id == pid, publishes.c.state == "running")
-                  .values(started_at=now()))
+        n = c.execute(publishes.update().where(publishes.c.id == pid, publishes.c.state == "running")
+                      .values(started_at=now())).rowcount
+    if n != 1:
+        raise _TakenOver(pid)
 
 
 # -- the pull request ----------------------------------------------------------------------
