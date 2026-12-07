@@ -21,15 +21,18 @@ Hubzoid writes it into the file as a normal Git commit.
 Nothing to install. Memory, Learnings, offers, signals and publishing are on
 for every hub. Dreaming is off until the owner turns it on.
 
-1. In a chat, correct the agent: "That's wrong, orders over 5,000 need a
+1. A manager gives **Suggest learnings** to the people who should teach the
+   agent: **Agents → the agent → Access**, group **Learning**. Reviewers and
+   managers can suggest without it.
+2. In a chat, correct the agent: "That's wrong, orders over 5,000 need a
    second check."
-2. Under the answer, one quiet line asks: **Suggest this to the team?**
+3. Under the answer, one quiet line asks: **Suggest this to the team?**
    Tap **Suggest**.
-3. A reviewer sees it in **Settings → Learnings → To review**, reads what
+4. A reviewer sees it in **Settings → Learnings → To review**, reads what
    changes, can **Try it** first, and taps **Approve**.
-4. The next answer uses it, and the answer shows **Based on** with the
+5. The next answer uses it, and the answer shows **Based on** with the
    learning it used.
-5. Hubzoid commits the change to `knowledge/pricing.md`.
+6. Hubzoid commits the change to `knowledge/pricing.md`.
 
 You can also suggest a learning in so many words: "Suggest a learning: Pune
 delivery takes 3 days now."
@@ -63,8 +66,9 @@ changes, never its frontmatter.
 | `knowledge/...` | Anyone with **Review learnings** on the agent, or a manager |
 | `skills/`, `agents/`, `prompts/`, `AGENTS.md` | Someone who manages the agent |
 
-Anyone who uses the agent may suggest. A hub can limit suggesting to people
-with a grant (`learning.suggest: granted`).
+People given **Suggest learnings** may suggest, and so may reviewers and
+managers. A hub can open suggesting to everyone who uses it
+(`learning.suggest: everyone`).
 
 ### What a reviewer sees
 
@@ -114,15 +118,23 @@ source of truth.
   revisions and digests as trailers.
 - A normal push. Never a rebase, never a force push.
 - A hub with no remote gets a local commit. A hub with no Git repository, or
-  a machine with no Git installed, keeps working from the database, and
-  Settings shows why it is blocked.
-- A push key, when needed, is the operator setting `HUBZOID_LEARNINGS_TOKEN`.
+  a machine with no Git installed, keeps working from the database. Settings
+  says the learnings are kept in the agent, not in its files. Nothing is
+  wrong, and nothing waits.
+- On the hub's own checkout the push signs in with this machine's own Git
+  login, as `git push` from that folder would. Only its credential helper
+  and SSH agent are used. Nothing else from the machine's Git settings
+  applies, and Git never asks for a password. With no login, the attempt is
+  blocked and Settings offers **Retry**.
+- `HUBZOID_LEARNINGS_TOKEN` is a push key. When it is set, it is used
+  instead of the machine's login.
 - A hub built into an image has no checkout to commit to. Set
   `HUBZOID_LEARNINGS_REPO` to the repository to push to, with
   `HUBZOID_LEARNINGS_BRANCH` (default `main`) and `HUBZOID_LEARNINGS_SUBDIR`
   when the hub is a folder inside that repository. Hubzoid does not guess the
   folder. If it is not this agent's folder (it has no `AGENTS.md`), the
-  attempt is blocked and nothing is written.
+  attempt is blocked and nothing is written. Such a hub always needs
+  `HUBZOID_LEARNINGS_TOKEN`: it never uses the machine's Git login.
 
 The same commit carries approved hub changes and the files a scheduled task
 wrote on a hub with no checkout ([schedule.md](schedule.md)).
@@ -151,11 +163,16 @@ Publishing through a pull request:
   already has a branch in the way of the publish branch, the attempt is
   blocked and says so. Delete or rename that branch, or set another
   `learning.publish_branch`.
-- On GitHub, with `HUBZOID_LEARNINGS_TOKEN` set, Hubzoid opens the pull
-  request when there is none and labels it `hubzoid`. Settings shows its
-  link. The key needs to push branches and open pull requests (Contents and
-  Pull requests, read and write). On another Git host the branch is pushed
-  and a person opens the pull request.
+- On GitHub, Hubzoid opens the pull request when there is none and labels
+  it `hubzoid`. Settings shows its link. It signs in with
+  `HUBZOID_LEARNINGS_TOKEN`, or on the hub's own checkout with the GitHub
+  login this machine's Git keeps for that repository. The key needs to push
+  branches and open pull requests (Contents and Pull requests, read and
+  write). With neither, Settings shows a link to open the pull request by
+  hand. On another Git host the branch is pushed and a person opens the pull
+  request.
+- While the pull request waits to merge, Settings says so and offers
+  **Check again**.
 - Approved learnings keep working from the database the whole time. A hub
   change is marked done when its pull request has merged, checked when the
   hub starts, every few hours and at the next publish.
@@ -236,7 +253,7 @@ with who changed it and the value before and after.
 | Setting (key) | Default | What it does |
 |---|---|---|
 | Memory (`memory`) | on | Each person's own notes, saved only when they ask or agree |
-| Learnings (`learnings`) | on | Anyone may suggest. Nothing shared changes until a reviewer approves |
+| Learnings (`learnings`) | on | People given Suggest learnings suggest. Nothing shared changes until a reviewer approves |
 | Offers in chat (`offers`) | on | One line in the chat when something is worth keeping, with no extra model call |
 | Feedback (`signals`) | on | A row for each correction, rating, regenerate and undo. No model cost |
 | Save to files (`publishing`) | on | Writes approved learnings into the hub's files as one commit |
@@ -267,7 +284,7 @@ turns a guard off.
 
 ```yaml
 learning:
-  suggest: everyone          # or: granted
+  suggest: granted           # or: everyone
   publish: auto              # or: push, pull_request
   publish_branch: ""         # the first part of the publish branch's name
   locked: [knowledge/legal]  # paths a learning never changes
@@ -293,8 +310,11 @@ learning:
 
 | Permission | Who grants it | What it allows |
 |---|---|---|
-| **Review learnings** | A manager of the agent | Approve or reject learnings about `knowledge/` |
-| **Review conversations** | An organization administrator only, and it can't be passed on | Read other people's chats with the agent. See [Reviewing conversations](reviewing-conversations.md) |
+| **Suggest learnings** (`suggest_learnings`) | A manager of the agent | Suggest a change to the agent's knowledge, for a reviewer to approve |
+| **Review learnings** (`review_learnings`) | A manager of the agent | Approve or reject learnings about `knowledge/` |
+| **Read other people's chats** (`review_conversations`) | An organization administrator only, and it can't be passed on | Read other people's chats with the agent. See [Reviewing conversations](reviewing-conversations.md) |
+
+All three sit in the **Learning** group of **Agents → the agent → Access**.
 
 Managing the agent includes reviewing every learning.
 

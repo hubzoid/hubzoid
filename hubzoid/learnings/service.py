@@ -8,9 +8,9 @@ The life of one learning:
 Rules enforced here, never in a prompt, so chat, the app, the API, the CLI and
 MCP give the same answer:
 
-* Anyone who uses the agent may suggest, while Learnings is on (the owner can
-  limit it to people granted Save shared knowledge with ``learning.suggest:
-  granted``). An unattended run never suggests.
+* People granted Suggest learnings may suggest, while Learnings is on, and so
+  can every reviewer and manager. ``learning.suggest: everyone`` opens it to
+  anyone who uses the agent. An unattended run never suggests.
 * A learning about ``knowledge/`` is approved by a reviewer: someone who
   manages the agent or holds Review learnings. A learning about AGENTS.md,
   ``skills/``, ``agents/`` or ``prompts/`` changes how the agent acts, so only
@@ -35,6 +35,7 @@ from .store import ensure, hub_id, learning_revisions, learnings, now
 logger = logging.getLogger(__name__)
 
 REVIEW_PERMISSION = "review_learnings"
+SUGGEST_PERMISSION = "suggest_learnings"
 MANAGE_PERMISSION = "manage_access"
 CURATOR_PERMISSION = "curator"
 USE_HUB = "use_hub"
@@ -79,11 +80,10 @@ def can_review_any(hub_dir: Path, email: str) -> bool:
 def can_suggest(hub_dir: Path, email: str) -> bool:
     if not email:
         return False
-    if can_review_any(hub_dir, email) or _can(hub_dir, email, CURATOR_PERMISSION):
+    if can_review_any(hub_dir, email) or _can(hub_dir, email, SUGGEST_PERMISSION):
         return True
-    if switches.limits(hub_dir).suggest == "granted":
-        return False
-    return _can(hub_dir, email, USE_HUB)
+    # learning.suggest: everyone opens suggesting to anyone who uses the agent.
+    return switches.limits(hub_dir).suggest == "everyone" and _can(hub_dir, email, USE_HUB)
 
 
 # -- rows --------------------------------------------------------------------------------
@@ -190,18 +190,29 @@ def state(hub_dir: Path, ch: dict) -> str:
     return st.get(ch["id"], view.NEEDS_REVIEW)
 
 
+def in_files(hub_dir: Path, ch: dict, st: str | None = None, *, fresh: bool = True) -> bool:
+    """The learning's text is in the hub's files: the copy here shows it, or (a hub
+    built into an image) a publish recorded that it reached the repository."""
+    from . import publisher
+
+    st = st or state(hub_dir, ch)
+    return st in (view.PUBLISHED, view.SUPERSEDED) or publisher.is_saved(hub_dir, ch, fresh=fresh)
+
+
 def status_line(hub_dir: Path, ch: dict) -> dict:
     """The two status lines a person sees: the decision, and the files."""
     files = None
     if ch["status"] == "approved" and not ch.get("joined_into"):
+        from . import publisher
+
         st = state(hub_dir, ch)
-        if st in (view.PUBLISHED, view.SUPERSEDED):
+        if in_files(hub_dir, ch, st, fresh=False):
             files = "in_files"
         elif st == view.NEEDS_REVIEW:
             files = "needs_review"
+        elif publisher.kept(hub_dir):
+            files = "kept"
         else:
-            from . import publisher
-
             files = "blocked" if publisher.blocked(hub_dir) else "waiting"
     return {"decision": ch["status"], "files": files}
 
@@ -214,7 +225,8 @@ def public(hub_dir: Path, ch: dict, *, viewer: str = "", full: bool = True) -> d
     out["flags"] = ch.get("flags") or []
     out.update(status_line(hub_dir, ch))
     if viewer:
-        out["can_review"] = ch["status"] == "pending" and can_review(hub_dir, viewer, ch["level"])
+        # Pending: approve or reject. Approved: stop using it. The level rule is the same.
+        out["can_review"] = ch["status"] in ("pending", "approved") and can_review(hub_dir, viewer, ch["level"])
         out["mine"] = viewer == ch["proposed_by"]
     if full:
         out["reaches"] = "Everyone using this agent gets it from their next message."
@@ -243,6 +255,28 @@ def preview_diff(hub_dir: Path, ch: dict) -> str:
 
 
 # -- suggest -----------------------------------------------------------------------------
+def resolve_note(hub_dir: Path, name: str) -> str:
+    """A note named the way a person names it ("pricing", "Delivery times") as its
+    file: the existing knowledge note with that name, else a new one at
+    ``knowledge/<name>.md``. A path is returned as given (the usual checks apply).
+    Two notes with the same name are refused: the person picks the file."""
+    raw = str(name or "").strip()
+    if not raw or "/" in raw or "\\" in raw or raw.lower().endswith(".md"):
+        return raw
+    from .tools import _slug
+
+    slug = _slug(raw)
+    if not slug:
+        return raw
+    root = Path(hub_dir) / checks.KNOWLEDGE_ROOT
+    found = sorted({p.relative_to(hub_dir).as_posix() for p in root.rglob("*.md")
+                    if _slug(p.stem) == slug and ".." not in p.parts} if root.is_dir() else set())
+    if len(found) > 1:
+        raise LearningError(f"More than one note is called {raw}. Pick the file: {', '.join(found)}.",
+                            code="ambiguous_note")
+    return found[0] if found else f"{checks.KNOWLEDGE_ROOT}/{slug}.md"
+
+
 def _refuse(hub_dir, actor, via, credential, action, target, message, code, status=403):
     activity.refused(hub_dir, actor=actor, via=via, action=action, kind="learning", target=target,
                      credential=credential, reason=code)
@@ -272,7 +306,7 @@ def suggest(hub_dir: Path, *, actor: str, via: str, path: str, kind: str, title:
                     "person to suggest.", "unattended")
         if not can_suggest(hub_dir, actor):
             _refuse(hub_dir, actor, via, credential, "suggest", None,
-                    "Suggesting learnings on this agent is limited to people the owner granted.", "permission_denied")
+                    "You can't suggest learnings for this agent. A manager can give you Suggest learnings.", "permission_denied")
     lim = switches.limits(hub_dir)
     try:
         f = checks.validate(path=path, kind=kind, title=title, find_text=find_text, new_text=new_text, why=why,
@@ -389,7 +423,7 @@ def decide(hub_dir: Path, lid: int, *, actor: str, decision: str, revision=None,
     target_published = False
     if decision == "approve" and ch.get("undoes"):
         tgt = get(hub_dir, ch["undoes"])
-        target_published = bool(tgt) and state(hub_dir, tgt) in (view.PUBLISHED, view.SUPERSEDED)
+        target_published = bool(tgt) and in_files(hub_dir, tgt)
     if decision == "reject":
         with ensure(hub_dir).begin() as c:
             n = c.execute(learnings.update().where(learnings.c.id == ch["id"], learnings.c.status == "pending",
@@ -523,6 +557,8 @@ def change(hub_dir: Path, lid: int, *, actor: str, action: str, new_text: str | 
     if ch["status"] != "approved":
         raise LearningError(f"This learning is {ch['status']}. Only approved learnings can be edited or stopped.", code="invalid_state", status=409)
     st = state(hub_dir, ch)
+    if st == view.LIVE and in_files(hub_dir, ch, st):
+        st = view.PUBLISHED      # in the repository's files, though not in the copy here yet
     if action == "retire":
         if st == view.PUBLISHED:
             # Its text is in the file: the retire takes it back out.
@@ -669,13 +705,14 @@ def due_end_dates(hub_dir: Path) -> list[dict]:
         if waiting:
             continue
         try:
+            published = in_files(hub_dir, ch) and state(hub_dir, ch) != view.SUPERSEDED
             # Filed by Hubzoid itself: the proposer may have left, and a reviewer decides either way.
             out.append(_change_suggestion(hub_dir, ch, actor="hubzoid", via="system", kind="remove",
                                           find=ch["new_text"], new=None, title=f"Retire: {ch['title']}"[:300],
                                           why="Its end date passed.", present=True, credential="",
                                           approve_now=False, origin="unknown", conversation_id=None,
-                                          published=state(hub_dir, ch) == view.PUBLISHED)
-                       if state(hub_dir, ch) == view.PUBLISHED else
+                                          published=True)
+                       if published else
                        _change_suggestion(hub_dir, ch, actor="hubzoid", via="system", kind=ch["kind"],
                                           find=ch["find_text"], new=ch["new_text"],
                                           title=f"Retire: {ch['title']}"[:300], why="Its end date passed.",

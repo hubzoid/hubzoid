@@ -23,6 +23,7 @@
 """
 from __future__ import annotations
 
+import logging
 import time
 
 from fastapi import FastAPI, Request
@@ -33,6 +34,8 @@ from ..chat.common import db
 from ..chat.engine_routes import read_json
 from ..control.http import error
 from . import log as activity, publisher, service, settings as switches
+
+logger = logging.getLogger(__name__)
 
 
 def _first_line(text) -> str:
@@ -156,7 +159,20 @@ def mount(app: FastAPI, ctx) -> None:
         _user, email = await who(request)
         if not await db(service.can_review_any, hub_dir, email):
             raise error(403, "permission_denied", "Only reviewers and managers can see the history.")
-        return {"items": await db(activity.history, hub_dir, kind=kind or None, target=target, before_id=before)}
+        items = await db(activity.history, hub_dir, kind=kind or None, target=target, before_id=before)
+        # Agent changes are named, not shown as a bare "approved".
+        ids = [r["target"] for r in items if r.get("kind") == "hub_change" and r.get("target")]
+        if ids:
+            try:
+                from ..hub_changes import service as hc
+
+                named = await db(hc.titles, hub_dir, ids)
+                for r in items:
+                    if r.get("kind") == "hub_change" and str(r.get("target") or "").isdigit():
+                        r["title"] = named.get(int(r["target"]))
+            except Exception:  # noqa: BLE001 - history still shows without titles
+                logger.warning("learnings: could not name agent changes in the history", exc_info=True)
+        return {"items": items}
 
     @app.get("/api/learnings/history/export")
     async def history_export(request: Request):
@@ -183,6 +199,12 @@ def mount(app: FastAPI, ctx) -> None:
         user, email = await who(request, mutation=True)
         body = await read_json(request)
         path = str(body.get("file") or body.get("path") or "")
+        if path:
+            # "pricing" names a note: its file, or a new one.
+            try:
+                path = await db(service.resolve_note, hub_dir, path)
+            except service.LearningError as exc:
+                raise _err(exc)
         if not path and body.get("topic"):
             from .tools import _slug
 

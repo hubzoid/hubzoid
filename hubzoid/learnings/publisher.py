@@ -46,6 +46,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path, PurePosixPath
 
 import sqlalchemy as sa
@@ -84,22 +85,39 @@ class GitFailed(Exception):
 
 
 # -- where it publishes ------------------------------------------------------------------
-def target(hub_dir: Path) -> dict:
+def target(hub_dir: Path, *, cached: bool = False) -> dict:
     """Where learnings publish. Builder or operator setup, never a reviewer's choice:
     the hub's own checkout, or on a hub built into an image the deployment settings
-    ``HUBZOID_LEARNINGS_REPO`` (and ``_BRANCH``, ``_SUBDIR``)."""
+    ``HUBZOID_LEARNINGS_REPO`` (and ``_BRANCH``, ``_SUBDIR``).
+
+    ``login`` says how Git signs in: ``token`` (``HUBZOID_LEARNINGS_TOKEN``),
+    ``machine`` (no token, publishing to the hub's own checkout: this machine's own
+    Git login, as a plain ``git push`` from that folder would) or None.
+
+    ``cached`` is for display only (lists call this per row). Anything that writes
+    or chooses where to write asks again."""
     hub_dir = Path(hub_dir).resolve()
+    if cached:
+        key = (str(hub_dir), *(os.environ.get(k) or "" for k in _TARGET_ENV))
+        hit = _target_cache.get(key)
+        if hit and hit[0] > time.monotonic():
+            return dict(hit[1])
+        out = target(hub_dir)
+        _target_cache[key] = (time.monotonic() + TARGET_CACHE_SECONDS, dict(out))
+        return out
     lim = switches.limits(hub_dir)
     url = (os.environ.get("HUBZOID_LEARNINGS_REPO") or "").strip()
+    token = bool(os.environ.get("HUBZOID_LEARNINGS_TOKEN"))
     out = {"mode": "none", "url": None, "branch": None, "subdir": "", "repo": None, "hub": hub_id(hub_dir),
            "publish": lim.publish, "publish_branch": lim.publish_branch or None,
-           "token": bool(os.environ.get("HUBZOID_LEARNINGS_TOKEN"))}
+           "token": token, "login": "token" if token else None}
     top = _toplevel(hub_dir)
     if top is not None:
         out["repo"] = str(top)
         out["subdir"] = hub_dir.relative_to(top).as_posix() if hub_dir != top else ""
     if url:
-        out.update(mode="push", url=url, branch=(os.environ.get("HUBZOID_LEARNINGS_BRANCH") or "main").strip(),
+        out.update(mode="push", url=_https_for_token(url) if token else url,
+                   branch=(os.environ.get("HUBZOID_LEARNINGS_BRANCH") or "main").strip(),
                    subdir=(os.environ.get("HUBZOID_LEARNINGS_SUBDIR") or out["subdir"]).strip().strip("/"))
         return out
     if top is None:
@@ -110,10 +128,36 @@ def target(hub_dir: Path) -> dict:
     if remote:
         remote_url = _plain(top, "remote", "get-url", remote)
         merge = _plain(top, "config", f"branch.{branch}.merge") or f"refs/heads/{branch}"
-        out.update(mode="push", url=remote_url, remote=remote, branch=merge.removeprefix("refs/heads/") or branch)
+        out.update(mode="push", url=_https_for_token(remote_url) if token else remote_url, remote=remote,
+                   branch=merge.removeprefix("refs/heads/") or branch,
+                   # No token: the hub's own checkout pushes with this machine's own
+                   # Git login. A hub built into an image (HUBZOID_LEARNINGS_REPO) never does.
+                   login="token" if token else "machine")
     else:
-        out.update(mode="local", branch=branch or None)
+        out.update(mode="local", branch=branch or None, login=None)
     return out
+
+
+TARGET_CACHE_SECONDS = 10
+_TARGET_ENV = ("HUBZOID_LEARNINGS_REPO", "HUBZOID_LEARNINGS_BRANCH", "HUBZOID_LEARNINGS_SUBDIR",
+               "HUBZOID_LEARNINGS_TOKEN")
+_target_cache: dict[tuple, tuple[float, dict]] = {}
+
+
+def _https_for_token(url: str) -> str:
+    """A token signs in over HTTPS only: a GitHub SSH address becomes its HTTPS one."""
+    if not _remote_address(url):
+        return url
+    repo = _github_repo(url)
+    return f"https://github.com/{repo}.git" if repo else url
+
+
+def destination(t: dict) -> str:
+    """What one attempt reached: the address, the hub's folder and the base branch.
+    Evidence that a learning was saved counts only for the same destination."""
+    if t["mode"] == "local":
+        return f"local:{t.get('repo')}|{t.get('subdir') or ''}|{t.get('branch') or ''}"
+    return f"{_safe_url(t.get('url'))}|{t.get('subdir') or ''}|{t.get('branch') or 'main'}"
 
 
 def publish_branch(t: dict) -> str:
@@ -143,12 +187,14 @@ def _by_pull_request(t: dict) -> bool:
     return t["publish"] == "pull_request" or (t["publish"] == "auto" and bool(t.get("publish_branch")))
 
 
-def describe(hub_dir: Path) -> str:
-    t = target(hub_dir)
+def describe(hub_dir: Path, t: dict | None = None) -> str:
+    t = t or target(hub_dir)
     if t["mode"] == "push":
         where = _safe_url(t["url"])
         b = publish_branch(t) if _by_pull_request(t) else t["branch"]
-        return f"{where}, branch {b}" + (f", folder {t['subdir']}" if t["subdir"] else "")
+        login = ", with this machine's Git login" if t.get("login") == "machine" else (
+            ", with HUBZOID_LEARNINGS_TOKEN" if t.get("login") == "token" else "")
+        return f"{where}, branch {b}" + (f", folder {t['subdir']}" if t["subdir"] else "") + login
     if t["mode"] == "local":
         return f"a local commit in {t['repo']} (no remote)"
     return "nowhere yet: the hub folder is not a Git repository (learnings still work from the database)"
@@ -177,28 +223,64 @@ def _toplevel(path: Path) -> Path | None:
     return Path(out).resolve() if out else None
 
 
-def _env(askpass: str | None, *, local: bool) -> dict:
-    env = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "TMPDIR", "SYSTEMROOT")}
+def _env(askpass: str | None, *, local: bool, machine: list[tuple[str, str]] | None = None) -> dict:
+    """Git's environment: no hooks, no system or global configuration, no prompts.
+
+    ``machine`` is this machine's own sign-in, for the hub's own checkout with no
+    token: only its ``credential.*`` settings (read from the machine's Git
+    configuration) and the SSH agent. Nothing else from that configuration
+    applies, so no filters, hooks or aliases from it run."""
+    keep = ("PATH", "LANG", "TMPDIR", "SYSTEMROOT")
+    if machine is not None:
+        keep += ("SSH_AUTH_SOCK", "XDG_CONFIG_HOME", "GH_CONFIG_DIR", "USER", "LOGNAME")
+    env = {k: v for k, v in os.environ.items() if k in keep}
     env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
                 "HOME": os.environ.get("HOME", "/"), "GIT_ASKPASS": askpass or "", "SSH_ASKPASS": "",
                 "GIT_AUTHOR_NAME": AUTHOR[0], "GIT_AUTHOR_EMAIL": AUTHOR[1],
                 "GIT_COMMITTER_NAME": AUTHOR[0], "GIT_COMMITTER_EMAIL": AUTHOR[1]})
     pairs = [("core.hooksPath", os.devnull), ("core.fsmonitor", "false"), ("commit.gpgSign", "false"),
-             ("credential.helper", ""), ("protocol.file.allow", "always" if local else "user"),
-             ("protocol.ext.allow", "never"), ("protocol.ssh.allow", "never"), ("protocol.git.allow", "never"),
+             ("protocol.file.allow", "always" if local else "user"),
+             ("protocol.ext.allow", "never"), ("protocol.git.allow", "never"),
              ("http.followRedirects", "false")]
+    if machine is None:
+        pairs += [("credential.helper", ""), ("protocol.ssh.allow", "never")]
+    else:
+        # SSH never asks: an unknown host or a locked key fails instead of waiting.
+        env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
+        pairs += [("protocol.ssh.allow", "always"), *machine]
     env["GIT_CONFIG_COUNT"] = str(len(pairs))
     for i, (k, v) in enumerate(pairs):
         env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = k, v
     return env
 
 
+def _machine_credentials(top: str | Path | None) -> list[tuple[str, str]]:
+    """This machine's ``credential.*`` settings, in order, as a plain ``git push``
+    from the hub's folder would use them. Only read, never run here."""
+    try:
+        r = subprocess.run(["git", "-C", str(top or "."), "config", "--null", "--get-regexp", r"^credential\."],
+                           capture_output=True, text=True, timeout=10,
+                           env={k: v for k, v in os.environ.items()
+                                if k in ("PATH", "HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_NOSYSTEM",
+                                         "GIT_CONFIG_SYSTEM", "GIT_CONFIG_GLOBAL")})
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    out = []
+    for entry in r.stdout.split("\0"):
+        key, _, value = entry.partition("\n")
+        if key:
+            out.append((key, value))
+    return out
+
+
 @contextlib.contextmanager
-def _git_session(url: str | None):
+def _git_session(url: str | None, t: dict | None = None):
     """A Git environment for one attempt, with a one-time askpass helper when a
-    key is set. The helper reads the key from its environment and is deleted after."""
+    key is set. The helper reads the key from its environment and is deleted after.
+    With no key, the hub's own checkout signs in as this machine (``login``
+    ``machine`` in ``target``)."""
     token = os.environ.get("HUBZOID_LEARNINGS_TOKEN") or ""
-    local = bool(url) and not str(url).startswith(("https://", "http://"))
+    local = bool(url) and not str(url).startswith(("https://", "http://")) and not _remote_address(url)
     tmp = tempfile.mkdtemp(prefix="hz-askpass-")
     helper = None
     try:
@@ -207,12 +289,23 @@ def _git_session(url: str | None):
             with open(helper, "w") as fh:
                 fh.write('#!/bin/sh\ncase "$1" in *sername*) echo "x-access-token";; *) echo "$HZ_PUSH_KEY";; esac\n')
             os.chmod(helper, 0o700)
-        env = _env(helper, local=local)
+        machine = None
+        if not token and not local and t is not None and t.get("login") == "machine":
+            machine = _machine_credentials(t.get("repo"))
+        env = _env(helper, local=local, machine=machine)
         if helper:
             env["HZ_PUSH_KEY"] = token
         yield env, [token] if token else []
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _remote_address(url: str | None) -> bool:
+    """An SSH address (``git@host:owner/name`` or ``ssh://``), not a folder."""
+    import re
+
+    u = str(url or "")
+    return u.startswith("ssh://") or bool(re.match(r"^[\w.-]+@[\w.-]+:", u))
 
 
 def _git(cwd: Path, env: dict, secrets: list[str], *args, timeout: int = GIT_TIMEOUT) -> str:
@@ -458,6 +551,10 @@ def queue(hub_dir: Path, *, requested_by: str = "") -> int | None:
     """Ask for a publish. One waiting attempt at most; it runs in the background."""
     if not switches.on(hub_dir, "publishing"):
         return None
+    if target(hub_dir)["mode"] == "none":
+        # No Git folder: learnings are kept in the agent, which is fine. Nothing
+        # to attempt, so nothing is recorded as Blocked (``run_now`` still says why).
+        return None
     hid = hub_id(hub_dir)
     with ensure(hub_dir).begin() as c:
         row = c.execute(sa.select(publishes.c.id).where(publishes.c.hub_id == hid,
@@ -523,7 +620,23 @@ def run_now(hub_dir: Path, *, actor: str, dry_run: bool = False) -> dict:
     return _attempt(hub_dir, pid, requested_by=actor)
 
 
-def _finish(hub_dir: Path, pid: int, state: str, **values) -> dict:
+def _items(snap: dict, t: dict, left_out: list[dict], *, reached: bool) -> str:
+    """What one attempt covered. When it reached the base branch (pushed there,
+    committed, or nothing left to write) each learning it holds, apart from those
+    left out, is marked saved for that destination: evidence ``is_saved`` reads."""
+    left = {x["id"] for x in left_out if "id" in x}
+    dest = destination(t)
+    out = []
+    for m in snap["meta"]:
+        m = dict(m)
+        if reached and m["kind"] == "learning" and m["id"] not in left:
+            m.update(saved=True, dest=dest)
+        out.append(m)
+    return json.dumps(out)
+
+
+def _finish(hub_dir: Path, pid: int, state: str, *, branch_only: bool = False, **values) -> dict:
+    _saved_cache.pop(str(Path(hub_dir).resolve()), None)
     with ensure(hub_dir).begin() as c:
         c.execute(publishes.update().where(publishes.c.id == pid).values(state=state, finished_at=now(), **values))
         r = c.execute(sa.select(publishes).where(publishes.c.id == pid)).first()
@@ -532,7 +645,9 @@ def _finish(hub_dir: Path, pid: int, state: str, **values) -> dict:
         detail["commit"] = values["commit_sha"]
     if values.get("problem"):
         detail["problem"] = values["problem"][:300]
-    activity.record(hub_dir, actor="hubzoid", via="publisher", action=f"publish_{state}", kind="publish",
+    # A push to the publish branch is out for review, not in the files yet.
+    action = "publish_branch" if state == "pushed" and branch_only else f"publish_{state}"
+    activity.record(hub_dir, actor="hubzoid", via="publisher", action=action, kind="publish",
                     target=pid, detail=detail)
     return public(r)
 
@@ -596,7 +711,7 @@ def _local(hub_dir: Path, pid: int, t: dict) -> dict:
         written = [w for w in written if not w.get("landed")]
         if not files:
             _mark_changes_applied(hub_dir, snap, done, None)
-            return _finish(hub_dir, pid, "nothing", target="local", items_json=json.dumps(snap["meta"]),
+            return _finish(hub_dir, pid, "nothing", target="local", items_json=_items(snap, t, left_out, reached=True),
                            problem=_left(left_out))
         rels = [f"{sub}/{r}" if sub else r for r in files]
         dirty = _git(top, env, secrets, "status", "--porcelain", "--", *rels).strip()
@@ -615,7 +730,7 @@ def _local(hub_dir: Path, pid: int, t: dict) -> dict:
     _mark_changes_applied(hub_dir, snap, written, sha)
     view.invalidate(hub_dir)
     return _finish(hub_dir, pid, "committed", target="local", branch=t.get("branch"), commit_sha=sha,
-                   items_json=json.dumps(snap["meta"]), problem=_left(left_out))
+                   items_json=_items(snap, t, left_out, reached=True), problem=_left(left_out))
 
 
 def _push(hub_dir: Path, pid: int, t: dict) -> dict:
@@ -623,7 +738,7 @@ def _push(hub_dir: Path, pid: int, t: dict) -> dict:
     pub = publish_branch(t) if _by_pull_request(t) else None
     tmp = Path(tempfile.mkdtemp(prefix="hz-publish-"))
     try:
-        with _git_session(url) as (env, secrets):
+        with _git_session(url, t) as (env, secrets):
             for attempt in range(5):
                 _beat(hub_dir, pid)
                 snap = snapshot(hub_dir)
@@ -655,8 +770,12 @@ def _push(hub_dir: Path, pid: int, t: dict) -> dict:
                         # Nothing differs from main: the publish branch follows main
                         # (a learning retired before its merge leaves it).
                         sha = _push_publish_branch(work, env, secrets, pub, only_if_exists=True)
+                    # Nothing differs from the base branch: what is approved is there
+                    # (a pull request merged). The hub's own folder follows it.
+                    ff = _fast_forward(hub_dir, t) if pub else None
                     return _finish(hub_dir, pid, "nothing", target=_safe_url(url), branch=pub or branch,
-                                   commit_sha=sha, items_json=json.dumps(snap["meta"]), problem=_left(left_out))
+                                   commit_sha=sha, items_json=_items(snap, t, left_out, reached=True),
+                                   problem="; ".join(x for x in (_left(left_out), ff) if x) or None)
                 check_diff(root, files, snap, landed)
                 rels = _write(root, files)
                 rels = [f"{sub}/{r}" if sub else r for r in rels]
@@ -690,7 +809,7 @@ def _push(hub_dir: Path, pid: int, t: dict) -> dict:
         if pub:
             # With a publish branch the changes are not in main until the pull
             # request merges: they stay queued, and every attempt includes them again.
-            link, note = _pull_request(t, pub, branch, message)
+            link, note = _pull_request(t, pub, branch, message, env=env)
             where = link or where
             problem = "; ".join(x for x in (problem, note) if x)
         else:
@@ -700,7 +819,8 @@ def _push(hub_dir: Path, pid: int, t: dict) -> dict:
                 problem = "; ".join(x for x in (problem, ff) if x)
         view.invalidate(hub_dir)
         return _finish(hub_dir, pid, "pushed", target=where, branch=pub or branch, commit_sha=sha,
-                       items_json=json.dumps(snap["meta"]), problem=problem or None)
+                       items_json=_items(snap, t, left_out, reached=not pub), problem=problem or None,
+                       branch_only=bool(pub))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -722,25 +842,62 @@ def _beat(hub_dir: Path, pid: int) -> None:
 
 # -- the pull request ----------------------------------------------------------------------
 def _github_repo(url: str | None) -> str | None:
-    """``owner/name`` for a github.com HTTPS address, else None."""
+    """``owner/name`` for a github.com address (HTTPS or SSH), else None."""
     import re
 
-    m = re.match(r"https://(?:[^/@]*@)?github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$", (url or "").strip())
+    u = (url or "").strip()
+    m = (re.match(r"https://(?:[^/@]*@)?github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$", u)
+         or re.match(r"(?:ssh://)?[\w.-]+@github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$", u))
     return f"{m.group(1)}/{m.group(2)}" if m else None
 
 
-def _pull_request(t: dict, pub: str, base: str, message: str) -> tuple[str | None, str | None]:
+def _api_url() -> str:
+    return (os.environ.get("HUBZOID_GITHUB_API_URL") or "https://api.github.com").rstrip("/")
+
+
+def _machine_token(repo: str, env: dict | None) -> str:
+    """The key this machine's own Git login holds for github.com, asked from its
+    credential helper for exactly this repository. Only for the real GitHub API
+    (or a test one on this machine), never logged, never kept."""
+    from urllib.parse import urlparse
+
+    api = urlparse(_api_url())
+    if not env or not (api.hostname == "api.github.com" or api.hostname in ("127.0.0.1", "localhost", "::1")):
+        return ""
+    host = "github.com" if api.hostname == "api.github.com" else f"{api.hostname}:{api.port}" if api.port else api.hostname
+    proto = "https" if api.hostname == "api.github.com" else api.scheme
+    try:
+        r = subprocess.run(["git", "credential", "fill"], capture_output=True, text=True, timeout=20, env=env,
+                           input=f"protocol={proto}\nhost={host}\npath={repo}.git\n\n")
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if r.returncode != 0:
+        return ""
+    for line in r.stdout.splitlines():
+        if line.startswith("password="):
+            return line.split("=", 1)[1].strip()
+    return ""
+
+
+def _pull_request(t: dict, pub: str, base: str, message: str, *, env: dict | None = None
+                  ) -> tuple[str | None, str | None]:
     """Open the pull request for the publish branch when there is none, and label
     it so the repository's own automation can recognise it. GitHub only, with the
-    push key. Returns its link, or a note saying what a person does. Never raises:
-    the branch is pushed either way. Merging is the repository's job."""
+    push key or, on the hub's own checkout, this machine's own Git login. Returns
+    its link, or a note saying what a person does. Never raises: the branch is
+    pushed either way. Merging is the repository's job."""
     repo = _github_repo(t.get("url"))
+    if not repo:
+        return None, None      # another host: the branch is ready for a person
     token = os.environ.get("HUBZOID_LEARNINGS_TOKEN") or ""
-    if not repo or not token:
-        return None, None      # another host, or no key: the branch is ready for a person
+    if not token and t.get("login") == "machine":
+        token = _machine_token(repo, env)
+    if not token:
+        return None, (f"Branch {pub} is pushed. Open the pull request: "
+                      f"https://github.com/{repo}/compare/{base}...{pub}?expand=1")
     import httpx
 
-    api = (os.environ.get("HUBZOID_GITHUB_API_URL") or "https://api.github.com").rstrip("/")
+    api = _api_url()
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "hubzoid"}
     owner = repo.split("/")[0]
@@ -805,7 +962,7 @@ def _fast_forward(hub_dir: Path, t: dict) -> str | None:
     from ..hub_changes.service import write_lock
 
     top = Path(t["repo"])
-    with write_lock(hub_dir), _repo_lock(top), _git_session(t["url"]) as (env, secrets):
+    with write_lock(hub_dir), _repo_lock(top), _git_session(t["url"], t) as (env, secrets):
         try:
             if _git(top, env, secrets, "status", "--porcelain", "--untracked-files=no").strip():
                 return "The hub folder has local changes, so it was not moved to the published commit."
@@ -872,26 +1029,105 @@ def last_finished(hub_dir: Path) -> dict | None:
     return public(r) if r else None
 
 
+def hosted(t: dict) -> bool:
+    """Publishing goes to a repository this copy is not a checkout of (a hub built
+    into an image, ``HUBZOID_LEARNINGS_REPO``): the files here lag behind it."""
+    return t["mode"] == "push" and not t.get("remote")
+
+
+def kept(hub_dir: Path, t: dict | None = None) -> bool:
+    """Learnings stay in the agent only: publishing is off, or the hub folder is
+    not a Git repository. That is a choice, not a problem."""
+    if not switches.on(hub_dir, "publishing"):
+        return True
+    return (t or target(hub_dir, cached=True))["mode"] == "none"
+
+
 def blocked(hub_dir: Path) -> bool:
+    """The last attempt could not save. Never when there is nowhere to save to."""
     try:
+        if kept(hub_dir):
+            return False
         last = last_finished(hub_dir)
     except Exception:  # noqa: BLE001
         return False
     return bool(last and last["state"] in ("blocked", "failed"))
 
 
+SAVED_CACHE_SECONDS = 5
+SAVED_LOOKBACK = 200
+_saved_cache: dict[str, tuple[float, str, frozenset]] = {}
+
+
+def saved_keys(hub_dir: Path, *, fresh: bool = False) -> frozenset:
+    """``(id, revision, digest)`` of every learning a recent attempt saved to the
+    destination publishing goes to now: recorded per item by ``_items``. Rows from
+    before 2.2.1 carry no such mark and never count."""
+    key = str(Path(hub_dir).resolve())
+    t = target(hub_dir, cached=not fresh)
+    if not hosted(t):
+        # The copy here is the hub's own checkout: its files say what is saved.
+        return frozenset()
+    dest = destination(t)
+    hit = _saved_cache.get(key)
+    if not fresh and hit and hit[0] > time.monotonic() and hit[1] == dest:
+        return hit[2]
+    out = set()
+    with ensure(hub_dir).connect() as c:
+        rows = c.execute(sa.select(publishes.c.items_json).where(
+            publishes.c.hub_id == hub_id(hub_dir), publishes.c.state.in_(("pushed", "committed", "nothing")),
+            publishes.c.items_json.is_not(None)).order_by(publishes.c.id.desc()).limit(SAVED_LOOKBACK)).all()
+    for (raw,) in rows:
+        try:
+            items = json.loads(raw)
+        except ValueError:
+            continue
+        for m in items:
+            if m.get("saved") is True and m.get("dest") == dest and m.get("kind") == "learning":
+                out.add((m["id"], m.get("revision"), m.get("digest")))
+    got = frozenset(out)
+    _saved_cache[key] = (time.monotonic() + SAVED_CACHE_SECONDS, dest, got)
+    return got
+
+
+def is_saved(hub_dir: Path, ch: dict, *, fresh: bool = False) -> bool:
+    """This revision of the learning reached the files publishing writes to, even
+    when the copy this process reads (a hub built into an image) does not show it yet."""
+    try:
+        return (ch["id"], ch.get("revision"), ch.get("digest")) in saved_keys(hub_dir, fresh=fresh)
+    except Exception:  # noqa: BLE001 - a status line, never an error
+        logger.debug("publisher: could not read saved evidence", exc_info=True)
+        return False
+
+
 def status(hub_dir: Path) -> dict:
     t = target(hub_dir)
     waiting = 0
+    saved = saved_keys(hub_dir)
     for rel, items in view.all_approved(hub_dir).items():
         try:
             from .service import file_body
 
             body = file_body(hub_dir, rel)
             st = view.apply(body or "", items)[1] if body is not None else {i.id: view.LIVE for i in items}
-            waiting += sum(1 for s in st.values() if s == view.LIVE)
+            meta = {i.id: i for i in items}
+            for iid, s in st.items():
+                if s != view.LIVE:
+                    continue
+                i = meta.get(iid)
+                if i is not None and any(k[0] == iid and k[1] == i.revision for k in saved):
+                    continue
+                waiting += 1
         except Exception:  # noqa: BLE001
             continue
+    changes = 0
+    if t["mode"] != "none" and switches.on(hub_dir, "publishing"):
+        try:
+            from ..hub_changes import service as hc
+
+            changes = len(hc.list_(hub_dir, status="queued", limit=None))
+        except Exception:  # noqa: BLE001
+            changes = 0
     last = last_finished(hub_dir)
     # What is approved sits on a publish branch until someone (or the
     # repository's own automation) merges it: say so, with the pull request.
@@ -901,9 +1137,12 @@ def status(hub_dir: Path) -> dict:
         link = last.get("target") or ""
         merge = {"branch": last["branch"], "into": t.get("branch") or "main",
                  "pull_request": link if "/pull/" in link else None}
-    return {"on": switches.on(hub_dir, "publishing"), "where": describe(hub_dir), "mode": t["mode"],
+    is_kept = kept(hub_dir, t)
+    return {"on": switches.on(hub_dir, "publishing"), "where": describe(hub_dir, t), "mode": t["mode"],
+            "login": t.get("login"), "kept": is_kept,
             "branch": (publish_branch(t) if t["mode"] == "push" and _by_pull_request(t) else t.get("branch")),
-            "waiting": waiting, "waiting_for_merge": merge,
+            "waiting": waiting + changes, "waiting_learnings": waiting, "waiting_changes": changes,
+            "waiting_for_merge": merge, "stuck": (not is_kept) and bool(last and last["state"] in ("blocked", "failed")),
             "last": last, "push_setting_ignored": bool(os.environ.get("HUBZOID_HUB_CHANGES_PUSH"))
             and switches.on(hub_dir, "publishing")}
 
@@ -939,7 +1178,10 @@ def retry_waiting(hub_dir: Path, *, every: float = 6 * 3600) -> int | None:
         return None
     from ..hub_changes import service as hc
 
-    if not hc.list_(hub_dir, status="queued", limit=1):
+    # Something waits on a pull request: a queued hub change, or learnings on the
+    # publish branch. The next attempt sees whether it merged and marks it saved.
+    on_branch = last.state == "pushed" and last.branch and last.branch != (target(hub_dir)["branch"] or "main")
+    if not on_branch and not hc.list_(hub_dir, status="queued", limit=1):
         return None
     return queue(hub_dir, requested_by="hubzoid")
 
@@ -968,7 +1210,7 @@ def recover(hub_dir: Path, *, abandoned_after: float = ABANDONED_AFTER) -> None:
         if t["mode"] == "push":
             tmp = Path(tempfile.mkdtemp(prefix="hz-recover-"))
             try:
-                with _git_session(t["url"]) as (env, secrets):
+                with _git_session(t["url"], t) as (env, secrets):
                     # The commit is on the branch itself, or on the publish branch
                     # (set, or fallen back to when the push was refused).
                     for n, b in enumerate((t["branch"] or "main", publish_branch(t))):
