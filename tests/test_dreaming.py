@@ -90,7 +90,7 @@ def test_gate_then_one_proposal_and_never_twice(hub, monkeypatch):
     _corrections(hub, 2, ["ana", "ben"])
     low = dream.run_now(hub, requested_by="admin@localhost")
     assert low["summary"]["result"] == "not enough evidence"
-    assert any("seen 2 times" in p and "needs 3" in p for p in low["summary"]["progress"]) and fake.calls == []
+    assert any("seen twice" in p and "needs 3 times" in p for p in low["summary"]["progress"]) and fake.calls == []
     _corrections(hub, 1, ["ana"], start=10)
     out = dream.run_now(hub, requested_by="admin@localhost", since_days=30)
     assert out["state"] == "done", out

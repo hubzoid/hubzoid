@@ -191,7 +191,7 @@ function ReadLog({ base }: { base: string }) {
               <span className="text-mute">
                 {R.chats(r.conversations.length)}
                 {r.messages ? ` · ${R.messages(r.messages)}` : ""}
-                {r.query ? ` · “${r.query}”` : ""}
+                {r.query ? ` · ${queryText(r.query)}` : ""}
               </span>
             </li>
           ))}
@@ -202,4 +202,13 @@ function ReadLog({ base }: { base: string }) {
       </Button>
     </div>
   );
+}
+
+/** A logged search in words: "filter:correction" reads "Corrected chats", the
+ *  words searched for stay quoted. */
+function queryText(q: string): string {
+  const parts = q.split(" ");
+  const filters = parts.filter((w) => w.startsWith("filter:")).map((w) => R.filterChats[w.slice(7)] ?? w.slice(7));
+  const words = parts.filter((w) => !w.startsWith("filter:")).join(" ").trim();
+  return [...filters, words ? `“${words}”` : ""].filter(Boolean).join(" · ");
 }

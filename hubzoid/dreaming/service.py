@@ -381,6 +381,14 @@ def _one_person_hub(hub_dir: Path, accounts: set) -> bool:
         return False
 
 
+def _times(n: int) -> str:
+    return "once" if n == 1 else "twice" if n == 2 else f"{n} times"
+
+
+def _people(n: int) -> str:
+    return f"{n} {'person' if n == 1 else 'people'}"
+
+
 def gate(hub_dir: Path, topic: str, incs: list[dict]) -> tuple[bool, str]:
     """Enough independent evidence to propose a shared change?"""
     from ..learnings import settings as switches
@@ -391,14 +399,15 @@ def gate(hub_dir: Path, topic: str, incs: list[dict]) -> tuple[bool, str]:
     people = set().union(*(i["accounts"] for i in recent)) if recent else set()
     people.discard(None)
     if topic == "unknown":
-        return False, "No clear subject yet"
+        n = len(recent)
+        return False, f"No clear subject yet ({n} {'chat' if n == 1 else 'chats'})"
     if _one_person_hub(hub_dir, people):
         need = 2
         ok = len(recent) >= need
-        return ok, f"{topic}: seen {len(recent)} times, needs {need}"
+        return ok, f"{topic}: seen {_times(len(recent))}, needs {_times(need)}"
     ok = len(recent) >= lim.min_incidents and len(people) >= lim.min_people
-    return ok, (f"{topic}: seen {len(recent)} times by {len(people)} "
-                f"{'person' if len(people) == 1 else 'people'}, needs {lim.min_incidents} times by {lim.min_people}")
+    return ok, (f"{topic}: seen {_times(len(recent))} by {_people(len(people))}, "
+                f"needs {_times(lim.min_incidents)} by {_people(lim.min_people)}")
 
 
 # -- topics ------------------------------------------------------------------------------------
@@ -536,8 +545,7 @@ def propose(hub_dir: Path, topic: str, planned: dict, run: dict, incs: list[dict
     title = _clean_sentence(edit.get("title") or f"Update {topic}", 300) or f"Update {topic}"
     people = len(set().union(*(i["accounts"] for i in incs)))
     # The counts come from the evidence, never from the model's wording.
-    why = (f"Seen {len(incs)} {'time' if len(incs) == 1 else 'times'} by {people} "
-           f"{'person' if people == 1 else 'people'}. " + (_clean_sentence(edit.get("why")) or ""))
+    why = (f"Seen {_times(len(incs))} by {_people(people)}. " + (_clean_sentence(edit.get("why")) or ""))
     try:
         ch = ls.suggest(hub_dir, actor="", via="dreaming", path=planned["path"], kind=kind, title=title,
                         find_text=edit.get("find_text") if kind != "add" else None,

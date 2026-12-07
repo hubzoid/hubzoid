@@ -35,7 +35,7 @@ export function BasedOnAction() {
       toast(out.recorded ? G.wrongSent : out.message ?? G.wrongSent);
       setSent((s) => new Set(s).add(path));
     } catch (e) {
-      toast(e instanceof ApiError && e.hasServerMessage ? e.message : t.learning.unknownOutcome);
+      toast(e instanceof ApiError && e.hasServerMessage ? e.message : t.learning.unknownOutcome, "error");
     }
   };
   return (
@@ -53,8 +53,7 @@ export function BasedOnAction() {
               {items.map((it) => (
                 <li key={it.path} className="flex items-start justify-between gap-3 py-2" data-testid="based-on-item">
                   <div className="min-w-0">
-                    <div className="truncate text-[13px] text-ink">{fileName(it.path)}</div>
-                    <div className="truncate font-mono text-[11.5px] text-mute">{it.path}</div>
+                    <div className="truncate text-[13px] text-ink" title={it.path}>{fileName(it.path)}</div>
                     {(it.changed_since || it.learnings.length > 0) && (
                       <div className="text-[12px] text-mute">
                         {it.changed_since ? G.changedSince : null}

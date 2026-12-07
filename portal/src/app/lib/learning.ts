@@ -60,7 +60,14 @@ export type Publish = {
   where: string;
   mode: string;
   branch: string | null;
+  /** Approved learnings and agent changes not in the files yet. */
   waiting: number;
+  /** Learnings stay in the agent only: publishing is off, or no Git folder. A choice, not a problem. */
+  kept?: boolean;
+  /** The last try could not save. Never set when kept. */
+  stuck?: boolean;
+  /** How Git signs in: "token", "machine" (this machine's own Git login) or null. */
+  login?: string | null;
   /** Set while approved changes are out for review and not in the files yet. */
   waiting_for_merge?: object | null;
   last: { at?: number; state?: string; problem?: string | null } | null;
@@ -122,6 +129,8 @@ export type HistoryRow = {
   target: string | null;
   refused: boolean;
   detail: Record<string, unknown> | null;
+  /** An agent change's title (kind "hub_change"). */
+  title?: string | null;
 };
 
 export type DreamStatus = {
@@ -147,7 +156,7 @@ export type DreamRun = {
   problem?: string | null;
   summary?: {
     result?: string;
-    proposed?: { learning_id: number; topic?: string }[];
+    proposed?: { learning_id: number; topic?: string; title?: string }[];
     questions?: { topic: string; question: string }[];
     progress?: string[];
     topics_ready?: string[];

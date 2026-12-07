@@ -75,21 +75,49 @@ def _esc(s: str) -> str:
     return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def note_name(path: str) -> str:
+    """``knowledge/delivery-times.md`` reads as "Delivery times" (as in the web app)."""
+    parts = [x for x in str(path or "").split("/") if x]
+    base = (parts[-1] if parts else str(path or "")).removesuffix(".md")
+    if base.upper() == "AGENTS":
+        return "Instructions"
+    if base.upper() == "SKILL" and len(parts) > 1:
+        return note_name("/".join(parts[:-1]))
+    words = base.replace("-", " ").replace("_", " ").strip()
+    return words[:1].upper() + words[1:]
+
+
+def _person(email: str | None, source: str | None = None) -> str:
+    if source == "dreaming" or (email or "").startswith("hubzoid-dreaming"):
+        return "Dreaming"
+    return (email or "someone").split("@")[0]
+
+
+def change_text(ch: dict) -> str:
+    """The change in plain text, "Now:" and "After:", never a diff."""
+    def quote(t: str | None) -> str:
+        return "\n".join("> " + _esc(line) for line in (t or "").strip().splitlines()) or "> "
+
+    if ch["kind"] == "add":
+        return "*Adds:*\n" + quote(ch.get("new_text"))
+    if ch["kind"] == "remove":
+        return "*Removes:*\n" + quote(ch.get("find_text"))
+    return "*Now:*\n" + quote(ch.get("find_text")) + "\n*After:*\n" + quote(ch.get("new_text"))
+
+
 def blocks_for(hub_dir: Path, ch: dict) -> list[dict]:
     """One learning: what, where, who, why, the change, and the buttons."""
-    from . import service
-
-    diff = service.preview_diff(hub_dir, ch)
+    diff = change_text(ch)
     shown = diff if len(diff) <= MAX_DIFF else diff[:MAX_DIFF] + "\n…"
-    head = (f"*#{ch['id']} {_esc(ch['title'])}*\n`{ch['path']}` · suggested by {_esc(ch['proposed_by'])} "
-            f"via {ch['proposed_via']}")
+    head = (f"*{_esc(ch['title'])}*\n{_esc(note_name(ch['path']))} · suggested by "
+            f"{_esc(_person(ch.get('proposed_by'), ch.get('source')))}")
     if ch.get("why"):
         head += f"\nWhy: {_esc(ch['why'][:400])}"
     flags = ch.get("flags") or []
     if flags:
         head += "\n:warning: " + ", ".join(_esc(str((f.get("detail") or f.get("kind")) if isinstance(f, dict) else f)) for f in flags)
     out = [{"type": "section", "text": {"type": "mrkdwn", "text": head}},
-           {"type": "section", "text": {"type": "mrkdwn", "text": f"```{_esc(shown)}```"}}]
+           {"type": "section", "text": {"type": "mrkdwn", "text": shown}}]
     link = {"type": "button", "text": {"type": "plain_text", "text": "Open"}, "url": _page(hub_dir, ch["id"]),
             "action_id": f"{ACTION}:open:{ch['id']}"}
     if ch["level"] == "knowledge" and len(diff) <= MAX_DIFF:
@@ -154,8 +182,8 @@ def digest(hub_dir: Path) -> int:
             if not user:
                 continue
             n = len(mine)
-            blocks = [{"type": "header", "text": {"type": "plain_text",
-                                                  "text": f"{n} learning{'s' if n != 1 else ''} wait for your review"}}]
+            waits = "1 learning waits for your review" if n == 1 else f"{n} learnings wait for your review"
+            blocks = [{"type": "header", "text": {"type": "plain_text", "text": waits}}]
             for ch in mine[:MAX_ITEMS]:
                 blocks.extend(blocks_for(hub_dir, ch))
                 blocks.append({"type": "divider"})
@@ -163,7 +191,7 @@ def digest(hub_dir: Path) -> int:
                 blocks.append({"type": "context", "elements": [{"type": "mrkdwn",
                                "text": f"And {n - MAX_ITEMS} more in <{_page(hub_dir)}|Settings, Learnings>."}]})
             try:
-                _dm(conn, user, f"{n} learnings wait for your review", blocks[:50])
+                _dm(conn, user, waits, blocks[:50])
                 _mark_sent(hub_dir, email)
                 sent += 1
             except Exception:  # noqa: BLE001 - tomorrow's digest tries again

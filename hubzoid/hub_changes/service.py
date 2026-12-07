@@ -281,6 +281,17 @@ def _row(r) -> dict:
     return d
 
 
+def titles(hub_dir: Path, ids) -> dict[int, str]:
+    """Titles of these agent changes, in one query (the learnings history names them)."""
+    want = sorted({int(i) for i in ids if str(i).isdigit()})
+    if not want:
+        return {}
+    with engine(hub_dir).connect() as c:
+        rows = c.execute(sa.select(changes.c.id, changes.c.title).where(
+            changes.c.hub_id == hub_id(hub_dir), changes.c.id.in_(want))).all()
+    return {r.id: r.title for r in rows}
+
+
 def get(hub_dir: Path, change_id: int) -> dict | None:
     with engine(hub_dir).connect() as c:
         r = c.execute(sa.select(changes).where(changes.c.hub_id == hub_id(hub_dir),

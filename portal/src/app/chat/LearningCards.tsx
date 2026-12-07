@@ -10,7 +10,7 @@ import { t } from "../i18n/en";
 import { cx } from "../components/ui";
 import { FilesContext } from "./parts";
 import { cardPayload, flagText, justKept, type Offer } from "../lib/learning";
-import { ChangeView, LearningDecide, errText, useLearning, useLearningUndo } from "./LearningChange";
+import { ChangeView, LearningDecide, errText, fileName, useLearning, useLearningUndo } from "./LearningChange";
 
 const L = t.learning;
 const G = t.signals;
@@ -231,7 +231,7 @@ export function OfferLine({ offer: first }: { offer: Offer & { approves?: boolea
           : []
       }
       note={open && !me && offer.approves ? G.acceptNowNote : null}
-      details={!me && offer.path ? <span className="font-mono text-[11.5px]">{G.offerWhere(offer.path)}</span> : null}
+      details={!me && offer.path ? <span className="text-[12px]">{G.offerWhere(fileName(offer.path))}</span> : null}
       failure={failure}
     />
   );
