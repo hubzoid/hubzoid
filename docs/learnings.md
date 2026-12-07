@@ -124,8 +124,10 @@ source of truth.
 - On the hub's own checkout the push signs in with this machine's own Git
   login, as `git push` from that folder would. Only its credential helper
   and SSH agent are used. Nothing else from the machine's Git settings
-  applies, and Git never asks for a password. With no login, the attempt is
-  blocked and Settings offers **Retry**.
+  applies (no `url.*.insteadOf`, proxy or extra headers), and Git never asks
+  for a password or opens a sign-in window. With no login, the attempt is
+  blocked and Settings offers **Retry**. A machine that needs those other
+  settings to push sets `HUBZOID_LEARNINGS_TOKEN` instead.
 - `HUBZOID_LEARNINGS_TOKEN` is a push key. When it is set, it is used
   instead of the machine's login.
 - A hub built into an image has no checkout to commit to. Set

@@ -408,3 +408,27 @@ def test_read_file_notice_and_mcp_instructions_follow_learnings(hub):
     view.invalidate(hub)
     assert "British English" in mcp.instructions and "British English" not in (before or "")
     assert rule
+
+
+def test_a_note_is_found_by_its_name_folder_or_learning(hub):
+    """The suggest form takes a note's name. It finds the note on disk, one an
+    approved learning made (not in the files yet), or one in a named folder, and
+    refuses a name two notes share, naming their folders, never a path."""
+    (hub / "knowledge" / "Sales").mkdir(parents=True, exist_ok=True)
+    (hub / "knowledge" / "Sales" / "returns.md").write_text("# Returns\n\nSales returns.\n")
+    (hub / "knowledge" / "Ops").mkdir(parents=True, exist_ok=True)
+    (hub / "knowledge" / "Ops" / "returns.md").write_text("# Returns\n\nOps returns.\n")
+    with pytest.raises(ls.LearningError) as e:
+        ls.resolve_note(hub, "Returns")
+    assert e.value.code == "ambiguous_note" and ".md" not in str(e.value) and "Ops" in str(e.value)
+    assert ls.resolve_note(hub, "Ops/returns") == "knowledge/Ops/returns.md"
+    assert ls.resolve_note(hub, "brand new note") == "knowledge/brand-new-note.md"
+    assert ls.resolve_note(hub, "knowledge/x.md") == "knowledge/x.md"           # a path stays a path
+    from hubzoid.learnings import view as v
+
+    real = v.virtual_files
+    try:
+        v.virtual_files = lambda _h: {"knowledge/_learned/holidays.md": "x"}
+        assert ls.resolve_note(hub, "Holidays") == "knowledge/_learned/holidays.md"
+    finally:
+        v.virtual_files = real

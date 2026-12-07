@@ -75,6 +75,7 @@ class GitFailed(Exception):
     def auth(self) -> bool:
         o = self.output.lower()
         return any(s in o for s in ("permission denied", "authentication failed", "could not read username",
+                                    "could not read password", "unable to get password", "terminal prompts disabled",
                                     "403", "401", "access denied", "not allowed", "protected branch",
                                     "pre-receive hook declined", "denied"))
 
@@ -247,7 +248,9 @@ def _env(askpass: str | None, *, local: bool, machine: list[tuple[str, str]] | N
     else:
         # SSH never asks: an unknown host or a locked key fails instead of waiting.
         env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
-        pairs += [("protocol.ssh.allow", "always"), *machine]
+        # Never a sign-in window (Git Credential Manager and others): fail instead.
+        pairs += [("protocol.ssh.allow", "always"), *machine, ("credential.interactive", "false")]
+        env["HZ_MACHINE_LOGIN"] = "1"
     env["GIT_CONFIG_COUNT"] = str(len(pairs))
     for i, (k, v) in enumerate(pairs):
         env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = k, v
@@ -316,8 +319,15 @@ def _git(cwd: Path, env: dict, secrets: list[str], *args, timeout: int = GIT_TIM
     except subprocess.TimeoutExpired:
         raise GitFailed(args[0], -1, f"timed out after {timeout}s")
     if r.returncode != 0:
-        raise GitFailed(args[0], r.returncode,
-                        redaction.scrub_text((r.stdout[-400:] + r.stderr)[-1200:], secrets=secrets)[-800:])
+        failed = GitFailed(args[0], r.returncode,
+                           redaction.scrub_text((r.stdout[-400:] + r.stderr)[-1200:], secrets=secrets)[-800:])
+        refused = any(w in failed.output.lower() for w in ("protected branch", "pre-receive", "hook declined"))
+        if env.get("HZ_MACHINE_LOGIN") and failed.auth and not refused:
+            # This machine's credential helper may echo what it holds, and that
+            # cannot be scrubbed by value: keep only what happened.
+            failed = GitFailed(args[0], r.returncode,
+                               "Git could not sign in with this machine's login (authentication failed).")
+        raise failed
     return r.stdout
 
 
@@ -629,8 +639,10 @@ def _items(snap: dict, t: dict, left_out: list[dict], *, reached: bool) -> str:
     out = []
     for m in snap["meta"]:
         m = dict(m)
-        if reached and m["kind"] == "learning" and m["id"] not in left:
-            m.update(saved=True, dest=dest)
+        if reached and m["kind"] == "learning":
+            # Left out (the passage changed there): a newer "not saved" that
+            # overrides an older save (saved_keys reads the newest).
+            m.update(saved=m["id"] not in left, dest=dest)
         out.append(m)
     return json.dumps(out)
 
@@ -647,6 +659,10 @@ def _finish(hub_dir: Path, pid: int, state: str, *, branch_only: bool = False, *
         detail["problem"] = values["problem"][:300]
     # A push to the publish branch is out for review, not in the files yet.
     action = "publish_branch" if state == "pushed" and branch_only else f"publish_{state}"
+    sha = values.get("commit_sha")
+    if state == "pushed" and branch_only and sha and sha in _unchanged:
+        _unchanged.discard(sha)
+        return public(r)      # the branch already held all of this: nothing new to tell
     activity.record(hub_dir, actor="hubzoid", via="publisher", action=action, kind="publish",
                     target=pid, detail=detail)
     return public(r)
@@ -771,8 +787,9 @@ def _push(hub_dir: Path, pid: int, t: dict) -> dict:
                         # (a learning retired before its merge leaves it).
                         sha = _push_publish_branch(work, env, secrets, pub, only_if_exists=True)
                     # Nothing differs from the base branch: what is approved is there
-                    # (a pull request merged). The hub's own folder follows it.
-                    ff = _fast_forward(hub_dir, t) if pub else None
+                    # (a pull request merged, or an earlier push whose follow was
+                    # skipped). The hub's own folder follows it.
+                    ff = _fast_forward(hub_dir, t)
                     return _finish(hub_dir, pid, "nothing", target=_safe_url(url), branch=pub or branch,
                                    commit_sha=sha, items_json=_items(snap, t, left_out, reached=True),
                                    problem="; ".join(x for x in (_left(left_out), ff) if x) or None)
@@ -867,7 +884,9 @@ def _machine_token(repo: str, env: dict | None) -> str:
     host = "github.com" if api.hostname == "api.github.com" else f"{api.hostname}:{api.port}" if api.port else api.hostname
     proto = "https" if api.hostname == "api.github.com" else api.scheme
     try:
+        # From the file system's root: no repository's own settings apply.
         r = subprocess.run(["git", "credential", "fill"], capture_output=True, text=True, timeout=20, env=env,
+                           cwd=os.path.abspath(os.sep),
                            input=f"protocol={proto}\nhost={host}\npath={repo}.git\n\n")
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -930,6 +949,11 @@ def _pull_request(t: dict, pub: str, base: str, message: str, *, env: dict | Non
         return None, f"Branch {pub} is pushed, but the pull request could not be opened ({why}). Open it by hand."
 
 
+# Commits a publish-branch push found already in place, so the attempt is not
+# told again in History (a check every few hours while a pull request waits).
+_unchanged: set[str] = set()
+
+
 def _push_publish_branch(work: Path, env: dict, secrets: list[str], pub: str, *,
                          only_if_exists: bool = False) -> str | None:
     """The publish branch holds main plus what is waiting. When it already exists,
@@ -947,6 +971,7 @@ def _push_publish_branch(work: Path, env: dict, secrets: list[str], pub: str, *,
     if old:
         tree = _git(work, env, secrets, "rev-parse", "HEAD^{tree}").strip()
         if _git(work, env, secrets, "rev-parse", f"{old}^{{tree}}").strip() == tree:
+            _unchanged.add(old)       # already held: nothing new went out for review
             return old
         msg = _git(work, env, secrets, "log", "-1", "--format=%B", "HEAD")
         new = _git(work, env, secrets, "commit-tree", tree, "-p", old, "-p", new, "-m", msg).strip()
@@ -966,7 +991,9 @@ def _fast_forward(hub_dir: Path, t: dict) -> str | None:
         try:
             if _git(top, env, secrets, "status", "--porcelain", "--untracked-files=no").strip():
                 return "The hub folder has local changes, so it was not moved to the published commit."
-            _git(top, env, secrets, "fetch", "-q", t["remote"], t["branch"])
+            # The address this attempt pushed to (with a token, the HTTPS form of
+            # an SSH remote), not the remote's name.
+            _git(top, env, secrets, "fetch", "-q", t["url"], t["branch"])
             _git(top, env, secrets, "merge", "-q", "--ff-only", "FETCH_HEAD")
         except GitFailed as exc:
             return f"The hub folder was not moved to the published commit: {exc.output[:200]}"
@@ -1077,14 +1104,21 @@ def saved_keys(hub_dir: Path, *, fresh: bool = False) -> frozenset:
         rows = c.execute(sa.select(publishes.c.items_json).where(
             publishes.c.hub_id == hub_id(hub_dir), publishes.c.state.in_(("pushed", "committed", "nothing")),
             publishes.c.items_json.is_not(None)).order_by(publishes.c.id.desc()).limit(SAVED_LOOKBACK)).all()
-    for (raw,) in rows:
+    seen = set()
+    for (raw,) in rows:          # newest first: the newest observation of each learning counts
         try:
             items = json.loads(raw)
         except ValueError:
             continue
         for m in items:
-            if m.get("saved") is True and m.get("dest") == dest and m.get("kind") == "learning":
-                out.add((m["id"], m.get("revision"), m.get("digest")))
+            if m.get("dest") != dest or m.get("kind") != "learning" or "saved" not in m:
+                continue
+            k = (m["id"], m.get("revision"), m.get("digest"))
+            if k in seen:
+                continue
+            seen.add(k)
+            if m["saved"] is True:
+                out.add(k)
     got = frozenset(out)
     _saved_cache[key] = (time.monotonic() + SAVED_CACHE_SECONDS, dest, got)
     return got
@@ -1181,7 +1215,11 @@ def retry_waiting(hub_dir: Path, *, every: float = 6 * 3600) -> int | None:
     # Something waits on a pull request: a queued hub change, or learnings on the
     # publish branch. The next attempt sees whether it merged and marks it saved.
     on_branch = last.state == "pushed" and last.branch and last.branch != (target(hub_dir)["branch"] or "main")
-    if not on_branch and not hc.list_(hub_dir, status="queued", limit=1):
+    if not on_branch and not hc.list_(hub_dir, status="queued", limit=1) \
+            and not status(hub_dir)["waiting_learnings"]:
+        # Nothing waits. (Learnings still waiting after a save that worked: the
+        # hub's folder did not follow, or they were saved before 2.2.1 marked
+        # saves. Another try writes them or confirms they are there.)
         return None
     return queue(hub_dir, requested_by="hubzoid")
 
@@ -1205,7 +1243,7 @@ def recover(hub_dir: Path, *, abandoned_after: float = ABANDONED_AFTER) -> None:
                 .values(started_at=now())).rowcount
         if took != 1:
             continue
-        found = None
+        found, on_branch = None, False
         t = target(hub_dir)
         if t["mode"] == "push":
             tmp = Path(tempfile.mkdtemp(prefix="hz-recover-"))
@@ -1222,6 +1260,7 @@ def recover(hub_dir: Path, *, abandoned_after: float = ABANDONED_AFTER) -> None:
                         except GitFailed:
                             found = None
                         if found:
+                            on_branch = n == 1
                             break
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
@@ -1229,7 +1268,8 @@ def recover(hub_dir: Path, *, abandoned_after: float = ABANDONED_AFTER) -> None:
             found = _plain(Path(t["repo"]), "log", "-1", "--format=%H", f"--grep={TRAILER}: {hid}-{r.id}") or None
         if found:
             _finish(hub_dir, r.id, "pushed" if t["mode"] == "push" else "committed", commit_sha=found,
-                    problem="Recorded after a restart: the commit had landed.")
+                    problem="Recorded after a restart: the commit had landed.",
+                    **({"branch": publish_branch(t)} if on_branch else {}), branch_only=on_branch)
         else:
             _finish(hub_dir, r.id, "failed", problem="Interrupted by a restart. It runs again.")
             queue(hub_dir, requested_by="hubzoid")

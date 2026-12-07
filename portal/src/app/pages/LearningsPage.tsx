@@ -311,11 +311,11 @@ function PublishLine({ base, publish }: { base: string; publish: Publish }) {
     <>
       <p className="hz-quiet-row m-0 mt-1" data-testid="learning-publish">
         <span>{merge ? L.publishMerge(state.waiting) : L.publishWaiting(state.waiting)}</span>
-        {(stuck || merge) && (
-          <button type="button" className="hz-link-btn" disabled={busy} onClick={run} data-testid="learning-publish-now">
-            {stuck ? L.publishNow : L.publishCheck}
-          </button>
-        )}
+        {/* Something waits, so a person can always ask again: Retry after a
+            failed try, Check again otherwise (a review, or a folder that did not follow). */}
+        <button type="button" className="hz-link-btn" disabled={busy} onClick={run} data-testid="learning-publish-now">
+          {stuck ? L.publishNow : L.publishCheck}
+        </button>
       </p>
       {stuck && <p className="hz-quiet-row m-0" data-testid="learning-publish-problem">{L.publishStuck}</p>}
     </>

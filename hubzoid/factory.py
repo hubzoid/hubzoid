@@ -325,7 +325,10 @@ def _switched(ft, hub_dir, switch: str):
         from .learnings import service as learning_service
 
         who = current_identity().user
-        if switch == "signals":   # anyone who uses the agent may correct it
+        # Anyone who uses the agent may correct it, and be offered to keep
+        # something for themselves. A team offer needs Suggest learnings,
+        # which offers.make checks.
+        if switch in ("signals", "offers"):
             return bool(who)
         return bool(who) and learning_service.can_suggest(hub_dir, str(who).lower())
 

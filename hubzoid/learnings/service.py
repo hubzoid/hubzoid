@@ -25,7 +25,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import sqlalchemy as sa
 
@@ -256,25 +256,40 @@ def preview_diff(hub_dir: Path, ch: dict) -> str:
 
 # -- suggest -----------------------------------------------------------------------------
 def resolve_note(hub_dir: Path, name: str) -> str:
-    """A note named the way a person names it ("pricing", "Delivery times") as its
-    file: the existing knowledge note with that name, else a new one at
-    ``knowledge/<name>.md``. A path is returned as given (the usual checks apply).
-    Two notes with the same name are refused: the person picks the file."""
+    """A note named the way a person names it ("pricing", "Delivery times", or
+    "Sales/pricing" with its folder) as its file: the existing knowledge note
+    with that name (on disk, or made by an approved learning and not yet in the
+    files), else a new one at ``knowledge/<name>.md``. A path is returned as
+    given (the usual checks apply). Two notes with the same name are refused,
+    naming their folders, so the person can add one."""
     raw = str(name or "").strip()
-    if not raw or "/" in raw or "\\" in raw or raw.lower().endswith(".md"):
+    if not raw or "\\" in raw or raw.lower().endswith(".md") or raw.startswith(checks.KNOWLEDGE_ROOT + "/"):
         return raw
     from .tools import _slug
 
-    slug = _slug(raw)
-    if not slug:
-        return raw
     root = Path(hub_dir) / checks.KNOWLEDGE_ROOT
-    found = sorted({p.relative_to(hub_dir).as_posix() for p in root.rglob("*.md")
-                    if _slug(p.stem) == slug and ".." not in p.parts} if root.is_dir() else set())
+    notes = {p.relative_to(hub_dir).as_posix() for p in root.rglob("*.md") if ".." not in p.parts} \
+        if root.is_dir() else set()
+    try:
+        notes |= {rel for rel in view.virtual_files(hub_dir) if rel.startswith(checks.KNOWLEDGE_ROOT + "/")}
+    except Exception:  # noqa: BLE001 - the files alone still answer
+        logger.warning("learnings: could not read notes made by learnings", exc_info=True)
+    folder, _, stem = raw.rpartition("/")
+    slug = _slug(stem)
+    if not slug or ".." in folder.split("/"):
+        return raw
+    want = "/".join(x for x in (checks.KNOWLEDGE_ROOT, folder.strip("/")) if x)
+    found = sorted(n for n in notes if _slug(PurePosixPath(n).stem) == slug
+                   and (not folder or PurePosixPath(n).parent.as_posix().lower() == want.lower()))
     if len(found) > 1:
-        raise LearningError(f"More than one note is called {raw}. Pick the file: {', '.join(found)}.",
+        where = [PurePosixPath(n).parent.as_posix().removeprefix(checks.KNOWLEDGE_ROOT).strip("/") or "the top"
+                 for n in found]
+        raise LearningError(f"More than one note is called {stem}: in {', '.join(where)}. Add the folder, for "
+                            f"example {where[0] if where[0] != 'the top' else where[-1]}/{stem}.",
                             code="ambiguous_note")
-    return found[0] if found else f"{checks.KNOWLEDGE_ROOT}/{slug}.md"
+    if found:
+        return found[0]
+    return f"{want}/{slug}.md"
 
 
 def _refuse(hub_dir, actor, via, credential, action, target, message, code, status=403):
@@ -589,12 +604,13 @@ def change(hub_dir: Path, lid: int, *, actor: str, action: str, new_text: str | 
         return _change_suggestion(hub_dir, ch, actor=actor, via=via, kind=kind, find=find, new=new_text,
                                   title=f"Edit: {ch['title']}"[:300], why=why, present=present,
                                   credential=credential, approve_now=approve_now, origin=origin,
-                                  conversation_id=conversation_id, published=st == view.PUBLISHED)
+                                  conversation_id=conversation_id, published=st == view.PUBLISHED,
+                                  made_from=ch["kind"])
     raise LearningError("Choose edit, stop using or withdraw.", code="invalid_action")
 
 
 def _change_suggestion(hub_dir, ch, *, actor, via, kind, find, new, title, why, present, credential, approve_now,
-                       origin, conversation_id, published) -> dict:
+                       origin, conversation_id, published, made_from: str | None = None) -> dict:
     if not switches.on(hub_dir, "learnings"):
         _refuse(hub_dir, actor, via, credential, "suggest", ch["id"], "Learnings are off for this agent.",
                 "learnings_off")
@@ -617,7 +633,10 @@ def _change_suggestion(hub_dir, ch, *, actor, via, kind, find, new, title, why, 
             hub_id=hub_id(hub_dir), path=f["path"], kind=f["kind"], title=f["title"], find_text=f["find_text"],
             new_text=f["new_text"], why=f["why"], level=ch["level"], status="pending", revision=1, digest=dg,
             proposed_by=actor, proposed_via=via, source="person", origin=origin, conversation_id=conversation_id,
-            flags_json=json.dumps(f["flags"] + ([{"kind": "published", "detail": "Already in the file"}]
+            # "from": the kind of the learning this edits, so a copy still a deploy
+            # behind the repository can apply the edit from the text it has (view).
+            flags_json=json.dumps(f["flags"] + ([{"kind": "published", "detail": "Already in the file",
+                                                  **({"from": made_from} if made_from else {})}]
                                                 if published else [])),
             undoes=ch["id"], created_at=t, updated_at=t)).inserted_primary_key[0]
         c.execute(learning_revisions.insert().values(learning_id=lid, revision=1, find_text=f["find_text"],

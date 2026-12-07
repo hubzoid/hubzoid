@@ -741,3 +741,78 @@ def test_a_start_checks_changes_that_were_waiting_for_a_merge(hub, mono, tmp_pat
     _merge(mono, f"hubzoid/publish/{SUB}", tmp_path)
     assert publisher.retry_waiting(hub, every=0) is not None              # what a start does
     assert hc.list_(hub)[0]["status"] == "applied"
+
+
+# -- saved state for a hub built into an image (2.2.1) -------------------------------------
+SECOND = "Orders over 5,000 need a second check."
+
+
+def _copy_here(hub):
+    """What the agent reads from this copy of the hub: the file plus approved learnings."""
+    raw = (hub / "knowledge" / "pricing.md").read_text()
+    return view.apply(raw, view.approved_for(hub, "knowledge/pricing.md"))[0]
+
+
+def test_a_save_that_reached_the_repository_reads_as_saved_before_the_deploy(hub, mono):
+    ch = _approve(hub)
+    assert publisher.last_finished(hub)["state"] == "pushed"
+    assert PRICE in (hub / "knowledge" / "pricing.md").read_text()      # this copy is a deploy behind
+    assert ls.status_line(hub, ls.get(hub, ch["id"]))["files"] == "in_files"
+    assert publisher.status(hub)["waiting"] == 0
+
+
+def test_a_newer_attempt_that_left_it_out_overrides_an_older_save(hub, mono, tmp_path):
+    ch = _approve(hub)
+    work = tmp_path / "someone"
+    subprocess.run(["git", "clone", "-q", str(mono), str(work)], check=True, capture_output=True)
+    f = work / SUB / "knowledge" / "pricing.md"
+    f.write_text(f.read_text().replace(SECOND, "Orders over 9,000 need a manager."))
+    _git(work, "-c", "user.name=p", "-c", "user.email=p@p", "commit", "-qam", "a person changed it")
+    _git(work, "push", "-q", "origin", "HEAD:main")
+    publisher.run_now(hub, actor=OWNER)
+    assert ls.status_line(hub, ls.get(hub, ch["id"]))["files"] != "in_files"
+
+
+def test_an_edit_of_a_saved_learning_works_here_and_reaches_the_repository(hub, mono):
+    ch = _approve(hub)
+    assert SECOND in _copy_here(hub)
+    ed = ls.change(hub, ch["id"], actor=REV, action="edit", new_text="Orders over 5,000 need a third check.")
+    ls.decide(hub, ed["id"], actor=REV, decision="approve")
+    here = _copy_here(hub)
+    assert "a third check" in here and PRICE not in here, here          # not back to the old text
+    assert "a third check" in _show(mono, f"main:{SUB}/knowledge/pricing.md")
+    assert ls.status_line(hub, ls.get(hub, ch["id"]))["files"] == "in_files"
+
+
+def test_stop_using_a_saved_learning_takes_it_out_of_the_repository(hub, mono):
+    ch = _approve(hub)
+    stop = ls.change(hub, ch["id"], actor=REV, action="retire")
+    ls.decide(hub, stop["id"], actor=REV, decision="approve")
+    assert PRICE in _copy_here(hub) and SECOND not in _copy_here(hub)
+    remote = _show(mono, f"main:{SUB}/knowledge/pricing.md")
+    assert PRICE in remote and SECOND not in remote
+
+
+def test_learnings_saved_before_2_2_1_are_checked_again(hub, mono):
+    """2.2.0 recorded no saved mark: the learning reads as waiting, and a start
+    queues an attempt that confirms it (or writes it)."""
+    ch = _approve(hub)
+    with ensure(hub).begin() as c:
+        for r in c.execute(publishes.select()).all():
+            items = [{k: v for k, v in m.items() if k not in ("saved", "dest")} for m in json.loads(r.items_json or "[]")]
+            c.execute(publishes.update().where(publishes.c.id == r.id).values(items_json=json.dumps(items),
+                                                                              finished_at=1.0))
+    publisher.saved_keys(hub, fresh=True)
+    assert publisher.status(hub)["waiting_learnings"] == 1
+    assert publisher.retry_waiting(hub, every=0) is not None
+    assert ls.status_line(hub, ls.get(hub, ch["id"]))["files"] == "in_files"
+
+
+def test_a_check_while_the_pull_request_waits_tells_history_once(hub, mono):
+    from hubzoid.learnings import log as activity
+
+    _protect_main(mono)
+    _approve(hub)
+    publisher.run_now(hub, actor=OWNER)
+    rows = [r for r in activity.history(hub, limit=50) if r["action"] == "publish_branch"]
+    assert len(rows) == 1, rows
