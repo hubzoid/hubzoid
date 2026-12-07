@@ -158,6 +158,8 @@ class Dispatcher:
         from ..access import store_for
         store_for(self.hub_dir).set_runtime_health(
             self.hub_dir.name, heartbeat=datetime.now(timezone.utc).isoformat(), enabled=True)
+        from . import identity
+        identity.record(self.hub_dir)      # every few minutes: who each workflow runs as
 
     def _heartbeat(self):
         return self._every(15, self._beat, "ownership heartbeat (admission closed)")
@@ -363,6 +365,10 @@ async def _start_engine(hub_dir, hub_name):
     from .ownership import OwnerBusy
 
     gs = store_for(hub_dir)
+    # Who each workflow runs as, recorded at every start, engine or not: the
+    # Workflows page of another agent reads it.
+    from . import identity
+    await asyncio.to_thread(identity.record, Path(hub_dir), None, force=True)
     from .events import declarations
     try:
         webhook_on = bool(declarations(hub_dir))

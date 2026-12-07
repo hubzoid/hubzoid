@@ -96,7 +96,8 @@ export type Workflow = {
   heartbeat: string | null;
   downtime: { since: string; until: string; missed: number } | null;
   // Who a run of this workflow acts as, resolved the way a run resolves it.
-  runs_as?: { account: string | null; source: string | null; via: string | null; error: string | null };
+  /** `unavailable`: another agent's workflow whose own process has not recorded who it runs as yet. */
+  runs_as?: { account: string | null; source: string | null; via: string | null; error: string | null; unavailable?: boolean };
   // The webhook that starts this workflow, when it runs on events.
   webhook?: string | null;
   // Workflows from chat: offered as a "Run for me" tool, schedulable by people.

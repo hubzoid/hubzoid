@@ -1737,6 +1737,101 @@ def _account_state(gs, subject: str, identity: dict | None = None) -> dict:
     return dict(flags, status=_account_status(normalize(subject), identity, flags))
 
 
+class PeopleSnapshot:
+    """Everything the People list reads about every person, in a few queries:
+    every grant, the block, reader and Console-deleted markers, and the accounts
+    a company directory turned off. Rows are then worked out in memory with the
+    store's own rules, so the list costs the same for 10 people or 1,000
+    (hubzoid/hubzoid#183: one page took about 13,000 queries on Postgres).
+
+    Parity, per person: ``permissions(subject, hub)`` equals
+    ``GrantStore.permissions_for``, ``can(subject, hub, permission)`` equals
+    ``GrantStore.can``, ``state(...)`` equals ``_account_state`` and
+    ``deleted(...)`` equals ``deleted_by_console``. A request-local snapshot:
+    never kept between requests."""
+
+    _PREFIXES = ("suspended:", "account_unavailable:", "reader_only:", DELETED_PREFIX)
+
+    def __init__(self, gs):
+        self.grants = gs.list_grants()
+        self.suspended: set[str] = set()
+        self.unavailable: set[str] = set()
+        self.readers: set[str] = set()
+        self.deleted: dict[str, object] = {}
+        with gs.engine.connect() as conn:
+            rows = conn.execute(text(
+                "SELECT k, v FROM hz_meta WHERE k LIKE 'suspended:%' OR k LIKE 'account_unavailable:%' "
+                "OR k LIKE 'reader_only:%' OR k LIKE :d"), {"d": DELETED_PREFIX + "%"}).fetchall()
+        for k, v in rows:
+            if k.startswith("suspended:"):
+                if v == "1":
+                    self.suspended.add(k[len("suspended:"):])
+            elif k.startswith("account_unavailable:"):
+                if v == "1":
+                    self.unavailable.add(k[len("account_unavailable:"):])
+            elif k.startswith("reader_only:"):
+                if v == "1":
+                    self.readers.add(k[len("reader_only:"):])
+            elif k.startswith(DELETED_PREFIX):
+                try:
+                    self.deleted[k[len(DELETED_PREFIX):]] = json.loads(v) if v else None
+                except ValueError:
+                    continue
+        try:
+            with gs.engine.connect() as conn:
+                self.disabled = {r[0] for r in conn.execute(
+                    text("SELECT email FROM hz_users WHERE status = 'disabled'")).fetchall() if r[0]}
+        except Exception:  # noqa: BLE001 - no account table (an older store): nobody disabled
+            self.disabled = set()
+        self.by_subject: dict[str, list[tuple[str, str]]] = {}
+        for s, h, p in self.grants:
+            self.by_subject.setdefault(s, []).append((h, p))
+
+    def blocked(self, subject: str) -> bool:
+        subject = normalize(subject)
+        return subject in self.suspended or subject in self.unavailable
+
+    def permissions(self, subject: str, hub: str) -> set[str]:
+        """``GrantStore.permissions_for``: direct, organization-wide and, for
+        anyone but a reader, everyone signed in. A blocked subject holds nothing."""
+        subject, hub = normalize(subject), normalize(hub)
+        if self.blocked(subject):
+            return set()
+        rows = list(self.by_subject.get(subject, ()))
+        if subject not in self.readers:
+            rows += self.by_subject.get(EVERYONE, ())
+        return {p for h, p in rows if h in (hub, "*")}
+
+    def can(self, subject: str, hub: str, action: str) -> bool:
+        """``GrantStore.can``, the enforcer's matcher: subject or ``*``, hub or
+        ``*``, permission or ``*``. A reader counts only grants made to them by name."""
+        subject, hub, action = normalize(subject), normalize(hub), normalize(action)
+        if not subject or self.blocked(subject):
+            return False
+        mine = self.by_subject.get(subject, ())
+        everyone = self.by_subject.get(EVERYONE, ())
+        if not any(h in (hub, "*") and p in (action, "*") for h, p in (*mine, *everyone)):
+            return False
+        if subject in self.readers:
+            return any(h in (hub, "*") and p == action for h, p in mine)
+        return True
+
+    def state(self, subject: str, identity: dict) -> dict:
+        """``_account_state``."""
+        subject = normalize(subject)
+        suspended, unavailable = subject in self.suspended, subject in self.unavailable
+        flags = dict(suspended=suspended, account_unavailable=unavailable, blocked=suspended or unavailable,
+                     directory_disabled=subject in self.disabled)
+        return dict(flags, status=_account_status(subject, identity, flags))
+
+    def is_reader(self, subject: str) -> bool:
+        return normalize(subject) in self.readers
+
+    def deleted_by_console(self, subject: str, owui_id: str | None) -> bool:
+        """``deleted_by_console``."""
+        return bool(owui_id) and self.deleted.get(normalize(subject)) == owui_id
+
+
 # ---- reading access over one snapshot ----------------------------------------
 
 #: Where an effective capability comes from, in display order: a grant to the

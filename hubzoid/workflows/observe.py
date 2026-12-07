@@ -240,11 +240,19 @@ def catalog(hub_dir) -> list[dict]:
     rows = rows + markdown_catalog(hub_dir)
     from . import identity
 
-    for row in rows:
-        # Who it runs as, by the same resolution a run uses (CLI and Console).
-        # The legacy service subject is workflow:<name> / workflow:md:<task>.
-        row["runs_as"] = identity.summary(hub_dir, run_as=row.get("run_as"),
-                                          legacy_subject=f"workflow:{row['name']}")
+    if identity.own_process(hub_dir):
+        for row in rows:
+            # Who it runs as, by the same resolution a run uses (CLI and Console).
+            # The legacy service subject is workflow:<name> / workflow:md:<task>.
+            row["runs_as"] = identity.summary(hub_dir, run_as=row.get("run_as"),
+                                              legacy_subject=f"workflow:{row['name']}")
+        identity.record(hub_dir, rows)
+    else:
+        # Another hub's workflows: what that hub's own process recorded. This
+        # process's environment is not that hub's, so it never guesses.
+        recorded = health.get("runs_as") or {}
+        for row in rows:
+            row["runs_as"] = recorded.get(row["name"]) or dict(identity.UNAVAILABLE)
     return rows
 
 

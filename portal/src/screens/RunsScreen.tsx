@@ -202,6 +202,8 @@ function WorkflowList({ hub, embedded }: { hub: Hub; embedded: boolean }) {
             render: (_, w) =>
               !w.runs_as ? (
                 <Text type="secondary">—</Text>
+              ) : w.runs_as.unavailable ? (
+                <Text type="secondary">{STATUS_NOT_AVAILABLE}</Text>
               ) : w.runs_as.error ? (
                 <Text type="danger" className="hint">
                   Cannot run: {w.runs_as.error}
@@ -294,9 +296,14 @@ function statusLine(w: Workflow): { text: React.ReactNode; tone?: "danger" | "wa
   }
 }
 
+/** Another agent's workflow whose own process has not said who it runs as yet
+ *  (it records that when it starts). Not an error: runs check for themselves. */
+const STATUS_NOT_AVAILABLE = "Status not available";
+
 /** Who a run acts as, in words. The local owner is "you". */
 function runsAs(w: Workflow): string | null {
   if (!w.runs_as) return null;
+  if (w.runs_as.unavailable) return STATUS_NOT_AVAILABLE;
   if (w.runs_as.error) return `Can't run: ${w.runs_as.error}`;
   return w.runs_as.account === "admin@localhost" ? "Runs as you (the local owner)" : `Runs as ${w.runs_as.account}`;
 }
