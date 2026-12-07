@@ -35,6 +35,7 @@ def client(tmp_path, monkeypatch):
         gs.grant(email, hub.name, "use_hub", actor="t")
     gs.grant(OWNER, hub.name, "manage_access", actor="t")
     gs.grant(REV, hub.name, "review_learnings", actor="t")
+    gs.grant("ana@example.org", hub.name, "suggest_learnings", actor="t")
     monkeypatch.setitem(chat_helpers.PEOPLE, "owner", AuthUser(id="u_owner", email=OWNER, name="Owner", role="admin",
                                                                method="password"))
     monkeypatch.setitem(chat_helpers.PEOPLE, "rev", AuthUser(id="u_rev", email=REV, name="Rev", role="user",
@@ -152,3 +153,17 @@ def test_memory_entries_are_each_persons_own(client):
     assert md.status_code == 200 and "short tables" in md.text
     assert client.delete("/api/memories", headers=ana).json()["deleted"] == 1
     assert client.get("/api/memories", headers=ana).json()["items"] == []
+
+
+def test_suggesting_needs_the_grant_unless_the_hub_opens_it(client):
+    """2.2.1: Suggest learnings is a grant. Ben only uses the agent, so he gets no
+    Suggest button and the server refuses. ``learning.suggest: everyone`` opens it."""
+    ben = who("ben")
+    assert client.get("/api/learnings", headers=ben).json()["can_suggest"] is False
+    r = _suggest(client, ben)
+    assert r.status_code == 403
+    assert "Suggest learnings" in r.json()["detail"]["message"]
+    assert client.get("/api/learnings", headers=who("rev")).json()["can_suggest"] is True   # a reviewer can
+    yaml = client.hub / "hubzoid.yaml"
+    yaml.write_text((yaml.read_text() if yaml.exists() else "") + "\nlearning:\n  suggest: everyone\n")
+    assert _suggest(client, ben).status_code == 200

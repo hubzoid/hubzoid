@@ -53,6 +53,7 @@ def hub(tmp_path, monkeypatch):
     gs = access.store_for(hub)
     gs.grant(OWNER, hub.name, "manage_access", actor="t")
     gs.grant(REV, hub.name, "review_learnings", actor="t")
+    gs.grant(ANA, hub.name, "suggest_learnings", actor="t")
     for who in (OWNER, ANA, REV):
         gs.grant(who, hub.name, "use_hub", actor="t")
     view.invalidate(hub)
