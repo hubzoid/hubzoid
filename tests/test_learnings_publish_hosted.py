@@ -479,3 +479,183 @@ def test_read_text_gives_a_tool_what_the_agent_reads(hub, monkeypatch):
     assert PRICE in (hub / "knowledge" / "pricing.md").read_text()
     assert learnings.read_text(hub, "knowledge/missing.md") is None
     assert learnings.read_text(hub, "../outside.md") is None
+
+
+# -- found by review -----------------------------------------------------------------------
+def _change(cid, *files):
+    return {"id": cid, "files": [{"path": p, "base_sha": hc._sha(None if b is None else b.encode()), "base_text": b,
+                                  "text": t} for p, b, t in files]}
+
+
+def test_a_change_a_later_one_puts_back_is_still_published(tmp_path):
+    """The file is A. One change makes it B, a later one makes it A again and
+    also touches a file that has moved on. The later one is left out, so the
+    first must be written, not counted as already there."""
+    (tmp_path / "f.md").write_text("A\n")
+    (tmp_path / "g.md").write_text("changed by someone\n")
+    snap = {"learnings": {}, "changes": [_change(1, ("f.md", "A\n", "B\n")),
+                                         _change(2, ("f.md", "B\n", "A\n"), ("g.md", "old\n", "new\n"))]}
+    files, left_out, written = publisher.compose(tmp_path, snap)
+    assert files == {"f.md": "B\n"}
+    assert written == [{"hub_change": 1, "paths": ["f.md"], "landed": False}]
+    assert [x["hub_change"] for x in left_out] == [2]
+
+
+def test_a_change_that_repeats_a_waiting_one_is_not_counted_as_merged(tmp_path):
+    (tmp_path / "f.md").write_text("A\n")
+    snap = {"learnings": {}, "changes": [_change(1, ("f.md", "A\n", "B\n")), _change(2, ("f.md", "A\n", "B\n"))]}
+    files, _left, written = publisher.compose(tmp_path, snap)
+    assert files == {"f.md": "B\n"} and [w["landed"] for w in written] == [False, False]
+    (tmp_path / "f.md").write_text("B\n")                                 # merged
+    files, _left, written = publisher.compose(tmp_path, snap)
+    assert files == {} and [w["landed"] for w in written] == [True, True]
+
+
+def test_two_folder_names_never_share_a_publish_branch():
+    a = publisher.publish_branch({"subdir": "Sales/price.agent", "publish_branch": None})
+    b = publisher.publish_branch({"subdir": "Sales/price-agent", "publish_branch": None})
+    assert b == "hubzoid/publish/Sales/price-agent" and a != b and a.startswith("hubzoid/publish/Sales/price-agent-")
+    subprocess.run(["git", "check-ref-format", "--branch", a], check=True, capture_output=True)
+
+
+def test_every_waiting_change_is_in_the_snapshot(hub, mono, monkeypatch):
+    monkeypatch.setattr(publisher, "queue", lambda *a, **k: None)
+    for n in range(101):
+        hc.record_written(hub, title=f"run {n}", actor="schedule:refresh", note="t",
+                          files=[{"path": "knowledge/n.md", "base_sha": None, "base_text": None, "text": f"{n}\n"}])
+    assert len(publisher.snapshot(hub)["changes"]) == 101
+
+
+def test_a_branch_name_in_the_way_is_blocked_with_what_to_do(hub, mono):
+    _git(mono, "branch", "learnings", "main")
+    _settings(hub, "learning:\n  publish_branch: learnings\n")
+    _approve(hub)
+    last = publisher.last_finished(hub)
+    assert last["state"] == "blocked" and "in the way" in last["problem"] and "publish_branch" in last["problem"], last
+
+
+def test_an_attempt_closed_as_abandoned_stops_before_it_pushes(hub, mono, monkeypatch):
+    _settings(hub, "learning:\n  publish: pull_request\n")
+    monkeypatch.setattr(publisher, "queue", lambda *a, **k: None)
+    _approve(hub)
+    real = publisher.compose
+
+    def slow(root, snap):                       # while this worker composes, another copy closes the attempt
+        with ensure(hub).begin() as c:
+            c.execute(publishes.update().where(publishes.c.state == "running").values(state="failed"))
+        return real(root, snap)
+
+    monkeypatch.setattr(publisher, "compose", slow)
+    out = publisher.run_now(hub, actor=OWNER)
+    assert out["state"] == "failed" and _branches(mono) == {"main"}, out
+
+
+def test_a_new_key_is_refused_even_next_to_an_example_key(hub, mono):
+    note = hub / "knowledge" / "pricing.md"
+    example = "ghp_" + "e" * 36
+    note.write_text(note.read_text() + f"\nExample only: {example}\n")
+    t = _task(commit=["knowledge"])
+    assert _run(hub, t, lambda: note.write_text(note.read_text() + "\nA plain line.\n")).ok   # the example stays
+    res = _run(hub, t, lambda: note.write_text(note.read_text() + "\nreal: ghp_" + "r" * 36 + "\n"))
+    assert res.result == "error" and "password or key" in res.error
+    assert len(hc.list_(hub)) == 1
+
+
+def test_a_linked_folder_is_never_read_or_published(hub, mono, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private.md").write_text("Not the hub's.\n")
+    (hub / "notes").symlink_to(outside)
+    (hub / "knowledge" / "inner").symlink_to(outside)
+    t = _task(commit=["notes", "knowledge"])
+    seen = schedule_publish._scan(hub, t.commit)
+    assert "knowledge/pricing.md" in seen and not [k for k in seen if "private" in k or k.startswith("notes")]
+    res = _run(hub, t, lambda: (outside / "private.md").write_text("Changed.\n"))
+    assert res.ok and hc.list_(hub) == []
+
+
+@pytest.mark.parametrize("path", ["hubzoid.yaml", "work-items.yaml", "schedule/refresh.md", "connectors/notes.md"])
+def test_task_may_not_publish_run_settings_or_the_schedule(hub, mono, path):
+    def write():
+        (hub / path).parent.mkdir(parents=True, exist_ok=True)
+        (hub / path).write_text("changed: true\n")
+
+    res = _run(hub, _task(commit=[path]), write)
+    assert res.result == "error" and "can't be published by a task" in res.error, res.error
+    assert hc.list_(hub) == []
+
+
+def test_a_run_cut_off_by_a_crash_is_handed_over_by_the_next_one(hub, mono):
+    t = _task(commit=["knowledge"])
+    schedule_publish.remember(hub, t)                                     # the run starts ...
+    (hub / "knowledge" / "half.md").write_text("Written before the crash.\n")   # ... and the process dies
+    assert _run(hub, t, lambda: None).ok
+    assert hc.list_(hub)[0]["paths"] == ["knowledge/half.md"]
+    assert _show(mono, f"main:{SUB}/knowledge/half.md") == "Written before the crash.\n"
+
+
+def test_handing_over_twice_makes_one_change(hub, mono, monkeypatch):
+    monkeypatch.setattr(publisher, "queue", lambda *a, **k: None)
+    t = _task(commit=["knowledge"])
+    schedule_publish.remember(hub, t)
+    (hub / "knowledge" / "x.md").write_text("x\n")
+    first = schedule_publish.hand_over(hub, t, "run")
+    assert schedule_publish.hand_over(hub, t, "run") is None             # replayed after it finished
+    assert [c["id"] for c in hc.list_(hub)] == [first["id"]]
+    again = hc.record_written(hub, title="run", actor="schedule:refresh", note="t",   # replayed half way
+                              files=[{"path": f["path"], "base_sha": f["base_sha"], "base_text": f["base_text"],
+                                      "text": f["text"]} for f in first["files"]])
+    assert again["id"] == first["id"] and len(hc.list_(hub)) == 1
+
+
+def test_a_large_file_under_commit_is_never_read_and_never_published(hub, mono, monkeypatch):
+    big = hub / "knowledge" / "dump.md"
+    big.write_bytes(b"x" * (schedule_publish.MAX_FILE_BYTES + 1))
+    assert schedule_publish._sig(big).startswith("big:")
+    t = _task(commit=["knowledge"])
+    assert _run(hub, t, lambda: (hub / "knowledge" / "x.md").write_text("x\n")).ok    # untouched: no problem
+    assert hc.list_(hub)[0]["paths"] == ["knowledge/x.md"]
+    res = _run(hub, t, lambda: big.write_bytes(b"y" * (schedule_publish.MAX_FILE_BYTES + 2)))
+    assert res.result == "error" and "too large" in res.error
+
+
+def test_a_very_large_tree_publishes_without_keeping_the_text_before(hub, mono, monkeypatch):
+    monkeypatch.setattr(schedule_publish, "KEEP_FILES", 0)
+    t = _task(commit=["knowledge"])
+    note = hub / "knowledge" / "pricing.md"
+    assert _run(hub, t, lambda: note.write_text(note.read_text() + "\nMore.\n")).ok
+    ch = hc.list_(hub)[0]
+    assert ch["files"][0]["base_text"] is None and ch["files"][0]["base_sha"]
+    assert "More." in _show(mono, f"main:{SUB}/knowledge/pricing.md")
+    assert not (schedule_publish._base_dir(hub, t) / "files").exists()
+
+
+def test_a_hosted_task_writes_its_commit_paths_with_the_task_tool(hub, mono, tmp_path, monkeypatch):
+    """With a separate data folder the hub's own files come from the image. The
+    task's write tool still takes its `commit:` paths, because Hubzoid publishes
+    them. Anything else of the hub's stays refused."""
+    from agents.tool_context import ToolContext
+
+    from hubzoid.tools import schedule_tools
+
+    monkeypatch.setattr(datadir_mod(), "hub_read_only", lambda hub_dir, env=None: True)
+    monkeypatch.setattr(datadir_mod(), "root", lambda hub_dir, env=None: tmp_path / "data")
+    t = _task(commit=["knowledge"], write=["notes"])
+    tools = schedule_tools.make(hub, t, lambda **kw: None)
+    write = next(x for x in tools if x.name == "write_hub_file")
+
+    def call(**kw):
+        args = json.dumps(kw)
+        ctx = ToolContext(context=None, tool_name=write.name, tool_call_id="t", tool_arguments=args)
+        return asyncio.run(write.on_invoke_tool(ctx, args))
+
+    assert "wrote" in call(path="knowledge/new.md", content="New.\n")
+    assert "refused" in call(path="notes/n.md", content="x")            # not published: would be lost
+    monkeypatch.delenv("HUBZOID_LEARNINGS_REPO")                          # nowhere to publish: refused as before
+    assert "refused" in call(path="knowledge/other.md", content="x")
+
+
+def datadir_mod():
+    from hubzoid import datadir
+
+    return datadir

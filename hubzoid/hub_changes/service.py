@@ -288,7 +288,7 @@ def get(hub_dir: Path, change_id: int) -> dict | None:
     return _row(r) if r else None
 
 
-def list_(hub_dir: Path, *, status: str | None = None, limit: int = 100) -> list[dict]:
+def list_(hub_dir: Path, *, status: str | None = None, limit: int | None = 100) -> list[dict]:
     q = sa.select(changes).where(changes.c.hub_id == hub_id(hub_dir))
     if status == "attention":
         q = q.where(sa.or_(changes.c.status.in_(("conflict", "needs_attention")),
@@ -296,7 +296,8 @@ def list_(hub_dir: Path, *, status: str | None = None, limit: int = 100) -> list
     elif status:
         q = q.where(changes.c.status == status)
     with engine(hub_dir).connect() as c:
-        rows = c.execute(q.order_by(changes.c.id.desc()).limit(limit)).all()
+        q = q.order_by(changes.c.id.desc())
+        rows = c.execute(q if limit is None else q.limit(limit)).all()
     return [_row(r) for r in rows]
 
 
@@ -368,6 +369,14 @@ def record_written(hub_dir: Path, *, title: str, files: list[dict], actor: str, 
     digest = canonical.digest({"files": [{"path": f["path"], "base": f["base_sha"], "text": f["text"]}
                                          for f in files]})
     now = time.time()
+    with engine(hub_dir).begin() as c:
+        # A hand-over replayed after a crash names the same files with the same
+        # text: it is the change already waiting, not a second one.
+        same = c.execute(sa.select(changes.c.id).where(
+            changes.c.hub_id == hub_id(hub_dir), changes.c.status == "queued", changes.c.digest == digest,
+            changes.c.proposed_by == actor, changes.c.proposed_via == "schedule")).first()
+    if same:
+        return get(hub_dir, same.id)
     with engine(hub_dir).begin() as c:
         cid = c.execute(changes.insert().values(
             hub_id=hub_id(hub_dir), title=title, status="queued", revision=1, files_json=json.dumps(files),

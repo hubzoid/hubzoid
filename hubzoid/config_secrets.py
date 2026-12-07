@@ -430,7 +430,7 @@ def _start_env() -> dict[str, str]:
     return dict(os.environ) if _base_env is None else dict(_base_env)
 
 
-def pointers(hub_dir: Path, env: Mapping[str, str] | None = None) -> list[Pointer]:
+def pointers(hub_dir: Path, env: Mapping[str, str] | None = None, *, restricted: bool = True) -> list[Pointer]:
     """The secrets this hub's settings load, without fetching anything.
 
     `env` is the process environment before any hub layer (default: the
@@ -438,7 +438,8 @@ def pointers(hub_dir: Path, env: Mapping[str, str] | None = None) -> list[Pointe
     hub_dir = Path(hub_dir)
     env = _start_env() if env is None else dict(env)
     hub_file = _read_file(hub_dir / ".env")
-    restricted_file = _read_file(hub_dir / "restricted" / ".env")
+    # With `restricted` false the restricted file is not opened at all.
+    restricted_file = _read_file(hub_dir / "restricted" / ".env") if restricted else {}
     out: list[Pointer] = []
     if registered(hub_dir, env, hub_file):
         if not env.get(INHERITED_MARKER):
@@ -686,8 +687,7 @@ def _layers(hub_dir: Path, env: Mapping[str, str], *, fetch_secrets: bool,
     `restricted` false the restricted layers are left out, and their secret is
     never fetched."""
     hub_file = _read_file(hub_dir / ".env")
-    restricted_file = _read_file(hub_dir / "restricted" / ".env")
-    ptrs = {p.layer: p for p in pointers(hub_dir, env)}
+    ptrs = {p.layer: p for p in pointers(hub_dir, env, restricted=restricted)}
     reg = registered(hub_dir, env, hub_file)
 
     def secret(layer: str) -> tuple[str, dict[str, str]] | None:
@@ -716,6 +716,7 @@ def _layers(hub_dir: Path, env: Mapping[str, str], *, fetch_secrets: bool,
         layers.append((L_HUB_SECRET, *hub_secret))
     if not restricted:
         return layers
+    restricted_file = _read_file(hub_dir / "restricted" / ".env")
     layers.append((L_RESTRICTED, str(hub_dir / "restricted" / ".env"), restricted_file))
     restricted_secret = secret(RESTRICTED)
     if restricted_secret:

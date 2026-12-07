@@ -87,6 +87,11 @@ def make(hub_dir: Path, task, emit: Callable[..., None]) -> list:
     if _sched_bucket is not None:
         _forbidden_roots.append(_sched_bucket.resolve())
 
+    def _publishes() -> bool:
+        from .. import schedule_publish
+
+        return bool(task.commit) and schedule_publish.wanted(hub)
+
     def _resolve_writable(rel: str) -> Path:
         """Resolve a hub-relative path and require it under a writable root."""
         rel = str(rel).strip().lstrip("/")
@@ -100,9 +105,16 @@ def make(hub_dir: Path, task, emit: Callable[..., None]) -> list:
             raise PermissionError(f"{rel!r} is under a .git/ directory, which is never writable.")
         target = datadir.resolve(hub, rel).resolve()
         if datadir.hub_read_only(hub) and not target.is_relative_to(datadir.root(hub)):
-            raise PermissionError(f"{rel!r} is one of this hub's own files, which come from its Git "
-                                  "repository: a scheduled task here writes only its own state "
-                                  "(.hubzoid/, output/). Change hub files in Git.")
+            # The hub's own files come from its image. A task may still write its
+            # `commit:` paths when Hubzoid publishes them to the repository
+            # (schedule_publish): the next image then has them.
+            published = _publishes() and any(
+                target == r or r in target.parents for r in ((hub / c).resolve() for c in task.commit))
+            if not published:
+                raise PermissionError(f"{rel!r} is one of this hub's own files, which come from its Git "
+                                      "repository: a scheduled task here writes only its own state "
+                                      "(.hubzoid/, output/), and its `commit:` paths when publishing "
+                                      "points at the repository. Change other hub files in Git.")
         for root in _forbidden_roots:
             if target == root or root in target.parents:
                 raise PermissionError(
