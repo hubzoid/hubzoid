@@ -46,6 +46,7 @@ from .access.service import (  # noqa: F401 — the account-state helpers stay i
     _account_flags,
     _account_state,
     _account_status,
+    PeopleSnapshot,
     deleted_by_console,
 )
 from .access.session import require_same_origin, verified_email
@@ -550,7 +551,9 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
         scopes = {h["key"] for h in allowed_hubs(admin)}
         if agent:
             require_hub(admin, agent)  # never let a filter widen scope
-        all_grants = gs.list_grants()
+        # One snapshot for the whole list: a few queries, whatever the size.
+        snap = PeopleSnapshot(gs)
+        all_grants = snap.grants
         grants = [g for g in all_grants if admin.is_org_admin or g[1] in scopes]
         visible = {g[0] for g in grants}
         holding = {g[0] for g in all_grants}
@@ -561,16 +564,16 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
                 continue
             # A user deleted here is gone: listed again only if access is
             # given to their email later, or a new account takes it.
-            if sub not in holding and deleted_by_console(gs, sub, person.get("owui_id")):
+            if sub not in holding and snap.deleted_by_console(sub, person.get("owui_id")):
                 continue
             if q.lower() not in (sub + " " + (person["display"] or "")).lower():
                 continue
-            person.update(_account_state(gs, sub, person))
+            person.update(snap.state(sub, person))
             if not admin.is_org_admin:
                 person.pop("phone", None)  # personal data: organization administrators
-            person["organization_admin"] = gs.can(sub, ORG, MANAGE_ACCESS)
-            person["reader"] = gs.is_reader(sub)
-            person["access"] = {h: sorted(gs.permissions_for(sub, h)) for h in scopes}
+            person["organization_admin"] = snap.can(sub, ORG, MANAGE_ACCESS)
+            person["reader"] = snap.is_reader(sub)
+            person["access"] = {h: sorted(snap.permissions(sub, h)) for h in scopes}
             # Filters, applied before pagination.
             if status and person["status"] != status:
                 continue
@@ -603,10 +606,17 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
         except Exception as exc:  # noqa: BLE001 — sign-in facts are extra; the list stands without them
             log.warning("people: could not read accounts for sign-in facts: %s", exc)
             accounts = {}
+        mine = {userlib.normalize_email(p["subject"]): accounts.get(userlib.normalize_email(p["subject"]))
+                for p in people}
+        try:
+            on = mfa.enrolled_many(hub_dir, [a["id"] for a in mine.values() if a])
+        except Exception as exc:  # noqa: BLE001 — two-step state is extra too
+            log.warning("people: could not read two-step sign-in: %s", exc)
+            on = None
         for person in people:
-            account = accounts.get(userlib.normalize_email(person["subject"]))
+            account = mine.get(userlib.normalize_email(person["subject"]))
             person["last_sign_in"] = account["last_login_at"] if account else None
-            person["two_step"] = mfa.enrolled(hub_dir, account["id"]) if account else None
+            person["two_step"] = (str(account["id"]) in on if on is not None else None) if account else None
 
     @router.post("/people/refresh")
     @_denied

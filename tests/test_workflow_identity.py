@@ -322,3 +322,51 @@ def test_the_gateway_records_its_workflow_user_for_cli_commands(shared, tmp_path
     assert (ident.subject, ident.source) == ("deploy@company.com", "deployment")
 
 
+
+
+# --- the Workflows page of another agent (2.2.1) ---------------------------------
+
+def _daily(hub):
+    wf = hub / "workflows" / "daily"
+    wf.mkdir(parents=True, exist_ok=True)
+    (wf / "main.py").write_text("from hubzoid import workflow\n\n@workflow()\ndef daily():\n    return 1\n")
+
+
+def test_another_agents_page_never_uses_this_process_environment(shared, monkeypatch, tmp_path):
+    """The page is served by one hub's process. Its HUBZOID_WORKFLOW_USER is that
+    hub's, so another hub's workflows show what their own process recorded, or
+    "Status not available", never "runs as <this hub's account>"."""
+    _daily(shared)
+    _account(shared, "irs@company.com")
+    _manage(shared, "irs@company.com")
+    other = tmp_path / "irs-hub"
+    other.mkdir()
+    (other / "AGENTS.md").write_text("---\nname: irs-hub\n---\nbody")
+    monkeypatch.setenv("HUBZOID_HUB_DIR", str(other))          # this process is irs-hub's
+    monkeypatch.setenv("HUBZOID_WORKFLOW_USER", "irs@company.com")
+    listed = _listed(shared)
+    assert listed == {"account": None, "source": None, "via": None, "error": None, "unavailable": True}
+
+    # sales' own process starts and records who its workflows run as.
+    _account(shared, "sales-bot@company.com")
+    _manage(shared, "sales-bot@company.com")
+    monkeypatch.setenv("HUBZOID_HUB_DIR", str(shared))
+    monkeypatch.setenv("HUBZOID_WORKFLOW_USER", "sales-bot@company.com")
+    assert idlib.record(shared, force=True)["daily"]["account"] == "sales-bot@company.com"
+
+    # Back in irs-hub's process: the record, not irs-hub's environment.
+    monkeypatch.setenv("HUBZOID_HUB_DIR", str(other))
+    monkeypatch.setenv("HUBZOID_WORKFLOW_USER", "irs@company.com")
+    listed = _listed(shared)
+    assert (listed["account"], listed["error"]) == ("sales-bot@company.com", None)
+
+
+def test_a_command_for_the_hub_reads_it_live_and_records_nothing(shared, monkeypatch):
+    _daily(shared)
+    _account(shared, "deploy@company.com")
+    _manage(shared, "deploy@company.com")
+    monkeypatch.delenv("HUBZOID_HUB_DIR", raising=False)
+    monkeypatch.setenv("HUBZOID_WORKFLOW_USER", "deploy@company.com")
+    assert _listed(shared)["account"] == "deploy@company.com"
+    assert idlib.record(shared, force=True) is None
+    assert "runs_as" not in store_for(shared).runtime_health("sales")

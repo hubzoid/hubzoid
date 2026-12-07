@@ -357,6 +357,57 @@ def summary(hub_dir: Path, *, hub: str | None = None, run_as: str | None = None,
             "via": describe_source(ident.source), "error": None}
 
 
+#: Shown for a workflow of another agent whose own process has not said who it runs as.
+UNAVAILABLE = {"account": None, "source": None, "via": None, "error": None, "unavailable": True}
+#: How often the hub's own process refreshes its record (the heartbeat calls more often).
+RECORD_EVERY = 300
+_recorded_at: dict[str, float] = {}
+
+
+def own_process(hub_dir: Path) -> bool:
+    """This process runs with the hub's own settings: it is the hub's bridge
+    (``HUBZOID_HUB_DIR`` is that hub), or a command run for it (no bridge at
+    all). A bridge serving another hub's page reads that hub's record instead:
+    its environment is not that hub's."""
+    mine = (os.environ.get("HUBZOID_HUB_DIR") or "").strip()
+    if not mine:
+        return True
+    try:
+        return Path(mine).resolve() == Path(hub_dir).resolve()
+    except OSError:
+        return False
+
+
+def record(hub_dir: Path, rows: list[dict] | None = None, *, force: bool = False) -> dict | None:
+    """The hub's own process records who each workflow runs as, in the hub's
+    runtime health, so a page served by another hub's process shows it right.
+    At most every RECORD_EVERY seconds unless ``force``. Never raises."""
+    import time
+
+    hub_dir = Path(hub_dir)
+    if not own_process(hub_dir) or not (os.environ.get("HUBZOID_HUB_DIR") or "").strip():
+        return None          # only a bridge records: a command's environment may differ
+    key = str(hub_dir.resolve())
+    if not force and time.monotonic() - _recorded_at.get(key, -RECORD_EVERY) < RECORD_EVERY:
+        return None
+    _recorded_at[key] = time.monotonic()
+    try:
+        if rows is None:
+            from .observe import definitions, markdown_catalog
+
+            rows = [*definitions(hub_dir), *markdown_catalog(hub_dir)]
+        out = {r["name"]: r["runs_as"] if "runs_as" in r else summary(
+            hub_dir, run_as=r.get("run_as"), legacy_subject=f"workflow:{r['name']}") for r in rows if r.get("name")}
+        from ..access import store_for
+
+        store_for(hub_dir).set_runtime_health(hub_dir.name, runs_as=out,
+                                              runs_as_at=time.time())
+        return out
+    except Exception:  # noqa: BLE001 - the page says "Status not available" instead
+        log.warning("workflows: could not record who workflows run as", exc_info=True)
+        return None
+
+
 def describe(hub_dir: Path, *, hub: str | None = None, run_as: str | None = None,
              legacy_subject: str | None = None) -> str:
     """One line for `hubzoid schedule list`: who a workflow runs as, or why not."""

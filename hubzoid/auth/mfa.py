@@ -112,6 +112,19 @@ def enrolled(hub_dir: Path, user_id: str) -> bool:
             mfa_factors.c.user_id == str(user_id))).first() is not None
 
 
+def enrolled_many(hub_dir: Path, user_ids) -> set[str]:
+    """Which of these accounts have two-step sign-in on, in one query."""
+    ids = sorted({str(u) for u in user_ids if u})
+    if not ids:
+        return set()
+    out: set[str] = set()
+    with engine_for(Path(hub_dir)).connect() as conn:
+        for i in range(0, len(ids), 500):
+            out.update(str(r[0]) for r in conn.execute(sa.select(mfa_factors.c.user_id).where(
+                mfa_factors.c.user_id.in_(ids[i:i + 500]))))
+    return out
+
+
 def status(hub_dir: Path, user_id: str) -> dict:
     with engine_for(Path(hub_dir)).connect() as conn:
         factor = conn.execute(sa.select(mfa_factors.c.created_at).where(
