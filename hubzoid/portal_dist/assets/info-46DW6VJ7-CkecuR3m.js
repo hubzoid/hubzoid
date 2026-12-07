@@ -1,1 +1,0 @@
-import"./chunk-Y27MQZ3U-DaGMwHpP.js";import{s as e}from"./mermaid-parser.core-Doidxhj9.js";export{e as createInfoServices};

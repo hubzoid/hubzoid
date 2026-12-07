@@ -1,1 +1,0 @@
-import{a as e}from"./App-BGb57R5X.js";export{e as copyText};
