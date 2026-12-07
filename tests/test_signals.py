@@ -44,6 +44,7 @@ def _hub(tmp_path, monkeypatch):
     for email in ("ana@example.org", "ben@example.org", REV):
         gs.grant(email, hub.name, "use_hub", actor="t")
     gs.grant(REV, hub.name, "review_learnings", actor="t")
+    gs.grant("ana@example.org", hub.name, "suggest_learnings", actor="t")
     return hub
 
 

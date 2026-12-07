@@ -33,6 +33,7 @@ def hub(tmp_path, monkeypatch):
     gs = access.store_for(hub)
     gs.grant(OWNER, hub.name, "manage_access", actor="t")
     gs.grant(ANA, hub.name, "curator", actor="t")
+    gs.grant(ANA, hub.name, "suggest_learnings", actor="t")
     for who in (OWNER, ANA, BEN):
         gs.grant(who, hub.name, "use_hub", actor="t")
     _git(hub, "init", "-q")

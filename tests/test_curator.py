@@ -95,12 +95,17 @@ def test_remember_description_requires_explicit_user_request(tmp_path):
 # ---------------------------------------------------------------------------
 # who may suggest
 # ---------------------------------------------------------------------------
-def test_anyone_who_uses_the_agent_may_suggest_nobody_else(tmp_path):
+def test_people_given_suggest_learnings_may_suggest_nobody_else(tmp_path):
     tool = _remember(tmp_path)
     assert "nobody is signed in" in _invoke(tool, topic="t", text="c")
     with identity_scope(Identity.make("u", ["curator"], surface="owui")):
         assert "Nothing saved" in _invoke(tool, topic="t", text="c")           # no access to the agent
-    access.store_for(tmp_path).grant("u", tmp_path.name, "use_hub", actor="t")
+    gs = access.store_for(tmp_path)
+    gs.grant("u", tmp_path.name, "use_hub", actor="t")
+    gs.grant("u", tmp_path.name, "curator", actor="t")
+    with identity_scope(Identity.make("u", [], surface="slack")):
+        assert "Nothing saved" in _invoke(tool, topic="t", text="c")           # curator alone no longer suggests
+    gs.grant("u", tmp_path.name, "suggest_learnings", actor="t")
     with identity_scope(Identity.make("u", [], surface="slack")):
         out = json.loads(_invoke(tool, topic="t", text="c"))
     assert out["learning"]["status"] == "pending"                              # also from Slack
