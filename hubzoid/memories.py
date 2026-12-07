@@ -322,15 +322,27 @@ def forget_conversation(hub_dir: Path, conversation_id: str) -> int:
     return len(rows)
 
 
+#: Where an entry came from, as the web app says it.
+ORIGIN_WORDS = {"chat": "From chat", "app": "Added here", "api": "Added by another tool",
+                "mcp": "From your assistant", "slack": "From Slack", "import": "From your old notes",
+                "unknown": "From somewhere else"}
+
+
 def export_md(hub_dir: Path, account_id: str, email: str = "") -> str:
     import datetime as dt
 
     rows = list_(hub_dir, account_id, email=email)
-    lines = [f"# Memory on {Path(hub_dir).name}", "",
+    try:
+        from .loaders.agents import display_name
+
+        name = display_name(Path(hub_dir))
+    except Exception:  # noqa: BLE001
+        name = Path(hub_dir).name
+    lines = [f"# Memory on {name}", "",
              "What this agent keeps about you. Only you see it.", ""]
     for r in reversed(rows):
         when = dt.datetime.fromtimestamp(r["created_at"], dt.timezone.utc).strftime("%Y-%m-%d")
-        lines.append(f"- {r['text']}  _(saved {when}, from {r['origin']})_")
+        lines.append(f"- {r['text']}  _(saved {when}, {ORIGIN_WORDS.get(r['origin'], 'from somewhere else').lower()})_")
     return "\n".join(lines) + "\n"
 
 

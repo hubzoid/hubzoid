@@ -166,12 +166,19 @@ export default function LearningsPage() {
 
 const who = (c: Learning) => (c.source === "dreaming" ? L.source.dreaming : shortName(c.proposed_by));
 
+/** One line under the title, each fact once: "Waiting for review · Ana · today",
+ *  or once decided "Approved by Rev · today · from Ana". */
+function rowMeta(c: Learning): string {
+  if (c.status !== "pending" && c.decided_by) return `${learningStatus(c)} · ${L.fromWho(who(c))}`;
+  return `${c.status === "pending" ? L.status.pending : learningStatus(c)} · ${who(c)} · ${when(c.created_at)}`;
+}
+
 function LearningRow({ c, onOpen }: { c: Learning; onOpen: () => void }) {
   return (
     <button type="button" className="hz-learn-row" onClick={onOpen} data-testid="learning-row">
       <span className="text-[13.5px] text-ink">{c.title || L.cardTitle(c.id)}</span>
       <span className="hz-learn-meta" title={whenFull(c.created_at)}>
-        {c.status === "pending" ? L.status.pending : learningStatus(c)} · {who(c)} · {when(c.created_at)}
+        {rowMeta(c)}
         {c.flags.length > 0 && c.status === "pending" ? <span className="text-danger"> · {L.flags}</span> : null}
       </span>
     </button>
@@ -211,7 +218,7 @@ function DreamingNudge({ base, text, onDone }: { base: string; text: string; onD
       await put(hubUrl(base, "/api/learning/settings"), { key: "dreaming", on: true });
       onDone();
     } catch (e) {
-      toast(errText(e, L.switchFailed));
+      toast(errText(e, L.switchFailed), "error");
     } finally {
       setBusy(false);
     }
@@ -236,7 +243,7 @@ function SettingsFold({ base, settings, onChange }: { base: string; settings: Le
       await put(hubUrl(base, "/api/learning/settings"), { key, on });
       onChange();
     } catch (e) {
-      toast(errText(e, L.switchFailed));
+      toast(errText(e, L.switchFailed), "error");
     } finally {
       setBusy(null);
     }
@@ -262,8 +269,10 @@ function SettingsFold({ base, settings, onChange }: { base: string; settings: Le
   );
 }
 
-/** "3 not saved to files yet" with Retry, only when there is something to say:
- *  what is waiting, whether it is out for review, or that the last try did not go through.
+/** "3 not saved to files yet", only when there is something to say: what is
+ *  waiting, whether it is out for review, or that the last try did not go through.
+ *  Retry only after a try that failed, "Check again" while out for review. With no
+ *  Git folder the learnings are kept in the agent: said once, with no button.
  *  Plain words only here: the reason and the link are for whoever runs the hub
  *  (`hubzoid learning status`). */
 function PublishLine({ base, publish }: { base: string; publish: Publish }) {
@@ -278,25 +287,33 @@ function PublishLine({ base, publish }: { base: string; publish: Publish }) {
       const next = await get<Publish>(hubUrl(base, "/api/learnings/publish"));
       setState(next);
       // Say what happened, not "saved" every time.
-      if (out.state === "blocked" || out.state === "failed") toast(L.publishStuck);
+      if (out.state === "blocked" || out.state === "failed") toast(L.publishStuck, "error");
       else if (next.waiting_for_merge) toast(L.publishSent);
       else if (out.state === "nothing") toast(L.publishNothing);
       else toast(L.publishDone);
     } catch (e) {
-      toast(errText(e, L.unknownOutcome));
+      toast(errText(e, L.unknownOutcome), "error");
     } finally {
       setBusy(false);
     }
   };
+  if (state.kept || state.mode === "none")
+    return (
+      <p className="hz-quiet-row m-0 mt-1" data-testid="learning-publish">
+        <span>{L.publishKept(state.waiting)}</span>
+      </p>
+    );
   const last = state.last;
-  const stuck = !!last && (last.state === "blocked" || last.state === "failed");
+  // An older server has no `stuck`: read it from the last try.
+  const stuck = state.stuck ?? (!!last && (last.state === "blocked" || last.state === "failed"));
+  const merge = !!state.waiting_for_merge && !stuck;
   return (
     <>
       <p className="hz-quiet-row m-0 mt-1" data-testid="learning-publish">
-        <span>{state.waiting_for_merge ? L.publishMerge(state.waiting) : L.publishWaiting(state.waiting)}</span>
-        {state.mode !== "none" && (
+        <span>{merge ? L.publishMerge(state.waiting) : L.publishWaiting(state.waiting)}</span>
+        {(stuck || merge) && (
           <button type="button" className="hz-link-btn" disabled={busy} onClick={run} data-testid="learning-publish-now">
-            {L.publishNow}
+            {stuck ? L.publishNow : L.publishCheck}
           </button>
         )}
       </p>
@@ -321,7 +338,7 @@ function SuggestForm({ base, onDone }: { base: string; onDone: () => void }) {
       setOpen(false);
       onDone();
     } catch (e) {
-      toast(errText(e, L.unknownOutcome));
+      toast(errText(e, L.unknownOutcome), "error");
     } finally {
       setBusy(false);
     }
@@ -369,7 +386,7 @@ function LearningDetail({ base, id, onBack }: { base: string; id: number; onBack
     try {
       setItem(await post<Learning>(`${url}/change`, { action: "retire" }));
     } catch (e) {
-      toast(errText(e, L.unknownOutcome));
+      toast(errText(e, L.unknownOutcome), "error");
     } finally {
       setBusy(false);
     }
@@ -449,7 +466,7 @@ function TryIt({ url }: { url: string }) {
     try {
       setOut(await post<TryResult>(`${url}/try`, { question: q }));
     } catch (e) {
-      toast(errText(e, L.unknownOutcome));
+      toast(errText(e, L.unknownOutcome), "error");
     } finally {
       setBusy(false);
     }
@@ -472,6 +489,15 @@ function TryIt({ url }: { url: string }) {
       )}
     </Fold>
   );
+}
+
+/** Hubzoid's own work reads as "Hubzoid", a person by their short name. */
+const historyActor = (actor: string) => (!actor || actor === "hubzoid" ? "Hubzoid" : shortName(actor));
+
+/** The action in words. An offer says what was offered. */
+function historyAction(r: HistoryRow): string {
+  if (r.action === "offer_made") return r.detail?.target === "me" ? L.offeredMe : L.offeredTeam;
+  return L.actions[r.action] ?? L.actions.other;
 }
 
 function HistoryList({ base, items, onBack, onOpen }: { base: string; items: Learning[]; onBack: () => void; onOpen: (id: number) => void }) {
@@ -499,9 +525,9 @@ function HistoryList({ base, items, onBack, onOpen }: { base: string; items: Lea
                 <span className="text-mute" title={whenFull(r.at)}>
                   {whenAt(r.at)}
                 </span>
-                <span className="text-ink">{shortName(r.actor)}</span>
+                <span className="text-ink">{historyActor(r.actor)}</span>
                 <span className={cx(r.refused ? "text-danger" : "text-secondary")}>
-                  {L.actions[r.action] ?? L.actions.other}
+                  {historyAction(r)}
                   {r.refused ? ` (${L.refused})` : ""}
                 </span>
                 {name && r.target && (
@@ -509,6 +535,7 @@ function HistoryList({ base, items, onBack, onOpen }: { base: string; items: Lea
                     {name}
                   </button>
                 )}
+                {r.kind === "hub_change" && r.title && <span className="text-ink" data-testid="history-change">{L.agentChange(r.title)}</span>}
               </li>
             );
           })}

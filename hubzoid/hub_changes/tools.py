@@ -64,8 +64,21 @@ def _message(ch: dict) -> str:
         return (f"Proposed as change #{ch['id']}. Nothing changed yet: someone who manages this hub reviews "
                 f"the diff and applies it ({where}). Tell the person that, in one sentence.")
     if ch["status"] == "conflict":
-        return f"Change #{ch['id']} conflicts: {ch['problem']}"
-    return f"Change #{ch['id']} is {ch['status']}." + (f" {ch['problem']}" if ch.get("problem") else "")
+        return f"The change \"{ch['title']}\" can't be applied: {ch['problem']}"
+    word = STATUS_WORDS.get(ch["status"], ch["status"].replace("_", " "))
+    return f"The change \"{ch['title']}\" is {word}." + (f" {ch['problem']}" if ch.get("problem") else "")
+
+
+#: A change's status in the words a person would use.
+STATUS_WORDS = {
+    "queued": "approved and waiting to be saved to the agent's files",
+    "applying": "being applied",
+    "applied": "applied",
+    "rejected": "rejected",
+    "cancelled": "cancelled",
+    "needs_attention": "stuck, and a manager needs to look at it",
+    "undone": "undone",
+}
 
 
 def _slug(topic: str) -> str:

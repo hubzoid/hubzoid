@@ -49,7 +49,7 @@ export function DreamingPanel({ base, onOpenLearning, onOpenInbox }: { base: str
       if (dryRun) setDry(out);
       await load();
     } catch (e) {
-      toast(errText(e, t.learning.unknownOutcome));
+      toast(errText(e, t.learning.unknownOutcome), "error");
     } finally {
       setBusy(null);
     }
@@ -59,7 +59,7 @@ export function DreamingPanel({ base, onOpenLearning, onOpenInbox }: { base: str
       await post(hubUrl(base, `/api/dreaming/runs/${id}/cancel`), {});
       await load();
     } catch (e) {
-      toast(errText(e, t.learning.unknownOutcome));
+      toast(errText(e, t.learning.unknownOutcome), "error");
     }
   };
 
@@ -133,7 +133,7 @@ export function DreamingPanel({ base, onOpenLearning, onOpenInbox }: { base: str
                   {r.problem && <p className="m-0 text-[12.5px] text-danger">{r.problem}</p>}
                   {(r.summary?.proposed ?? []).map((p) => (
                     <button key={p.learning_id} type="button" className="hz-link-btn" onClick={() => onOpenLearning(p.learning_id)}>
-                      {p.topic || t.learning.cardTitle(p.learning_id)}
+                      {p.title || p.topic || t.learning.cardTitle(p.learning_id)}
                     </button>
                   ))}
                   {(r.summary?.progress ?? []).length > 0 && (
@@ -165,7 +165,7 @@ function Question({ base, topic, question, onAnswered }: { base: string; topic: 
       toast(D.answered);
       onAnswered(out.learning_id ?? null);
     } catch (e) {
-      toast(errText(e, t.learning.unknownOutcome));
+      toast(errText(e, t.learning.unknownOutcome), "error");
     } finally {
       setBusy(false);
     }

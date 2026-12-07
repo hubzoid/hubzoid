@@ -12,12 +12,19 @@ log = logging.getLogger(__name__)
 
 
 def text(hub_dir: Path, summary: dict) -> str:
-    name = Path(hub_dir).name
+    from ..learnings.slack_notices import note_name
+
+    try:
+        from ..loaders.agents import display_name
+
+        name = display_name(Path(hub_dir))
+    except Exception:  # noqa: BLE001 - the folder name is still a name
+        name = Path(hub_dir).name
     lines = []
     p = summary.get("proposed") or []
     if p:
         lines.append(f"*{len(p)} suggested improvement{'s' if len(p) != 1 else ''} for {name}*")
-        lines += [f"- #{x['learning_id']} {x['title']} ({x['path']})" for x in p]
+        lines += [f"- {x['title']} ({note_name(x['path'])})" for x in p]
     q = summary.get("questions") or []
     if q:
         lines.append("*Questions for you*")

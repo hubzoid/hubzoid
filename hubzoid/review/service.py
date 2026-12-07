@@ -233,11 +233,22 @@ def read_log(hub_dir: Path, *, viewer: str, owner_only: bool, limit: int = 200) 
 
 
 def my_reads(hub_dir: Path, account_id: str, limit: int = 200) -> list[dict]:
-    """When my own chats were opened, and by whom."""
-    rows = read_log(hub_dir, viewer="", owner_only=True, limit=5000)
+    """When my own chats were opened, and by whom. A page that showed other
+    people's chats too counts only mine."""
+    rows = [r for r in read_log(hub_dir, viewer="", owner_only=True, limit=5000) if account_id in r["owners"]]
+    ids = sorted({cid for r in rows for cid in r["conversations"]})
+    own: set[str] = set()
+    if ids:
+        from ..chat.store import conversations as convs
+        from ..learnings.store import ensure
+
+        with ensure(hub_dir).connect() as c:
+            for i in range(0, len(ids), 500):
+                own.update(x for (x,) in c.execute(sa.select(convs.c.id).where(
+                    convs.c.id.in_(ids[i:i + 500]), convs.c.owner_id == account_id)))
     mine = [{"at": r["at"], "reviewer": r["reviewer"], "action": r["action"], "via": r["via"],
-             "chats": len(r["conversations"])}
-            for r in rows if account_id in r["owners"]]
+             "chats": sum(1 for cid in r["conversations"] if cid in own) or 1}
+            for r in rows]
     return mine[:limit]
 
 

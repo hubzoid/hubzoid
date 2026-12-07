@@ -125,7 +125,7 @@ function ChangeDetail({ base, id, here, onBack }: { base: string; id: number; he
       history.replaceState(null, "", `${here}?id=${out.id}`);
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     } catch (e) {
-      toast(e instanceof ApiError && e.hasServerMessage ? e.message : H.unknownOutcome);
+      toast(e instanceof ApiError && e.hasServerMessage ? e.message : H.unknownOutcome, "error");
     } finally {
       setBusy(false);
     }
@@ -136,7 +136,7 @@ function ChangeDetail({ base, id, here, onBack }: { base: string; id: number; he
       setChange(await post<HubChange>(`${url}/cancel`, {}));
       toast(H.cancelledToast);
     } catch (e) {
-      toast(e instanceof ApiError && e.hasServerMessage ? e.message : H.unknownOutcome);
+      toast(e instanceof ApiError && e.hasServerMessage ? e.message : H.unknownOutcome, "error");
     } finally {
       setBusy(false);
     }

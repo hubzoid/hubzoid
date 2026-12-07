@@ -67,6 +67,7 @@ def test_digest_approve_from_slack_and_outcome(slack_web, slack_hub, monkeypatch
     from hubzoid.access import store_for
 
     store_for(hub).grant("ben@example.org", hub.name, "review_learnings", actor="t")
+    store_for(hub).grant("ana@example.org", hub.name, "suggest_learnings", actor="t")
     ch = ls.suggest(hub, actor="ana@example.org", via="chat", path="knowledge/pricing.md", kind="correct",
                     title="Second check", find_text=PRICE, new_text="Orders over 5,000 need a second check.",
                     origin="own_words")

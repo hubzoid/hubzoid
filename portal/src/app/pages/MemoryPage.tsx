@@ -73,9 +73,9 @@ export default function MemoryPage() {
       return true;
     } catch (e) {
       if (e instanceof ApiError && e.code === "revision_conflict") {
-        toast(M.conflict);
+        toast(M.conflict, "error");
         await load();
-      } else toast(errText(e, M.saveFailed));
+      } else toast(errText(e, M.saveFailed), "error");
       return false;
     } finally {
       setBusy(null);
@@ -97,7 +97,7 @@ export default function MemoryPage() {
       setConfirmAll(false);
       await load();
     } catch (e) {
-      toast(errText(e, M.saveFailed));
+      toast(errText(e, M.saveFailed), "error");
     } finally {
       setBusy(null);
     }
@@ -107,7 +107,7 @@ export default function MemoryPage() {
     try {
       setTidy(await post<Tidy>(url("/api/memories/tidy"), { apply: false }));
     } catch (e) {
-      toast(errText(e, M.saveFailed));
+      toast(errText(e, M.saveFailed), "error");
     } finally {
       setBusy(null);
     }
@@ -131,7 +131,8 @@ export default function MemoryPage() {
             </Button>
           </div>
           {page.items.length === 0 ? (
-            <p className="m-0 text-[13px] text-mute">{M.empty}</p>
+            // With Memory off the line above says it all: one line, not two.
+            page.on && <p className="m-0 text-[13px] text-mute">{M.empty}</p>
           ) : (
             <ul className="m-0 flex list-none flex-col p-0" data-testid="memory-list">
               {page.items.map((m) => (
@@ -253,7 +254,7 @@ function MySignals({ base }: { base: string }) {
       toast(M.signalRemoved);
       await load();
     } catch (e) {
-      toast(errText(e, M.saveFailed));
+      toast(errText(e, M.saveFailed), "error");
     }
   };
   const flip = async (key: "signals" | "offers") => {
@@ -261,7 +262,7 @@ function MySignals({ base }: { base: string }) {
     try {
       setOpt(await put<{ signals: boolean; offers: boolean }>(hubUrl(base, "/api/signals/opt-out"), { [key]: !opt[key] }));
     } catch (e) {
-      toast(errText(e, M.saveFailed));
+      toast(errText(e, M.saveFailed), "error");
     }
   };
   return (
