@@ -594,7 +594,7 @@ def _push(hub_dir: Path, pid: int, t: dict) -> dict:
                 if not (root / "AGENTS.md").is_file():
                     where = f"folder {sub}" if sub else "the top folder"
                     return _finish(hub_dir, pid, "blocked", target=_safe_url(url),
-                                   problem=f"{where.capitalize()} of the repository is not this agent (it has "
+                                   problem=f"{where[0].upper() + where[1:]} of the repository is not this agent (it has "
                                            "no AGENTS.md), so nothing was written. Set HUBZOID_LEARNINGS_SUBDIR "
                                            "to the agent's folder in the repository.")
                 # With a publish branch: always main plus what is waiting, worked
@@ -851,11 +851,37 @@ def status(hub_dir: Path) -> dict:
             waiting += sum(1 for s in st.values() if s == view.LIVE)
         except Exception:  # noqa: BLE001
             continue
+    last = last_finished(hub_dir)
+    # What is approved sits on a publish branch until someone (or the
+    # repository's own automation) merges it: say so, with the pull request.
+    merge = None
+    if t["mode"] == "push" and last and last["state"] == "pushed" and last.get("branch") \
+            and last["branch"] != (t.get("branch") or "main"):
+        link = last.get("target") or ""
+        merge = {"branch": last["branch"], "into": t.get("branch") or "main",
+                 "pull_request": link if "/pull/" in link else None}
     return {"on": switches.on(hub_dir, "publishing"), "where": describe(hub_dir), "mode": t["mode"],
             "branch": (publish_branch(t) if t["mode"] == "push" and _by_pull_request(t) else t.get("branch")),
-            "waiting": waiting,
-            "last": last_finished(hub_dir), "push_setting_ignored": bool(os.environ.get("HUBZOID_HUB_CHANGES_PUSH"))
+            "waiting": waiting, "waiting_for_merge": merge,
+            "last": last, "push_setting_ignored": bool(os.environ.get("HUBZOID_HUB_CHANGES_PUSH"))
             and switches.on(hub_dir, "publishing")}
+
+
+def outcome_line(o: dict) -> str:
+    """One plain line for a finished attempt (the CLI, logs)."""
+    state, branch, where = o.get("state"), o.get("branch"), o.get("target") or ""
+    problem = f" Note: {o['problem']}" if o.get("problem") else ""
+    if state == "pushed" and "/pull/" in where:
+        return f"Pushed to branch {branch}. It reaches the files when this pull request is merged: {where}{problem}"
+    if state == "pushed":
+        return f"Pushed to {where}, branch {branch} ({(o.get('commit_sha') or '')[:10]}).{problem}"
+    if state == "committed":
+        return f"Committed here ({(o.get('commit_sha') or '')[:10]}).{problem}"
+    if state == "nothing":
+        return f"Nothing new to write.{problem}"
+    if state == "blocked":
+        return f"Blocked: {o.get('problem') or 'no reason recorded'}"
+    return f"{state}: {o.get('problem') or ''}".strip()
 
 
 def retry_waiting(hub_dir: Path, *, every: float = 6 * 3600) -> int | None:

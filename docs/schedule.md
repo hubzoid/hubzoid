@@ -202,11 +202,24 @@ repository in the publisher's commit, by a push or a pull request.
   there meanwhile, the whole run's change is left out and reported as needing
   review. Nothing is overwritten blindly.
 - Text files only, at most 100 files and 1 MB a file from one run. Never
-  access, approval or run settings, workflow code or tools, and never a file
-  that looks like it holds a key. A run that breaks one of these ends as
-  `error` and hands nothing over.
+  access, approval or run settings (`hubzoid.yaml` and the other settings
+  files at the top of the hub), the `schedule/` folder, connector settings,
+  workflow code or tools, and never a file with a new key in it. A run that
+  breaks one of these ends as `error` and hands nothing over.
+- Only real files inside the hub are published. A link, or a folder reached
+  through one, is never read.
 - A run that did not finish hands nothing over. The run that ends `DONE`
-  hands over everything written since.
+  hands over everything written since. That holds after a crash too: what a
+  cut-off run wrote is handed over by the next run that ends `DONE`.
+- An agent task writes its `commit:` paths with `write_hub_file` as usual,
+  also on a hub whose own files are otherwise read-only (a separate data
+  folder). Other hub files stay refused there.
+- `hubzoid schedule run` says "its files are sent for publishing" with the
+  hub change's number. The change is listed with the agent's other changes,
+  proposed by `schedule:<task>`.
+- For a very large `commit:` tree (over 2,000 files or 50 MB) the text from
+  before the run is not kept for the review screen. The files are still
+  published and still checked against the repository.
 - Deploy after the publish merges. A hub restarted on the old image gets the
   old files back, and the next run would then start from them.
 - `push:` has no effect here: the publish setting decides.

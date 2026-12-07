@@ -44,6 +44,9 @@ from pathlib import Path
 log = logging.getLogger("hubzoid.workflows")
 
 MD_WORKFLOW = "hz_markdown_task"
+# What the commit step returns on a hub with no checkout, in place of a commit
+# sha: the hub change the task's files were handed to the publisher as.
+PUBLISH_MARK = "publish:#"
 EVAL_WORKFLOW = "hz_eval_suite"
 _FNS: dict = {}
 
@@ -181,8 +184,8 @@ def register(DBOS, hub_dir: Path, hub_name: str) -> None:
         if schedule_publish.wanted(hub_dir):
             # No checkout (a hub built into an image): the publisher writes the
             # files to the repository. No sha here, so the push step is skipped.
-            schedule_publish.hand_over(hub_dir, task, message)
-            return None
+            change = schedule_publish.hand_over(hub_dir, task, message)
+            return f"{PUBLISH_MARK}{change['id']}" if change else None
         return runner.commit_paths(hub_dir, task.commit, message)
 
     @DBOS.step(retries_allowed=True, max_attempts=2)
@@ -236,6 +239,10 @@ def register(DBOS, hub_dir: Path, hub_name: str) -> None:
                 try:
                     _guard()
                     sha = commit(task_name, overrides, outcome["summary"], started)
+                    if sha and sha.startswith(PUBLISH_MARK):
+                        # No commit here: the files went to the publisher as a hub change.
+                        outcome["publish_change"] = int(sha.removeprefix(PUBLISH_MARK))
+                        sha = None
                     outcome["commit_sha"] = sha
                     # Push only this run's commit: with nothing committed, a
                     # push would publish whatever else is unpushed locally.

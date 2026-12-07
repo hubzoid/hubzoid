@@ -67,6 +67,12 @@ Also anonymous usage telemetry, on by default. One database migration
   with no checkout hands its changed files to the publisher instead of
   failing. A file someone changed in the repository meanwhile is never
   overwritten. [docs/schedule.md](docs/schedule.md).
+- **Publishing says where it stands.** Settings, Learnings shows what is
+  waiting for a pull request, with its link, or why the last attempt was
+  blocked, and Retry says what happened instead of "Saved to files" every
+  time. `hubzoid learning status`, `hubzoid learnings publish` and
+  `hubzoid doctor` say the same in one plain line. `hubzoid schedule run`
+  says when a task's files were sent for publishing.
 - **`hubzoid.learnings.read_text`** gives a hub's own tool a file as the
   agent reads it, with approved learnings applied.
 

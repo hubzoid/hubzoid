@@ -145,16 +145,33 @@ Publishing through a pull request:
   `hubzoid/publish/<the agent's folder>`, so each agent has its own branch
   and none drops what another has waiting. `learning.publish_branch` changes
   the first part of the name. Setting it also means "publish through a pull
-  request", as it always has.
+  request", as it always has. A folder name with characters a branch can't
+  carry gets a short mark, so two folders never share a branch.
+- Git can't hold both a branch `a` and a branch `a/b`. If the repository
+  already has a branch in the way of the publish branch, the attempt is
+  blocked and says so. Delete or rename that branch, or set another
+  `learning.publish_branch`.
 - On GitHub, with `HUBZOID_LEARNINGS_TOKEN` set, Hubzoid opens the pull
   request when there is none and labels it `hubzoid`. Settings shows its
   link. The key needs to push branches and open pull requests (Contents and
   Pull requests, read and write). On another Git host the branch is pushed
   and a person opens the pull request.
 - Approved learnings keep working from the database the whole time. A hub
-  change is marked done when its pull request has merged, checked every few
-  hours and at the next publish.
+  change is marked done when its pull request has merged, checked when the
+  hub starts, every few hours and at the next publish.
 - Merging is the repository's job, and so is deploying after the merge.
+
+Where a person sees it:
+
+- **Settings, Learnings** shows "3 waiting for a pull request to be merged"
+  with a link to the pull request, or the reason the last attempt was
+  blocked. Retry runs an attempt and says what happened.
+- `hubzoid learning status ./hub` prints the same: where it publishes, what
+  it is waiting on, and the last attempt when it did not go through.
+- `hubzoid learnings publish ./hub` runs one attempt and prints one line:
+  pushed, the pull request it waits on, nothing new, or why it is blocked.
+- `hubzoid doctor ./hub` warns when Git is missing or the last attempt did
+  not go through.
 
 To merge these pull requests with no one involved, let the repository do it
 once its checks pass. An example GitHub Action:

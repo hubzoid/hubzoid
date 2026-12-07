@@ -104,6 +104,13 @@ def status(hub: Path = HUB, as_json: bool = JSON) -> None:
         p = o["publish"]
         typer.echo(f"Publishing: {'on' if p.get('on') else 'off'}, {p.get('where') or p.get('mode')}"
                    + (f"  ({p['waiting']} approved, not in the files yet)" if p.get("waiting") else ""))
+        m = p.get("waiting_for_merge")
+        if m:
+            typer.echo(f"  Waiting for branch {m['branch']} to be merged into {m['into']}"
+                       + (f": {m['pull_request']}" if m.get("pull_request") else " (open a pull request for it)"))
+        last = p.get("last")
+        if last and last.get("state") in ("blocked", "failed"):
+            typer.echo(f"  Last attempt: {publisher.outcome_line(last)}")
     cc.emit(out, as_json, human=human)
 
 
@@ -226,7 +233,7 @@ def publish(hub: Path = HUB, dry_run: bool = typer.Option(False, "--dry-run", he
             for x in o.get("left_out") or []:
                 typer.echo(f"  left out: {x}")
             return
-        typer.echo(f"{o.get('state')}: {o.get('commit_sha') or ''} {o.get('problem') or ''}".strip())
+        typer.echo(publisher.outcome_line(o))
     cc.emit(out, as_json, human=human)
 
 

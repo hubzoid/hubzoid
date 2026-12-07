@@ -817,9 +817,23 @@ def _learning_store(hub: Path) -> Check | None:
     except Exception:  # noqa: BLE001
         return None
     level = "warn" if pub["on"] and pub["mode"] == "none" else "info"
+    note = ""
+    if pub["on"] and pub["mode"] != "none":
+        import shutil
+
+        last = pub.get("last") or {}
+        merge = pub.get("waiting_for_merge")
+        if shutil.which("git") is None:
+            level, note = "warn", (" Git is not installed here, so nothing can be published: install git "
+                                   "(the Hubzoid image has it from 2.2.0).")
+        elif last.get("state") in ("blocked", "failed"):
+            level, note = "warn", f" The last attempt did not go through: {last.get('problem') or last['state']}"
+        elif merge:
+            note = (f" Waiting for branch {merge['branch']} to be merged into {merge['into']}"
+                    + (f": {merge['pull_request']}" if merge.get("pull_request") else "") + ".")
     return Check("learning.store", level,
                  f"Learnings and memory are kept in {_database(hub)}. On: {', '.join(on) or 'nothing'}. "
-                 f"Learnings publish {pub['where']}.", {"switches_on": on, "publish_mode": pub["mode"]})
+                 f"Learnings publish {pub['where']}.{note}", {"switches_on": on, "publish_mode": pub["mode"]})
 
 
 def _who_may_use(hub: Path, engine) -> Check:
