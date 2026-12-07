@@ -263,7 +263,9 @@ function SettingsFold({ base, settings, onChange }: { base: string; settings: Le
 }
 
 /** "3 not saved to files yet" with Retry, only when there is something to say:
- *  what is waiting, the pull request it waits on, or why the last try did not go through. */
+ *  what is waiting, whether it is out for review, or that the last try did not go through.
+ *  Plain words only here: the reason and the link are for whoever runs the hub
+ *  (`hubzoid learning status`). */
 function PublishLine({ base, publish }: { base: string; publish: Publish }) {
   const [busy, setBusy] = useState(false);
   const [state, setState] = useState(publish);
@@ -272,11 +274,11 @@ function PublishLine({ base, publish }: { base: string; publish: Publish }) {
   const run = async () => {
     setBusy(true);
     try {
-      const out = await post<{ state?: string; problem?: string | null }>(hubUrl(base, "/api/learnings/publish"), {});
+      const out = await post<{ state?: string }>(hubUrl(base, "/api/learnings/publish"), {});
       const next = await get<Publish>(hubUrl(base, "/api/learnings/publish"));
       setState(next);
       // Say what happened, not "saved" every time.
-      if (out.state === "blocked" || out.state === "failed") toast(out.problem || L.publishStuck);
+      if (out.state === "blocked" || out.state === "failed") toast(L.publishStuck);
       else if (next.waiting_for_merge) toast(L.publishSent);
       else if (out.state === "nothing") toast(L.publishNothing);
       else toast(L.publishDone);
@@ -286,25 +288,19 @@ function PublishLine({ base, publish }: { base: string; publish: Publish }) {
       setBusy(false);
     }
   };
-  const merge = state.waiting_for_merge;
   const last = state.last;
-  const problem = last && (last.state === "blocked" || last.state === "failed") ? last.problem : null;
+  const stuck = !!last && (last.state === "blocked" || last.state === "failed");
   return (
     <>
       <p className="hz-quiet-row m-0 mt-1" data-testid="learning-publish">
-        <span>{merge ? L.publishMerge(state.waiting) : L.publishWaiting(state.waiting)}</span>
-        {merge?.pull_request && (
-          <a className="hz-link-btn" href={merge.pull_request} target="_blank" rel="noreferrer" data-testid="learning-publish-pr">
-            {L.publishOpenPr}
-          </a>
-        )}
+        <span>{state.waiting_for_merge ? L.publishMerge(state.waiting) : L.publishWaiting(state.waiting)}</span>
         {state.mode !== "none" && (
           <button type="button" className="hz-link-btn" disabled={busy} onClick={run} data-testid="learning-publish-now">
             {L.publishNow}
           </button>
         )}
       </p>
-      {problem && <p className="hz-quiet-row m-0" data-testid="learning-publish-problem">{problem}</p>}
+      {stuck && <p className="hz-quiet-row m-0" data-testid="learning-publish-problem">{L.publishStuck}</p>}
     </>
   );
 }

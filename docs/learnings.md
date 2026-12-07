@@ -159,15 +159,21 @@ Publishing through a pull request:
 - Approved learnings keep working from the database the whole time. A hub
   change is marked done when its pull request has merged, checked when the
   hub starts, every few hours and at the next publish.
+- A learning and a hub change on the same file go in one publish. A hub
+  change replaces the whole file, and the approved learnings for that file
+  are written on top of its text. A learning whose passage the change
+  removed is left out and listed as needing review.
 - Merging is the repository's job, and so is deploying after the merge.
 
 Where a person sees it:
 
-- **Settings, Learnings** shows "3 waiting for a pull request to be merged"
-  with a link to the pull request, or the reason the last attempt was
-  blocked. Retry runs an attempt and says what happened.
-- `hubzoid learning status ./hub` prints the same: where it publishes, what
-  it is waiting on, and the last attempt when it did not go through.
+- **Settings, Learnings** uses plain words only, since the people who
+  approve learnings may never see the repository. It shows "3 sent for
+  review, not saved to files yet", or that the last attempt could not save
+  to files. Retry runs an attempt and says what happened. The reason and
+  the pull request link are for whoever runs the hub, in the commands below.
+- `hubzoid learning status ./hub` prints where it publishes, the pull
+  request it is waiting on, and the last attempt when it did not go through.
 - `hubzoid learnings publish ./hub` runs one attempt and prints one line:
   pushed, the pull request it waits on, nothing new, or why it is blocked.
 - `hubzoid doctor ./hub` warns when Git is missing or the last attempt did
