@@ -620,14 +620,14 @@ function step(name) {
     await page.getByRole("button", { name: "Edit access for Lena Berg" }).click();
     assert.deepEqual(
       await drawer().locator(".capability-group-title").allTextContents(),
-      ["Using this agent", "Restricted tools", "Administration", "Hubzoid tools", "No longer available"],
+      ["Using this agent", "Restricted tools", "Administration", "Built-in tools", "No longer available"],
       "groups in order; the empty Workflows group is hidden",
     );
     // Use this agent and removable leftovers stay in view; optional groups are closed.
     await drawer().getByRole("checkbox", { name: /Use this agent/ }).waitFor();
     const oldBox = drawer().getByRole("checkbox", { name: /Old Export/ });
     assert.equal(await oldBox.isChecked(), true);
-    for (const name of ["Hubzoid tools", "Restricted tools", "Administration"]) {
+    for (const name of ["Built-in tools", "Restricted tools", "Administration"]) {
       const toggle = group(name);
       assert.equal(await toggle.getAttribute("aria-expanded"), "false", `${name} starts collapsed`);
       const panel = await controlled(toggle);
@@ -637,31 +637,31 @@ function step(name) {
     assert.equal(await group("Using this agent").count(), 0, "Use this agent has no toggle");
     // Configuration is separate from permission: the included Email me is held
     // (with entry) but can't run, and the header says so while collapsed.
-    assert.equal(await headerText("Hubzoid tools"), "Hubzoid tools · 1 not configured");
+    assert.equal(await headerText("Built-in tools"), "Built-in tools · 1 not configured");
     // Real buttons: Enter and Space toggle a group.
-    const tools = group("Hubzoid tools");
+    const tools = group("Built-in tools");
     await tools.focus();
     await page.keyboard.press("Enter");
     assert.equal(await tools.getAttribute("aria-expanded"), "true");
-    // Agent tools sit under sub-headings inside Hubzoid tools: unsectioned rows
-    // first (whatever the catalogue order), then Workflows, then Access control.
+    // Agent tools sit under sub-headings inside Built-in tools: unsectioned rows
+    // first (whatever the catalogue order), then From chat, then Workflows.
     const toolsPanel = await controlled(tools);
     assert.deepEqual(
       await toolsPanel.getByRole("heading", { level: 4 }).allTextContents(),
-      ["Workflows", "Access control"],
-      "Hubzoid tools shows its two sub-sections in order",
+      ["From chat", "Workflows"],
+      "Built-in tools shows its two sub-sections in order",
     );
     // What isn't set up in this agent waits behind one line until asked for.
     assert.equal(await toolsPanel.locator('.capability[data-permission="jev"]').count(), 0, "unset and not held: hidden");
     await toolsPanel.getByRole("button", { name: /more not set up in this agent/ }).click();
     assert.deepEqual(
       await toolsPanel.locator(".capability").evaluateAll((nodes) => nodes.map((n) => n.dataset.permission)),
-      ["curator", "jev", "email_me", "workflows_view", "workflows_manage", "access_tools"],
+      ["jev", "email_me", "curator", "access_tools", "workflows_view", "workflows_manage"],
     );
     const workflowsSection = toolsPanel.getByRole("group", { name: "Workflows", exact: true });
     await workflowsSection.getByRole("checkbox", { name: /See workflows and runs/ }).waitFor();
     await workflowsSection.getByRole("checkbox", { name: /Run and control workflows/ }).waitFor();
-    await toolsPanel.getByRole("group", { name: "Access control", exact: true })
+    await toolsPanel.getByRole("group", { name: "From chat", exact: true })
       .getByRole("checkbox", { name: /Manage access from chat/ }).waitFor();
     await drawer().screenshot({ path: path.join(shots, "hubzoid-portal-capability-sections.png") });
     const jevBox = drawer().getByRole("checkbox", { name: /Ask Jev for decisions/ });
@@ -679,7 +679,7 @@ function step(name) {
     await tools.focus();
     await page.keyboard.press("Space");
     assert.equal(await tools.getAttribute("aria-expanded"), "false");
-    assert.equal(await headerText("Hubzoid tools"), "Hubzoid tools · 1 selected · 2 not configured", "granted but unconfigured is shown as such");
+    assert.equal(await headerText("Built-in tools"), "Built-in tools · 1 selected · 2 not configured", "granted but unconfigured is shown as such");
     await page.keyboard.press("Space");
     assert.equal(await jevBox.isChecked(), true, "selections are kept across collapse and expand");
     await oldBox.uncheck();
@@ -697,11 +697,11 @@ function step(name) {
     }), (e) => e.status === 422);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Edit access for Lena Berg" }).click();
-    await drawer().getByText("Hubzoid tools", { exact: true }).waitFor();
+    await drawer().getByText("Built-in tools", { exact: true }).waitFor();
     let overflow = await drawer().locator(".ant-drawer-body").evaluate((el) => el.scrollWidth - el.clientWidth);
     assert.ok(overflow <= 0, `narrow drawer has no horizontal scroll (${overflow}px)`);
     await drawer().screenshot({ path: path.join(shots, "hubzoid-portal-capabilities-narrow.png") });
-    await group("Hubzoid tools").click();
+    await group("Built-in tools").click();
     await group("Restricted tools").click();
     await drawer().getByRole("checkbox", { name: /Ask Jev for decisions/ }).waitFor();
     overflow = await drawer().locator(".ant-drawer-body").evaluate((el) => el.scrollWidth - el.clientWidth);
@@ -1533,12 +1533,12 @@ function step(name) {
     assert.equal(await drawer().getByRole("checkbox", { name: /Run payroll/ }).isDisabled(), true);
     await drawer().locator('[data-permission="payroll"]').getByText("Outside your access").waitFor();
     // Manage access from chat is for organization administrators to give.
-    await expand("Hubzoid tools");
+    await expand("Built-in tools");
     assert.equal(await drawer().getByRole("checkbox", { name: /Manage access from chat/ }).isDisabled(), true);
-    await drawer().getByRole("group", { name: "Access control", exact: true })
+    await drawer().getByRole("group", { name: "From chat", exact: true })
       .locator('[data-permission="access_tools"]').getByText("Admins only", { exact: true }).waitFor();
     await drawer().locator('[data-permission="workflows_manage"]').getByText("Outside your access").waitFor();
-    await group("Hubzoid tools").click(); // closed again, so "Manage access" below is unambiguous
+    await group("Built-in tools").click(); // closed again, so "Manage access" below is unambiguous
     await expand("Administration");
     assert.equal(await drawer().getByRole("checkbox", { name: /Manage access/ }).isDisabled(), true, "never an administrator");
     // Refused by the server as well, whatever the page allows.
@@ -1566,13 +1566,13 @@ function step(name) {
     await group("Restricted tools").click();
     assert.equal(await headerText("Restricted tools"), "Restricted tools", "nothing selected yet");
     // The same sub-sections appear when creating an account.
-    await expand("Hubzoid tools");
-    const newTools = await controlled(group("Hubzoid tools"));
-    assert.deepEqual(await newTools.getByRole("heading", { level: 4 }).allTextContents(), ["Workflows", "Access control"]);
+    await expand("Built-in tools");
+    const newTools = await controlled(group("Built-in tools"));
+    assert.deepEqual(await newTools.getByRole("heading", { level: 4 }).allTextContents(), ["From chat", "Workflows"]);
     await newTools.getByRole("group", { name: "Workflows", exact: true }).getByRole("checkbox", { name: /See workflows and runs/ }).waitFor();
-    await newTools.getByRole("group", { name: "Access control", exact: true })
+    await newTools.getByRole("group", { name: "From chat", exact: true })
       .locator(".capability-row").filter({ hasText: "Manage access from chat" }).getByText("Admins only").waitFor();
-    await group("Hubzoid tools").click();
+    await group("Built-in tools").click();
     assert.equal(await drawer().getByRole("checkbox", { name: /Use this agent/ }).isDisabled(), false);
     await drawer().getByRole("textbox", { name: "Email address" }).fill("new.person@addusers.local");
     await drawer().getByRole("textbox", { name: "Name" }).fill("New Person");

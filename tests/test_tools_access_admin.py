@@ -125,7 +125,7 @@ def test_catalogue_row(dep):
     row = {e["permission"]: e for e in dep.svc.catalog("finance")}["access_tools"]
     assert (row["label"], row["group"], row["section"], row["sensitive"],
             row["delegate_grantable"], row["surfaces"]) == (
-        "Manage access from chat", "tools", "access", True, False, ["chat", "mcp"])
+        "Manage access from chat", "tools", "from_chat", True, False, ["chat", "mcp"])
 
 
 def test_registered_through_make_all(dep, monkeypatch):

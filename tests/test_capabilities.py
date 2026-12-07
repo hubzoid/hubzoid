@@ -88,20 +88,26 @@ def test_catalogue_groups_every_kind_and_keeps_the_old_fields(dep):
         "workflows_view": "tools", "workflows_manage": "tools", "access_tools": "tools",
         "schedule_reports": "tools", "share_domain_links": "tools", "mcp_delegates": "tools",
         "ledger": "restricted", "payroll": "restricted", "manage_access": "admin",
-        "review_learnings": "tools", "review_conversations": "admin"}
+        "suggest_learnings": "learning", "review_learnings": "learning", "review_conversations": "learning"}
     # Display order follows the drawer's groups (no empty Workflows group): the
-    # agent's own tools first, Hubzoid tools last, and inside Hubzoid tools the
-    # unsectioned rows, then Chat features, then Workflows, then Access control.
+    # agent's own use, then Learning, the agent's own tools, Administration and
+    # Built-in tools last. Inside Built-in tools every row has a sub-heading:
+    # Chat features, From chat, Sharing, Assistants, Workflows.
     assert [e["permission"] for e in entries] == [
-        "use_hub", "ledger", "payroll", "manage_access", "review_conversations", "curator", "jev", "mcp_delegates",
-        "share_public_links", "chat_dictation", "chat_read_aloud", "chat_web_search", "chat_model_compare",
-        "review_learnings", "workflows_view", "workflows_manage", "schedule_reports", "share_domain_links", "access_tools"]
-    assert [by[p]["section"] for p in ("curator", "chat_dictation", "workflows_view", "access_tools")] == [
-        "", "chat", "workflows", "access"]
+        "use_hub", "suggest_learnings", "review_learnings", "review_conversations", "ledger", "payroll",
+        "manage_access", "chat_dictation", "chat_read_aloud", "chat_web_search", "chat_model_compare",
+        "curator", "access_tools", "share_public_links", "share_domain_links", "jev", "mcp_delegates",
+        "workflows_view", "workflows_manage", "schedule_reports"]
+    assert [by[p]["section"] for p in ("curator", "chat_dictation", "workflows_view", "access_tools",
+                                       "share_public_links", "jev")] == [
+        "from_chat", "chat", "workflows", "from_chat", "sharing", "assistants"]
+    assert all(e["section"] for e in entries if e["group"] == "tools")
+    assert by["review_conversations"]["sensitive"] is True
+    assert by["review_conversations"]["delegate_grantable"] is False
     for e in entries:
         assert {"permission", "label", "description", "sensitive", "group", "surfaces", "status",
                 "available", "default", "delegate_grantable", "obsolete"} <= set(e)
-    assert by["curator"]["label"] == "Save shared knowledge"
+    assert by["curator"]["label"] == "Edit this agent from chat"
     assert by["manage_access"]["delegate_grantable"] is False
     # The legacy wrapper returns the same capabilities for migration and the CLI.
     assert [e["permission"] for e in deployment.permission_catalog(dep.dirs["finance"])] == [
@@ -126,7 +132,7 @@ def test_permissions_yaml_labels_restricted_but_cannot_change_builtins(dep, capl
         "payroll:\n  label: Run payroll\n  sensitive: true\n")
     with caplog.at_level(logging.WARNING, logger="hubzoid.capabilities"):
         by = _by_id(dep.svc.catalog("finance"))
-    assert by["curator"]["label"] == "Save shared knowledge" and not by["curator"]["sensitive"]
+    assert by["curator"]["label"] == "Edit this agent from chat" and not by["curator"]["sensitive"]
     assert by["manage_access"]["label"] == "Manage access"
     assert by["payroll"]["label"] == "Run payroll" and by["payroll"]["sensitive"]
     assert "built-in 'curator'" in caplog.text
@@ -303,19 +309,19 @@ def test_connector_apps_appear_as_sensitive_hubzoid_tools(tmp_path, monkeypatch)
 
 def test_sections_order_rows_inside_their_group(api, register):
     register(Capability(permission="zz_a_flow", label="Flow", group="tools", section="workflows"))
-    register(Capability(permission="zz_b_door", label="Door", group="tools", section="access"))
+    register(Capability(permission="zz_b_door", label="Door", group="tools", section="sharing"))
     register(Capability(permission="zz_z_plain", label="Plain", group="tools"))
     entries = api.svc.catalog("finance")
     tools = [e["permission"] for e in entries if e["group"] == "tools"]
     # Unsectioned rows first, then each section in SECTIONS order.
-    assert tools.index("zz_z_plain") < tools.index("zz_a_flow") < tools.index("zz_b_door")
+    assert tools.index("zz_z_plain") < tools.index("zz_b_door") < tools.index("zz_a_flow")
     # Inside a section, registration order, not the id.
     register(Capability(permission="zz_0_later", label="Later", group="tools", section="workflows"))
     tools = [e["permission"] for e in api.svc.catalog("finance") if e["group"] == "tools"]
     assert tools.index("zz_a_flow") < tools.index("zz_0_later")
     by = _by_id(entries)
     assert (by["zz_a_flow"]["section"], by["zz_b_door"]["section"], by["zz_z_plain"]["section"]) == (
-        "workflows", "access", "")
+        "workflows", "sharing", "")
     assert all("section" in e for e in entries)  # every kind of row carries the key
     with pytest.raises(ValueError, match="section"):
         Capability(permission="zz_bad_section", label="Bad", group="tools", section="nope")

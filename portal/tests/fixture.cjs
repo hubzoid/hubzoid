@@ -58,7 +58,9 @@ function createFixture() {
     ],
     catalogs: {
       finance: [
-        perm("curator", "Save shared knowledge", "Use remember to create or replace shared agent knowledge."),
+        perm("curator", "Edit this agent from chat",
+          "Propose and apply direct changes to this agent's instructions and knowledge from chat or an assistant. A manager approves each change.",
+          false, { section: "from_chat" }),
         ...agentTools(),
         perm(USE_HUB, "Use this agent", "Open the agent in the chat app and use its unrestricted tools."),
         perm(MANAGE_ACCESS, "Manage access", "Decide who can use this agent and what they can do."),
@@ -872,8 +874,8 @@ function perm(permission, label, description, sensitive = false, extra = {}) {
     default: "grant", delegate_grantable: permission !== MANAGE_ACCESS, obsolete: false, ...extra,
   };
 }
-// The agent tools in Hubzoid tools, in the server's order (unsectioned rows,
-// then the Workflows section, then Access control; by id inside each).
+// The agent tools in Built-in tools, in the server's order (unsectioned rows,
+// then From chat, then the Workflows section; registration order inside each).
 // `workflows` overrides the workflow rows, e.g. a hub with the family off.
 function agentTools(workflows = {}) {
   const tools = { group: "tools", surfaces: ["chat", "mcp"] };
@@ -887,7 +889,7 @@ function agentTools(workflows = {}) {
       true, { ...tools, section: "workflows", ...workflows }),
     perm("access_tools", "Manage access from chat",
       "See and propose access changes in the agents this person manages. Has an effect only for people who manage access. Every change is confirmed in the Console.",
-      true, { ...tools, section: "access", delegate_grantable: false }),
+      true, { ...tools, section: "from_chat", delegate_grantable: false }),
   ];
 }
 // A granted id that is no longer in the catalogue (capabilities._obsolete).

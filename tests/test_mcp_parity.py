@@ -108,8 +108,11 @@ async def test_upload_refuses_too_large_and_bad_base64(hub, monkeypatch):
 async def test_core_skills_and_remember_follow_chats_rules(hub, monkeypatch):
     from hubzoid.learnings import settings as switches
 
-    # remember is the old name for save_learning: shown while Learnings is on,
-    # it saves a reviewed learning record, never a file edit.
+    # remember is the old name for save_learning: shown while Learnings is on to
+    # people who may suggest, it saves a reviewed learning record, never a file edit.
+    (listed,) = await _hosted(hub, ("mcp-x", ("tools/list", {})))
+    assert not {"remember", "save_learning"} & h.tool_names(listed)    # no Suggest learnings yet
+    h.grant(hub, X, permissions=("suggest_learnings",))
     (listed,) = await _hosted(hub, ("mcp-x", ("tools/list", {})))
     names = h.tool_names(listed)
     assert {"remember", "save_learning", "search_learnings"} <= names
