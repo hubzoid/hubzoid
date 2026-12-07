@@ -61,8 +61,8 @@ it and can retire it.
 | Person | Sees |
 |---|---|
 | You | Your own signals, and can remove any of them |
-| A reviewer | Everyone's signals. Without **Review conversations**, and not a manager, no names, no notes and no chat links |
-| A manager | Everything, with chat links only with **Review conversations** |
+| A reviewer | Everyone's signals. Without **Read other people's chats**, and not a manager, no names, no notes and no chat links |
+| A manager | Everything, with chat links only with **Read other people's chats** |
 
 ## Opting out
 

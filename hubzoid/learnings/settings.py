@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 #: switch -> (default, label, what it does). One set for every hub.
 SWITCHES: dict[str, tuple[bool, str, str]] = {
     "memory": (True, "Memory", "Remembers things about each person when they ask."),
-    "learnings": (True, "Learnings", "Anyone can suggest. A reviewer approves."),
+    "learnings": (True, "Learnings", "People given Suggest learnings suggest. A reviewer approves."),
     "offers": (True, "Offers in chat", "Asks before remembering something useful."),
     "signals": (True, "Feedback", "Keeps corrections and ratings to improve the agent."),
     "publishing": (True, "Save to files", "Writes approved learnings into the agent's files."),
@@ -123,7 +123,7 @@ def set_(hub_dir: Path, key: str, value: bool, *, actor: str, via: str, credenti
 # -- limits in the hub's files ------------------------------------------------------------
 @dataclass
 class Limits:
-    suggest: str = "everyone"            # everyone | granted
+    suggest: str = "granted"             # granted (Suggest learnings) | everyone
     publish: str = "auto"                # auto | push | pull_request
     publish_branch: str = ""
     locked: list[str] = field(default_factory=list)

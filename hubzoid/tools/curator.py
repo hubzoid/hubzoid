@@ -5,7 +5,7 @@ Console as Save shared knowledge), or manages the hub, on an allowed surface.
 Installing the tools grants nothing.
 
 * ``remember`` is no longer here: it is the old name for ``save_learning``
-  (``hubzoid.learnings.tools``), which needs no grant and is reviewed.
+  (``hubzoid.learnings.tools``), which needs Suggest learnings and is reviewed.
 * ``read_hub_file``, ``propose_hub_change`` and ``hub_change_status`` let a
   person change the hub's instructions and knowledge from chat.
 
@@ -21,9 +21,9 @@ from ..capabilities import Capability, register
 # The capability a caller needs, registered here where it is enforced so the
 # Console row and the guard share one id.
 CURATOR = register(Capability(
-    permission="curator", label="Save shared knowledge", group="tools",
-    description="Propose and apply direct changes to this agent's instructions and knowledge (hub changes). "
-                "Suggesting a learning needs no grant.",
+    permission="curator", label="Edit this agent from chat", group="tools", section="from_chat",
+    description="Propose and apply direct changes to this agent's instructions and knowledge from chat or an "
+                "assistant. A manager approves each change.",
     surfaces=("chat", "mcp", "workflow"),
 ))
 CURATOR_PERMISSION = CURATOR.permission

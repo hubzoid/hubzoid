@@ -339,10 +339,10 @@ def _switched(ft, hub_dir, switch: str):
         import asyncio
 
         if not await asyncio.to_thread(enabled):
-            off = {"memory": "Memory", "learnings": "Learnings", "signals": "Signals", "offers": "Offers"}
-            if switch in off:
-                return f"[not available: {off[switch]} is turned off for this agent, in Settings, Learnings.]"
-            return f"[not available: '{ft.name}' needs a permission the current person does not have.]"
+            off = {"memory": "Memory", "learnings": "Learnings", "signals": "Feedback", "offers": "Offers in chat"}
+            if switch in off and not await asyncio.to_thread(switches.on, hub_dir, switch):
+                return f"[not available: {off[switch]} is off for this agent, so nothing was saved.]"
+            return "[not available: This needs a permission you don't have.]"
         return await original(ctx, input_str)
 
     return copy_tool(ft, is_enabled=enabled, on_invoke_tool=invoke)

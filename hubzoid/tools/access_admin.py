@@ -40,7 +40,7 @@ from ..capabilities import Capability, register, switched_off
 log = logging.getLogger("hubzoid.tools.access_admin")
 
 ACCESS_TOOLS = register(Capability(
-    permission="access_tools", label="Manage access from chat", group="tools", section="access",
+    permission="access_tools", label="Manage access from chat", group="tools", section="from_chat",
     surfaces=("chat", "mcp"), sensitive=True, delegate_grantable=False,
     description=("See who has access and propose access changes, from chat or an assistant, "
                  "in the agents this person manages. Has an effect only for people who manage "

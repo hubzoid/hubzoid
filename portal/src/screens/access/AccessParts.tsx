@@ -104,7 +104,7 @@ export function CapabilityGroup({
 }
 
 /**
- * A sub-heading inside a capability group (e.g. Hubzoid tools › Workflows).
+ * A sub-heading inside a capability group (e.g. Built-in tools › Workflows).
  * Presentation only: counts and the open/closed state belong to the group.
  * The unsectioned block (empty title) renders its rows with no heading.
  */

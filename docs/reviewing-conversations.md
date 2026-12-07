@@ -1,13 +1,13 @@
 # Reviewing conversations
 
 Sometimes the people who look after an agent need to read how it is really
-used. **Review conversations** lets them read other people's chats with that
+used. **Read other people's chats** (`review_conversations`) lets them read other people's chats with that
 agent, read only, with every read logged and announced.
 
 ## Quick start
 
-1. An organization administrator grants **Review conversations** on the
-   agent to one person, in **Settings → People**, or with
+1. An organization administrator grants **Read other people's chats** on
+   the agent to one person, in the **Learning** group, in **Settings → People**, or with
    `hubzoid grant <email> review_conversations --hub <hub>`. Nobody else can grant it, and the holder can't
    pass it on.
 2. From then on, every chat with that agent shows a notice: "Chats with this

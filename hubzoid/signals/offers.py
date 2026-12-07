@@ -80,6 +80,12 @@ def make(hub_dir: Path, *, account_id: str, email: str, conversation_id: str | N
         raise OfferError("Memory is off for this agent.", code="memory_off")
     if target == "everyone" and not switches.on(hub_dir, "learnings"):
         raise OfferError("Learnings are off for this agent.", code="learnings_off")
+    if target == "everyone":
+        from ..learnings import service as ls
+
+        # The tap files a suggestion: only for someone who may suggest.
+        if not ls.can_suggest(hub_dir, email):
+            raise OfferError("This needs a permission you don't have.", code="permission_denied", status=403)
     kind = None
     if target == "everyone":
         if not path:

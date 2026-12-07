@@ -280,7 +280,7 @@ holds new runs while it copies, then releases them.
 An agent can list its workflows, report on runs, start a run, and pause,
 resume or cancel, for the people you allow. Nobody has these tools until a
 manager grants them in Settings: **Agents → the agent → Access**, then
-under **Hubzoid tools → Workflows**:
+under **Built-in tools → Workflows**:
 
 | Capability | Tools | What it allows |
 |---|---|---|
@@ -361,7 +361,7 @@ Settings or CLI run (the workflow's own account); false for Run for me and
 personal schedules. `hub.trigger` and `hub.started_by` say how it started.
 
 **Access.** Each `as_tool` workflow adds a row to the agent's Access screen
-under Hubzoid tools → Workflows: **Run Program report** (`wf_program_report`).
+under Built-in tools → Workflows: **Run Program report** (`wf_program_report`).
 **Schedule reports for themselves** (`schedule_reports`) lets a person save
 schedules, and **Share reports with the company domain** (`share_domain_links`,
 sensitive) lets a run publish with `audience="domain"`. Nobody has them until

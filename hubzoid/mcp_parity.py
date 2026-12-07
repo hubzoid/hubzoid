@@ -62,7 +62,7 @@ def _delegates_probe(hub_dir: Path) -> str:
 
 MCP_DELEGATES = register(Capability(
     permission="mcp_delegates", label="Use sub-agents on this agent's model from an assistant",
-    group="tools", surfaces=("mcp",), requires=("MCP_SERVER",), missing="MCP is off",
+    group="tools", section="assistants", surfaces=("mcp",), requires=("MCP_SERVER",), missing="MCP is off",
     description="Call the sub-agents that run on their own model from Claude Code or another assistant "
                 "connected over MCP. This agent pays for those model calls.",
     probe=_delegates_probe,

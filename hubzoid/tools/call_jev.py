@@ -30,7 +30,7 @@ from ..capabilities import Capability, register
 
 # The capability a caller needs, shown in Console as Call Jev.
 JEV = register(Capability(
-    permission="jev", label="Call Jev", group="tools",
+    permission="jev", label="Call Jev", group="tools", section="assistants",
     description=("Use call_jev in chat for typed decisions from Jev. Each call is billed "
                  "to the hub's JEV_OPENROUTER_API_KEY."),
     surfaces=("chat",), requires=("JEV_OPENROUTER_API_KEY",), missing="Jev key missing",

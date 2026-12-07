@@ -170,7 +170,7 @@ feature off with `HUBZOID_PROMPT_WORKFLOWS=false`.
 
 ## Change the hub from chat
 
-People with Save shared knowledge, and anyone who manages the agent, can ask
+People with Edit this agent from chat, and anyone who manages the agent, can ask
 the agent to change its own instructions or knowledge. For example: "Add a
 rule: orders over 5,000 need a second check."
 

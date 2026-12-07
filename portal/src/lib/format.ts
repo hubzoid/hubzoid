@@ -141,11 +141,12 @@ export function capabilityLabel(
 /** Drawer sections in display order. Presentation only: grants never change. */
 export const CAPABILITY_GROUPS = [
   { key: "hub", title: "Using this agent" },
+  { key: "learning", title: "Learning" },
   { key: "restricted", title: "Restricted tools" },
   { key: "connectors", title: "Connectors" },
   { key: "workflows", title: "Workflows" },
   { key: "admin", title: "Administration" },
-  { key: "tools", title: "Hubzoid tools" },
+  { key: "tools", title: "Built-in tools" },
   { key: "obsolete", title: "No longer available" },
 ] as const;
 
@@ -157,6 +158,7 @@ export function capabilityGroup(p: Pick<Permission, "permission" | "group" | "ob
   if (p.permission === USE_HUB) return "hub";
   if (p.permission === MANAGE_ACCESS) return "admin";
   if (p.permission === "curator") return "tools";
+  if (["suggest_learnings", "review_learnings", "review_conversations"].includes(p.permission)) return "learning";
   if (p.permission.startsWith("connector_")) return "connectors";
   return p.group ? "tools" : "restricted";
 }
@@ -190,8 +192,10 @@ export function groupCapabilities(permissions: Permission[], held: string[]) {
  *  (hubzoid/capabilities.py SECTIONS). Presentation only, like the groups. */
 export const CAPABILITY_SECTIONS = [
   { key: "chat", title: "Chat features" },
+  { key: "from_chat", title: "From chat" },
+  { key: "sharing", title: "Sharing" },
+  { key: "assistants", title: "Assistants" },
   { key: "workflows", title: "Workflows" },
-  { key: "access", title: "Access control" },
 ] as const;
 
 /**

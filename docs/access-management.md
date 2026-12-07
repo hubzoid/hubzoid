@@ -224,7 +224,7 @@ read. Endpoints and response fields are listed in
 
 An agent can help managers see access and propose changes. An organization
 administrator turns this on per person: **Agents → the agent → Access**, then
-**Hubzoid tools → Access control → Manage access from chat** (`access_tools`).
+**Built-in tools → From chat → Manage access from chat** (`access_tools`).
 Delegates can't grant it. It has an effect only for people who manage access,
 and what they can see or propose stays within what they manage.
 
@@ -327,11 +327,12 @@ do, in groups. Empty groups are hidden.
 | Group | What it holds |
 |---|---|
 | Hub access | Use this agent (`use_hub`) |
+| Learning | Suggest learnings (`suggest_learnings`), Review learnings (`review_learnings`) and Read other people's chats (`review_conversations`, granted by organization administrators only). See [learnings](learnings.md#permissions) |
 | Restricted tools | The agent's own `restricted/<capability>.py` modules |
 | Connectors | One row per connector this agent offers (`connector_<id>`): **Connect <name>** for a connector each person signs in to, **Use <name>** for a Shared key connector |
-| Workflows | Workflow-only capabilities (none today; the workflow tools live under Hubzoid tools) |
+| Workflows | Workflow-only capabilities (none today: the workflow tools live under Built-in tools) |
 | Administration | Manage access (`manage_access`): change access to this agent and create chat accounts for it, within your own access |
-| Hubzoid tools | Built-in tools that register a capability, such as Save shared knowledge (`curator`). Sections inside it: **Workflows** (`workflows_view`, `workflows_manage`, `schedule_reports`, `share_domain_links` and one `wf_<workflow>` per report) and **Access control** (`access_tools`) |
+| Built-in tools | Hubzoid's own tools that need a grant, under sub-headings: **Chat features** (dictation, read aloud, web search, compare models), **From chat** (Edit this agent from chat, `curator`, and Manage access from chat, `access_tools`), **Sharing** (`share_public_links`, `share_domain_links`), **Assistants** (`jev`, `mcp_delegates`) and **Workflows** (`workflows_view`, `workflows_manage`, `schedule_reports` and one `wf_<workflow>` per report) |
 | No longer available | A grant whose capability no longer exists. Remove it; it can't be granted again |
 
 Availability and permission are separate. A short status next to a capability
@@ -427,8 +428,8 @@ ordinary account for it. Grants to the older `workflow:<function>` and
 `workflow:md:<task>` subjects are kept but no longer used by runs; a run whose
 account lacks a permission the old subject held logs which one.
 
-The built-in **Save shared knowledge** capability (`curator`) controls
-`remember`. Grant it in Settings to the accounts (people, or the account a workflow runs as) that should
+The built-in **Edit this agent from chat** capability (`curator`) controls
+`remember` and hub changes from chat. Grant it in Settings to the accounts (people, or the account a workflow runs as) that should
 create or replace documents under `knowledge/_learned/`. These documents are
 shared agent knowledge, not private conversation memory. No `restricted/curator.py`
 file is required to make this capability appear.
