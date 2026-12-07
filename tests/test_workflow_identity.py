@@ -303,8 +303,10 @@ def test_an_unreadable_hub_secret_is_an_error_not_a_fallback(shared, monkeypatch
     _secret_hub(shared, monkeypatch, "HUBZOID_WORKFLOW_USER=hubuser@company.com\n", None)
     with pytest.raises(IdentityError, match="HUBZOID_WORKFLOW_USER could not be read"):
         idlib.resolve(shared, legacy_subject="workflow:daily")
+    # A listing can't check the account: "Status not available", not "Can't run".
     listed = _listed(shared)
-    assert listed["account"] is None and "could not be read" in listed["error"]
+    assert listed["account"] is None and listed["unavailable"] is True and listed["error"] is None
+    assert "could not be read" in listed["detail"]
 
 
 def test_the_gateway_records_its_workflow_user_for_cli_commands(shared, tmp_path):
@@ -370,3 +372,18 @@ def test_a_command_for_the_hub_reads_it_live_and_records_nothing(shared, monkeyp
     assert _listed(shared)["account"] == "deploy@company.com"
     assert idlib.record(shared, force=True) is None
     assert "runs_as" not in store_for(shared).runtime_health("sales")
+
+
+def test_a_record_from_a_process_that_stopped_long_ago_is_not_shown(shared, monkeypatch, tmp_path):
+    _daily(shared)
+    _account(shared, "sales-bot@company.com")
+    _manage(shared, "sales-bot@company.com")
+    monkeypatch.setenv("HUBZOID_HUB_DIR", str(shared))
+    monkeypatch.setenv("HUBZOID_WORKFLOW_USER", "sales-bot@company.com")
+    idlib.record(shared, force=True)
+    store_for(shared).set_runtime_health("sales", runs_as_at=1.0)        # a day and more ago
+    other = tmp_path / "irs-hub"
+    other.mkdir()
+    (other / "AGENTS.md").write_text("---\nname: irs-hub\n---\nbody")
+    monkeypatch.setenv("HUBZOID_HUB_DIR", str(other))
+    assert _listed(shared)["unavailable"] is True
