@@ -670,7 +670,7 @@ export function AccountDrawer({
                               unconfigured={perms.filter((p) => chosen.includes(p) && catalog[p]?.available === false).length}
                               problems={0}
                             >
-                              {/* Sub-headings (Workflows, Access control) only group
+                              {/* Sub-headings (From chat, Workflows) only group
                                   rows for reading; counts stay with the group. */}
                               {splitSections(g.items).map((s) => (
                                 <CapabilitySection key={s.key} id={`new-user-${hub.key}-${g.key}-${s.key}`} title={s.title}>

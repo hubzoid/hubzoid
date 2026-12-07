@@ -908,7 +908,7 @@ export function AccessDrawer({
                         unconfigured={g.items.filter((p) => !p.obsolete && p.available === false && isChecked(p)).length}
                         problems={g.items.filter((p) => problems[p.permission]).length}
                       >
-                        {/* Sub-headings (Workflows, Access control) only group
+                        {/* Sub-headings (From chat, Workflows) only group
                             rows for reading; counts stay with the group. */}
                         {splitSections(items).map((s) => (
                           <CapabilitySection key={s.key} id={`${g.key}-${s.key}`} title={s.title}>

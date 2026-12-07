@@ -60,7 +60,7 @@ PUBLIC_LINK_META = {
 from ..capabilities import Capability, register  # noqa: E402
 
 SHARE_PUBLIC = register(Capability(
-    permission=PUBLIC_LINK_PERMISSION, label=PUBLIC_LINK_META["label"], group="tools",
+    permission=PUBLIC_LINK_PERMISSION, label=PUBLIC_LINK_META["label"], group="tools", section="sharing",
     description=PUBLIC_LINK_META["description"], surfaces=(), sensitive=True,
 ))
 def _company_probe(_hub_dir) -> str:
@@ -71,7 +71,7 @@ def _company_probe(_hub_dir) -> str:
 
 SHARE_DOMAIN = register(Capability(
     permission="share_domain_links", label="Share reports with the company domain",
-    group="tools", section="workflows", surfaces=(), sensitive=True, probe=_company_probe,
+    group="tools", section="sharing", surfaces=(), sensitive=True, probe=_company_probe,
     description=("Anyone at the company's allowed email domains who has the report's link can "
                  "read it after signing in. They can't use the agent or see other reports."),
 ))

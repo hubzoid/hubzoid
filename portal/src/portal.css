@@ -885,7 +885,7 @@ body .ant-alert .ant-alert-icon { font-size: 16px; align-self: flex-start; margi
 .review-agent { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
 .access-review .review-list { margin-top: 4px; }
 @media (prefers-reduced-motion: reduce) { .capability-group-chevron { transition: none; } }
-/* Sub-headings inside a group (Hubzoid tools › Workflows, Access control):
+/* Sub-headings inside a group (Built-in tools › From chat, Workflows):
    quieter than the group title, and they never toggle. Consecutive sections
    get the same divider the rows use. */
 .capability-section { min-width: 0; }

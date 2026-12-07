@@ -48,10 +48,10 @@ log = logging.getLogger(__name__)
 
 #: Drawer groups, in display order: the agent's own tools first, Hubzoid's
 #: built-ins last. Obsolete grants get their own group after them.
-GROUPS = ("hub", "restricted", "connectors", "workflows", "admin", "tools")
+GROUPS = ("hub", "learning", "restricted", "connectors", "workflows", "admin", "tools")
 #: Optional sections inside a group, in display order after the unsectioned
-#: rows. Presentation only: e.g. Hubzoid tools > Workflows, Access control.
-SECTIONS = ("chat", "workflows", "access")
+#: rows. Presentation only: e.g. Built-in tools > From chat, Sharing, Workflows.
+SECTIONS = ("chat", "from_chat", "sharing", "assistants", "workflows")
 OBSOLETE_GROUP = "obsolete"
 SURFACES = frozenset({"chat", "mcp", "workflow"})
 DEFAULTS = ("grant", "included")
@@ -453,12 +453,15 @@ def catalog(hub_dir: Path, *, granted: Iterable[str] = ()) -> list[dict]:
     registered_at = {cap.permission: i for i, cap in enumerate(registered())}
     # Workflows rows in a fixed order whatever the import order: the built-ins,
     # then scheduling and company sharing, then one row per report.
-    fixed = {"workflows_view": 0, "workflows_manage": 1, "schedule_reports": 2, "share_domain_links": 3}
+    # From chat: editing the agent before managing access. Sharing: public links first.
+    fixed = {"workflows_view": 0, "workflows_manage": 1, "schedule_reports": 2, "share_domain_links": 3,
+             "curator": 0, "access_tools": 1, "share_public_links": 0}
 
     def key(e):
         section = e.get("section") or ""
         rank = fixed.get(e["permission"], 10 + registered_at.get(e["permission"], len(registered_at)))
+        # The Learning group reads in the order of the work: suggest, review, read chats.
         return (order.get(e["group"], len(order)), sections.get(section, 0),
-                rank if section else 0, e["permission"])
+                rank if section or e["group"] == "learning" else 0, e["permission"])
 
     return sorted(entries.values(), key=key)

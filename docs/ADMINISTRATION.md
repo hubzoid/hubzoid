@@ -331,9 +331,9 @@ account.
 ### Access and workflows from chat
 
 Two families of agent tools are off for everyone until granted in Settings,
-under **Hubzoid tools**:
+under **Built-in tools**:
 
-- **Access control, Manage access from chat** (`access_tools`, granted by
+- **From chat, Manage access from chat** (`access_tools`, granted by
   organization administrators). A manager asks the agent who has access and
   why, and proposes access changes and new accounts, from chat, MCP, WhatsApp
   or Telegram. The agent replies with a link to `/settings#/confirm/<id>`.
