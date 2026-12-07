@@ -144,3 +144,21 @@ def _in_app_editing_on(monkeypatch):
     """These tests change agent files from the browser: Beta, off by default
     (hubzoid.editing). The switch is on for them."""
     monkeypatch.setenv("HUBZOID_IN_APP_EDITING", "true")
+
+
+def test_a_teammate_without_suggest_learnings_still_gets_personal_offers(tmp_path):
+    """offer_to_keep serves "keep this for me" too: shown to anyone signed in.
+    A team offer is refused by offers.make without Suggest learnings."""
+    from hubzoid.factory import _add_curator_tool
+    from hubzoid.signals import offers
+
+    reg: dict = {}
+    _add_curator_tool(_Ctx(hub_dir=tmp_path), reg, access)
+    access.store_for(tmp_path).grant("ana", tmp_path.name, "use_hub", actor="t")
+    with identity_scope(Identity.make("ana", [], surface="owui")):
+        assert reg["offer_to_keep"].is_enabled(None, None) is True
+        assert reg["save_learning"].is_enabled(None, None) is False
+    with pytest.raises(offers.OfferError) as e:
+        offers.make(tmp_path, account_id="a1", email="ana", conversation_id=None, message_id=None,
+                    target="everyone", text="Basic costs 5,000.", moment="correction")
+    assert e.value.status == 403

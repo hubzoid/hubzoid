@@ -212,8 +212,10 @@ def test_a_login_kept_in_the_checkout_itself_works_too(hub, machine, server, tmp
 def test_no_login_anywhere_is_blocked_and_never_prompts(hub, machine, server):
     _approve(hub)
     last = publisher.last_finished(hub)
-    assert last["state"] == "blocked", last
+    assert last["state"] == "blocked", last["problem"]
     assert "ok" not in server.seen
+    # What the helper said is not kept: it may echo what it holds.
+    assert last["problem"].endswith("Git could not sign in with this machine's login (authentication failed).")
     st = publisher.status(hub)
     assert st["stuck"] is True and st["kept"] is False and st["login"] == "machine"
 
@@ -233,7 +235,10 @@ def test_only_credential_settings_come_from_the_machine(hub, machine, server, tm
     env = publisher._env(None, local=False, machine=pairs)
     assert env["GIT_CONFIG_GLOBAL"] == os.devnull and env["GIT_CONFIG_NOSYSTEM"] == "1"
     keys = {env[f"GIT_CONFIG_KEY_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
-    assert "credential.helper" in keys and "core.hooksPath" in keys
+    assert "credential.helper" in keys and "core.hooksPath" in keys and "credential.interactive" in keys
+    n = int(env["GIT_CONFIG_COUNT"])
+    last_key = (env[f"GIT_CONFIG_KEY_{n - 1}"], env[f"GIT_CONFIG_VALUE_{n - 1}"])
+    assert last_key == ("credential.interactive", "false")         # never a sign-in window
     assert not any(k.startswith(("filter.", "url.")) for k in keys)
     assert env["GIT_SSH_COMMAND"] == "ssh -o BatchMode=yes" and env["GIT_TERMINAL_PROMPT"] == "0"
     _approve(hub)

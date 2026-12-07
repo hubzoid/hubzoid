@@ -31,7 +31,7 @@ from pathlib import Path, PurePosixPath
 
 import sqlalchemy as sa
 
-from .store import ensure, exists, hub_id, learnings
+from .store import ensure, exists, hub_id, learning_revisions, learnings
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +47,10 @@ class Item:
     new_text: str | None
     revision: int
     title: str = ""
+    # An edit made against text that reached the repository (B to C) while this
+    # copy still has the text before it (A): the previous revision's passage,
+    # so the copy here goes from A to C. None otherwise.
+    earlier_find: str | None = None
 
 
 def _norm(text: str | None) -> str:
@@ -62,11 +66,19 @@ def apply(body: str, items: list[Item]) -> tuple[str, dict[int, str]]:
         find, new = _norm(it.find_text).strip("\n"), _norm(it.new_text).strip("\n")
         if it.kind == "correct":
             n = out.count(find) if find else 0
+            before = _norm(it.earlier_find).strip("\n") if it.earlier_find is not None else None
             if n == 1:
                 out = out.replace(find, new, 1)
                 states[it.id] = LIVE
             elif n == 0 and new and new in out:
                 states[it.id] = PUBLISHED
+            elif n == 0 and before and out.count(before) == 1:
+                out = out.replace(before, new, 1)          # this copy is a deploy behind
+                states[it.id] = LIVE
+            elif n == 0 and before == "" and new:
+                # The earlier revision added its text, and this copy never had it.
+                out = (out.rstrip("\n") + "\n\n" + new + "\n") if out.strip() else new + "\n"
+                states[it.id] = LIVE
             else:
                 states[it.id] = NEEDS_REVIEW
         elif it.kind == "remove":
@@ -154,17 +166,56 @@ def _load(hub_dir: Path) -> tuple[tuple, dict[str, list[Item]]]:
                                     learnings.c.joined_into.is_(None))).all()
             last = c.execute(sa.select(sa.func.max(learnings.c.updated_at), sa.func.count())
                              .where(learnings.c.hub_id == hid)).first()
+            # The revision before each edited learning's current one (one query).
+            edited = {r.id: r.revision - 1 for r in rows if r.kind == "correct" and r.revision > 1}
+            prev, made_from = {}, {}
+            if edited:
+                for p in c.execute(sa.select(learning_revisions.c.learning_id, learning_revisions.c.revision,
+                                             learning_revisions.c.find_text, learning_revisions.c.new_text)
+                                   .where(learning_revisions.c.learning_id.in_(list(edited)))).all():
+                    if edited.get(p.learning_id) == p.revision:
+                        prev[p.learning_id] = p
+                # What kind the learning was when its latest edit was made (the
+                # edit's "published" flag says it from 2.2.1). Latest edit wins.
+                for e in c.execute(sa.select(learnings.c.joined_into, learnings.c.flags_json)
+                                   .where(learnings.c.joined_into.in_(list(edited)),
+                                          learnings.c.undoes == learnings.c.joined_into)
+                                   .order_by(learnings.c.id)).all():
+                    made_from[e.joined_into] = _made_from(e.flags_json)
     except Exception:  # noqa: BLE001 - the files alone still serve the agent
         log.warning("learnings: could not read approved learnings; serving the files alone", exc_info=True)
         return ("unavailable",), {}
     by_path: dict[str, list[Item]] = {}
     for r in rows:
+        p = prev.get(r.id)
+        # Only an edit written against the earlier revision's result (its find is
+        # what that revision put in), when that revision was a correction or an
+        # addition at the end: then its own passage is where this copy may still be.
+        earlier = None
+        if p is not None and p.new_text and _norm(p.new_text).strip("\n") == _norm(r.find_text).strip("\n"):
+            kind = made_from.get(r.id)
+            if kind == "correct" and p.find_text:
+                earlier = p.find_text
+            elif kind == "add" and not p.find_text:
+                earlier = ""
         by_path.setdefault(r.path, []).append(Item(r.id, r.path, r.kind, r.find_text, r.new_text, r.revision,
-                                                   r.title))
+                                                   r.title, earlier))
     rev = (len(rows), float(last[0] or 0), int(last[1] or 0))
     with _cache_lock:
         _cache[key] = (time.monotonic(), rev, by_path)
     return rev, by_path
+
+
+def _made_from(flags_json: str | None) -> str | None:
+    import json
+
+    try:
+        for f in json.loads(flags_json or "[]"):
+            if isinstance(f, dict) and f.get("kind") == "published":
+                return f.get("from")
+    except (TypeError, ValueError):
+        pass
+    return None
 
 
 def invalidate(hub_dir: Path) -> None:
