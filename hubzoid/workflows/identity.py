@@ -46,7 +46,15 @@ _EMAIL = re.compile(r"^[^\s@]+@[^\s@]+$")
 
 
 class IdentityError(RuntimeError):
-    """The run has no usable account. The message says what to change."""
+    """The run has no usable account. The message says what to change.
+
+    ``unavailable``: the account could not be checked (a secret or the access
+    data could not be read), as opposed to an account that is wrong. A listing
+    shows that as "Status not available"; a run still stops."""
+
+    def __init__(self, message: str, *, unavailable: bool = False):
+        super().__init__(message)
+        self.unavailable = unavailable
 
 
 @dataclass(frozen=True)
@@ -124,7 +132,7 @@ def configured(hub_dir: Path, *, hub: str | None = None,
     except cs.SecretFetchError as exc:
         raise IdentityError(
             f"{WORKFLOW_USER_ENV} could not be read: {exc}. Fix access to that secret; "
-            "Hubzoid does not guess which account to run as.") from exc
+            "Hubzoid does not guess which account to run as.", unavailable=True) from exc
     if value:
         return normalize(value), {cs.L_HUB_SECRET: "hub-secret",
                                   cs.L_DEPLOYMENT_SECRET: "deployment-secret"}.get(layer, "hub")
@@ -240,7 +248,8 @@ def check(hub_dir: Path, hub: str, email: str, source: str, *,
     try:
         allowed = gs.can(email, hub, USE_HUB)
     except Exception as exc:  # noqa: BLE001 — fail closed
-        raise IdentityError(f"Access data is unavailable, so {what.lower()} did not run.") from exc
+        raise IdentityError(f"Access data is unavailable, so {what.lower()} did not run.",
+                            unavailable=True) from exc
     if not allowed:
         raise IdentityError(
             f"{what} runs as {email} ({where}), but that account has no access to "
@@ -289,7 +298,8 @@ def check_person_run(hub_dir: Path, hub: str, email: str, workflow: str, *,
 
         allowed = authorize(hub_dir, ident.subject, workflow, "run").allowed
     except Exception as exc:  # noqa: BLE001 — fail closed
-        raise IdentityError(f"Access data is unavailable, so {what.lower()} did not run.") from exc
+        raise IdentityError(f"Access data is unavailable, so {what.lower()} did not run.",
+                            unavailable=True) from exc
     if not allowed:
         raise IdentityError(f"{ident.subject} no longer has access to this report.")
     return ident
@@ -352,6 +362,8 @@ def summary(hub_dir: Path, *, hub: str | None = None, run_as: str | None = None,
         ident = resolve(hub_dir, hub=hub, run_as=run_as, legacy_subject=legacy_subject,
                         quiet=True)
     except IdentityError as exc:
+        if exc.unavailable:   # could not be checked: not the same as a wrong account
+            return {**UNAVAILABLE, "detail": str(exc)}
         return {"account": None, "source": None, "via": None, "error": str(exc)}
     return {"account": ident.subject, "source": ident.source,
             "via": describe_source(ident.source), "error": None}
@@ -361,6 +373,10 @@ def summary(hub_dir: Path, *, hub: str | None = None, run_as: str | None = None,
 UNAVAILABLE = {"account": None, "source": None, "via": None, "error": None, "unavailable": True}
 #: How often the hub's own process refreshes its record (the heartbeat calls more often).
 RECORD_EVERY = 300
+# A recorded "runs as" older than this is shown as "Status not available": the
+# hub's own process has not reported for a day. (A running bridge records every
+# RECORD_EVERY seconds; one without the workflow engine records at start.)
+RECORD_STALE = 24 * 3600
 _recorded_at: dict[str, float] = {}
 
 

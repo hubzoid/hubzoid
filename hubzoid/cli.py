@@ -3069,7 +3069,10 @@ def schedule_list(
         return
     for w in workflows:
         ra = w["runs_as"]
-        if ra["error"]:
+        if ra.get("unavailable"):
+            runs_as = ("runs as: status not available ("
+                       + (ra.get("detail") or "this hub's own process has not reported it") + ")")
+        elif ra["error"]:
             runs_as = f"[red]cannot run:[/red] {ra['error']}"
         elif ra["source"] == "legacy-service":
             runs_as = (f"runs as the legacy service identity {ra['account']} "

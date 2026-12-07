@@ -250,7 +250,12 @@ def catalog(hub_dir) -> list[dict]:
     else:
         # Another hub's workflows: what that hub's own process recorded. This
         # process's environment is not that hub's, so it never guesses.
-        recorded = health.get("runs_as") or {}
+        # A record older than RECORD_STALE (a process that stopped long ago)
+        # is not shown as current.
+        import time as _time
+
+        fresh = _time.time() - float(health.get("runs_as_at") or 0) < identity.RECORD_STALE
+        recorded = (health.get("runs_as") or {}) if fresh else {}
         for row in rows:
             row["runs_as"] = recorded.get(row["name"]) or dict(identity.UNAVAILABLE)
     return rows
