@@ -6,6 +6,7 @@ switch and no account sync. A deployment that still needs Open WebUI stays on
 the 1.x line (`pip install "hubzoid<2"`). The sections for 1.x releases below
 describe those releases as they were.
 
+- [Upgrading to 2.2.1](#upgrading-to-221)
 - [Upgrading to 2.2.0](#upgrading-to-220)
 - [Templates moved out of the package](#templates-moved-out-of-the-package)
 - [Upgrading to 2.0.2](#upgrading-to-202)
@@ -16,6 +17,17 @@ describe those releases as they were.
 - [Upgrading to 1.2: MCP connectors in the Console](#upgrading-to-12-mcp-connectors-in-the-console)
 - [Upgrading to 1.1 from 1.0.x](#upgrading-to-11-from-10x)
 - [Upgrading to 1.0.1 from 0.9.x](#upgrading-to-101-from-09x)
+
+## Upgrading to 2.2.1
+
+No database change. Upgrade the package and restart.
+
+| What changes | What to do |
+|---|---|
+| **Suggesting learnings needs a grant.** After the upgrade, people without **Suggest learnings** no longer see Suggest or the team offer in chat. Reviewers and managers keep it. Grants for Edit this agent from chat (`curator`) no longer give suggesting. | Grant **Suggest learnings** in **Agents → the agent → Access**, group **Learning**, to the people who should teach the agent. Or keep the 2.2.0 behaviour for a hub: `learning.suggest: everyone` in its `hubzoid.yaml`. |
+| **Access screen labels.** Hubzoid tools is now Built-in tools, Review conversations is Read other people's chats (in the new Learning group), and Save shared knowledge is Edit this agent from chat. | Nothing. Permission ids and grants are unchanged. |
+| **Saving to GitHub can use the machine's own Git login** on the hub's own checkout when `HUBZOID_LEARNINGS_TOKEN` is not set. | Nothing. A server whose Git can already push from the hub's folder saves learnings and agent changes with that login. A hub built into an image still sets `HUBZOID_LEARNINGS_TOKEN`. |
+| **A hub with no Git folder** shows its learnings as kept in the agent. Old "Couldn't save to files" lines go. | Nothing. |
 
 ## Upgrading to 2.2.0
 

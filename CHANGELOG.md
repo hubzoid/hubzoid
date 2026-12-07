@@ -5,6 +5,54 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+## [2.2.1]
+
+Fixes from the 2.2.0 review. Suggesting learnings now needs a grant, the
+Access screen is regrouped, saving to GitHub can use the machine's own Git
+login, and the People tab loads quickly on Postgres. No database change.
+
+### Changed
+- **Suggest learnings is a grant.** People need **Suggest learnings** on an
+  agent to suggest a change to its knowledge. Reviewers and managers have it
+  without one. Without it there is no Suggest button and no team offer in
+  chat, and corrections and ratings are still kept for Dreaming.
+  `learning.suggest: everyone` in hubzoid.yaml keeps the 2.2.0 behaviour.
+- **Access screen.** A new **Learning** group holds Suggest learnings,
+  Review learnings and Read other people's chats (was Review conversations).
+  **Hubzoid tools** is now **Built-in tools**, with sub-headings Chat
+  features, From chat, Sharing, Assistants and Workflows. `curator` reads
+  **Edit this agent from chat**, and no longer gives suggesting.
+- **Saving to GitHub with the machine's own login.** On the hub's own
+  checkout, with no `HUBZOID_LEARNINGS_TOKEN`, publishing signs in with the
+  machine's Git credential helper or SSH agent, as `git push` from that
+  folder would, and opens the pull request with the same GitHub login. No
+  other Git setting from the machine applies, and Git never prompts. A hub
+  built into an image (`HUBZOID_LEARNINGS_REPO`) still needs the token.
+  `hubzoid learning status` says which login is used.
+
+### Fixed
+- **A hub with no Git folder** no longer says "Couldn't save to files".
+  Settings says the learnings are kept in the agent, not in its files.
+- **A hub built into an image** shows learnings as saved once a save
+  reached the repository, without waiting for the next deploy. Settings
+  offers **Retry** after a failed save and **Check again** while a pull
+  request waits.
+- **Stop using** shows on approved learnings.
+- **A phone number at the end of a sentence** is caught by the learning
+  checks.
+- **Error messages** show the error icon, not the success one.
+- **History, lists and Slack use plain words:** "sent for review" for a
+  pull request, the agent change's title, no repeated name or day in a row,
+  note names instead of file paths, Now and After instead of a diff in the
+  Slack digest, the agent's name in the weekly Dreaming message, correct
+  plurals, and origin words in the Memory download.
+- **People tab** reads access for everyone in a few queries instead of
+  several per person and agent, so it opens in under a second on Postgres
+  (hubzoid#183).
+- **Workflows "Runs as"** comes from each hub's own process. Another hub's
+  workflows no longer show this process's account with "Can't run". A hub
+  that has not reported yet shows "Status not available".
+
 ## [2.2.0]
 
 The agent learns from the people who use it, with review. Each person gets
