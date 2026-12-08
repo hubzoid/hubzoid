@@ -430,9 +430,10 @@ account lacks a permission the old subject held logs which one.
 
 The built-in **Edit this agent from chat** capability (`curator`) controls
 hub changes from chat (`read_hub_file`, `propose_hub_change`,
-`hub_change_status`). Grant it in Settings to the accounts (people, or the
-account a workflow runs as) that should propose changes to the agent's
-instructions and knowledge. A manager approves each change. No
+`hub_change_status`). With in-app editing on, grant it in Settings to the
+people who should propose changes to the agent's instructions and knowledge
+from chat or an assistant. A manager approves each change. A workflow or
+scheduled run never proposes a hub change. No
 `restricted/curator.py` file is required to make this capability appear.
 
 `remember` is now the old name for `save_learning`. "Remember for the team:
