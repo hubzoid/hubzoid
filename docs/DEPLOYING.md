@@ -805,7 +805,7 @@ running gateway, see [upgrading](UPGRADING.md#one-run-mode).
 
 Changing an agent's files from the browser is Beta and off by default. That
 covers proposing and approving hub changes (instructions, knowledge, skills),
-the agent's `remember` and `propose_hub_change` tools, and saving channels,
+the agent's `propose_hub_change` tool, and saving channels,
 settings, approval rules and budgets in Settings. People still read channels,
 settings and approval rules there, and the CLI and your editor work as
 before. An agent's instruction files show in Settings only while it is on,

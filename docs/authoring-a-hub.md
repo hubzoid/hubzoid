@@ -87,7 +87,7 @@ chat's documents, with versions, like anything else the agent writes.
   such as Greek, Cyrillic, Devanagari or Arabic, `make_pdf` says so and the
   agent uses `make_word` instead.
 
-None of these is offered over MCP, because an MCP call has no chat to save into.
+Over MCP they save into the person's own file space, with a download link ([MCP server](mcp-server.md)).
 
 ### Sub-agent models (delegation)
 
