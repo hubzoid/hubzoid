@@ -339,13 +339,13 @@ def test_another_agents_page_never_uses_this_process_environment(shared, monkeyp
     hub's, so another hub's workflows show what their own process recorded, or
     "Status not available", never "runs as <this hub's account>"."""
     _daily(shared)
-    _account(shared, "irs@company.com")
-    _manage(shared, "irs@company.com")
-    other = tmp_path / "irs-hub"
+    _account(shared, "tax@company.com")
+    _manage(shared, "tax@company.com")
+    other = tmp_path / "tax-hub"
     other.mkdir()
-    (other / "AGENTS.md").write_text("---\nname: irs-hub\n---\nbody")
-    monkeypatch.setenv("HUBZOID_HUB_DIR", str(other))          # this process is irs-hub's
-    monkeypatch.setenv("HUBZOID_WORKFLOW_USER", "irs@company.com")
+    (other / "AGENTS.md").write_text("---\nname: tax-hub\n---\nbody")
+    monkeypatch.setenv("HUBZOID_HUB_DIR", str(other))          # this process is tax-hub's
+    monkeypatch.setenv("HUBZOID_WORKFLOW_USER", "tax@company.com")
     listed = _listed(shared)
     assert listed == {"account": None, "source": None, "via": None, "error": None, "unavailable": True}
 
@@ -356,9 +356,9 @@ def test_another_agents_page_never_uses_this_process_environment(shared, monkeyp
     monkeypatch.setenv("HUBZOID_WORKFLOW_USER", "sales-bot@company.com")
     assert idlib.record(shared, force=True)["daily"]["account"] == "sales-bot@company.com"
 
-    # Back in irs-hub's process: the record, not irs-hub's environment.
+    # Back in tax-hub's process: the record, not tax-hub's environment.
     monkeypatch.setenv("HUBZOID_HUB_DIR", str(other))
-    monkeypatch.setenv("HUBZOID_WORKFLOW_USER", "irs@company.com")
+    monkeypatch.setenv("HUBZOID_WORKFLOW_USER", "tax@company.com")
     listed = _listed(shared)
     assert (listed["account"], listed["error"]) == ("sales-bot@company.com", None)
 
@@ -382,8 +382,8 @@ def test_a_record_from_a_process_that_stopped_long_ago_is_not_shown(shared, monk
     monkeypatch.setenv("HUBZOID_WORKFLOW_USER", "sales-bot@company.com")
     idlib.record(shared, force=True)
     store_for(shared).set_runtime_health("sales", runs_as_at=1.0)        # a day and more ago
-    other = tmp_path / "irs-hub"
+    other = tmp_path / "tax-hub"
     other.mkdir()
-    (other / "AGENTS.md").write_text("---\nname: irs-hub\n---\nbody")
+    (other / "AGENTS.md").write_text("---\nname: tax-hub\n---\nbody")
     monkeypatch.setenv("HUBZOID_HUB_DIR", str(other))
     assert _listed(shared)["unavailable"] is True

@@ -4,6 +4,7 @@ abandoned publish attempt is taken over, by one copy. Starts a local
 PostgreSQL, so it is marked slow."""
 from __future__ import annotations
 
+import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -51,6 +52,10 @@ def test_only_an_abandoned_publish_attempt_is_taken_and_by_one_copy(pg_hub):
     from hubzoid.learnings import publisher
     from hubzoid.learnings.store import ensure, hub_id, now, publishes
 
+    # A Git folder, so the follow-up is a real attempt (a hub with no Git
+    # folder keeps learnings in the agent and records no attempt at all).
+    subprocess.run(["git", "init", "-q", str(pg_hub)], check=True)
+
     def running(started):
         with ensure(pg_hub).begin() as c:
             return c.execute(publishes.insert().values(hub_id=hub_id(pg_hub), state="running", created_at=now(),
@@ -69,5 +74,5 @@ def test_only_an_abandoned_publish_attempt_is_taken_and_by_one_copy(pg_hub):
     by_id = {a["id"]: a for a in publisher.attempts(pg_hub)}
     assert by_id[live]["state"] == "running"
     assert by_id[gone]["state"] == "failed" and "Interrupted" in by_id[gone]["problem"]
-    # Taken once: one follow-up attempt was queued and ran (blocked: this hub has no repository).
-    assert sorted(a["state"] for a in by_id.values()) == ["blocked", "failed", "running"], by_id
+    # Taken once: one follow-up attempt was queued and ran (nothing approved to publish).
+    assert sorted(a["state"] for a in by_id.values()) == ["failed", "nothing", "running"], by_id
