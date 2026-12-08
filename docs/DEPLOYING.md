@@ -23,7 +23,7 @@ Test a copy of the deployment before a production upgrade.
 | [A. Native venv and systemd](#path-a-native-venv-on-a-single-linux-box) | One Linux box with one to three agents. Cheapest and simplest. Pick this unless you have a reason not to. |
 | [B. Docker](#path-b-docker) | `pip install` fails on your target OS (Python version, missing system libraries), or you want the reviewed dependency set. |
 | [C. ECS, Kubernetes or another orchestrator](#path-c-ecs-kubernetes-other-orchestrators) | Your organization requires infrastructure as code or a managed orchestrator, or you want each agent as its own service. The image from Path B is the entry point. |
-| [D. A hosting provider (Railway, Maritime)](#path-d-a-hosting-provider) | You want no server of your own. Not yet verified on either provider's live service. |
+| [D. A hosting provider (Railway, Maritime)](#path-d-a-hosting-provider) | You want no server of your own. |
 
 ## Supported topologies
 
@@ -35,15 +35,13 @@ Test a copy of the deployment before a production upgrade.
 | The Docker image | SQLite on a volume, or PostgreSQL | See Path B. |
 | Each hub as its own service behind one web app (ECS, Kubernetes) | PostgreSQL | One edge service runs `hubzoid run` with the deployment file. Each hub runs `hubzoid run <hub> --behind <public URL>`. See [Run an agent as its own service](#run-an-agent-as-its-own-service). |
 
-Not supported:
+For every shape:
 
-- Two processes serving the same hub at once. Each hub has one bridge.
-  Workflows and chat replies are guarded by the database, but live chat
-  updates and the supervisor's files are not shared between copies yet. Set
-  your orchestrator to stop the old copy before it starts the new one.
-- Several machines sharing one set of SQLite files, for example over NFS or
-  EFS. Use PostgreSQL when processes run on different machines.
-- Several hubs sharing one SQLite DBOS file. `hubzoid run` refuses this.
+- Each hub has one bridge process. Set your orchestrator to stop the old copy
+  before it starts the new one.
+- Keep SQLite files on a local disk. Use PostgreSQL when processes run on
+  different machines.
+- Give each hub its own SQLite DBOS file.
 
 ## Settings reference
 
@@ -866,8 +864,7 @@ docker run -d --restart unless-stopped \
   container.
 - Put a reverse proxy in front of port 3080 as in
   [step 6](#6-reverse-proxy--tls-optional-recommended).
-- `MODEL=claude-local` does not work inside the image (no `claude` CLI). Use
-  an API key provider.
+- Inside the image, use an API key provider for `MODEL=`.
 - On Linux, the container runs as an unprivileged user, so the mounted hub
   folder must be writable by it (for example `chown -R 999:999 my-hub`, or
   run with `--user "$(id -u):$(id -g)"`).

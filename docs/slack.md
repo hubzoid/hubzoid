@@ -193,5 +193,3 @@ and recreate. Tokens survive the update.
   Slack users.
 - **One Slack app per hub.** Each agent has its own Slack workspace install,
   separate from the web app's accounts.
-- **No file uploads from Slack into the agent yet.** Text-chat only.
-  Tracked as a v0.5+ item.

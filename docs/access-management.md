@@ -488,11 +488,6 @@ only with a grant. There is no other source:
 - `hubzoid doctor` warns about an agent nobody may use and notes one only its
   owner may use (`access.who`).
 
-## Planned, not built yet
-
-- Settings does not yet list another person's connections. People see their
-  own in Settings → My connections; see [mcp.md](mcp.md).
-
 ## Administration boundary
 
 Configure hub workflows in `schedule/` or `workflows/`, and inspect them in

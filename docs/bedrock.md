@@ -212,15 +212,6 @@ profiles:
   `HUBZOID_CACHE_TTL` and `HUBZOID_DISABLE_PROMPT_CACHE`. On LiteLLM, only model
   families that cache are marked (Claude and Nova, not Llama, for example).
 
-## What differs from the subscription
-
-- **No web search.** Bedrock has no web search tool. The chat switch does not
-  show, and doctor warns when `retrieval.web.search` is `native`.
-- **No credential failover.** Failover between subscription tokens does not
-  apply. Retries and quotas are AWS's.
-- **No Bedrock Guardrails.** They are not supported.
-- `codex-local` does not run on Bedrock.
-
 ## Check the setup
 
 `hubzoid doctor` shows the region and where it came from, the AWS identity, and

@@ -86,7 +86,7 @@ managers. A hub can open suggesting to everyone who uses it
 - When the hub's saved tests ran and some got worse with the change, one
   line says how many. Nothing shows when none did.
 
-### What keeps approvals honest
+### How approvals are protected
 
 - An approval names the revision and a digest of the exact text. If someone
   edits the learning after you opened it, the approval is refused with
@@ -232,9 +232,8 @@ a pull request must pass. A label alone proves nothing.
 
 ### A hub's own tools
 
-A tool in `tools_local/` that reads a knowledge or skill file straight from
-disk does not see a learning that is approved and not yet in the files. Read
-through Hubzoid instead:
+A tool in `tools_local/` reads a knowledge or skill file with its approved
+learnings through Hubzoid:
 
 ```python
 from hubzoid import learnings
@@ -365,11 +364,3 @@ Add `--json` to any command for scripts.
 The agent has `save_learning`, `search_learnings` and `change_learning`. In
 the chat they show as cards. `save_learning` always makes a suggestion. It
 approves only in the local owner case above.
-
-## Limits today
-
-- Approvals made from Slack or the CLI reach a running server at its next
-  maintenance pass, about a minute later. Approvals in the browser apply at
-  once.
-- A manager can't yet record tool results for a draft eval case from the
-  learning page.

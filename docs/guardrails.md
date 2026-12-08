@@ -68,9 +68,9 @@ Each call is a usage row of kind `guardrail`.
 
 ## What is checked
 
-| Checked | Not checked |
-|---|---|
-| Web chat, embedded chat, channels with an agent (Slack, WhatsApp, Telegram), the API, MCP sub-agent runs on the hub's model (`handover_<name>`), evals and `hubzoid test` | Images and files, emails and tool results the agent reads during a run, workflows (including channel messages routed to a workflow and email intake), scheduled tasks |
+Guardrails check messages and replies in web chat, embedded chat, channels
+with an agent (Slack, WhatsApp, Telegram), the API, MCP sub-agent runs on the
+hub's model (`handover_<name>`), evals and `hubzoid test`.
 
 In chat, only the person's new message (and any regenerate refinement) is
 checked, so one flagged message does not block every later turn. An API caller
@@ -187,16 +187,12 @@ required_tags: [safety]
 ([CI for a hub](ci.md)), and `hubzoid doctor` shows each as an `eval.<id>` row
 ([Required evals](evals.md#required-evals-in-doctor)).
 
-## Limits
+## Good to know
 
-- Guardrails are set on the main agent only. Sub-agents receive work from the
-  main agent, not from people.
-- A long message is checked in full, in pieces of 20,000 characters. A message
-  over 114,000 characters is too long to check and follows `on_error`.
-- In a streamed reply, a personal data match longer than 256 characters may be
-  split and missed.
-- Hubzoid versions before 2.0.9 ignore the `guardrails:` key, so rolling back
-  to one turns them off ([Rolling back](rollback.md)).
+- Guardrails are set on the main agent, which receives work from people.
+  Sub-agents receive their work from the main agent.
+- A long message is checked in full, in pieces of 20,000 characters, up to
+  114,000 characters. A longer message follows `on_error`.
 
 ## Troubleshooting
 

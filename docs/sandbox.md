@@ -176,12 +176,10 @@ probes need `workflows_manage`.
 | `capacity_exceeded` | Wait, stop idle sandboxes or raise `max_active_per_hub`. |
 | `sandbox_lost` | The sandbox disappeared; retry the call to start a fresh one. |
 
-## Limits
+## Good to know
 
-- Docker only. Hosted sandbox providers come with hosted deployments.
-- Disk size is not limited on Docker Desktop's default storage.
-  `require_disk_limit: true` fails rather than run without it.
-- Agent commands cannot reach package registries; install dependencies in the
-  profile's `setup` command.
-- A sandbox belongs to an isolated agent's call. The main chat agent does not
-  get one yet.
+- Sandboxes run on Docker.
+- `require_disk_limit: true` makes sure every sandbox runs with a disk limit.
+- Install dependencies in the profile's `setup` command. Agent commands run
+  without access to package registries.
+- A sandbox belongs to an isolated agent's call.
