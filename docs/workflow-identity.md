@@ -24,8 +24,11 @@ The first match wins:
    the deployment.
 
 Runs, `hubzoid schedule list` and the **Runs as** column in Settings all use this
-one resolution, and name where the account came from. A run's result is shown
-only to that account; managers see that a result exists and whose it is.
+one resolution, and name where the account came from. With several hubs on one
+address, each hub's own process reports its **Runs as**, so a hub that has not
+reported yet shows **Status not available** rather than another hub's account.
+A run's result is shown only to that account; managers see that a result exists
+and whose it is.
 
 ```python
 # workflows/daily_report/main.py

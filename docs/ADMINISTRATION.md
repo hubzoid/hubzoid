@@ -47,7 +47,7 @@ Default SQLite layout:
 
 | Data | Owner | Location |
 |---|---|---|
-| Accounts, sessions, conversations, grants, identities, connector credentials, change history, workflow state, tool decisions, usage, audit records | Hubzoid | `gateway-data/hubzoid-operational.db` |
+| Accounts, sessions, conversations, grants, identities, connector credentials, change history, workflow state, tool decisions, usage, audit records, memory notes, learnings, signals, Dreaming runs, chat read logs | Hubzoid | `gateway-data/hubzoid-operational.db` |
 | Workflow execution history and checkpoints | DBOS | `<hub>/.hubzoid/dbos.db`, one per hub |
 
 - Separate DBOS files avoid sharing one SQLite execution store between
@@ -345,6 +345,27 @@ under **Built-in tools**:
   (`workflows_view`, `workflows_manage`). See
   [workflows](workflows.md#from-chat-and-assistants).
 
+### Learning
+
+Memory and Learnings are on for every hub. What a person may do is granted
+in the **Learning** group of **Agents → the agent → Access**:
+
+- **Suggest learnings** (`suggest_learnings`, granted by a manager of the
+  agent). Suggest a change to the agent's knowledge for a reviewer to
+  approve. Reviewers and managers can suggest without it.
+  `learning.suggest: everyone` in `hubzoid.yaml` lets everyone suggest.
+- **Review learnings** (`review_learnings`, granted by a manager). Approve or
+  reject learnings about `knowledge/`. Skills, sub-agents and instructions
+  need a manager of the agent.
+- **Read other people's chats** (`review_conversations`, granted by
+  organization administrators only, and it can't be passed on). Read only.
+  Every chat with that agent says so, and every read is logged for the owner.
+
+Reviewers work in **Settings → Learnings**. Dreaming, a weekly run that
+suggests learnings, is off until the owner turns it on. Each person sees,
+downloads and deletes their own notes in **Settings → Memory**. See
+[Memory, Learnings and Dreaming](learnings.md).
+
 ## Workflows
 
 ```bash
@@ -366,7 +387,8 @@ them. For operators:
   reject the Markdown-only `--timeout`, `--max-rounds` and `--model` options.
 - Each workflow and task runs as an ordinary account: `run_as`, else
   `HUBZOID_WORKFLOW_USER`, else the setup owner. `hubzoid schedule list` shows
-  which. Grant that account the tools it needs.
+  which, and so does the **Runs as** column, reported by each hub's own
+  process. Grant that account the tools it needs.
 - An agent's **Runs & schedules** tab lists runs and steps, with controls
   gated by the viewer's workflow permissions. Personal results belong to the
   account that ran them. Administrator access alone does not reveal them.
