@@ -322,9 +322,9 @@ Managing the agent includes reviewing every learning.
 
 ## API
 
-All routes need a signed-in person with access to the agent. An API key can
-read. It cannot suggest, because a suggestion needs a person present, and it
-never decides.
+All routes need a signed-in person with access to the agent. An API key reads
+learnings. People suggest in their own session, and reviewers decide in
+their own browser or terminal.
 
 | Method and path | What it does |
 |---|---|

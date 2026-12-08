@@ -292,9 +292,9 @@ review in the web app, and deciding it needs a person's own session. See
 `/api/memories` reads and changes the person's own notes for this agent, one
 note at a time ([Memory](memory.md#api)). The older `GET`, `PUT` and
 `DELETE /api/memory` still work as a view of those notes.
-`/api/learnings` lists and suggests learnings. An API key can read them.
-Suggesting needs a person signed in to the web app with **Suggest learnings**,
-and a key never approves ([Learnings](learnings.md#api)). Signals, Dreaming and
+`/api/learnings` lists and suggests learnings. An API key reads them.
+People with **Suggest learnings** suggest from their own session, and reviewers
+approve in their own browser or terminal ([Learnings](learnings.md#api)). Signals, Dreaming and
 reviewing conversations have their own routes on
 [their pages](learnings.md).
 
