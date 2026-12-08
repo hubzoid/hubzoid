@@ -27,6 +27,9 @@ env:
   # The combined total may not fall below this. 85 is the founder's floor
   # (22 Nov 2026), with the measured total about two points above it.
   COVERAGE_FAIL_UNDER: "85"
+  # Hubzoid's usage telemetry never leaves CI. Steps that start Hubzoid in a
+  # container or with a cleared environment pass this on explicitly.
+  HUBZOID_TELEMETRY: "0"
 
 jobs:
   coverage:

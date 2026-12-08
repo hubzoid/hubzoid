@@ -74,7 +74,7 @@ def live(tmp_path_factory):
     store.bootstrap([OWNER])
     store.grant(OWNER, "sales", "use_hub", actor="test")
 
-    env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "TMPDIR", "USER")}
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "TMPDIR", "USER", "HUBZOID_TELEMETRY", "DO_NOT_TRACK", "CI")}
     env.update(PYTHONPATH=str(REPO), HUBZOID_AUTH="false", HUB_LOG_LEVEL="warning")
     log = open(root / "gateway.log", "wb")
     proc = subprocess.Popen(
@@ -203,7 +203,7 @@ def test_service_failure_and_startup_stop_release_owned_processes(tmp_path, jour
         sock.close()
     edge, first, second = ports
     hubs = [_hub(tmp_path, name, port) for name, port in [('one', first), ('two', second)]]
-    env = {k: v for k, v in os.environ.items() if k in ('PATH', 'HOME', 'LANG', 'TMPDIR', 'USER')}
+    env = {k: v for k, v in os.environ.items() if k in ('PATH', 'HOME', 'LANG', 'TMPDIR', 'USER', 'HUBZOID_TELEMETRY', 'DO_NOT_TRACK', 'CI')}
     env.update(PYTHONPATH=str(REPO), MODEL='hubzoid-test/scripted', HUBZOID_TEST_RUNTIME='1',
                HUBZOID_AUTH='false', HUBZOID_DISABLE_SCHEDULE='true', MCP_SERVER='false')
     # Hub .env wins over process defaults; use the scripted adapter explicitly.

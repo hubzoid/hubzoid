@@ -39,7 +39,7 @@ def test_real_interface_signin_stream_and_restart(tmp_path):
     hub.mkdir()
     (hub / "AGENTS.md").write_text("---\nname: smoke\ndescription: Release smoke\n---\nHelp with work.\n")
     base = f"http://127.0.0.1:{edge}"
-    env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "TMPDIR", "USER")}
+    env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "TMPDIR", "USER", "HUBZOID_TELEMETRY", "DO_NOT_TRACK", "CI")}
     env.update(PATH=str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", ""),
                PYTHONPATH=str(REPO), MODEL="hubzoid-test/scripted", HUBZOID_TEST_RUNTIME="1",
                HUBZOID_AUTH="true", HUBZOID_MFA_REQUIRED="none",  # two-step sign-in has its own tests
