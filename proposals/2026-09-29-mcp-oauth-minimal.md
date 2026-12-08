@@ -14,6 +14,5 @@ consent, resource-binding and revocation logic. Those boundaries receive protoco
 store and browser verification. Use one honest hub:access scope: the current tool
 registry cannot safely promise read-only access across arbitrary custom tools.
 
-Implementation plan: [minimal plan](../docs/superpowers/plans/2026-09-29-mcp-minimal.md).
 Operator and Claude guide: [connection guide](../docs/mcp-oauth-claude.md).
 No production deployment, marketplace publication or default authentication change.

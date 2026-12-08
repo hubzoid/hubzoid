@@ -25,11 +25,8 @@ testing an unreleased branch.
 | Evaluate and observe | [Evals](evals.md), [CI for a hub](ci.md), [observability](OBSERVABILITY.md), [audit log](AUDIT.md), [usage telemetry](telemetry.md) |
 | Brand a deployment | [Branding and attribution](branding.md) |
 
-The account contract, verification records and historical plans document
-implementation evidence; they are not alternate setup guides. Prefer the current journey guides above.
-
-The [first-use verification record](FIRST-USE-VERIFICATION.md) maps the approved
-stabilization review to its implementation and observed test evidence.
+The account contract documents the portal's account states for developers.
+Prefer the journey guides above for setup.
 
 ## Documentation ownership
 
