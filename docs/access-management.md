@@ -429,10 +429,15 @@ ordinary account for it. Grants to the older `workflow:<function>` and
 account lacks a permission the old subject held logs which one.
 
 The built-in **Edit this agent from chat** capability (`curator`) controls
-`remember` and hub changes from chat. Grant it in Settings to the accounts (people, or the account a workflow runs as) that should
-create or replace documents under `knowledge/_learned/`. These documents are
-shared agent knowledge, not private conversation memory. No `restricted/curator.py`
-file is required to make this capability appear.
+hub changes from chat (`read_hub_file`, `propose_hub_change`,
+`hub_change_status`). Grant it in Settings to the accounts (people, or the
+account a workflow runs as) that should propose changes to the agent's
+instructions and knowledge. A manager approves each change. No
+`restricted/curator.py` file is required to make this capability appear.
+
+`remember` is now the old name for `save_learning`. "Remember for the team:
+..." makes a [learning](learnings.md) under `knowledge/_learned/`, which needs
+**Suggest learnings** and a reviewer's approval, not `curator`.
 
 ## Decisions with Jev in chat
 
