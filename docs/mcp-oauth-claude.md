@@ -119,17 +119,15 @@ The `hubzoid` Claude Code plugin (`plugins/hubzoid`) builds and runs a Hub
 because each Hub has its own MCP address. Connect with `claude mcp add` as
 above. The old local plugin template at `plugins/claude/hubzoid` was removed.
 
-## Limits
+## Good to know
 
 * Each call rechecks the account and its access to the agent. Deleting,
   replacing or suspending an account, or changing its email, ends its
   connections.
 * Changing `MCP_PUBLIC_URL` means every assistant reconnects.
-* The hub's own `connectors/.mcp.json` servers and people's private credentials
-  are not exposed. Connected apps, uploads and sub-agents work as listed in
+* People's private credentials stay on the hub. Connected apps, uploads and
+  sub-agents work as listed in
   [the MCP server page](mcp-server.md#what-an-assistant-can-do-next-to-chat).
-* Protocol tests run locally. Confirm one real Claude login against your HTTPS
-  deployment before rolling out to people.
 
 ## Troubleshooting
 

@@ -147,12 +147,9 @@ station calls, their attempts, results or errors, and its handoffs. The API is
 the work or a manager, only once the work has stopped. The work continues from
 that call.
 
-## Limits
+## Good to know
 
-- `allow_generic_subagents` and `max_transcript_bytes` are refused in
-  `work-items.yaml` until they have an effect.
-- Questions or approvals from inside a station turn are not forwarded to a
-  person yet. Write steps that need approval as `hub.operation.run` calls in the
-  workflow, which wait for the requester.
+- Write steps that need approval as `hub.operation.run` calls in the workflow,
+  which wait for the requester.
 - `codex-local` requires the Codex CLI version the SDK pins
   (`SUPPORTED_CODEX_VERSION`).

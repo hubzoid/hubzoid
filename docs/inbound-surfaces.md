@@ -162,8 +162,7 @@ mechanism, we hold the thread.
   each other's history.
 - **One database per hub.** Don't point multiple hubs at the same `DATABASE_URL`:
   history keys on `chat_id` only (no hub component), so separate hubs on one DB
-  would share rows. Dedup markers under `.inbound/dedup` are not yet auto-pruned
-  (small files; a periodic cleanup can be added).
+  would share rows.
 
 ## Attachments (images & files)
 

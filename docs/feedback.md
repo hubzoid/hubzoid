@@ -101,8 +101,6 @@ posted in the thread. Anyone else gets a private note and nothing is saved.
 Someone else in the thread can rate the same answer: each person has their
 own rating.
 
-Not supported: ratings on Slack workflow-connection replies, and Slack
-Connect.
 
 ## WhatsApp
 
@@ -132,8 +130,6 @@ The sender has no Hubzoid account and gets none: the rating's author is an
 opaque id for that sender and number, never the workflow's owner or the
 person who released the message.
 
-Not supported: the older `hubzoid inbound` WhatsApp listener, Telegram,
-email, Linear and GitHub.
 
 ## CLI and API
 
@@ -160,11 +156,3 @@ CSV keeps its earlier columns in order and adds `source`, `target_kind`,
 Removing a rating keeps a record that it existed, with no comment or reasons.
 Deleting a conversation removes its ratings in the same step. A WhatsApp
 rating stays with its recorded reply.
-
-## What has been verified
-
-Web chat, the tool, review, export and restart were checked against a real
-server with the scripted test model, and the tool with a live model (see the
-release notes for which runtimes). Slack and WhatsApp were checked with
-signed requests against fake provider APIs. They have not yet been checked
-against a real Slack workspace or a real WhatsApp number.

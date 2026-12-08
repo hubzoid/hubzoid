@@ -351,15 +351,12 @@ agent. Grant it in Settings like any other capability, in the **Connectors**
 group of the Access drawer. If the access store cannot be read, no connector is
 used that turn.
 
-### Limits
+### Provider requirements
 
-* A provider that offers neither dynamic client registration nor a client
-  registered in advance with `client_secret_basic`, `client_secret_post` or no
-  secret (PKCE) cannot be connected. `private_key_jwt` is not supported.
-* A server that publishes no OAuth authorization server metadata cannot be
-  connected with OAuth.
-* An access token without an expiry is not checked between turns. If the
-  provider revokes it, the person reconnects.
+* The provider offers dynamic client registration, or a client registered in
+  advance with `client_secret_basic`, `client_secret_post` or no secret (PKCE).
+* The server publishes OAuth authorization server metadata.
+* If the provider revokes a token, the person reconnects.
 * Through an outbound proxy from the environment (`HTTPS_PROXY`), the proxy
   makes the connection. Hubzoid checks the addresses a name resolves to on this
   computer, and leaves a name it cannot resolve to the proxy's own rules.

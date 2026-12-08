@@ -408,8 +408,7 @@ Then, under **Settings → Organization → Sign-in → Company sign-in**:
    (audience) and the sign-in URL (ACS, HTTP-POST). Send the person's email or
    userName as the NameID.
 3. **Create a SCIM token** and give it, with the SCIM base URL, to the identity
-   provider's provisioning settings. Provision users, not groups (group push
-   isn't supported yet).
+   provider's provisioning settings. Provision users.
 4. **Test sign-in**, then **Turn on**. People see "Continue with <label>" on the
    sign-in page.
 
@@ -425,8 +424,6 @@ How it behaves:
   their account off and ends their sessions, API keys, MCP connections and
   scheduled work, in one step. Only the directory can turn it back on. The
   account and its conversations are kept.
-- **Not yet:** SAML single logout, LDAP, group sync, and joining existing
-  accounts to a directory.
 
 ## Rate limits
 
