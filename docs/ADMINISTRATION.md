@@ -359,10 +359,11 @@ in the **Learning** group of **Agents → the agent → Access**:
   need a manager of the agent.
 - **Read other people's chats** (`review_conversations`, granted by
   organization administrators only, and it can't be passed on). Read only.
-  Every chat with that agent says so, and every read is logged for the owner.
+  Every chat with that agent tells people that reviewers can read it, and
+  every read is logged.
 
 Reviewers work in **Settings → Learnings**. Dreaming, a weekly run that
-suggests learnings, is off until the owner turns it on. Each person sees,
+suggests learnings, is off until an organization administrator turns it on. Each person sees,
 downloads and deletes their own notes in **Settings → Memory**. See
 [Memory, Learnings and Dreaming](learnings.md).
 

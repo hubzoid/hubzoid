@@ -49,8 +49,8 @@ Check with the same Python the hub uses:
 `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
 `hubzoid doctor` reports it as `deps.sqlite`. Python 3.11 is not affected.
 
-**Usage data:** Hubzoid sends anonymous usage data (commands, starts, errors
-by place in Hubzoid's code, versions) so its makers can see whether installs
+**Usage data:** Hubzoid sends anonymous usage data (commands, starts, where in
+Hubzoid's code an error happened, versions) so the Hubzoid team can see whether installs
 work. Never prompts, replies, files, names or keys. `hubzoid telemetry off`
 turns it off, and `hubzoid telemetry show` prints what is sent. See
 [usage telemetry](telemetry.md).
@@ -169,9 +169,12 @@ In Claude Code you can install it as a plugin:
 2. Replace the files in `knowledge/` with your own and ask about them.
 3. Add tools only when the agent needs to act. Put permission-sensitive tools
    under `restricted/` and grant their capabilities in Settings.
-4. Teach it. Correct the agent in chat and tap **Suggest** under the answer:
-   a reviewer approves the [learning](learnings.md), the next answer uses it,
-   and Hubzoid commits the edit to the knowledge file. Or edit the file
+4. Teach it. Correct the agent in chat. As the owner on your laptop you tap
+   **Add** under the answer and the next answer uses the
+   [learning](learnings.md). A teammate with **Suggest learnings** taps
+   **Suggest** instead, and a reviewer approves it first. When the hub is a Git
+   repository, Hubzoid also commits the edit to the knowledge file. Otherwise
+   the learning stays in the agent's database. Or edit the file
    yourself with Claude Code, Codex or your editor, run `hubzoid doctor my-hub`
    and restart after configuration changes. Either way, repeat the task to see
    the correction applied, and add an [eval](evals.md) for behaviour you rely

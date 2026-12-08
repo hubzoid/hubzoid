@@ -70,7 +70,7 @@ Each call is a usage row of kind `guardrail`.
 
 | Checked | Not checked |
 |---|---|
-| Web chat, embedded chat, channels with an agent (Slack, WhatsApp, Telegram), the API, MCP, evals and `hubzoid test` | Images and files, emails and tool results the agent reads during a run, workflows (including channel messages routed to a workflow and email intake), scheduled tasks |
+| Web chat, embedded chat, channels with an agent (Slack, WhatsApp, Telegram), the API, MCP sub-agent runs on the hub's model (`handover_<name>`), evals and `hubzoid test` | Images and files, emails and tool results the agent reads during a run, workflows (including channel messages routed to a workflow and email intake), scheduled tasks, ordinary MCP tool calls (the assistant's own messages and answers come from its own model) |
 
 In chat, only the person's new message (and any regenerate refinement) is
 checked, so one flagged message does not block every later turn. An API caller
