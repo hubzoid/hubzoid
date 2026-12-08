@@ -95,7 +95,10 @@ Agent turns on Amazon Bedrock AgentCore ([AWS](deploy/aws.md)). `hubzoid deploy 
 | `HUBZOID_ROLE` | unset | Set inside the runtimes only: `runner` or `mcp` (`hubzoid runner start`). Such a process never migrates the database, schedules or answers channels. |
 | `HUBZOID_IMAGE` | unset | The image tag. A runner runs a call only for the same Hubzoid version and image as the hub service. |
 
-Telemetry settings are in [OBSERVABILITY.md](OBSERVABILITY.md).
+Sending your agents' traces to your own tools (OpenTelemetry) is in
+[OBSERVABILITY.md](OBSERVABILITY.md). Hubzoid's own anonymous usage data, on
+by default, and how to turn it off (`HUBZOID_TELEMETRY=0`) are in
+[telemetry.md](telemetry.md).
 
 ## SQLite or PostgreSQL
 
