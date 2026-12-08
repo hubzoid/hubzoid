@@ -282,12 +282,20 @@ curl -s https://hub.example.com/b/reports/v1/chat/completions \
   -d '{"messages": [{"role": "user", "content": "Summarise yesterday"}]}'
 ```
 
-## Propose hub changes and keep memory
+## Propose hub changes, memory and learnings
 
 `POST /api/hub-changes` proposes exact edits to the hub's files with a title.
 A proposal sent with an API key or another bearer token always waits for
-review in the web app, and deciding it needs a person's own session. `GET`, `PUT` and `DELETE /api/memory` read and change the person's own
-notes for this agent. See [Approvals and hub changes](approvals-and-hub-changes.md).
+review in the web app, and deciding it needs a person's own session. See
+[Approvals and hub changes](approvals-and-hub-changes.md).
+
+`/api/memories` reads and changes the person's own notes for this agent, one
+note at a time ([Memory](memory.md#api)). The older `GET`, `PUT` and
+`DELETE /api/memory` still work as a view of those notes.
+`/api/learnings` lists and suggests learnings. An API key can read and
+suggest, never approve ([Learnings](learnings.md#api)). Signals, Dreaming and
+reviewing conversations have their own routes on
+[their pages](learnings.md).
 
 ## Receive webhooks
 
@@ -361,7 +369,8 @@ Delivery:
 | | Previews, export, copies | beta |
 | Approvals and questions | `/api/requests` and its events, decisions, cancel | stable |
 | Work-item operations | `/portal/api/hubs/{hub}/operations` | beta |
-| Hub changes and memory | `/api/hub-changes`, `/api/memory` | beta |
+| Hub changes and memory | `/api/hub-changes`, `/api/memories`, `/api/memory` | beta |
+| Learnings, signals and Dreaming | `/api/learnings`, `/api/signals`, `/api/offers`, `/api/dreaming`, `/api/review` | beta |
 | Workflows | `/portal/api/my`, `/my/runs`, `/my/schedules`, `/portal/api/workflows`, `/workflows/run`, `/portal/api/runs` | beta |
 | Webhooks | `/api/chat/notification-targets`, `/api/chat/notification-deliveries` | beta |
 | Embedded chat | `/api/agui` and its threads | stable |

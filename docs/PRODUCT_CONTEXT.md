@@ -82,6 +82,8 @@ Start with a coding-assistant builder skill, a proposed Git-backed draft/review/
 
 Controlled memory is required roadmap scope. Assess shared central, hub-specific, agent-specific, and per-user memory/context. Boundaries, inheritance, visibility, and update authority remain open design questions. Conversation history, operational state, and learned knowledge are different concerns.
 
+Hubzoid 2.2 ships the first parts: each person's own [Memory](memory.md), [Learnings](learnings.md) that a reviewer approves before they change the agent's files, corrections and ratings kept as [signals](signals.md), and an optional weekly [Dreaming](dreaming.md) run that suggests learnings and never applies them. Shared memory across hubs and its boundaries remain open.
+
 The direction is a Hub that improves through experience with control over what is remembered and how shared knowledge changes. Autonomous self-evolution is not an established feature claim.
 
 ## Product focus and adoption
