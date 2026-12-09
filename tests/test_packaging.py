@@ -125,12 +125,13 @@ def test_the_core_install_keeps_open_webuis_release_lines():
     core install without those caps drifted (openai 2.54 broke openai-agents
     0.17 on every run), so each keeps a release line and its floor is the first
     reviewed version. Security fixes moved mcp, cryptography, pypdf, pillow and
-    authlib off Open WebUI's lines, and boto3 moved with litellm."""
+    authlib off Open WebUI's lines (pydantic too, for CVE-2026-133426), and boto3
+    moved with litellm."""
     core = _requirement_names(PYPROJECT["project"]["dependencies"])
     owui_pins = {"openai": "2.29.0", "mcp": "1.30", "tiktoken": "0.13",
-                 "fastapi": "0.136.3", "uvicorn": "0.51", "httpx": "0.28.1", "pydantic": "2.13.4",
-                 "cryptography": "50", "pypdf": "6.21.4", "pillow": "13.0", "sqlalchemy": "2.0.50",
-                 "alembic": "1.18.4", "boto3": "1.43.1", "authlib": "1.9.1", "itsdangerous": "2.2",
+                 "fastapi": "0.136.3", "uvicorn": "0.51", "httpx": "0.28.1", "pydantic": "2.14.0",
+                 "cryptography": "50", "pypdf": "7.1.1", "pillow": "13.0", "sqlalchemy": "2.0.50",
+                 "alembic": "1.18.4", "boto3": "1.43.1", "authlib": "1.9.6", "itsdangerous": "2.2",
                  "markdown": "3.10.2"}
     for name, floor in owui_pins.items():
         spec = core[name]

@@ -40,7 +40,7 @@ attrs==26.1.0
     #   cyclopts
     #   jsonschema
     #   referencing
-authlib==1.9.5
+authlib==1.9.11
     # via
     #   hubzoid (pyproject.toml)
     #   fastmcp-slim
@@ -67,6 +67,7 @@ certifi==2026.10.23
     #   fastmcp-slim
     #   httpcore
     #   httpx
+    #   litellm
     #   requests
 cffi==2.1.1
     # via
@@ -134,8 +135,10 @@ fastmcp-slim==3.4.11
     # via fastmcp
 fastuuid==0.14.0
     # via litellm
-filelock==4.2.9
-    # via huggingface-hub
+filelock==4.4.1
+    # via
+    #   huggingface-hub
+    #   litellm
 frozenlist==1.8.0
     # via
     #   aiohttp
@@ -162,12 +165,16 @@ h11==0.16.0
     # via
     #   httpcore
     #   uvicorn
+h2==4.4.1
+    # via httpx
 hf-xet==1.6.0 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
 hishel==1.4.0
     # via
     #   hubzoid (pyproject.toml)
     #   githubkit
+hpack==4.2.0
+    # via h2
 httpcore==1.0.9
     # via httpx
 httptools==0.8.0
@@ -186,7 +193,11 @@ httpx==0.28.1
 httpx-sse==0.4.3
     # via mcp
 huggingface-hub==1.33.0
-    # via tokenizers
+    # via
+    #   litellm
+    #   tokenizers
+hyperframe==6.1.0
+    # via h2
 idna==3.20
     # via
     #   anyio
@@ -247,7 +258,7 @@ keyring==25.7.0
     # via py-key-value-aio
 lazy-object-proxy==1.13.0
     # via openapi-spec-validator
-litellm==1.102.4
+litellm==1.106.12
     # via
     #   hubzoid (pyproject.toml)
     #   openai-agents
@@ -305,6 +316,7 @@ packaging==26.3
     # via
     #   fastmcp-slim
     #   huggingface-hub
+    #   litellm
 pathable==0.4.4
     # via jsonschema-path
 pillow==13.0.0
@@ -331,7 +343,7 @@ py-key-value-aio==0.4.6
     # via fastmcp-slim
 pycparser==3.0 ; implementation_name != 'PyPy'
     # via cffi
-pydantic==2.13.4
+pydantic==2.14.4
     # via
     #   hubzoid (pyproject.toml)
     #   composio
@@ -346,7 +358,7 @@ pydantic==2.13.4
     #   openai-agents
     #   openapi-pydantic
     #   pydantic-settings
-pydantic-core==2.46.4
+pydantic-core==2.50.5
     # via pydantic
 pydantic-settings==2.15.0
     # via
@@ -361,7 +373,7 @@ pyjwt==2.15.1
     # via
     #   githubkit
     #   mcp
-pypdf==6.21.4
+pypdf==7.1.1
     # via hubzoid (pyproject.toml)
 pyperclip==1.11.0
     # via fastmcp-slim
@@ -397,6 +409,7 @@ pyyaml==6.0.3
     #   fastmcp-slim
     #   huggingface-hub
     #   jsonschema-path
+    #   litellm
     #   uvicorn
 qrcode==8.2
     # via hubzoid (pyproject.toml)
@@ -406,7 +419,9 @@ referencing==0.36.2
     #   jsonschema-path
     #   jsonschema-specifications
 regex==2026.5.9
-    # via tiktoken
+    # via
+    #   hubzoid (pyproject.toml)
+    #   tiktoken
 reportlab==5.1.0
     # via hubzoid (pyproject.toml)
 requests==2.34.2
@@ -481,30 +496,25 @@ types-requests==2.33.0.20260906
     # via openai-agents
 typing-extensions==4.16.0
     # via
-    #   aiohttp
-    #   aiosignal
     #   alembic
     #   anyio
     #   composio
     #   composio-client
-    #   exceptiongroup
     #   fastapi
     #   fastmcp-slim
     #   githubkit
     #   hishel
     #   huggingface-hub
+    #   litellm
     #   mcp
     #   openai
     #   openai-agents
     #   opentelemetry-api
-    #   psycopg
     #   py-key-value-aio
     #   pydantic
     #   pydantic-core
     #   python-docx
-    #   referencing
     #   sqlalchemy
-    #   starlette
     #   typing-inspection
 typing-inspection==0.4.4
     # via
