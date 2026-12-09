@@ -570,6 +570,18 @@ journey("chat", "New chat: suggestions, streaming markdown, a URL and a generate
   await ctx.shot(page, "05-markdown-reply");
   await ctx.axe(page, "conversation");
 
+  step("A diagram and maths render, and the diagram's hostile label, link and callback do nothing");
+  await c.send("Please draw a diagram");
+  await c.idle();
+  const diagram = c.lastAssistant().locator(".hz-diagram svg");
+  await diagram.waitFor({ timeout: 20_000 });
+  assert.match(await diagram.textContent(), /Review/);
+  await c.lastAssistant().locator(".katex").first().waitFor();
+  assert.ok((await c.lastAssistant().locator(".katex-display").count()) >= 1, "block maths renders");
+  assert.equal(await c.lastAssistant().locator("img[onerror], [onclick], a[href^='javascript:' i]").count(), 0);
+  await c.lastAssistant().locator(".hz-diagram").getByText("Review").click({ force: true });
+  assert.equal(await page.evaluate(() => window.__hzPwned), undefined);
+
   step("After a reload the conversation reads the same, with its title");
   await page.reload();
   await c.composer().waitFor();

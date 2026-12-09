@@ -71,7 +71,7 @@ log = logging.getLogger("hubzoid.testing_runtime")
 MODEL_PREFIX = "hubzoid-test/"
 ENV_FLAG = "HUBZOID_TEST_RUNTIME"
 KEYWORDS = ("calltool", "think", "tool", "fail", "artifact", "chart", "markdown", "slow", "error", "recall", "reserve", "askme",
-            "feedback", "apptool", "connectortool", "whatpage")
+            "feedback", "apptool", "connectortool", "whatpage", "diagram")
 
 _WORD = re.compile(r"[A-Za-z]+")
 _NOTE = re.compile(r"^\[(?:Image|User attached file): ([^\](]+?)\s*(?:\(|\])", re.MULTILINE)
@@ -178,6 +178,23 @@ _MARKDOWN_REPLY = (
     "def total(counts):\n"
     "    return sum(counts)\n"
     "```\n"
+)
+
+# A diagram and maths, with the hostile bits a model could be talked into
+# writing: HTML in a node label, a javascript: link and a click callback. The
+# web app draws it with Mermaid's strict security and KaTeX, and none of them
+# may run.
+_DIAGRAM_REPLY = (
+    "The flow:\n\n"
+    "```mermaid\n"
+    "flowchart LR\n"
+    "  A[\"Request <img src=x onerror=window.__hzPwned=1>\"] --> B[Review]\n"
+    "  B --> C[Done]\n"
+    "  click B \"javascript:window.__hzPwned=2\"\n"
+    "  click C callback\n"
+    "```\n\n"
+    "Inline maths $E = mc^2$ and a block:\n\n"
+    "$$\n\\frac{a}{b} + \\sqrt{x}\n$$\n"
 )
 
 ARTIFACT_NAME = "scripted-report.md"
@@ -471,6 +488,8 @@ class ScriptedRuntime:
         else:
             if "markdown" in words:
                 body = _MARKDOWN_REPLY
+            elif "diagram" in words:
+                body = _DIAGRAM_REPLY
             elif "recall" in words:
                 body = self._recall_reply(prompt)
             else:
