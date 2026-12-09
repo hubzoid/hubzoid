@@ -2604,19 +2604,25 @@ def doctor(
 ) -> None:
     """Check a hub and its deployment: files, configuration layers and secrets,
     agent build, schedules, schema, auth, exposure, model credentials, backups
-    and scheduled work. Read only. Exits 1 when any check fails or a required
-    eval is pending."""
+    and scheduled work. Read only. Each failed check names its fix. Exits 1
+    when any check fails or a required eval is pending, and 2 when the folder
+    is not a hub (it names the hubs it finds below it)."""
     import json as _json
+    from dataclasses import asdict
 
     from . import doctor as doctor_lib
 
     hub = hub.resolve()
-    if not hub.is_dir():
+    if not hub.is_dir() or not (hub / "AGENTS.md").is_file():
+        # Not a hub: the other checks would only repeat it. Say where the hubs are.
+        check = doctor_lib.not_a_hub(hub, exists=hub.is_dir())
+        _TELEMETRY_EXTRA.update(error_type="not_a_hub", failed_checks=[check.id])
         if as_json:
-            print(_json.dumps({"format": doctor_lib.FORMAT, "hub": str(hub), "ok": False, "checks": [
-                {"id": "hub.dir", "status": "fail", "summary": "Hub directory not found", "detail": None}]}))
+            print(_json.dumps({"format": doctor_lib.FORMAT, "hub": str(hub), "ok": False,
+                               "checks": [asdict(check)]}, indent=2, default=str))
         else:
-            console.print(f"[red]Hub directory not found:[/red] {hub}")
+            console.print(f"[red]✗[/red] {escape(check.summary)} [dim]({check.id})[/dim]")
+            console.print(f"    Fix: {escape(check.fix or '')}", soft_wrap=True)
         raise typer.Exit(2)
     checks = doctor_lib.run(hub, fetch_secrets=not skip_secret_fetch)
     result = doctor_lib.report(hub, checks)
@@ -2634,7 +2640,13 @@ def doctor(
             elif (c.status in ("warn", "fail") or c.id == "agents.mode") and isinstance(c.detail, list):
                 for line in c.detail:
                     console.print(f"    [dim]{line}[/dim]")
+            if c.fix and c.status in ("warn", "fail", "pending"):
+                console.print(f"    Fix: {escape(c.fix)}", soft_wrap=True)
     if not result["ok"]:
+        ids = doctor_lib.failed(checks)
+        only_pending = all(c.status == "pending" for c in checks if c.id in ids)
+        _TELEMETRY_EXTRA.update(error_type="evals_pending" if only_pending else "checks_failed",
+                                failed_checks=ids)
         raise typer.Exit(1)
 
 
@@ -4593,7 +4605,8 @@ app.add_typer(_telemetry_app, name="telemetry",
 # Long-lived or internal commands: the hub itself reports them (hub_started).
 _UNCOUNTED = frozenset({"run", "gateway", "service", "runner", "check-hub"})
 _UNCOUNTED_SUB = frozenset({("slack", "run"), ("inbound", "run"), ("telemetry", "show")})
-# Filled by `init` with the model it set up (a kind from a fixed list).
+# Filled by a command with what its usage count may add: `init` the model it
+# set up, a failing `doctor` why it failed (fixed kinds and check ids only).
 _TELEMETRY_EXTRA: dict = {}
 
 
@@ -4651,7 +4664,7 @@ def _watch_ctrl_c():
 def main() -> None:
     """`hubzoid`: run the command, then queue its anonymous usage count. The
     count never changes the command's output or exit code, and waits at most
-    half a second at exit."""
+    half a second at exit (1.5 s while its last events are being posted)."""
     argv = sys.argv[1:]
     name, sub = _telemetry_names(argv)
     counted = bool(name) and name not in _UNCOUNTED and (name, sub) not in _UNCOUNTED_SUB \
@@ -4729,7 +4742,7 @@ def _count_command(name, sub, hub, started, outcome, error) -> None:
         command, subcommand = _registered(name, sub)
         telemetry.cli_command(command or "other", subcommand=subcommand,
                               seconds=time.monotonic() - started, outcome=outcome, error=error,
-                              hub_dir=hub, extra=_TELEMETRY_EXTRA if command == "init" else None)
+                              hub_dir=hub, extra=_TELEMETRY_EXTRA or None)
     except Exception:  # noqa: BLE001
         pass
 

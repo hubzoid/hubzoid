@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -87,8 +88,25 @@ async def arun_cases(hub_dir: Path, cases: Iterable[EvalCase], *, judge: bool = 
         raise
     ok = bool(getattr(out[1], "ok", True))
     telemetry.run_finished(Path(hub_dir), kind="eval", trigger=trigger, surface=None,
-                           outcome="ok" if ok else "error", seconds=_time.monotonic() - started)
+                           model=model or os.environ.get("MODEL"),
+                           outcome="ok" if ok else "error", seconds=_time.monotonic() - started,
+                           **_why(out[1], ok))
     return out
+
+
+def _why(suite, ok: bool) -> dict:
+    """Counts and a fixed failure kind for the eval run's usage count, so a
+    failed run says whether a case broke, the judge broke, or answers fell
+    short. Counts only: never a case name, answer or reason."""
+    cases = list(getattr(suite, "cases", None) or [])
+    errored = sum(1 for c in cases if getattr(c, "error", None))
+    judge_errors = sum(1 for c in cases if getattr(getattr(c, "judge", None), "error", None))
+    failed = sum(1 for c in cases if not c.passed)
+    kind = None
+    if not ok:
+        kind = "case_error" if errored else ("judge_error" if judge_errors else "cases_failed")
+    return {"error_type": kind, "cases": len(cases), "cases_failed": failed,
+            "cases_errored": errored, "judge_errors": judge_errors}
 
 
 async def _arun_cases(hub_dir: Path, cases: Iterable[EvalCase], *, judge: bool, run_as: str | None,

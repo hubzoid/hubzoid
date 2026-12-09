@@ -3,7 +3,7 @@
 One sender per process (Agno's design, agno/api/api.py): a bounded queue that
 drops when full, a daemon thread that posts batches with one reused httpx
 client and a short timeout, no retry, and a bounded wait at exit (0.5 s for a
-CLI command, 2 s for a server). A process that was forked or copied starts its
+CLI command, 1.5 s when a post is already under way, 2 s for a server). A process that was forked or copied starts its
 own sender on first use (PID check).
 
 Everything that could be slow (reading the state file or the operational
@@ -24,6 +24,10 @@ QUEUE_SIZE = 1000
 BATCH = 50
 TIMEOUT = 3.0
 EXIT_WAIT = {"cli": 0.5, "server": 2.0}
+# A CLI command whose last events are already being posted waits this long in
+# all: a command that sent one event earlier (an eval run's result) otherwise
+# loses its own count behind that post on a slow link.
+EXIT_WAIT_POSTING = 1.5
 
 
 class Sender:
@@ -34,6 +38,7 @@ class Sender:
         self.thread: threading.Thread | None = None
         self.client = None
         self.busy = 0
+        self.posting = False  # an HTTP post is in flight
         self.lock = threading.Lock()
         self.dropped = 0
 
@@ -50,10 +55,15 @@ class Sender:
                     self.thread.start()
 
     def flush(self, wait: float | None = None) -> None:
-        """Wait at most ``wait`` seconds for queued events to go out."""
-        deadline = time.monotonic() + (EXIT_WAIT.get(self.process, 0.5) if wait is None else wait)
-        while time.monotonic() < deadline:
-            if self.queue.unfinished_tasks == 0:
+        """Wait at most ``wait`` seconds for queued events to go out. At exit
+        (no ``wait``), a sender that is mid-post gets up to EXIT_WAIT_POSTING."""
+        start = time.monotonic()
+        limit = EXIT_WAIT.get(self.process, 0.5) if wait is None else wait
+        while self.queue.unfinished_tasks:
+            if time.monotonic() - start >= limit:
+                if wait is None and self.posting and limit < EXIT_WAIT_POSTING:
+                    limit = EXIT_WAIT_POSTING  # the post under way, then what waits behind it
+                    continue
                 return
             time.sleep(0.01)
 
@@ -83,10 +93,13 @@ class Sender:
                     except Exception as exc:  # noqa: BLE001
                         log.debug("telemetry: event skipped (%s)", type(exc).__name__)
                 for (url, key), batch in batches.items():
+                    self.posting = True
                     try:
                         self._post(url, key, batch)
                     except Exception as exc:  # noqa: BLE001 - a lost event stays lost
                         log.debug("telemetry: send failed (%s)", type(exc).__name__)
+                    finally:
+                        self.posting = False
             except Exception as exc:  # noqa: BLE001
                 log.debug("telemetry: batch skipped (%s)", type(exc).__name__)
             finally:

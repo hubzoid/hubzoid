@@ -20,7 +20,11 @@ TRIGGERS = ("chat", "schedule", "manual", "event", "mcp", "eval", "api", "tool",
 SURFACES = ("web", "api", "slack", "whatsapp", "telegram", "email", "mcp", "workflow", "github")
 RUNTIMES = ("claude-local", "codex-local", "litellm", "bedrock")
 PROVIDERS = ("anthropic", "openai", "openrouter", "bedrock", "azure", "gemini", "vertex_ai", "groq",
-             "mistral", "deepseek", "xai", "ollama", "together_ai", "fireworks_ai")
+             "mistral", "deepseek", "xai", "ollama", "together_ai", "fireworks_ai",
+             # LiteLLM prefixes builders use for local and other hosted models
+             "ollama_chat", "lm_studio", "hosted_vllm", "litellm_proxy", "cerebras", "sambanova",
+             "nvidia_nim", "perplexity", "huggingface", "dashscope", "moonshot", "zai", "cohere",
+             "deepinfra", "github_copilot")
 MODEL_KINDS = ("claude-local", "codex-local", "openrouter", "anthropic", "openai", "bedrock")
 MILESTONES = ("installed", "first_run", "first_answer", "first_answer_own_material",
               "first_correction_saved", "first_schedule_ran", "first_teammate_added")
@@ -35,7 +39,9 @@ CALLERS = ("claude_code", "codex", "cursor", "vscode", "terminal")
 STOP_REASONS = ("stopped",)
 
 # Field kinds: ("enum", values) · "bool" · "count" · "seconds" · "uuid" · "version"
-# · "day" · "code_location" · ("list", {field: kind}) for a list of small records.
+# · "day" · "code_location" · "check_ids" (doctor check ids such as ``hub.agents_md``:
+# names fixed in Hubzoid's code, never a hub's content) · ("list", {field: kind}) for a
+# list of small records.
 COMMON: dict[str, object] = {
     "schema": "count",
     "hubzoid_version": "version",
@@ -67,6 +73,7 @@ EVENTS: dict[str, dict[str, object]] = {
         "error_type": "error_type",
         "error_where": "code_location",
         "error_line": "count",
+        "failed_checks": "check_ids",
         "caller": ("enum", CALLERS),
         **FOLD,
         "model_kind": ("enum", MODEL_KINDS),
@@ -110,6 +117,10 @@ EVENTS: dict[str, dict[str, object]] = {
         "error_where": "code_location",
         "error_line": "count",
         "tool_calls": "count",
+        "cases": "count",
+        "cases_failed": "count",
+        "cases_errored": "count",
+        "judge_errors": "count",
         **FOLD,
     },
     "hub_stopped": {
@@ -151,6 +162,8 @@ _MAX_SECONDS = 366 * 24 * 3600  # a day's folded total can pass a week
 _MODEL = re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,79}$")  # only ids from the public table pass
 _MAX_COUNT = 10_000_000
 _MAX_LIST = 50
+_CHECK_ID = re.compile(r"^[a-z][a-z0-9_]{0,30}(\.[a-z0-9_]{1,30}){0,3}$")
+_MAX_CHECKS = 20
 
 
 def fields(event: str) -> dict[str, object]:
@@ -195,6 +208,13 @@ def _value(kind, value):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
             return None
         return round(max(0.0, min(float(value), _MAX_SECONDS)), 1)
+    if kind == "check_ids":
+        if not isinstance(value, (list, tuple)):
+            return None
+        # An eval check is named after a hub's own case file: only its kind goes.
+        named = ["eval.case" if v.startswith("eval.") else v for v in value if isinstance(v, str)]
+        ids = [v for v in named if _CHECK_ID.match(v)]
+        return list(dict.fromkeys(ids))[:_MAX_CHECKS] or None
     if kind == "code_location":
         text = str(value)
         return text if len(text) <= 160 and _WHERE.match(text) else None

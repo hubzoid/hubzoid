@@ -126,7 +126,10 @@ def run_finished(hub_dir: Path | None, *, kind: str, trigger: str | None = None,
                  surface: str | None = None, model: str | None = None, outcome: str = "ok",
                  seconds: float | None = None, error: BaseException | None = None,
                  error_type: str | None = None, error_where: str | None = None,
-                 error_line: int | None = None, tool_calls: int | None = None) -> None:
+                 error_line: int | None = None, tool_calls: int | None = None,
+                 **counts: int | None) -> None:
+    """``counts``: an eval run's ``cases``, ``cases_failed``, ``cases_errored``
+    and ``judge_errors`` (schema.py)."""
     try:
         _process_runs[0] += 1
         if error is not None and error_where is None:
@@ -134,7 +137,8 @@ def run_finished(hub_dir: Path | None, *, kind: str, trigger: str | None = None,
         props = {"kind": kind, "trigger": trigger, "surface": surface, "_model": model,
                  "outcome": outcome, "duration": schema.duration(seconds), "seconds": seconds,
                  "error_type": error_type or schema.error_type(error),
-                 "error_where": error_where, "error_line": error_line, "tool_calls": tool_calls}
+                 "error_where": error_where, "error_line": error_line, "tool_calls": tool_calls,
+                 **{k: v for k, v in counts.items() if k in schema.EVENTS["run_finished"]}}
         capture("run_finished", props, hub_dir, store=hub_dir is not None)
     except Exception:  # noqa: BLE001
         pass

@@ -392,6 +392,9 @@ async def _ask_litellm(model_id: str, prompt: str) -> tuple[str, dict]:
         messages=[{"role": "system", "content": _SYSTEM},
                   {"role": "user", "content": prompt}],
         temperature=0,          # a ruler should not wobble between runs
+        # ...where the model allows it: reasoning models (gpt-5, o-series)
+        # refuse temperature=0, and the verdict matters more than the setting.
+        drop_params=True,
         **kwargs,
     )
     u = getattr(resp, "usage", None)

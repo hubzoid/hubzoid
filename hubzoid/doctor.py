@@ -32,6 +32,76 @@ class Check:
     status: str  # ok | info | warn | fail
     summary: str
     detail: dict | list | None = field(default=None)
+    fix: str | None = None  # the next step, for a person or their coding assistant
+
+
+# Folders never searched for a hub: environments, caches and VCS data.
+_NOT_HUBS = frozenset({".venv", "venv", "env", ".env", "node_modules", ".git", "__pycache__",
+                       ".hubzoid", "site-packages", ".tox", ".mypy_cache", ".pytest_cache", "dist", "build"})
+
+
+def hubs_near(folder: Path, *, depth: int = 2, limit: int = 5) -> list[Path]:
+    """Hub folders (an AGENTS.md at their root) near ``folder``, for a
+    doctor run in a folder that is not a hub itself: a hub it sits inside,
+    then a hubzoid.yaml's hubs, then hubs below it. Never raises."""
+    found: list[Path] = []
+    for parent in list(folder.parents)[:3]:
+        if (parent / "AGENTS.md").is_file() and parent != Path.home() and parent.parent != parent:
+            found.append(parent)
+            break
+    try:
+        from . import deployfile
+
+        path = deployfile.find(folder)
+        for hub in deployfile.load(path).hub_dirs() if path else []:
+            if (hub / "AGENTS.md").is_file():
+                found.append(hub)
+    except Exception:  # noqa: BLE001 - a broken deployment file is reported elsewhere
+        pass
+    level = [folder]
+    for _ in range(depth):
+        nxt: list[Path] = []
+        for parent in level:
+            try:
+                children = sorted(p for p in parent.iterdir() if p.is_dir() and not p.is_symlink())
+            except OSError:
+                continue
+            for child in children:
+                if child.name in _NOT_HUBS or child.name.startswith("."):
+                    continue
+                if (child / "AGENTS.md").is_file() and child not in found:
+                    found.append(child)
+                nxt.append(child)
+        level = nxt
+    return found[:limit]
+
+
+def not_a_hub(folder: Path, *, exists: bool = True) -> Check:
+    """The one check for a folder that is not a hub, with the next step."""
+    near = hubs_near(folder if exists else Path.cwd())
+    shown = [_shown(p) for p in near]
+    if near:
+        fix = (f"Run `hubzoid doctor {shown[0]}`: that folder is a hub."
+               + (f" Others here: {', '.join(shown[1:])}." if len(shown) > 1 else ""))
+    else:
+        fix = ("Make a starter hub with `hubzoid init my-hub`, then run `hubzoid doctor my-hub`. "
+               "To use an existing folder, add an AGENTS.md that describes the agent's job "
+               "(docs/quickstart.md, \"Use an existing project\").")
+    name = "This folder" if _shown(folder) == "." else _shown(folder)
+    summary = (f"{name} is not a hub: it has no AGENTS.md" if exists
+               else f"Hub directory not found: {_shown(folder)}")
+    return Check("hub.agents_md" if exists else "hub.dir", "fail", summary,
+                 {"hubs_here": shown} if shown else None, fix)
+
+
+def _shown(path: Path) -> str:
+    """A path as a person would type it from here: relative when inside the
+    working directory."""
+    try:
+        rel = Path(path).resolve().relative_to(Path.cwd().resolve())
+        return str(rel) if str(rel) != "." else "."
+    except (ValueError, OSError):
+        return str(path)
 
 
 def _sqlite_missing(url: str) -> bool:
@@ -41,7 +111,7 @@ def _sqlite_missing(url: str) -> bool:
 def _hub_checks(hub: Path) -> list[Check]:
     out: list[Check] = []
     out.append(Check("hub.agents_md", "ok", "AGENTS.md present") if (hub / "AGENTS.md").is_file()
-               else Check("hub.agents_md", "fail", "AGENTS.md is missing at the hub root"))
+               else not_a_hub(hub))
     out.append(Check("hub.env", "ok", ".env present") if (hub / ".env").is_file()
                else Check("hub.env", "info", "No .env; settings come from the environment"))
     try:
@@ -660,20 +730,53 @@ def _model(hub: Path) -> Check:
                          f"{model}: signed in ({logins.describe(login)})" + (f". {note}" if note else ""))
         if any(os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")):
             return Check("model.credentials", "ok", f"{model}: Anthropic credentials set")
+        import shutil
+
+        how = ("Sign in with `claude auth login` in your own terminal" if shutil.which("claude")
+               else "Install Claude Code and sign in with `claude auth login`")
         return Check("model.credentials", "fail",
                      f"{model}: no ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN or `claude` login "
-                     "(run `claude auth login`)")
+                     "(run `claude auth login`)", None,
+                     f"{how}, then run doctor again. Or use a model API key instead: set MODEL and the "
+                     f"provider's key in {_shown(hub / '.env')} yourself, never in a chat (docs/providers.md).")
+    import contextlib
+    import sys
+
+    env_file = _shown(hub / ".env")
+    provider = None
     try:
         import litellm
 
-        status = litellm.validate_environment(model=model)
+        # LiteLLM prints a banner on stdout for a provider it does not know,
+        # which would break `doctor --json`.
+        with contextlib.redirect_stdout(sys.stderr):
+            try:
+                if runtime_lib.classify(model).engine == "litellm":  # codex-local has its own check
+                    provider = litellm.get_llm_provider(model)[1]
+            except Exception:  # noqa: BLE001 - LiteLLM cannot route this model at all
+                return Check("model.credentials", "fail",
+                             f"{model}: LiteLLM does not know this model's provider, so chat cannot reach it",
+                             None, f"Set MODEL in {env_file} to a provider-prefixed id such as "
+                                   "openrouter/anthropic/claude-haiku-4.5 or openai/gpt-4o-mini "
+                                   "(docs/providers.md), then run doctor again.")
+            status = litellm.validate_environment(model=model)
     except Exception as exc:  # noqa: BLE001
         return Check("model.credentials", "warn", f"{model}: could not check credentials ({exc})")
     if status.get("keys_in_environment"):
         return Check("model.credentials", "ok", f"{model}: credentials set")
-    missing = status.get("missing_keys") or []
-    return Check("model.credentials", "fail",
-                 f"{model}: missing {', '.join(missing) or 'provider credentials'}", missing)
+    missing = list(status.get("missing_keys") or [])
+    if provider in ("ollama", "ollama_chat") and missing == ["OLLAMA_API_BASE"]:
+        # Ollama needs no key, and LiteLLM falls back to its default address.
+        return Check("model.credentials", "ok",
+                     f"{model}: Ollama at http://localhost:11434 (set OLLAMA_API_BASE for another address)")
+    if {"GEMINI_API_KEY", "GOOGLE_API_KEY"} <= set(missing):
+        need = "GEMINI_API_KEY (or GOOGLE_API_KEY)"
+        missing = [k for k in missing if k not in ("GEMINI_API_KEY", "GOOGLE_API_KEY")] + ["GEMINI_API_KEY"]
+    else:
+        need = ", ".join(missing) or "the provider's credentials"
+    return Check("model.credentials", "fail", f"{model}: missing {need}", missing,
+                 f"Add {need} to {env_file} yourself (never paste a key into a chat), "
+                 "or change MODEL there. Then run doctor again. docs/providers.md lists each provider.")
 
 
 def bedrock_used_tiers(hub: Path) -> set[str]:
@@ -926,7 +1029,7 @@ def _eval_checks(hub: Path) -> list[Check]:
     except Exception as exc:  # noqa: BLE001 - one unreadable report never hides the rest of doctor
         # The hub requires evals; results that cannot be read do not show them passing.
         return [Check("evals.quality", "fail", f"Eval results could not be read ({type(exc).__name__})")]
-    return [Check(f"eval.{r.case_id}", r.status, r.summary, {"fix": r.fix}) for r in rows]
+    return [Check(f"eval.{r.case_id}", r.status, r.summary, {"fix": r.fix}, r.fix) for r in rows]
 
 
 def _secret_checks(hub: Path, *, fetch_secrets: bool, deployment_values: dict[str, str],
@@ -1091,6 +1194,11 @@ def run(hub: Path, *, fetch_secrets: bool = True) -> list[Check]:
             checks.append(Check("secrets.store", "warn",
                                 f"Stored secrets could not be checked ({type(exc).__name__})"))
     return checks
+
+
+def failed(checks: list[Check]) -> list[str]:
+    """The ids of the checks that stop the hub being ready (fail or pending)."""
+    return list(dict.fromkeys(c.id for c in checks if c.status in ("fail", "pending")))
 
 
 def report(hub: Path, checks: list[Check]) -> dict:
