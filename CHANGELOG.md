@@ -21,6 +21,12 @@ All notable changes to Hubzoid. Versions follow the package version in
 - **The learnings activity export (CSV) keeps formulas inert.** A cell that a
   spreadsheet would read as a formula gets a leading quote, as the feedback
   export already did.
+- **Dependency updates for published advisories.** litellm 1.106.12
+  (GHSA-w4c7-34wj-hqm8, GHSA-2rwg-2wh4-7c4f; both in litellm's proxy server,
+  which Hubzoid does not use), pydantic 2.14 (CVE-2026-133426), pypdf 7.1.1
+  (GHSA-j9r2-rv26-5qv2), authlib 1.9.11 (GHSA-cg3f-7pqx-v33v) and filelock
+  4.4.1 in the lock. pypdf 7 is a major version; Hubzoid only reads page text
+  with it.
 
 ### Removed
 - **The AWS deploy template left the package.** `hubzoid deploy init aws`
