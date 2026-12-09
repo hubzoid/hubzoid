@@ -213,6 +213,9 @@ class SuiteResult:
     hubzoid_version: str | None = None  # the Hubzoid release that ran it
     git_commit: str | None = None   # the hub's commit, when its folder is in a Git work tree
     git_dirty: bool | None = None   # the hub folder had uncommitted changes
+    # The model id the runtime was built with, for the anonymous run count.
+    # In memory only: not in the results file (``model`` there is the agent's name).
+    model_id: str | None = field(default=None, compare=False)
 
     @property
     def passed(self) -> int:

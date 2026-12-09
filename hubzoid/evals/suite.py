@@ -77,34 +77,34 @@ async def arun_cases(hub_dir: Path, cases: Iterable[EvalCase], *, judge: bool = 
     from .. import telemetry
 
     started = _time.monotonic()
-    # The model as configured when the run starts, so the count names the
-    # model that ran even if the hub's .env changes during the run.
-    run_model = model or _hub_model(hub_dir)
     try:
         out = await _arun_cases(hub_dir, cases, judge=judge, run_as=run_as, trigger=trigger, model=model,
                                 judge_model=judge_model, on_case=on_case, push=push)
     except BaseException as exc:
         cancelled = isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt))
         telemetry.run_finished(Path(hub_dir), kind="eval", trigger=trigger, surface=None,
+                               model=_hub_model(hub_dir, model),
                                outcome="cancelled" if cancelled else "error",
                                seconds=_time.monotonic() - started, error=None if cancelled else exc)
         raise
     ok = bool(getattr(out[1], "ok", True))
     telemetry.run_finished(Path(hub_dir), kind="eval", trigger=trigger, surface=None,
-                           model=run_model,
+                           model=getattr(out[1], "model_id", None) or _hub_model(hub_dir, model),
                            outcome="ok" if ok else "error", seconds=_time.monotonic() - started,
                            **_why(out[1], ok))
     return out
 
 
-def _hub_model(hub_dir) -> str | None:
-    """The model the hub's agent runs on: MODEL, else AGENTS.md's model."""
+def _hub_model(hub_dir, override: str | None = None) -> str | None:
+    """The model the hub's agent runs on (MODEL, else AGENTS.md's model), or
+    ``override`` resolved against it. For a run that never built its
+    runtime; a run that did reports the model it was built with."""
     try:
-        from .. import runtime, settings
+        from .. import runtime
 
-        return runtime._resolve_model_id(Path(hub_dir), settings.load(Path(hub_dir)))
+        return runtime.follow_hub(Path(hub_dir), override)
     except Exception:  # noqa: BLE001 - the count goes without a model
-        return os.environ.get("MODEL")
+        return override or os.environ.get("MODEL")
 
 
 def _why(suite, ok: bool) -> dict:

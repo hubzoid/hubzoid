@@ -184,6 +184,15 @@ def test_failed_eval_run_says_why(runs, hub, monkeypatch):
     assert (judge["error_type"], judge["judge_errors"]) == ("judge_error", 1)
     broke = run_with(CaseResult("a", error="TimeoutError"), CaseResult("b", judge=judged(0, "x")))
     assert (broke["error_type"], broke["cases_errored"], broke["cases_failed"]) == ("case_error", 1, 2)
+    built = SuiteResult(hub="h", cases=[CaseResult("a", judge=judged(9))], model_id="gemini/gemini-2.5-flash")
+    assert run_with(*built.cases)["model"] == "openai/gpt-5-mini"
+    monkeypatch.setattr(suite, "_arun_cases", lambda *a, **kw: _done(built))
+    asyncio.run(suite.arun_cases(hub, [], trigger="cli"))
+    assert runs[-1]["model"] == "gemini/gemini-2.5-flash"   # the model the runtime was built with
+
+
+async def _done(value):
+    return Path("r.json"), value
 
 
 def test_claude_child_gets_off_switch(monkeypatch, tmp_path):

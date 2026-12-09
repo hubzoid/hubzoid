@@ -551,6 +551,29 @@ def test_a_suite_builds_its_runtime_with_the_cases_faked_unconnected_tools(tmp_p
     assert built == [[]]
 
 
+def test_the_suite_records_the_model_its_runtime_was_built_with(tmp_path, monkeypatch):
+    """The run count names the model the runtime was built with, read with
+    the build: a change made while the cases were read is the one that runs."""
+    hub = make_hub(tmp_path, {"plain.md": "Hello"})
+    monkeypatch.setenv("MODEL", "openai/gpt-4o-mini")
+
+    def cases():
+        yield from cases_lib.discover(hub)
+        monkeypatch.setenv("MODEL", "gemini/gemini-2.5-flash")
+
+    seen: list = []
+
+    def build(*_a, **_k):
+        seen.append(os.environ["MODEL"])
+        return ToolRuntime({}, {})
+
+    monkeypatch.setattr("hubzoid.runtime.build", build)
+    suite = asyncio.run(arun_suite(hub, cases(), judge_fn=None))
+    assert seen == ["gemini/gemini-2.5-flash"]
+    assert suite.model_id == "gemini/gemini-2.5-flash"
+    assert "model_id" not in suite.to_dict()          # not written to the results file
+
+
 def test_a_mixed_suite_gives_stand_ins_only_to_the_faked_cases_runtime(tmp_path, monkeypatch):
     hub = make_hub(tmp_path, {
         "a-plain.md": "Hello",

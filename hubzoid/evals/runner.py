@@ -518,6 +518,12 @@ async def arun_suite(
     # for tools the hub hasn't connected); a case without fakes gets a runtime
     # built as always, so nothing a fake needed leaks into it.
     kinds = {bool(c.is_faked) for c in cases} or {False}
+    # Resolved next to the build, from the same settings, so the run count
+    # names the model this run used.
+    try:
+        suite.model_id = runtime_lib.follow_hub(hub_dir, model)
+    except Exception:  # noqa: BLE001 - only the run count uses it
+        suite.model_id = None
     runtimes = {kind: _build_runtime(runtime_lib, hub_dir, cases, model, faked=kind) for kind in sorted(kinds)}
     suite.model = getattr(next(iter(runtimes.values())), "name", "") or ""
 
