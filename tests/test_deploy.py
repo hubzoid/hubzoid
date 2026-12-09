@@ -41,7 +41,8 @@ def test_init_writes_the_provider_files_and_never_replaces_without_force(tmp_pat
         f"deploy/{provider}/README.md": "created", f"deploy/{provider}/env.example": "created"}
     dockerfile = (hub / "Dockerfile").read_text()
     assert ("FROM ghcr.io/hubzoid/hubzoid:9.9.9\nCOPY . /hubs/desk\nWORKDIR /hubs/desk\n"
-            "ENV HUBZOID_DATA_DIR=/data\nCMD [\"run\", \"/hubs/desk\"]\n") in dockerfile   # keeps the hub's name
+            "ENV HUBZOID_DATA_DIR=/data\n") in dockerfile   # keeps the hub's name
+    assert "\nUSER hubzoid\nHEALTHCHECK " in dockerfile and dockerfile.endswith('CMD ["run", "/hubs/desk"]\n')
     ignored = (hub / ".dockerignore").read_text().splitlines()
     assert {"**/.env", "**/.hubzoid", "**/.openwebui-data", "**/secret.key", "**/*.db", "output/", ".git/"} <= set(ignored)
     assert "HUBZOID_AUTH=true" in (hub / "deploy" / provider / "env.example").read_text()
@@ -62,12 +63,21 @@ def test_init_refuses_a_folder_that_is_not_a_hub_and_an_unknown_provider(tmp_pat
     assert r.exit_code == 2 and json.loads(r.output)["detail"]["code"] == "invalid_request"
 
 
-@pytest.mark.parametrize("provider", ["railway", "maritime", "aws"])
+@pytest.mark.parametrize("provider", ["railway", "maritime"])
 def test_the_docs_pages_are_the_templates(provider):
     page = (ROOT / "docs" / "deploy" / f"{provider}.md").read_text()
     rendered = scaffold.render(provider, image="ghcr.io/hubzoid/hubzoid:<version>")[f"deploy/{provider}/README.md"]
     assert page.split("-->\n\n", 1)[1] == rendered      # edit the template, then regenerate the page
-    assert ("Verified end to end on AWS" if provider == "aws" else "Not yet verified") in rendered
+    assert "Not yet verified" in rendered
+
+
+def test_the_aws_template_left_the_package_and_says_where_it_is(tmp_path):
+    with pytest.raises(scaffold.ScaffoldError, match="hubzoid==2.2.1 deploy init aws"):
+        scaffold.write(_hub(tmp_path), "aws")
+    assert not list(tmp_path.rglob("stack.yaml"))
+    r = CliRunner().invoke(cli.app, ["deploy", "init", "aws", str(tmp_path / "desk"), "--json"])
+    assert r.exit_code == 2 and "docs/deploy/aws.md" in json.loads(r.output)["detail"]["message"]
+    assert "uvx hubzoid==2.2.1 deploy init aws" in (ROOT / "docs" / "deploy" / "aws.md").read_text()
 
 
 # ---------------------------------------------------------------------------

@@ -20,6 +20,7 @@ from hubzoid.access import Identity, identity_scope
 from hubzoid.access.service import AccessService, Actor, Denied
 from hubzoid.auth import links, passwords, routes, sessions, users
 from hubzoid.tools import access_admin
+from tests import _dummy
 
 ENV = (
     "HUBZOID_UI", "WEBUI_AUTH", "HUBZOID_PUBLIC_URL", "WEBUI_URL", "HUBZOID_ALLOWED_ORIGINS",
@@ -31,7 +32,7 @@ ENV = (
 )
 ORIGIN = {"origin": "http://testserver"}
 OWNER = "owner@example.com"
-OWNER_PASSWORD = "owner password 1"
+OWNER_PASSWORD = _dummy.password("owner")
 
 
 @pytest.fixture

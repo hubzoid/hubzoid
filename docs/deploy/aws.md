@@ -1,5 +1,3 @@
-<!-- Generated from hubzoid/deploy/providers/aws/README.md: `hubzoid deploy init aws` writes this page into a hub as deploy/aws/README.md. Edit the template, not this file. -->
-
 # Deploy this hub on AWS, with agent turns on AgentCore
 
 > **Verified end to end on AWS** on 20 November 2026, in a test account in
@@ -9,7 +7,21 @@
 > reply took about 16 seconds (32 for the first chat after a deploy), and later
 > replies about 5 seconds.
 
-`hubzoid deploy init aws` wrote three files: a `Dockerfile` (the Hubzoid image,
+> **The template is no longer in the package.** Like other agent frameworks,
+> Hubzoid keeps cloud infrastructure templates out of its core package. The
+> AWS support in Hubzoid itself (`HUBZOID_RUNNER=agentcore`,
+> `HUBZOID_MCP_HOST=agentcore`, `hubzoid runner`) is unchanged. To write the
+> files, use the 2.2.1 release, which still has the command, and point it at
+> the Hubzoid image you want:
+>
+> ```bash
+> uvx hubzoid==2.2.1 deploy init aws . --image ghcr.io/hubzoid/hubzoid:<version>
+> ```
+>
+> The template's source is in
+> [the v2.2.1 tag](https://github.com/hubzoid/hubzoid/tree/v2.2.1/hubzoid/deploy/providers/aws).
+
+That command writes three files: a `Dockerfile` (the Hubzoid image,
 ghcr.io/hubzoid/hubzoid:<version>, plus this hub's files and AWS's OpenTelemetry
 package), `deploy/aws/stack.yaml` (one CloudFormation template) and this page.
 You need an AWS account, the AWS CLI, and nothing else on your machine: AWS

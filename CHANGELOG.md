@@ -5,6 +5,60 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+### Security
+- **`http_get` reaches public addresses only.** It now uses the connectors'
+  address rule: a private, local or link-local address is refused, checked on
+  the addresses a name resolves to when connecting (the connection goes only
+  to those), and again on every redirect, which it follows itself (at most
+  five). A cloud metadata address is never reached. An IPv6 address that
+  carries an IPv4 one (mapped, 6to4, NAT64, SIIT or the old `::a.b.c.d` form) is
+  checked as that IPv4 address, for connectors too.
+  `HUBZOID_HTTP_GET_PRIVATE_HOSTS` lists hosts on a private address it may
+  still reach, such as an intranet page. A body is read up to 2 MB.
+  **Upgrading:** `HTTP_ALLOWLIST` alone no longer lets `http_get` reach a
+  host on a private address (an intranet site, `localhost`): list it in
+  `HUBZOID_HTTP_GET_PRIVATE_HOSTS` too. `HTTP_ALLOWLIST` now applies to every
+  redirect, so an allowed site that redirects to another domain (a CDN, a
+  sign-in host) is refused unless that domain is listed as well.
+- **The bridge's trace intercept (`/otel/v1/traces`) answers only this
+  machine.** It is on only with `HUBZOID_OTEL_NORMALIZE` on the Claude
+  runtime, and the edge never routed it; a request from another address to
+  the bridge port now gets a 404. A batch is limited to 8 MB, sent or
+  unpacked.
+- **The learnings activity export (CSV) keeps formulas inert.** A cell that a
+  spreadsheet would read as a formula gets a leading quote, as the feedback
+  export already did.
+- **Dependency updates for published advisories.** litellm 1.106.12
+  (GHSA-w4c7-34wj-hqm8, GHSA-2rwg-2wh4-7c4f; both in litellm's proxy server,
+  which Hubzoid does not use), pydantic 2.14 (CVE-2026-133426), pypdf 7.1.1
+  (GHSA-j9r2-rv26-5qv2), authlib 1.9.11 (GHSA-cg3f-7pqx-v33v) and filelock
+  4.4.1 in the lock. pypdf 7 is a major version; Hubzoid only reads page text
+  with it. LiteLLM's price table no longer lists OpenRouter models, so
+  Hubzoid prices `openrouter/...` names under the provider's own spelling
+  (`openrouter/anthropic/claude-haiku-4.5` as `claude-haiku-4-5`) for cost
+  estimates, dollar limits and telemetry.
+- **Images.** The Hubzoid image takes Debian's security updates and a current
+  pip when it is built; the sandbox image pins uv. The Dockerfile that
+  `hubzoid deploy init` writes states the base image's user and health check.
+
+- **Web app dependencies.** Mermaid 11.17.2, KaTeX 0.18.2 (one copy, for
+  Mermaid too), DOMPurify 3.5.1, parse5 8 (through hast-util-from-html
+  2.1), uuid 14, lodash-es 4.18, zod 4.6.7, and Vite 8.4 for the build:
+  `npm audit` reports none. Diagrams still render with Mermaid's strict
+  security; a new journey checks a diagram with a hostile label, link and
+  click callback, and block and inline maths.
+
+### Removed
+- **The AWS deploy template left the package.** `hubzoid deploy init aws`
+  now says where it is: write the files with the 2.2.1 release
+  (`uvx hubzoid==2.2.1 deploy init aws . --image <image>`), see
+  [docs/deploy/aws.md](docs/deploy/aws.md). Like other agent frameworks,
+  cloud infrastructure templates live outside the core package. Hubzoid's
+  AgentCore support (`HUBZOID_RUNNER`, `HUBZOID_MCP_HOST`, `hubzoid runner`)
+  is unchanged.
+- **`examples/embed-agui`** moved out of the main tree; docs link to it at the
+  v2.2.1 tag. It was never part of the package or the image.
+
 ### Fixed
 - **Evals on OpenAI reasoning models.** The judge asked for `temperature=0`,
   which gpt-5 and the o-series refuse, so every judged case on them reported a

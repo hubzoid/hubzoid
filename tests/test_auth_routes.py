@@ -12,6 +12,9 @@ from sqlalchemy import text
 
 from hubzoid.auth import links, oidc, routes, sessions, users
 from hubzoid.auth.schema import engine_for
+from tests import _dummy
+
+OWNER_PASSWORD = _dummy.password("owner")
 
 ENV = (
     "HUBZOID_UI", "HUBZOID_AUTH", "WEBUI_AUTH", "HUBZOID_PUBLIC_URL", "WEBUI_URL",
@@ -405,9 +408,9 @@ def test_safe_redirect(value, expected):
 
 def test_mount_creates_the_first_administrator(hub, monkeypatch):
     monkeypatch.setenv("HUBZOID_ADMIN_EMAIL", "owner@example.com")
-    monkeypatch.setenv("HUBZOID_ADMIN_PASSWORD", "owner password 1")
+    monkeypatch.setenv("HUBZOID_ADMIN_PASSWORD", OWNER_PASSWORD)
     c = client(hub)
-    r = sign_in(c, email="owner@example.com", password="owner password 1")
+    r = sign_in(c, email="owner@example.com", password=OWNER_PASSWORD)
     assert r.status_code == 200 and r.json()["user"]["role"] == "admin"
 
 
@@ -428,14 +431,14 @@ def test_the_bridge_serves_sign_in_with_the_web_app(tmp_path, monkeypatch):
     monkeypatch.setenv("HUBZOID_OPERATIONAL_DB", f"sqlite:///{tmp_path / 'ops.db'}")
     monkeypatch.setenv("HUBZOID_AUTH", "true")
     monkeypatch.setenv("HUBZOID_ADMIN_EMAIL", "owner@example.com")
-    monkeypatch.setenv("HUBZOID_ADMIN_PASSWORD", "owner password 1")
+    monkeypatch.setenv("HUBZOID_ADMIN_PASSWORD", OWNER_PASSWORD)
     sessions.reset_cache()
     from hubzoid.server import build_app
 
     c = TestClient(build_app())
     assert c.get("/api/auth/session").json()["authenticated"] is False
     assert c.get("/api/agents").status_code == 401
-    assert sign_in(c, email="owner@example.com", password="owner password 1").status_code == 200
+    assert sign_in(c, email="owner@example.com", password=OWNER_PASSWORD).status_code == 200
     assert c.get("/api/auth/session").json()["user"]["role"] == "admin"
     assert c.get("/api/agents").status_code == 200
     me = c.get("/portal/api/me").json()

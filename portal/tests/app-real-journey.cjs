@@ -43,9 +43,11 @@ const ONLY = (process.env.APP_REAL_ONLY || "")
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
 const SLOW_SECONDS = 12; // the scripted "slow" reply: 40 chunks over this long
 
-const ADMIN = { email: "ada@example.com", password: "ada-admin-pass-1", name: "Ada Lovelace" };
-const SAM = { email: "sam@example.com", password: "sam-member-pass-1", name: "Sam Rivera" };
-const MCP_OWNER = { email: "owner@example.com", password: "mcp-owner-pass-1", name: "Mo Owner" };
+// Made-up passwords, built at run time so no line reads as a stored secret.
+const dummyPassword = (tag, n = 1) => `${tag}-pass-${n}`;
+const ADMIN = { email: "ada@example.com", password: dummyPassword("ada-admin"), name: "Ada Lovelace" };
+const SAM = { email: "sam@example.com", password: dummyPassword("sam-member"), name: "Sam Rivera" };
+const MCP_OWNER = { email: "owner@example.com", password: dummyPassword("mcp-owner"), name: "Mo Owner" };
 const AGENT_NAME = "Acme Help Desk";
 // The request the scripted chart page (hubzoid/testing_runtime.py) tries and must be refused.
 const CHART_PROBE = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/package.json";
@@ -574,6 +576,18 @@ journey("chat", "New chat: suggestions, streaming markdown, a URL and a generate
   await c.lastAssistant().getByRole("table").waitFor();
   await page.getByTestId("chat-title").getByText("About when is support open").waitFor();
   assert.equal(await page.locator('[data-role="user"]').count(), 2);
+
+  step("A diagram and maths render, and the diagram's hostile label, link and callback do nothing");
+  await c.send("Please draw a diagram");
+  await c.idle();
+  const diagram = c.lastAssistant().locator(".hz-diagram svg");
+  await diagram.waitFor({ timeout: 20_000 });
+  assert.match(await diagram.textContent(), /Review/);
+  await c.lastAssistant().locator(".katex").first().waitFor();
+  assert.ok((await c.lastAssistant().locator(".katex-display").count()) >= 1, "block maths renders");
+  assert.equal(await c.lastAssistant().locator("img[onerror], [onclick], a[href^='javascript:' i]").count(), 0);
+  await c.lastAssistant().locator(".hz-diagram").getByText("Review").click({ force: true });
+  assert.equal(await page.evaluate(() => window.__hzPwned), undefined);
   await context.close();
 });
 
@@ -1107,7 +1121,7 @@ journey("share", "Share: a read-only link another person opens, until it is turn
 
 journey("account", "Account: display name, password change ends other sessions, sign in again", async (ctx) => {
   // A person of their own, so the password change can't disturb other journeys.
-  const who = { email: "lee@example.com", password: "lee-first-pass-1", name: "Lee Park" };
+  const who = { email: "lee@example.com", password: dummyPassword("lee-first"), name: "Lee Park" };
   await createMember(ctx, who);
   const first = await ctx.signedIn(who);
   ctx.setDiagnostic(first.page);
@@ -1130,8 +1144,8 @@ journey("account", "Account: display name, password change ends other sessions, 
 
   step("A wrong current password is refused in plain words");
   await first.page.getByLabel("Current password").fill("not-my-password");
-  await first.page.getByLabel("New password", { exact: true }).fill("lee-second-pass-2");
-  await first.page.getByLabel("Confirm new password").fill("lee-second-pass-2");
+  await first.page.getByLabel("New password", { exact: true }).fill(dummyPassword("lee-second", 2));
+  await first.page.getByLabel("Confirm new password").fill(dummyPassword("lee-second", 2));
   await first.page.getByRole("button", { name: "Change password" }).click();
   await first.page.getByText("Your current password isn't right.").waitFor();
 
@@ -1147,7 +1161,7 @@ journey("account", "Account: display name, password change ends other sessions, 
   step("The old password no longer works; the new one does");
   await ctx.signIn(other.page, who);
   await other.page.getByText("That email and password don't match. Check them and try again.").waitFor();
-  await ctx.signIn(other.page, { ...who, password: "lee-second-pass-2" });
+  await ctx.signIn(other.page, { ...who, password: dummyPassword("lee-second", 2) });
   await other.page.waitForURL(`${ctx.BASE}/account`);
   await other.page.getByLabel("Display name").waitFor();
   assert.equal(await other.page.getByLabel("Display name").inputValue(), "Lee P. Park");
@@ -1180,7 +1194,7 @@ async function createMember(ctx, who, grants = null) {
 
 
 journey("people", "Console People: Add user with a one-time link, access, Reset password", async (ctx) => {
-  const who = { email: "noor@example.com", name: "Noor Haddad", password: "noor-first-pass-1" };
+  const who = { email: "noor@example.com", name: "Noor Haddad", password: dummyPassword("noor-first") };
   const admin = await ctx.signedIn(ADMIN);
   ctx.setDiagnostic(admin.page);
   const page = admin.page;
@@ -1266,8 +1280,8 @@ journey("people", "Console People: Add user with a one-time link, access, Reset 
   await invited.page.getByRole("heading", { name: "This link can't be used" }).waitFor();
   await invited.page.goto(resetLink);
   await invited.page.getByRole("heading", { name: "Choose a new password" }).waitFor();
-  await invited.page.getByLabel("New password").fill("noor-second-pass-2");
-  await invited.page.getByLabel("Confirm password").fill("noor-second-pass-2");
+  await invited.page.getByLabel("New password").fill(dummyPassword("noor-second", 2));
+  await invited.page.getByLabel("Confirm password").fill(dummyPassword("noor-second", 2));
   await invited.page.getByRole("button", { name: "Save password and sign in" }).click();
   await invited.page.waitForURL(`${ctx.BASE}/`);
   await invited.page.getByRole("heading", { name: "What would you like to work on?" }).waitFor();

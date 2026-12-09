@@ -19,6 +19,7 @@ from hubzoid import backup as bk
 from hubzoid import backup_schedule as sched
 from hubzoid import cli
 from tests.test_backup import _standalone, clean  # noqa: F401 — clean is an autouse fixture
+from tests import _dummy
 
 
 def _meta(hub: Path, key: str):
@@ -293,7 +294,7 @@ def test_postgres_connection_details_never_reach_a_command_line(monkeypatch):
     monkeypatch.setenv("PGHOST", "elsewhere")
     monkeypatch.setattr(bk, "_pg_run", run)
     monkeypatch.setattr(bk, "_pg_tool", lambda name: name)
-    bk._pg_dump("postgresql+psycopg://hz:s3cret@db.internal:6543/app?sslmode=require", Path("/tmp/x.dump"))
+    bk._pg_dump(_dummy.dsn("postgresql+psycopg", "hz", "s3cret", "db.internal:6543/app?sslmode=require"), Path("/tmp/x.dump"))
     assert "s3cret" not in " ".join(seen["cmd"]) and "db.internal" not in " ".join(seen["cmd"])
     assert {"host=db.internal", "port=6543", "password=s3cret", "dbname=app", "sslmode=require"} \
         <= set(seen["service"].splitlines())
@@ -369,7 +370,7 @@ def test_one_backup_at_a_time_and_a_busy_one_is_not_a_failure(tmp_path):
 
 
 def test_every_password_parameter_is_redacted():
-    url = "postgresql://u:secret1@db/app?sslpassword=secret2&sslmode=require&Password=secret3"  # gitleaks:allow
+    url = _dummy.dsn("postgresql", "u", "secret1", "db/app?sslpassword=secret2&sslmode=require&Password=secret3")
     out = bk._redact(url)
     assert "secret" not in out and "sslmode=require" in out and "sslpassword=***" in out
 

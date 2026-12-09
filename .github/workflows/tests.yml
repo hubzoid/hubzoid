@@ -63,7 +63,7 @@ jobs:
           cache-dependency-path: portal/package-lock.json
       - name: Lint the web app and Console
         working-directory: portal
-        run: npm ci && npm run lint
+        run: npm ci --ignore-scripts && npm run lint
       - name: Type check the web app (the build's tsc -b, no emit)
         working-directory: portal
         run: npx tsc -b

@@ -21,8 +21,9 @@ from tests.test_access_service import (  # noqa: F401 — shared fixture and hel
     actor,
     dep,
 )
+from tests import _dummy
 
-PASSWORD = "Correct-Horse-7-battery"
+PASSWORD = _dummy.password("admin")
 
 
 def _row(dep, rid):

@@ -66,12 +66,18 @@ def public(r) -> dict:
 
 
 def export_csv(hub_dir: Path) -> str:
+    """The hub's learning events as CSV. Text cells that a spreadsheet would
+    read as a formula (``=``, ``+``, ``-``, ``@`` ...) get a leading quote,
+    as the feedback export does: actors, targets and details come from
+    people and agents."""
+    from ..chat.feedback import safe_csv_cell as cell
+
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(["id", "at", "actor", "via", "credential", "action", "kind", "target", "refused", "detail"])
     q = sa.select(events).where(events.c.hub_id == hub_id(hub_dir)).order_by(events.c.id)
     with ensure(hub_dir).connect() as c:
         for r in c.execute(q):
-            w.writerow([r.id, r.at, r.actor or "", r.via or "", r.credential or "", r.action, r.kind or "",
-                        r.target or "", r.refused, r.detail_json or ""])
+            w.writerow([r.id, r.at, cell(r.actor), cell(r.via), cell(r.credential), cell(r.action),
+                        cell(r.kind), cell(r.target), r.refused, cell(r.detail_json)])
     return out.getvalue()

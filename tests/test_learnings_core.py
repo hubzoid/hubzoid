@@ -204,6 +204,18 @@ def test_switch_defaults_and_log(hub):
         sw.set_(hub, "nope", True, actor=OWNER, via="api")
 
 
+def test_log_export_keeps_spreadsheet_formulas_inert(hub):
+    import csv
+    import io
+
+    activity.record(hub, actor="=HYPERLINK(\"http://x\")", via="api", action="suggest", kind="learning",
+                    target="+cmd|' /C calc'!A0", detail={"note": "@SUM(1)"})
+    rows = list(csv.reader(io.StringIO(activity.export_csv(hub))))
+    last = dict(zip(rows[0], rows[-1]))
+    assert last["actor"].startswith("'=") and last["target"].startswith("'+")
+    assert last["action"] == "suggest" and last["via"] == "api"
+
+
 # -- publisher ---------------------------------------------------------------------------------
 @pytest.fixture
 def remote(hub, tmp_path):

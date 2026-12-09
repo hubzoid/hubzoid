@@ -363,13 +363,20 @@ def _known_model(raw: str) -> str | None:
         candidates += [raw.split("/", 1)[1], raw.rsplit("/", 1)[1]]
     table = _model_table()
     for name in candidates:
-        if name.lower() in table:
-            return name.lower()
+        # OpenRouter dots a version the table dashes (claude-haiku-4.5 is
+        # claude-haiku-4-5); keep the spelling the person used.
+        if name in table or _dashed(name) in table:
+            return name
     return None
 
 
+def _dashed(model: str) -> str:
+    return re.sub(r"(?<=\d)\.(?=\d)", "-", model)
+
+
 def _provider_of(model: str) -> str | None:
-    entry = _model_table().get(model) or {}
+    table = _model_table()
+    entry = table.get(model) or table.get(_dashed(model)) or {}
     provider = str(entry.get("litellm_provider") or "").lower()
     return provider if provider in PROVIDERS else None
 

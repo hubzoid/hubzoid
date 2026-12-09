@@ -380,19 +380,11 @@ def test_the_mcp_runtime_finds_its_own_address_by_name(monkeypatch):
     assert mcp_app.own_url(settings) == "https://given.example/x"
 
 
-def test_deploy_init_aws_writes_the_stack_and_its_image(tmp_path):
+def test_the_providers_left_in_the_package_write_the_common_image(tmp_path):
     from hubzoid.deploy import scaffold
 
-    hub = tmp_path / "order-desk"
-    hub.mkdir()
-    (hub / "AGENTS.md").write_text("---\nname: o\ndescription: d\n---\n")
-    written = {w.path for w in scaffold.write(hub, "aws")}
-    assert written == {"Dockerfile", ".dockerignore", "deploy/aws/README.md", "deploy/aws/stack.yaml"}
-    docker = (hub / "Dockerfile").read_text()
-    assert 'CMD ["runner", "start"]' in docker and "COPY . /hubs/order-desk" in docker
-    stack = (hub / "deploy" / "aws" / "stack.yaml").read_text()
-    assert 'Default: "order-desk"' in stack and 'Default: "order_desk"' in stack and "{{" not in stack.replace("{{resolve", "")
-    # The other providers are unchanged: the common Dockerfile and no stack.
+    # The AWS template left the package (docs/deploy/aws.md); the others write
+    # the common Dockerfile and no stack.
     assert set(scaffold.render("railway")) == {"Dockerfile", ".dockerignore", "deploy/railway/README.md",
                                                "deploy/railway/env.example"}
     assert 'CMD ["run", "/hubs/hub"]' in scaffold.render("railway")["Dockerfile"]

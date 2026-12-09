@@ -316,6 +316,35 @@ def claude_export_endpoint(*, otel_endpoint, normalize: bool, bridge_port: int):
     return local_intercept_endpoint(bridge_port) if normalize else otel_endpoint
 
 
+# The largest OTLP batch the bridge's intercept accepts, sent and unpacked:
+# Claude Code's batches are a few hundred kilobytes at most.
+MAX_OTLP_BYTES = 8 * 1024 * 1024
+
+
+class OtlpTooLarge(ValueError):
+    pass
+
+
+def _gunzip(body: bytes, limit: int = MAX_OTLP_BYTES) -> bytes:
+    """``body`` unpacked, refusing more than ``limit`` bytes of output (a
+    small gzip can unpack to gigabytes)."""
+    import zlib
+
+    out = bytearray()
+    rest = body
+    while True:  # a gzip file may hold several members, one after another
+        unpack = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        out += unpack.decompress(rest, limit + 1 - len(out))
+        if len(out) > limit or unpack.unconsumed_tail:
+            raise OtlpTooLarge(f"an OTLP batch unpacks to more than {limit} bytes")
+        out += unpack.flush()
+        if not unpack.eof:
+            raise ValueError("an OTLP batch's gzip stream is truncated")
+        rest = unpack.unused_data
+        if not rest:
+            return bytes(out)
+
+
 async def forward_otlp(body: bytes, *, forward_url: str, headers: dict,
                        client, gzipped: bool = False) -> int:
     """Normalize an OTLP trace batch and POST it upstream (e.g. to Langfuse).
@@ -323,8 +352,7 @@ async def forward_otlp(body: bytes, *, forward_url: str, headers: dict,
     `client` is an httpx-style async client (injected so it can be faked in
     tests). Returns the upstream status code."""
     if gzipped:
-        import gzip
-        body = gzip.decompress(body)
+        body = _gunzip(body)
     body = normalize_otlp_traces(body)
     out_headers = {"Content-Type": "application/x-protobuf", **(headers or {})}
     resp = await client.post(forward_url, content=body, headers=out_headers)

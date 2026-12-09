@@ -1,0 +1,1 @@
+export{a as copyText}from"./App-B-2_Ifeq.js";

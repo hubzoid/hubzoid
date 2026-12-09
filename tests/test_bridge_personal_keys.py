@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from tests import _dummy
 
 MINIMAL = Path(__file__).parent / "fixtures" / "minimal_hub"
 
@@ -23,7 +24,7 @@ def bridge(monkeypatch, tmp_path):
     from hubzoid.auth import AuthUser, api_keys, users
     from hubzoid.server import build_app
 
-    ana = users.create(hub, email="ana@example.com", name="Ana", password="pw-Very-long-1")
+    ana = users.create(hub, email="ana@example.com", name="Ana", password=_dummy.password("ana"))
     _, key = api_keys.create(hub, AuthUser(id=ana["id"], email=ana["email"], name="Ana",
                                            role="user"), name="s", operations=["chat", "read", "manage"])
     return TestClient(build_app()), key
@@ -102,7 +103,7 @@ def scripted(monkeypatch, tmp_path):
 
     from hubzoid.access import store_for
 
-    ana = users.create(hub, email="ana@example.com", name="Ana", password="pw-Very-long-1")
+    ana = users.create(hub, email="ana@example.com", name="Ana", password=_dummy.password("ana"))
     store_for(hub).grant("ana@example.com", hub.name, "use_hub")
     _, key = api_keys.create(hub, AuthUser(id=ana["id"], email=ana["email"], name="Ana",
                                            role="user"), name="s", operations=["chat"])

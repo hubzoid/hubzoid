@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
-from . import PROVIDERS
+from . import MOVED, PROVIDERS
 
 DEFAULT_REGISTRY = "ghcr.io/hubzoid/hubzoid"
 _SAFE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
@@ -37,6 +37,8 @@ def render(provider: str, image: str | None = None, hub: str = "hub") -> dict[st
     (its folder name), kept as the image's folder."""
     from .. import __version__
 
+    if provider in MOVED:
+        raise ScaffoldError(MOVED[provider])
     if provider not in PROVIDERS:
         raise ScaffoldError(f"Unknown provider {provider!r}: use {' or '.join(PROVIDERS)}.")
     # AWS resource names: letters, digits and '-' (``hub_slug``); AgentCore
@@ -53,7 +55,7 @@ def render(provider: str, image: str | None = None, hub: str = "hub") -> dict[st
         return text
 
     # A provider's own folder holds its steps and files; a Dockerfile there
-    # replaces the common one (AWS: one image for the hub service and runner).
+    # replaces the common one.
     own = sorted(p.name for p in resources.files("hubzoid.deploy").joinpath("providers", provider).iterdir()
                  if p.is_file())
     out = {"Dockerfile": fill(_template(provider if "Dockerfile" in own else "common", "Dockerfile")),

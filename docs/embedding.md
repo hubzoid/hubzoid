@@ -8,7 +8,9 @@ that person's own access. Your app's API doesn't change.
 Hubzoid speaks [AG-UI](https://docs.ag-ui.com), so you can build the chat with
 [assistant-ui](https://www.assistant-ui.com) or [CopilotKit](https://www.copilotkit.ai)
 using their own packages. Hubzoid ships no client or server library for this.
-A complete working app is in [`examples/embed-agui`](../examples/embed-agui/).
+A complete working app is in [`examples/embed-agui`](https://github.com/hubzoid/hubzoid/tree/v2.2.1/examples/embed-agui) at the 2.2.1
+release tag (it is kept out of the main tree so its demo dependencies don't
+ship with the repo).
 
 For a program rather than a person (a CI job, a cloud workload), register an
 API app instead: see [Call the API from CI](api.md#call-the-api-from-ci).
@@ -250,7 +252,7 @@ function Chat({ threadId }) {
   "interrupt"}` and `metadata.custom.agui.interrupts`. `useAgUiInterrupts()`
   then shows them again.
 
-The example's [`assistant-ui.jsx`](../examples/embed-agui/src/assistant-ui.jsx)
+The example's [`assistant-ui.jsx`](https://github.com/hubzoid/hubzoid/tree/v2.2.1/examples/embed-agui/src/assistant-ui.jsx)
 has all of these, and the options below.
 
 ### CopilotKit
@@ -282,7 +284,7 @@ import { CopilotChat, CopilotKit, useInterrupt } from "@copilotkit/react-core/v2
 ```
 
 Two things to do on your server, both in the example's
-[`server.mjs`](../examples/embed-agui/server.mjs):
+[`server.mjs`](https://github.com/hubzoid/hubzoid/tree/v2.2.1/examples/embed-agui/server.mjs):
 
 - **Keep threads per person.** CopilotKit's default runner keeps a thread's
   events in memory by thread id, for any caller. Start thread ids with the

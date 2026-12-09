@@ -87,16 +87,17 @@ def user_agent() -> str:
 
 
 def client(connector_url: str | None = None, *, timeout: httpx.Timeout | float | None = None,
-           deadline: float | None = None) -> httpx.Client:
+           deadline: float | None = None, rule: Rule | None = None) -> httpx.Client:
     """A client for one operation for the connector registered at
     ``connector_url`` (the address rule allows that server's own host).
     ``deadline``: seconds for everything the client does, ``DEADLINE`` by
-    default. Use a new client per operation."""
+    default. ``rule``: another address rule to apply instead (the web
+    tools' own). Use a new client per operation."""
     kwargs = {"timeout": timeout or TIMEOUT, "follow_redirects": False,
               "headers": {"User-Agent": user_agent()}}
     if _transport is not None:
         return httpx.Client(transport=_transport, **kwargs)
-    rule = rule_for(connector_url)
+    rule = rule or rule_for(connector_url)
     until = time.monotonic() + (DEADLINE if deadline is None else deadline)
     return httpx.Client(transport=_Transport(_Backend(rule, until)), mounts=_proxies(rule),
                         **kwargs)
@@ -139,7 +140,8 @@ def _host(value: str | None) -> str:
 
 
 def _forms(value) -> list:
-    """An address and any IPv4 address it carries (mapped, 6to4, NAT64)."""
+    """An address and any IPv4 address it carries (mapped, 6to4, NAT64, or
+    the deprecated IPv4-compatible ::a.b.c.d and SIIT ::ffff:0:a.b.c.d)."""
     try:
         ip = ipaddress.ip_address(str(value).strip("[]").split("%", 1)[0])
     except ValueError:
@@ -148,6 +150,9 @@ def _forms(value) -> list:
     if isinstance(ip, ipaddress.IPv6Address):
         inner = ip.ipv4_mapped or ip.sixtofour
         if inner is None and ip in _NAT64:
+            inner = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        if inner is None and (1 < int(ip) <= 0xFFFFFFFF        # ::a.b.c.d
+                              or int(ip) >> 32 == 0xFFFF0000):  # SIIT ::ffff:0:a.b.c.d
             inner = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
         if inner is not None:
             out.append(inner)
