@@ -330,14 +330,19 @@ def _gunzip(body: bytes, limit: int = MAX_OTLP_BYTES) -> bytes:
     small gzip can unpack to gigabytes)."""
     import zlib
 
-    unpack = zlib.decompressobj(16 + zlib.MAX_WBITS)
-    out = unpack.decompress(body, limit + 1)
-    if len(out) > limit or unpack.unconsumed_tail:
-        raise OtlpTooLarge(f"an OTLP batch unpacks to more than {limit} bytes")
-    out += unpack.flush()
-    if not unpack.eof:
-        raise ValueError("an OTLP batch's gzip stream is truncated")
-    return out
+    out = bytearray()
+    rest = body
+    while True:  # a gzip file may hold several members, one after another
+        unpack = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        out += unpack.decompress(rest, limit + 1 - len(out))
+        if len(out) > limit or unpack.unconsumed_tail:
+            raise OtlpTooLarge(f"an OTLP batch unpacks to more than {limit} bytes")
+        out += unpack.flush()
+        if not unpack.eof:
+            raise ValueError("an OTLP batch's gzip stream is truncated")
+        rest = unpack.unused_data
+        if not rest:
+            return bytes(out)
 
 
 async def forward_otlp(body: bytes, *, forward_url: str, headers: dict,

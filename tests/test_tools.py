@@ -374,7 +374,7 @@ def test_http_get_honors_allowlist(web_get, monkeypatch):
 
 @pytest.mark.parametrize("url", [
     "http://127.0.0.1:8000/admin", "http://localhost/", "http://[::1]/", "http://10.0.0.5/",
-    "http://192.168.1.1/", "http://[::ffff:127.0.0.1]/", "http://0.0.0.0/",
+    "http://192.168.1.1/", "http://[::ffff:127.0.0.1]/", "http://0.0.0.0/", "http://[::127.0.0.1]/",
 ])
 def test_http_get_refuses_private_and_local_addresses(web_get, url):
     out = web_get.call(url)
@@ -404,6 +404,13 @@ def test_http_get_checks_every_redirect(web_get):
     web_get.routes["https://example.com/e"] = httpx.Response(302, headers={"location": "file:///etc/passwd"})
     assert "only http/https" in web_get.call("https://example.com/e")
     assert not any("169.254" in u or "127.0.0.1" in u for u in web_get.seen)
+
+
+def test_http_get_answers_a_malformed_redirect_in_words(web_get):
+    import httpx
+
+    web_get.routes["https://example.com/bad"] = httpx.Response(302, headers={"location": "http://[::1"})
+    assert web_get.call("https://example.com/bad").startswith("[http_get error:")
 
 
 def test_http_get_stops_after_five_redirects(web_get):

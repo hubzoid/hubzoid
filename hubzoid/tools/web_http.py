@@ -133,6 +133,8 @@ def make(ctx) -> list:  # noqa: ARG001
             return "[http_get: only http/https URLs are allowed]"
         try:
             return _get(url)
+        except httpx.InvalidURL as exc:  # a malformed URL or redirect target
+            return f"[http_get error: {exc}]"
         except httpx.HTTPError as exc:
             refusal = _address_refusal(exc)
             if refusal is not None and refusal.reason != "unresolved":
