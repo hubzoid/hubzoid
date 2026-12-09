@@ -12,7 +12,7 @@ RUN apt-get update \
  && useradd --uid 1000 --create-home --home-dir /home/hubzoid --shell /bin/bash hubzoid \
  && mkdir -p /workspace \
  && chown hubzoid:hubzoid /workspace \
- && git config --system --unset-all credential.helper || true
+ && { git config --system --unset-all credential.helper || true; }
 
 ENV HOME=/home/hubzoid PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 # A workspace, not a service: nothing to check (the runner starts and stops it).

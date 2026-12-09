@@ -13,6 +13,11 @@ All notable changes to Hubzoid. Versions follow the package version in
   five). A cloud metadata address is never reached.
   `HUBZOID_HTTP_GET_PRIVATE_HOSTS` lists hosts on a private address it may
   still reach, such as an intranet page. A body is read up to 2 MB.
+  **Upgrading:** `HTTP_ALLOWLIST` alone no longer lets `http_get` reach a
+  host on a private address (an intranet site, `localhost`): list it in
+  `HUBZOID_HTTP_GET_PRIVATE_HOSTS` too. `HTTP_ALLOWLIST` now applies to every
+  redirect, so an allowed site that redirects to another domain (a CDN, a
+  sign-in host) is refused unless that domain is listed as well.
 - **The bridge's trace intercept (`/otel/v1/traces`) answers only this
   machine.** It is on only with `HUBZOID_OTEL_NORMALIZE` on the Claude
   runtime, and the edge never routed it; a request from another address to
