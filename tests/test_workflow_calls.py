@@ -285,6 +285,15 @@ def test_jev_once_needs_the_dedicated_jev_key(hub_dir, monkeypatch):
 def test_cost_estimate_from_price_table():
     assert usage.estimate_cost("openrouter/anthropic/claude-haiku-4.5", 1000, 1000) == pytest.approx(0.006)
     assert usage.estimate_cost("not-a-real-model-xyz", 1000, 1000) is None
+    # LiteLLM prices an unlisted openrouter/... name at 0: that is not a price.
+    assert usage.estimate_cost("openrouter/acme/not-a-model-9.9", 1000, 1000) is None
+
+
+def test_dollar_bound_prices_an_openrouter_model():
+    from hubzoid import budgets
+
+    prompt, completion = budgets._prices("openrouter/anthropic/claude-haiku-4.5")
+    assert prompt > 0 and completion > 0
 
 
 def test_record_never_raises(tmp_path, monkeypatch):

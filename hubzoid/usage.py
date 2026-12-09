@@ -11,6 +11,7 @@ LiteLLM's price table for the model, otherwise unknown (NULL).
 from __future__ import annotations
 
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -40,21 +41,37 @@ def estimate_cost(model: str | None, input_tokens: int | None,
     # An unknown model (codex-local's, say) makes LiteLLM print its provider
     # list to the terminal; a missing price is not worth a message.
     litellm.suppress_debug_info = True
-    candidates = [model]
-    if "/" in model:
-        candidates.append(model.split("/", 1)[1])  # openrouter/anthropic/x -> anthropic/x
-        candidates.append(model.rsplit("/", 1)[1])
-    for name in candidates:
+    for name in price_names(model):
         try:
             prompt_cost, completion_cost = litellm.cost_per_token(
                 model=name,
                 prompt_tokens=int(input_tokens or 0),
                 completion_tokens=int(output_tokens or 0),
             )
-            return float(prompt_cost + completion_cost)
         except Exception:  # noqa: BLE001 — unknown model: try the next spelling
             continue
+        cost = float(prompt_cost + completion_cost)
+        # LiteLLM 1.103+ ships no OpenRouter rows and prices an unlisted
+        # openrouter/... name at 0 rather than refusing it: a zero is a price
+        # only for a model the table lists.
+        if cost or name in litellm.model_cost:
+            return cost
     return None
+
+
+_DOTTED = re.compile(r"(?<=\d)\.(?=\d)")
+
+
+def price_names(model: str) -> list[str]:
+    """The spellings to look `model` up under in LiteLLM's price table, most
+    specific first: as given, without its gateway prefix, the bare name, and
+    each with a dotted version dashed (OpenRouter's claude-haiku-4.5 is the
+    table's claude-haiku-4-5)."""
+    names = [model]
+    if "/" in model:
+        names += [model.split("/", 1)[1], model.rsplit("/", 1)[1]]  # openrouter/anthropic/x -> anthropic/x, x
+    names += [_DOTTED.sub("-", n) for n in names]
+    return list(dict.fromkeys(names))
 
 
 from contextlib import contextmanager

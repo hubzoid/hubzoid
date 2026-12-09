@@ -579,7 +579,9 @@ def _prices(model: str | None) -> tuple[float, float] | None:
         import litellm
     except ImportError:
         return None
-    for name in (model, model.split("/", 1)[-1], model.rsplit("/", 1)[-1]):
+    from .usage import price_names
+
+    for name in price_names(model):
         info = litellm.model_cost.get(name)
         if info and info.get("output_cost_per_token"):
             return float(info.get("input_cost_per_token") or 0), float(info["output_cost_per_token"])
