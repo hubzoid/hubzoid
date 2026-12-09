@@ -27,6 +27,9 @@ All notable changes to Hubzoid. Versions follow the package version in
   (GHSA-j9r2-rv26-5qv2), authlib 1.9.11 (GHSA-cg3f-7pqx-v33v) and filelock
   4.4.1 in the lock. pypdf 7 is a major version; Hubzoid only reads page text
   with it.
+- **Images.** The Hubzoid image takes Debian's security updates and a current
+  pip when it is built; the sandbox image pins uv. The Dockerfile that
+  `hubzoid deploy init` writes states the base image's user and health check.
 
 ### Removed
 - **The AWS deploy template left the package.** `hubzoid deploy init aws`
