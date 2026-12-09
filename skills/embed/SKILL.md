@@ -21,8 +21,8 @@ and its page). Their app's API does not change.
 ## Where the facts are
 
 `docs/embedding.md` from the same Hubzoid version (`hubzoid --version`) has the
-steps, snippets, endpoints and error codes; `examples/embed-agui` is a working
-app with both chat libraries. `hubzoid embed --help` is right for the installed
+steps, snippets, endpoints and error codes; `examples/embed-agui` at the v2.2.1 tag
+(https://github.com/hubzoid/hubzoid/tree/v2.2.1/examples/embed-agui) is a working app with both chat libraries. `hubzoid embed --help` is right for the installed
 version. When they disagree with this skill, follow them and say what differed.
 
 ## Ask first
