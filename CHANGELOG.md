@@ -10,7 +10,9 @@ All notable changes to Hubzoid. Versions follow the package version in
   address rule: a private, local or link-local address is refused, checked on
   the addresses a name resolves to when connecting (the connection goes only
   to those), and again on every redirect, which it follows itself (at most
-  five). A cloud metadata address is never reached.
+  five). A cloud metadata address is never reached. An IPv6 address that
+  carries an IPv4 one (mapped, 6to4, NAT64 or the old `::a.b.c.d` form) is
+  checked as that IPv4 address, for connectors too.
   `HUBZOID_HTTP_GET_PRIVATE_HOSTS` lists hosts on a private address it may
   still reach, such as an intranet page. A body is read up to 2 MB.
   **Upgrading:** `HTTP_ALLOWLIST` alone no longer lets `http_get` reach a
@@ -31,7 +33,10 @@ All notable changes to Hubzoid. Versions follow the package version in
   which Hubzoid does not use), pydantic 2.14 (CVE-2026-133426), pypdf 7.1.1
   (GHSA-j9r2-rv26-5qv2), authlib 1.9.11 (GHSA-cg3f-7pqx-v33v) and filelock
   4.4.1 in the lock. pypdf 7 is a major version; Hubzoid only reads page text
-  with it.
+  with it. LiteLLM's price table no longer lists OpenRouter models, so
+  Hubzoid prices `openrouter/...` names under the provider's own spelling
+  (`openrouter/anthropic/claude-haiku-4.5` as `claude-haiku-4-5`) for cost
+  estimates, dollar limits and telemetry.
 - **Images.** The Hubzoid image takes Debian's security updates and a current
   pip when it is built; the sandbox image pins uv. The Dockerfile that
   `hubzoid deploy init` writes states the base image's user and health check.

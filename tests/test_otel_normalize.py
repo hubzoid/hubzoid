@@ -391,3 +391,13 @@ def test_a_truncated_gzip_batch_is_refused():
     whole = gzip.compress(b"x" * 1000)
     with pytest.raises(ValueError):
         otel._gunzip(whole[:-12])
+
+
+def test_a_gzip_batch_of_several_members_is_unpacked_whole():
+    import gzip
+
+    from hubzoid import otel
+
+    assert otel._gunzip(gzip.compress(b"ab") + gzip.compress(b"cd")) == b"abcd"
+    with pytest.raises(otel.OtlpTooLarge):
+        otel._gunzip(gzip.compress(b"x" * 600) + gzip.compress(b"y" * 600), limit=1000)

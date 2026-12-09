@@ -140,7 +140,8 @@ def _host(value: str | None) -> str:
 
 
 def _forms(value) -> list:
-    """An address and any IPv4 address it carries (mapped, 6to4, NAT64)."""
+    """An address and any IPv4 address it carries (mapped, 6to4, NAT64, or
+    the deprecated IPv4-compatible ::a.b.c.d)."""
     try:
         ip = ipaddress.ip_address(str(value).strip("[]").split("%", 1)[0])
     except ValueError:
@@ -150,6 +151,8 @@ def _forms(value) -> list:
         inner = ip.ipv4_mapped or ip.sixtofour
         if inner is None and ip in _NAT64:
             inner = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        if inner is None and 1 < int(ip) <= 0xFFFFFFFF:      # ::a.b.c.d
+            inner = ipaddress.IPv4Address(int(ip))
         if inner is not None:
             out.append(inner)
     return out
