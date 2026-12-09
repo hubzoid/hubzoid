@@ -5,6 +5,15 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+### Security
+- **`http_get` reaches public addresses only.** It now uses the connectors'
+  address rule: a private, local or link-local address is refused, checked on
+  the addresses a name resolves to when connecting (the connection goes only
+  to those), and again on every redirect, which it follows itself (at most
+  five). A cloud metadata address is never reached.
+  `HUBZOID_HTTP_GET_PRIVATE_HOSTS` lists hosts on a private address it may
+  still reach, such as an intranet page. A body is read up to 2 MB.
+
 ### Removed
 - **The AWS deploy template left the package.** `hubzoid deploy init aws`
   now says where it is: write the files with the 2.2.1 release

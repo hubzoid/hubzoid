@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import re
+from types import SimpleNamespace
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -325,14 +326,35 @@ def fake_httpx(monkeypatch):
     return C
 
 
-def test_http_get_returns_body(ctx, fake_httpx, monkeypatch):
-    monkeypatch.delenv("HTTP_ALLOWLIST", raising=False)
-    monkeypatch.delenv("HUBZOID_DISABLE_HTTP_GET", raising=False)
-    fake_httpx._response_for = classmethod(lambda cls, u: _FakeResponse("body bytes"))
-    http_get = _by_name(web_mod.make(ctx), "http_get")
-    out = _call(http_get, url="https://example.com")
+@pytest.fixture
+def web_get(ctx, monkeypatch):
+    """http_get with the connectors' client served in-process: ``routes`` maps a
+    URL to a response, and ``seen`` lists the URLs requested."""
+    import httpx
+
+    from hubzoid.connectors import http as guarded
+
+    for name in ("HTTP_ALLOWLIST", "HUBZOID_DISABLE_HTTP_GET", web_mod.PRIVATE_HOSTS_ENV):
+        monkeypatch.delenv(name, raising=False)
+    routes: dict[str, httpx.Response] = {}
+    seen: list[str] = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        return routes.get(str(request.url), httpx.Response(404, text="missing"))
+
+    monkeypatch.setattr(guarded, "_transport", httpx.MockTransport(handler))
+    tool = _by_name(web_mod.make(ctx), "http_get")
+    return SimpleNamespace(call=lambda url: _call(tool, url=url), routes=routes, seen=seen)
+
+
+def test_http_get_returns_body(web_get):
+    import httpx
+
+    web_get.routes["https://example.com"] = httpx.Response(200, text="body bytes")
+    out = web_get.call("https://example.com")
     assert "HTTP 200" in out and "body bytes" in out
-    assert fake_httpx.last_url == "https://example.com"
+    assert web_get.seen == ["https://example.com"]
 
 
 def test_http_get_blocks_non_http(ctx):
@@ -340,13 +362,94 @@ def test_http_get_blocks_non_http(ctx):
     assert "only http/https" in _call(http_get, url="file:///etc/passwd")
 
 
-def test_http_get_honors_allowlist(ctx, fake_httpx, monkeypatch):
+def test_http_get_honors_allowlist(web_get, monkeypatch):
+    import httpx
+
     monkeypatch.setenv("HTTP_ALLOWLIST", "example.com")
-    monkeypatch.delenv("HUBZOID_DISABLE_HTTP_GET", raising=False)
-    http_get = _by_name(web_mod.make(ctx), "http_get")
-    assert "refused" in _call(http_get, url="https://evil.com")
-    fake_httpx._response_for = classmethod(lambda cls, u: _FakeResponse("ok"))
-    assert "HTTP 200" in _call(http_get, url="https://example.com")
+    assert "refused" in web_get.call("https://evil.com")
+    web_get.routes["https://example.com"] = httpx.Response(200, text="ok")
+    assert "HTTP 200" in web_get.call("https://example.com")
+    assert web_get.seen == ["https://example.com"]
+
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1:8000/admin", "http://localhost/", "http://[::1]/", "http://10.0.0.5/",
+    "http://192.168.1.1/", "http://[::ffff:127.0.0.1]/", "http://0.0.0.0/",
+])
+def test_http_get_refuses_private_and_local_addresses(web_get, url):
+    out = web_get.call(url)
+    assert "refused" in out and "HUBZOID_HTTP_GET_PRIVATE_HOSTS" in out
+    assert web_get.seen == []                       # nothing was requested
+
+
+@pytest.mark.parametrize("url", ["http://169.254.169.254/latest/meta-data/", "http://[fd00:ec2::254]/",
+                                 "http://169.254.170.2/v2/credentials"])
+def test_http_get_never_reaches_cloud_metadata_even_when_listed(web_get, monkeypatch, url):
+    monkeypatch.setenv(web_mod.PRIVATE_HOSTS_ENV, "169.254.169.254,fd00:ec2::254,169.254.170.2")
+    assert "cloud metadata" in web_get.call(url)
+    assert web_get.seen == []
+
+
+def test_http_get_checks_every_redirect(web_get):
+    import httpx
+
+    web_get.routes["https://example.com/a"] = httpx.Response(302, headers={"location": "/b"})
+    web_get.routes["https://example.com/b"] = httpx.Response(200, text="moved here")
+    assert "moved here" in web_get.call("https://example.com/a")
+    web_get.routes["https://example.com/c"] = httpx.Response(
+        302, headers={"location": "http://169.254.169.254/latest/meta-data/"})
+    assert "cloud metadata" in web_get.call("https://example.com/c")
+    web_get.routes["https://example.com/d"] = httpx.Response(307, headers={"location": "http://127.0.0.1:8000/"})
+    assert "refused" in web_get.call("https://example.com/d")
+    web_get.routes["https://example.com/e"] = httpx.Response(302, headers={"location": "file:///etc/passwd"})
+    assert "only http/https" in web_get.call("https://example.com/e")
+    assert not any("169.254" in u or "127.0.0.1" in u for u in web_get.seen)
+
+
+def test_http_get_stops_after_five_redirects(web_get):
+    import httpx
+
+    web_get.routes["https://example.com/loop"] = httpx.Response(302, headers={"location": "/loop"})
+    assert "more than 5 redirects" in web_get.call("https://example.com/loop")
+    assert len(web_get.seen) == 6
+
+
+def test_http_get_allowlist_applies_to_redirects(web_get, monkeypatch):
+    import httpx
+
+    monkeypatch.setenv("HTTP_ALLOWLIST", "example.com")
+    web_get.routes["https://example.com/x"] = httpx.Response(302, headers={"location": "https://evil.com/"})
+    assert "not in HTTP_ALLOWLIST" in web_get.call("https://example.com/x")
+
+
+def test_http_get_private_hosts_setting_allows_a_listed_host(web_get, monkeypatch):
+    import httpx
+
+    monkeypatch.setenv(web_mod.PRIVATE_HOSTS_ENV, "127.0.0.1, wiki.corp.example")
+    web_get.routes["http://127.0.0.1:9000/page"] = httpx.Response(200, text="local page")
+    assert "local page" in web_get.call("http://127.0.0.1:9000/page")
+    assert "refused" in web_get.call("http://10.0.0.5/")      # only the listed host
+
+
+def test_http_get_checks_the_resolved_address_of_a_name(ctx, monkeypatch):
+    """A public-looking name that resolves to a private address is refused when
+    connecting, before any byte is sent (DNS rebinding included: the connection
+    goes only to the addresses that were checked)."""
+    from hubzoid.connectors import http as guarded
+
+    for name in ("HTTP_ALLOWLIST", "HUBZOID_DISABLE_HTTP_GET", web_mod.PRIVATE_HOSTS_ENV,
+                 "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(guarded, "_transport", None)
+    monkeypatch.setattr(guarded, "_resolve", lambda host, port: ["10.1.2.3"])
+    opened: list = []
+    monkeypatch.setattr(guarded.httpcore.SyncBackend, "connect_tcp", lambda *a, **k: opened.append(a))
+    tool = _by_name(web_mod.make(ctx), "http_get")
+    out = _call(tool, url="https://internal.example.com/")
+    assert "refused" in out and "internal.example.com" in out
+    monkeypatch.setattr(guarded, "_resolve", lambda host, port: ["169.254.169.254"])
+    assert "cloud metadata" in _call(tool, url="http://metadata.example.com/")
+    assert opened == []
 
 
 def test_http_get_disabled_via_env(ctx, monkeypatch):

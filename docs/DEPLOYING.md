@@ -70,6 +70,7 @@ environment, or a hub's `.env` for that hub only.
 | `HUBZOID_IN_APP_EDITING` | off | See [in-app editing](#in-app-editing). |
 | `HUBZOID_DISABLE_WEB_SEARCH` | off | `true` removes the `web_search` tool from the agent. |
 | `HUBZOID_DISABLE_HTTP_GET` | off | `true` removes the `http_get` tool from the agent. |
+| `HUBZOID_HTTP_GET_PRIVATE_HOSTS` | unset | Hosts on a private or local address that `http_get` may reach, comma separated (an intranet page, a local test server). Without it `http_get` reaches public addresses only, and never a cloud metadata address. |
 | `HUBZOID_DISABLE_PROMPT_CACHE` | off | `true` stops marking the agent's instructions for the provider's prompt cache. |
 | `HUBZOID_CACHE_TTL` | `1h` | How long the provider keeps the prompt cache. `5m` is cheaper per write. |
 | `HUBZOID_PASSWORD_HASH_CONCURRENCY` | `4` | How many password checks run at once. Lower it on a small machine. |
