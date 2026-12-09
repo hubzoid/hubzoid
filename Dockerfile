@@ -47,7 +47,10 @@ FROM python:3.12-slim-trixie
 # PostgreSQL (pg_dump must be the server's major version or newer, Debian 13
 # ships 17), and Git, which the publisher uses to write approved learnings,
 # hub changes and scheduled-task files to the hub's repository.
+# The upgrade takes the base image's Debian security fixes published since the
+# base was built (OpenSSL, glibc and others), so a rebuild closes them.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends postgresql-client git \
     && rm -rf /var/lib/apt/lists/*
 
@@ -61,11 +64,13 @@ ENV PATH=/home/hubzoid/.local/bin:$PATH \
 # Reviewed dependencies first (cached layer), then the package itself.
 # Installed for every user, so the image also runs as root where a provider's
 # volume needs it (Railway: RAILWAY_RUN_UID=0).
+# pip itself is upgraded first: the base image's pip has published advisories.
 COPY requirements.lock /tmp/hubzoid-src/
-RUN pip install -r /tmp/hubzoid-src/requirements.lock
+RUN pip install --no-cache-dir --upgrade "pip>=26.2" \
+    && pip install --no-cache-dir -r /tmp/hubzoid-src/requirements.lock
 COPY pyproject.toml README.md LICENSE NOTICE /tmp/hubzoid-src/
 COPY hubzoid /tmp/hubzoid-src/hubzoid
-RUN pip install --no-deps /tmp/hubzoid-src && rm -rf /tmp/hubzoid-src
+RUN pip install --no-cache-dir --no-deps /tmp/hubzoid-src && rm -rf /tmp/hubzoid-src
 
 # Non-root user. /data, the durable folder a hosted hub writes to
 # (HUBZOID_DATA_DIR), is theirs: a volume mounted there starts with that owner.
