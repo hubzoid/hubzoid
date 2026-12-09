@@ -58,5 +58,9 @@ def summarize(data: dict) -> str:
 
 
 if __name__ == "__main__":
-    with open(sys.argv[1], encoding="utf-8") as fh:
-        sys.stdout.write(summarize(json.load(fh)))
+    try:
+        with open(sys.argv[1], encoding="utf-8") as fh:
+            report = json.load(fh)
+    except (OSError, ValueError) as exc:  # a missing or malformed coverage.json
+        sys.exit(f"coverage_summary: cannot read {sys.argv[1]}: {exc}")
+    sys.stdout.write(summarize(report))
