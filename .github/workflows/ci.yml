@@ -66,7 +66,7 @@ jobs:
       - name: Real Codex tool isolation (local fake model, no provider credentials)
         if: matrix.group == 1
         run: |
-          npm install -g @openai/codex@0.147.0
+          npm install -g --ignore-scripts @openai/codex@0.147.0
           python -c "from hubzoid.factory_codex import codex_binary; codex_binary()"
           pytest -q -ra -m "" tests/test_codex_runtime.py -k real_codex_has_only_hub_tools
       - name: Live web app (sign-in, stream, restart; no model)
@@ -108,7 +108,7 @@ jobs:
           cache-dependency-path: portal/package-lock.json
       - name: Build the Console from source
         working-directory: portal
-        run: npm ci && npm run lint && npm run build
+        run: npm ci --ignore-scripts && npm run lint && npm run build
       - name: Console journeys
         working-directory: portal
         run: npx playwright install --with-deps chromium && npm test
