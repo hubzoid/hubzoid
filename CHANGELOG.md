@@ -31,6 +31,13 @@ All notable changes to Hubzoid. Versions follow the package version in
   pip when it is built; the sandbox image pins uv. The Dockerfile that
   `hubzoid deploy init` writes states the base image's user and health check.
 
+- **Web app dependencies.** Mermaid 11.17.2, KaTeX 0.18.2 (one copy, for
+  Mermaid too), DOMPurify 3.5.1, parse5 8 (through hast-util-from-html
+  2.1), uuid 14, lodash-es 4.18, zod 4.6.7, and Vite 8.4 for the build:
+  `npm audit` reports none. Diagrams still render with Mermaid's strict
+  security; a new journey checks a diagram with a hostile label, link and
+  click callback, and block and inline maths.
+
 ### Removed
 - **The AWS deploy template left the package.** `hubzoid deploy init aws`
   now says where it is: write the files with the 2.2.1 release

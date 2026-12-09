@@ -22,9 +22,9 @@
     "antd": "^6.6.4",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "katex": "0.16.22",
+    "katex": "0.18.2",
     "lucide-react": "^1.44.0",
-    "mermaid": "11.4.1",
+    "mermaid": "11.17.2",
     "radix-ui": "^1.6.7",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
@@ -47,5 +47,8 @@
     "tailwindcss": "^4.3.3",
     "typescript": "~6.0.2",
     "vite": "^8.3.0"
+  },
+  "overrides": {
+    "katex": "$katex"
   }
 }
