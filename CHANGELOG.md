@@ -5,6 +5,17 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+### Removed
+- **The AWS deploy template left the package.** `hubzoid deploy init aws`
+  now says where it is: write the files with the 2.2.1 release
+  (`uvx hubzoid==2.2.1 deploy init aws . --image <image>`), see
+  [docs/deploy/aws.md](docs/deploy/aws.md). Like other agent frameworks,
+  cloud infrastructure templates live outside the core package. Hubzoid's
+  AgentCore support (`HUBZOID_RUNNER`, `HUBZOID_MCP_HOST`, `hubzoid runner`)
+  is unchanged.
+- **`examples/embed-agui`** moved out of the main tree; docs link to it at the
+  v2.2.1 tag. It was never part of the package or the image.
+
 ## [2.2.1]
 
 Fixes from the 2.2.0 review. Suggesting learnings now needs a grant, the
