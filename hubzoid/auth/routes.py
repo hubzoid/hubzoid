@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Body, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.background import BackgroundTask
@@ -521,12 +521,23 @@ def build_router(hub_dir: Path) -> APIRouter:
         response.headers.update(_LINK_HEADERS)
         return response
 
+    # Route dependencies: the same checks the handlers made first, in the same
+    # order (a request from another site is refused before sign-in is checked).
+    def signed_in(request: Request) -> AuthUser:
+        return require_user(request, hub_dir)
+
+    def same_site_user(request: Request) -> AuthUser:
+        _same_origin(request)
+        return require_user(request, hub_dir)
+
+    def same_site_admin(request: Request) -> AuthUser:
+        _same_origin(request)
+        return require_admin(request, hub_dir)
+
     # ---- the signed-in person -----------------------------------------------------
 
     @router.post("/api/auth/password", status_code=204)
-    def change_password(request: Request, body: Any = Body(None)):
-        _same_origin(request)
-        user = require_user(request, hub_dir)
+    def change_password(request: Request, body: Any = Body(None), user: AuthUser = Depends(same_site_user)):
         require_accounts()
         f = _fields(body, current_password=_SECRET_MAX, new_password=_SECRET_MAX)
         try:
@@ -565,9 +576,7 @@ def build_router(hub_dir: Path) -> APIRouter:
         return Response(status_code=204, headers=_NO_STORE)
 
     @router.patch("/api/auth/me")
-    def update_me(request: Request, body: Any = Body(None)):
-        _same_origin(request)
-        user = require_user(request, hub_dir)
+    def update_me(request: Request, body: Any = Body(None), user: AuthUser = Depends(same_site_user)):
         f = _fields(body, name=200)
         name = f["name"].strip()
         if not name:
@@ -728,15 +737,13 @@ def build_router(hub_dir: Path) -> APIRouter:
         return options
 
     @router.post("/api/auth/reauth")
-    def reauth(request: Request, body: Any = Body(None)):
+    def reauth(request: Request, body: Any = Body(None), user: AuthUser = Depends(same_site_user)):
         """Confirm it's you before a sensitive change: your password (when you
         have one) and, when you use two-step sign-in, a code. A provider-only
         account confirms by signing in with its provider again
         (``/oauth/<provider>/login?reauth=1``)."""
         from . import mfa
 
-        _same_origin(request)
-        user = require_user(request, hub_dir)
         if user.via_key:
             raise error(403, "key_not_allowed", "An API key can't confirm a sign-in.")
         if local_mode():
@@ -779,27 +786,20 @@ def build_router(hub_dir: Path) -> APIRouter:
 
     # ---- your security: two-step sign-in, devices, keys ----------------------------------
 
-    def _session_user(request: Request) -> AuthUser:
-        user = require_user(request, hub_dir)
-        return user
-
     @router.post("/api/me/identity-links/check")
-    def link_check(request: Request):
+    def link_check(request: Request, user: AuthUser = Depends(same_site_user)):
         """Before adding a provider sign-in: confirm it's you (the browser then
         goes to ``/oauth/<provider>/login?link=1``, which checks again)."""
-        _same_origin(request)
-        user = require_user(request, hub_dir)
         if user.via_key:
             raise error(403, "key_not_allowed", "An API key can't add a sign-in.")
         need_recent(request)
         return JSONResponse({"ok": True}, headers=_NO_STORE)
 
     @router.get("/api/me/security")
-    def my_security(request: Request):
+    def my_security(request: Request, user: AuthUser = Depends(signed_in)):
         from . import api_keys, mfa
         from . import settings as auth_settings
 
-        user = _session_user(request)
         try:
             row = users.get(hub_dir, user.id) or {}
             body = {
@@ -822,13 +822,11 @@ def build_router(hub_dir: Path) -> APIRouter:
         return JSONResponse(body, headers=_NO_STORE)
 
     @router.post("/api/me/mfa/enroll")
-    def mfa_enroll(request: Request):
+    def mfa_enroll(request: Request, user: AuthUser = Depends(same_site_user)):
         """Start setting up an authenticator from Settings: returns its QR code
         and key. ``/api/me/mfa/confirm`` with the first code turns it on."""
         from . import mfa
 
-        _same_origin(request)
-        user = _session_user(request)
         require_accounts()
         need_recent(request)
         row = users.get(hub_dir, user.id)
@@ -840,11 +838,9 @@ def build_router(hub_dir: Path) -> APIRouter:
         return _with_challenge(request, response, token)
 
     @router.post("/api/me/mfa/confirm")
-    def mfa_confirm(request: Request, body: Any = Body(None)):
+    def mfa_confirm(request: Request, body: Any = Body(None), user: AuthUser = Depends(same_site_user)):
         from . import mfa
 
-        _same_origin(request)
-        user = _session_user(request)
         code, _ = _code_fields(body)
         step = _challenge(request, ("mfa_enroll",))
         if step["user_id"] != user.id:
@@ -862,11 +858,9 @@ def build_router(hub_dir: Path) -> APIRouter:
         return _with_challenge(request, response, None)
 
     @router.post("/api/me/mfa/recovery-codes")
-    def mfa_new_codes(request: Request):
+    def mfa_new_codes(request: Request, user: AuthUser = Depends(same_site_user)):
         from . import mfa
 
-        _same_origin(request)
-        user = _session_user(request)
         need_recent(request)
         try:
             codes = mfa.new_recovery_codes(hub_dir, user.id)
@@ -876,12 +870,10 @@ def build_router(hub_dir: Path) -> APIRouter:
         return JSONResponse({"recovery_codes": codes}, headers=_NO_STORE)
 
     @router.delete("/api/me/mfa")
-    def mfa_off(request: Request):
+    def mfa_off(request: Request, user: AuthUser = Depends(same_site_user)):
         from . import mfa
         from . import settings as auth_settings
 
-        _same_origin(request)
-        user = _session_user(request)
         need_recent(request)
         if auth_settings.mfa_required_for(hub_dir, user.role):
             raise error(409, "mfa_required", "Two-step sign-in is required for your account, so "
@@ -891,42 +883,34 @@ def build_router(hub_dir: Path) -> APIRouter:
         return JSONResponse({"mfa": mfa.status(hub_dir, user.id)}, headers=_NO_STORE)
 
     @router.get("/api/me/sessions")
-    def my_sessions(request: Request):
-        user = _session_user(request)
+    def my_sessions(request: Request, user: AuthUser = Depends(signed_in)):
         return JSONResponse({"sessions": sessionlib.list_sessions(
             hub_dir, user.id, sessionlib.current_token(request))}, headers=_NO_STORE)
 
     @router.delete("/api/me/sessions/{sid}", status_code=204)
-    def end_my_session(sid: str, request: Request):
-        _same_origin(request)
-        user = _session_user(request)
+    def end_my_session(sid: str, request: Request, user: AuthUser = Depends(same_site_user)):
         if not sessionlib.revoke_session_id(hub_dir, user.id, sid):
             raise error(404, "not_found", "That device is already signed out.")
         _audit(hub_dir, user.email, "session_ended", subject=user.email)
         return Response(status_code=204, headers=_NO_STORE)
 
     @router.post("/api/me/sessions/revoke-others")
-    def end_other_sessions(request: Request):
-        _same_origin(request)
-        user = _session_user(request)
+    def end_other_sessions(request: Request, user: AuthUser = Depends(same_site_user)):
         ended = sessionlib.revoke_user(hub_dir, user.id, except_token=sessionlib.current_token(request))
         _audit(hub_dir, user.email, "sessions_ended", subject=user.email, detail=str(ended))
         return JSONResponse({"ended": ended}, headers=_NO_STORE)
 
     @router.get("/api/me/api-keys")
-    def my_keys(request: Request):
+    def my_keys(request: Request, user: AuthUser = Depends(signed_in)):
         from . import api_keys
 
-        user = _session_user(request)
         return JSONResponse({"api_keys": api_keys.list_for(hub_dir, user.id),
                              "operations": list(api_keys.OPERATIONS)}, headers=_NO_STORE)
 
     @router.post("/api/me/api-keys", status_code=201)
-    def make_key(request: Request, body: Any = Body(None)):
+    def make_key(request: Request, body: Any = Body(None), user: AuthUser = Depends(same_site_user)):
         from . import api_keys
 
-        _same_origin(request)
-        user = _session_user(request)
         need_recent(request)
         if not isinstance(body, dict):
             raise error(422, "invalid_request", "Send a JSON object.")
@@ -951,11 +935,9 @@ def build_router(hub_dir: Path) -> APIRouter:
         return JSONResponse({"api_key": details, "key": token}, status_code=201, headers=_NO_STORE)
 
     @router.delete("/api/me/api-keys/{key_id}", status_code=204)
-    def drop_key(key_id: str, request: Request):
+    def drop_key(key_id: str, request: Request, user: AuthUser = Depends(same_site_user)):
         from . import api_keys
 
-        _same_origin(request)
-        user = _session_user(request)
         api_keys.revoke(hub_dir, user.id, key_id)
         _audit(hub_dir, user.email, "api_key_revoked", subject=user.email, detail=key_id[:16])
         return Response(status_code=204, headers=_NO_STORE)
@@ -963,19 +945,16 @@ def build_router(hub_dir: Path) -> APIRouter:
     # ---- administrators ---------------------------------------------------------------
 
     @router.get("/api/auth/mfa/policy")
-    def get_mfa_policy(request: Request):
+    def get_mfa_policy(request: Request, _user: AuthUser = Depends(signed_in)):
         from . import settings as auth_settings
 
-        require_user(request, hub_dir)
         return JSONResponse({"policy": auth_settings.mfa_policy(hub_dir),
                              "choices": list(auth_settings.MFA_POLICIES)}, headers=_NO_STORE)
 
     @router.put("/api/auth/mfa/policy")
-    def put_mfa_policy(request: Request, body: Any = Body(None)):
+    def put_mfa_policy(request: Request, body: Any = Body(None), user: AuthUser = Depends(same_site_admin)):
         from . import settings as auth_settings
 
-        _same_origin(request)
-        user = require_admin(request, hub_dir)
         f = _fields(body, policy=16)
         before = auth_settings.mfa_policy(hub_dir)
         order = {p: i for i, p in enumerate(auth_settings.MFA_POLICIES)}
@@ -989,14 +968,12 @@ def build_router(hub_dir: Path) -> APIRouter:
         return JSONResponse({"policy": policy}, headers=_NO_STORE)
 
     @router.post("/api/people/{account_id}/reset-mfa")
-    def admin_reset_mfa(account_id: str, request: Request):
+    def admin_reset_mfa(account_id: str, request: Request, admin: AuthUser = Depends(same_site_admin)):
         """An administrator turns off someone's two-step sign-in (a lost phone).
         Their authenticator, recovery codes, sessions, keys and MCP grants end
         together; they set it up again at their next sign-in."""
         from . import mfa
 
-        _same_origin(request)
-        admin = require_admin(request, hub_dir)
         need_recent(request)
         target = users.get(hub_dir, account_id)
         if target is None or target["status"] == users.DELETED:
@@ -1011,10 +988,8 @@ def build_router(hub_dir: Path) -> APIRouter:
         return JSONResponse({"reset": True}, headers=_NO_STORE)
 
     @router.post("/api/people/{account_id}/revoke-credentials")
-    def admin_revoke_credentials(account_id: str, request: Request):
+    def admin_revoke_credentials(account_id: str, request: Request, admin: AuthUser = Depends(same_site_admin)):
         """Sign someone out everywhere and end every API key and MCP grant."""
-        _same_origin(request)
-        admin = require_admin(request, hub_dir)
         target = users.get(hub_dir, account_id)
         if target is None or target["status"] == users.DELETED:
             raise error(404, "not_found", "This account no longer exists.")
@@ -1023,9 +998,7 @@ def build_router(hub_dir: Path) -> APIRouter:
         return JSONResponse({"sessions_ended": ended}, headers=_NO_STORE)
 
     @router.post("/api/me/revoke-credentials")
-    def my_revoke_credentials(request: Request):
-        _same_origin(request)
-        user = _session_user(request)
+    def my_revoke_credentials(request: Request, user: AuthUser = Depends(same_site_user)):
         need_recent(request)
         ended = users.revoke_credentials(hub_dir, user.id, except_token=sessionlib.current_token(request))
         _audit(hub_dir, user.email, "credentials_revoked", subject=user.email)
