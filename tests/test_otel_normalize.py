@@ -372,3 +372,22 @@ def test_a_gzip_bomb_is_refused_before_it_unpacks():
         otel._gunzip(bomb)
     small = _request(resource_attrs={"hubzoid.user": "p@x"}, span_attrs={"input_tokens": 1})
     assert otel._gunzip(gzip.compress(small)) == small
+
+
+def test_loopback_peers_include_mapped_and_exclude_others():
+    from hubzoid.server import _is_loopback_peer
+
+    for host in ("127.0.0.1", "::1", "::ffff:127.0.0.1", "127.0.0.5", "testclient"):
+        assert _is_loopback_peer(host), host
+    for host in ("", "10.0.0.1", "::ffff:10.0.0.1", "203.0.113.9", "fe80::1"):
+        assert not _is_loopback_peer(host), host
+
+
+def test_a_truncated_gzip_batch_is_refused():
+    import gzip
+
+    from hubzoid import otel
+
+    whole = gzip.compress(b"x" * 1000)
+    with pytest.raises(ValueError):
+        otel._gunzip(whole[:-12])

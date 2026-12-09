@@ -108,6 +108,21 @@ class _ClientAddress:
             _request_ctx._current_client.reset(token)
 
 
+def _is_loopback_peer(host: str) -> bool:
+    """A loopback peer, also as an IPv4-mapped IPv6 address (a bridge bound to
+    ``::``); ``testclient`` is Starlette's test client."""
+    import ipaddress
+
+    if host in ("localhost", "testclient"):
+        return True
+    try:
+        ip = ipaddress.ip_address((host or "").split("%", 1)[0])
+    except ValueError:
+        return False
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return ip.is_loopback or bool(mapped and mapped.is_loopback)
+
+
 def build_app() -> FastAPI:
     from . import supervisor as _supervisor
 
@@ -327,8 +342,7 @@ def build_app() -> FastAPI:
             # Only the claude subprocess on this machine sends here (the
             # edge never routes it): anyone else reaching the bridge port
             # gets a 404, and a batch is bounded in size.
-            host = (request.client.host if request.client else "") or ""
-            if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+            if not _is_loopback_peer(request.client.host if request.client else ""):
                 raise HTTPException(status_code=404, detail="not found")
             raw = bytearray()
             async for chunk in request.stream():
