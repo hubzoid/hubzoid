@@ -323,3 +323,52 @@ def test_bridge_route_absent_on_non_claude_backend(monkeypatch):
     client = _client(monkeypatch, model="openrouter/anthropic/claude-haiku-4.5")
     r = client.post("/otel/v1/traces", content=b"x")
     assert r.status_code == 404
+
+
+def test_bridge_route_answers_only_this_machine(monkeypatch):
+    """The claude subprocess sends from loopback; anyone else who reaches the
+    bridge port (a container port, a task's address) gets a 404."""
+    sent = []
+
+    async def fake_forward(body, **kwargs):
+        sent.append(body)
+        return 200
+
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr("hubzoid.otel.forward_otlp", fake_forward)
+    app = _client(monkeypatch).app
+    remote = TestClient(app, client=("203.0.113.9", 50000))
+    assert remote.post("/otel/v1/traces", content=b"x").status_code == 404
+    local = TestClient(app, client=("127.0.0.1", 50000))
+    assert local.post("/otel/v1/traces", content=b"x").status_code == 200
+    assert sent == [b"x"]
+
+
+def test_bridge_route_bounds_a_batch(monkeypatch):
+    from hubzoid import otel
+
+    sent = []
+
+    async def fake_forward(body, **kwargs):
+        sent.append(body)
+        return 200
+
+    monkeypatch.setattr("hubzoid.otel.forward_otlp", fake_forward)
+    monkeypatch.setattr(otel, "MAX_OTLP_BYTES", 1024)
+    client = _client(monkeypatch)
+    assert client.post("/otel/v1/traces", content=b"x" * 2048).status_code == 413
+    assert sent == []
+
+
+def test_a_gzip_bomb_is_refused_before_it_unpacks():
+    import gzip
+
+    from hubzoid import otel
+
+    bomb = gzip.compress(b"\0" * (otel.MAX_OTLP_BYTES + 1))
+    assert len(bomb) < 64 * 1024
+    with pytest.raises(otel.OtlpTooLarge):
+        otel._gunzip(bomb)
+    small = _request(resource_attrs={"hubzoid.user": "p@x"}, span_attrs={"input_tokens": 1})
+    assert otel._gunzip(gzip.compress(small)) == small
