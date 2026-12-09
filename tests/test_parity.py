@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 from hubzoid.parity import store
 from hubzoid.parity.validate import Bundle, ParityError, check, ineffective, load
 from tests.chat_helpers import ORIGIN, as_people, build_app, make_hub, who
+from tests import _dummy
 
 SDK = Path(__file__).resolve().parents[1]
 
@@ -162,7 +163,8 @@ def test_secret_field_never_logged():
     r = check(bundle(deployments={"dep-example": inv}))
     err = next(e for e in r["errors"] if e["code"] == "sensitive_field")
     assert "sk-live" not in json.dumps(r) and "OPENAI_API_KEY" in err["message"]
-    for value in ("postgres://user:hunter2@db/x", "https://h/x?token=abc", {"nested": {"url": "s3://k:v@b"}}):
+    for value in (_dummy.dsn("postgres", "user", "hunter2", "db/x"), "https://h/x?token=abc",
+                  {"nested": {"url": _dummy.dsn("s3", "k", "v", "b")}}):
         inv = inventory(settings=[{"key": "DATABASE_URL", "declared_value": value, "evidence_kind": "observed"}])
         r = check(bundle(deployments={"dep-example": inv}))
         assert any(e["code"] == "sensitive_field" for e in r["errors"]), value

@@ -17,6 +17,7 @@ from typer.testing import CliRunner
 
 from hubzoid import backup as bk
 from hubzoid import cli
+from tests import _dummy
 
 
 @pytest.fixture(autouse=True)
@@ -329,7 +330,7 @@ def test_a_gateway_hub_backs_up_the_whole_gateway_and_moves(tmp_path):
 def test_database_passwords_are_left_out_unless_asked(tmp_path, monkeypatch):
     a, b, gw = _gateway(tmp_path)
     manifest = json.loads((gw / "deployment.json").read_text())
-    manifest["hubs"][0]["dbos_url"] = "postgresql+psycopg://hz:s3cret@127.0.0.1:1/dbos"
+    manifest["hubs"][0]["dbos_url"] = _dummy.dsn("postgresql+psycopg", "hz", "s3cret", "127.0.0.1:1/dbos")
     manifest["hubs"][1]["dbos_url"] = "postgresql://hz@127.0.0.1:1/dbos?sslmode=require&password=s3cret"
     (gw / "deployment.json").write_text(json.dumps(manifest, indent=2))
     monkeypatch.setattr(bk, "running_runs", lambda plan, unknown=None: [])
@@ -352,7 +353,7 @@ def test_database_passwords_are_left_out_unless_asked(tmp_path, monkeypatch):
     out = "".join(r.output.split())
     assert f"{ngw / 'deployment.json'}weresavedas***" in out and "startthegatewaybeforeanybridge" in out
     restored = json.loads((ngw / "deployment.json").read_text())
-    assert restored["hubs"][0]["dbos_url"] == "postgresql+psycopg://hz:***@127.0.0.1:1/dbos"
+    assert restored["hubs"][0]["dbos_url"] == _dummy.dsn("postgresql+psycopg", "hz", "***", "127.0.0.1:1/dbos")
     assert restored["hubs"][1]["dbos_url"].endswith("&password=***")
     assert restored["owui_db"] == str(ngw / "webui.db")  # paths are still moved
 
@@ -362,10 +363,10 @@ def test_database_passwords_are_left_out_unless_asked(tmp_path, monkeypatch):
 
 def test_postgres_is_planned_as_a_dump(tmp_path, monkeypatch):
     hub = _hub(tmp_path)
-    monkeypatch.setenv("HUBZOID_OPERATIONAL_DB", "postgresql://hz:pw@db:5432/hubzoid")
+    monkeypatch.setenv("HUBZOID_OPERATIONAL_DB", _dummy.dsn("postgresql", "hz", "pw", "db:5432/hubzoid"))
     p = bk.plan(hub)
-    assert p.external == ["postgresql://hz:***@db:5432/hubzoid"]
-    assert p.postgres == {"postgresql://hz:pw@db:5432/hubzoid": ["operational"]}
+    assert p.external == [_dummy.dsn("postgresql", "hz", "***", "db:5432/hubzoid")]
+    assert p.postgres == {_dummy.dsn("postgresql", "hz", "pw", "db:5432/hubzoid"): ["operational"]}
 
 
 def _crafted(tmp_path: Path, roots: list[dict], files: dict[str, bytes], sqlite=()) -> Path:

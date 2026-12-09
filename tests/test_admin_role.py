@@ -7,8 +7,9 @@ import pytest
 
 from hubzoid.access.service import SIGN_IN_PREFIX, Denied
 from tests.test_access_service import ROOT, actor, make_deployment
+from tests import _dummy
 
-PASSWORD = "Correct-Horse-7-battery"
+PASSWORD = _dummy.password("admin")
 
 
 def _bound(dep, email="ann@x.org", role="user"):
