@@ -145,7 +145,7 @@ the hub itself instead.
 | `outcome` | `ok`, `error`, `cancelled` |
 | `error_type` | The error's class name, such as `TimeoutError`, when it comes from Python or a known library. Otherwise `other` |
 | `error_where`, `error_line` | Where in Hubzoid's own code the error surfaced, such as `hubzoid.workflows.runtime:start` and `212`. With the version, this points at one line of Hubzoid's public source. Never the error message |
-| `failed_checks` | `doctor` only: the ids of the checks that failed, such as `hub.agents_md` or `model.credentials`. These names are fixed in Hubzoid's code. A check the hub names itself is sent by its kind only: `eval.case` for an eval case, `probe.check` for a `hub.manifest.yaml` probe. With it, `error_type` is `not_a_hub` (the folder has no AGENTS.md), `checks_failed` or `evals_pending` |
+| `failed_checks` | `doctor` only: the ids of the checks that failed, such as `hub.agents_md` or `model.credentials`. Only ids from Hubzoid's own list of checks are sent; anything else is sent as `other`. A check the hub names itself is sent by its kind only: `eval.case` for an eval case, `probe.check` for a `hub.manifest.yaml` probe. With it, `error_type` is `not_a_hub` (the folder has no AGENTS.md), `checks_failed` or `evals_pending` |
 | `caller` | What started the command: `claude_code`, `codex`, `cursor`, `vscode`, `terminal` or `other` |
 | `model_kind` | `init` only: `claude-local`, `codex-local`, `openrouter`, `anthropic`, `openai`, `bedrock` or `other` |
 | `key_saved` | `init` only: whether a provider key was saved. Never the key |

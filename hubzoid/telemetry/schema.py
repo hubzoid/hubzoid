@@ -162,13 +162,21 @@ _MAX_SECONDS = 366 * 24 * 3600  # a day's folded total can pass a week
 _MODEL = re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,79}$")  # only ids from the public table pass
 _MAX_COUNT = 10_000_000
 _MAX_LIST = 50
-_CHECK_ID = re.compile(r"^[a-z][a-z0-9_]{0,30}(\.[a-z0-9_]{1,30}){0,3}$")
-# The first part of every doctor check id Hubzoid's code defines. A check a
-# hub names itself (an eval case, a hub.manifest.yaml probe) goes as its kind.
-_CHECK_GROUPS = frozenset({
-    "access", "agents", "auth", "backup", "config", "connectors", "data", "db", "deployment", "deps",
-    "evals", "exposure", "files", "get_started", "hub", "identity", "learning", "mcp", "model", "runner",
-    "runtime", "schedule", "scheduler", "secrets", "settings", "telemetry", "tools", "ui", "workflows"})
+# Every doctor check id Hubzoid's code defines (hubzoid/doctor.py; a test keeps
+# them in step). A check a hub names itself (an eval case, a hub.manifest.yaml
+# probe) goes as its kind only. Any other id goes as "other".
+DOCTOR_CHECKS = frozenset({
+    "access.restricted", "access.who", "agents.mode", "auth.bridge_keys", "auth.chat_signin",
+    "auth.google_merge", "backup.age", "config.layers", "connectors.files", "data.dir", "db.hub",
+    "db.network_fs", "db.operational", "db.read", "deployment.key", "deps.sqlite", "deps.versions",
+    "evals.quality", "exposure.bind", "exposure.local_mode", "files.s3", "get_started", "hub.agents_md",
+    "hub.dir", "hub.env", "identity.resolver", "learning.store", "mcp.access_group", "model.credentials",
+    "runner.config", "runner.timeouts", "runtime.build", "runtime.codex_login", "schedule.tasks",
+    "scheduler.health", "secrets.blank", "secrets.deployment", "secrets.hub", "secrets.missing",
+    "secrets.names", "secrets.overrides", "secrets.restricted", "secrets.store", "settings.files",
+    "settings.values", "telemetry.usage", "tools.legacy_management_flag", "tools.schemas", "ui.mode",
+    "ui.openwebui_data", "ui.openwebui_extra", "ui.retired_setting", "workflows.definitions",
+    "eval.case", "probe.check"})
 _HUB_NAMED = {"eval": "eval.case", "probe": "probe.check"}
 _MAX_CHECKS = 20
 
@@ -219,7 +227,7 @@ def _value(kind, value):
         if not isinstance(value, (list, tuple)):
             return None
         named = [_HUB_NAMED.get(v.split(".", 1)[0], v) for v in value if isinstance(v, str)]
-        ids = [v for v in named if _CHECK_ID.match(v) and v.split(".", 1)[0] in (_CHECK_GROUPS | {"eval", "probe"})]
+        ids = [v if v in DOCTOR_CHECKS else "other" for v in named]
         return list(dict.fromkeys(ids))[:_MAX_CHECKS] or None
     if kind == "code_location":
         text = str(value)
