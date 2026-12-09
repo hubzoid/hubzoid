@@ -324,7 +324,18 @@ def build_app() -> FastAPI:
 
         @app.post("/otel/v1/traces")
         async def _otel_intercept(request: Request):
-            raw = await request.body()
+            # Only the claude subprocess on this machine sends here (the
+            # edge never routes it): anyone else reaching the bridge port
+            # gets a 404, and a batch is bounded in size.
+            host = (request.client.host if request.client else "") or ""
+            if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+                raise HTTPException(status_code=404, detail="not found")
+            raw = bytearray()
+            async for chunk in request.stream():
+                raw += chunk
+                if len(raw) > otellib.MAX_OTLP_BYTES:
+                    return Response(status_code=413)
+            raw = bytes(raw)
             gzipped = request.headers.get("content-encoding", "").lower() == "gzip"
             try:
                 async with httpx.AsyncClient(timeout=10.0) as http:

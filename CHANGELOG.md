@@ -13,6 +13,11 @@ All notable changes to Hubzoid. Versions follow the package version in
   five). A cloud metadata address is never reached.
   `HUBZOID_HTTP_GET_PRIVATE_HOSTS` lists hosts on a private address it may
   still reach, such as an intranet page. A body is read up to 2 MB.
+- **The bridge's trace intercept (`/otel/v1/traces`) answers only this
+  machine.** It is on only with `HUBZOID_OTEL_NORMALIZE` on the Claude
+  runtime, and the edge never routed it; a request from another address to
+  the bridge port now gets a 404. A batch is limited to 8 MB, sent or
+  unpacked.
 
 ### Removed
 - **The AWS deploy template left the package.** `hubzoid deploy init aws`
