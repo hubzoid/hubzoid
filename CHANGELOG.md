@@ -18,6 +18,9 @@ All notable changes to Hubzoid. Versions follow the package version in
   runtime, and the edge never routed it; a request from another address to
   the bridge port now gets a 404. A batch is limited to 8 MB, sent or
   unpacked.
+- **The learnings activity export (CSV) keeps formulas inert.** A cell that a
+  spreadsheet would read as a formula gets a leading quote, as the feedback
+  export already did.
 
 ### Removed
 - **The AWS deploy template left the package.** `hubzoid deploy init aws`
