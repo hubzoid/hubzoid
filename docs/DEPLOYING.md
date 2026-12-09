@@ -80,7 +80,7 @@ environment, or a hub's `.env` for that hub only.
 | `HUBZOID_VISION_MAX_EDGE`, `HUBZOID_VISION_MAX_IMAGES` | `1568`, `4` | Images shown to the model (`HUBZOID_VISION`, on by default): the longest side in pixels after resizing, and how many per message. |
 | `HUBZOID_DISABLE_EDGE` | | No longer read. The start says it is ignored: the edge serves the web app. Remove it. |
 
-Agent turns on Amazon Bedrock AgentCore ([AWS](deploy/aws.md)). `hubzoid deploy init aws` sets all of these:
+Agent turns on Amazon Bedrock AgentCore ([AWS](deploy/aws.md)). The AWS template sets all of these:
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -905,7 +905,7 @@ managed PostgreSQL). SQLite on a network filesystem is not safe. On ECS
 Fargate, never put SQLite databases (`.hubzoid/*.db` and the deployment's
 state folder) on EFS. `hubzoid doctor` fails such a setup.
 
-On AWS, `hubzoid deploy init aws` writes a CloudFormation template for a
+On AWS, the 2.2.1 template (`uvx hubzoid==2.2.1 deploy init aws`) is a CloudFormation template for a
 single hub on ECS with RDS and EFS, and can run its agent turns on Amazon
 Bedrock AgentCore: [deploy/aws.md](deploy/aws.md).
 

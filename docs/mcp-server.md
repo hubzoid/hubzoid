@@ -222,7 +222,7 @@ restarting.
 
 ### On AWS AgentCore
 
-With `HUBZOID_MCP_HOST=agentcore` (`hubzoid deploy init aws`, `McpHost=agentcore`)
+With `HUBZOID_MCP_HOST=agentcore` (the AWS template, `McpHost=agentcore`)
 the hub's MCP server also runs as an AgentCore MCP runtime, each MCP session
 in its own microVM. People connect Claude to the runtime's address, which ends
 in `/invocations?qualifier=DEFAULT`, and sign in with this hub's own sign-in.
