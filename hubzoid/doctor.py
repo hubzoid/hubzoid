@@ -46,7 +46,7 @@ def hubs_near(folder: Path, *, depth: int = 2, limit: int = 5) -> list[Path]:
     then a hubzoid.yaml's hubs, then hubs below it. Never raises."""
     found: list[Path] = []
     for parent in list(folder.parents)[:3]:
-        if (parent / "AGENTS.md").is_file() and parent != Path.home() and parent.parent != parent:
+        if _has_agents_md(parent) and parent != Path.home() and parent.parent != parent:
             found.append(parent)
             break
     try:
@@ -54,7 +54,7 @@ def hubs_near(folder: Path, *, depth: int = 2, limit: int = 5) -> list[Path]:
 
         path = deployfile.find(folder)
         for hub in deployfile.load(path).hub_dirs() if path else []:
-            if (hub / "AGENTS.md").is_file():
+            if _has_agents_md(hub):
                 found.append(hub)
     except Exception:  # noqa: BLE001 - a broken deployment file is reported elsewhere
         pass
@@ -63,17 +63,33 @@ def hubs_near(folder: Path, *, depth: int = 2, limit: int = 5) -> list[Path]:
         nxt: list[Path] = []
         for parent in level:
             try:
-                children = sorted(p for p in parent.iterdir() if p.is_dir() and not p.is_symlink())
+                children = sorted(p for p in parent.iterdir() if _is_dir(p))
             except OSError:
                 continue
             for child in children:
                 if child.name in _NOT_HUBS or child.name.startswith("."):
                     continue
-                if (child / "AGENTS.md").is_file() and child not in found:
+                if _has_agents_md(child) and child not in found:
                     found.append(child)
                 nxt.append(child)
         level = nxt
     return found[:limit]
+
+
+def _has_agents_md(folder: Path) -> bool:
+    """AGENTS.md at the folder's root; False when the folder can't be read."""
+    try:
+        return (folder / "AGENTS.md").is_file()
+    except OSError:
+        return False
+
+
+def _is_dir(path: Path) -> bool:
+    """A real folder (not a link); False when it can't be read."""
+    try:
+        return path.is_dir() and not path.is_symlink()
+    except OSError:
+        return False
 
 
 def not_a_hub(folder: Path, *, exists: bool = True) -> Check:

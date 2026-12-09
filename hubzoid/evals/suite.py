@@ -77,6 +77,9 @@ async def arun_cases(hub_dir: Path, cases: Iterable[EvalCase], *, judge: bool = 
     from .. import telemetry
 
     started = _time.monotonic()
+    # The model as configured when the run starts, so the count names the
+    # model that ran even if the hub's .env changes during the run.
+    run_model = model or _hub_model(hub_dir)
     try:
         out = await _arun_cases(hub_dir, cases, judge=judge, run_as=run_as, trigger=trigger, model=model,
                                 judge_model=judge_model, on_case=on_case, push=push)
@@ -88,7 +91,7 @@ async def arun_cases(hub_dir: Path, cases: Iterable[EvalCase], *, judge: bool = 
         raise
     ok = bool(getattr(out[1], "ok", True))
     telemetry.run_finished(Path(hub_dir), kind="eval", trigger=trigger, surface=None,
-                           model=model or _hub_model(hub_dir),
+                           model=run_model,
                            outcome="ok" if ok else "error", seconds=_time.monotonic() - started,
                            **_why(out[1], ok))
     return out

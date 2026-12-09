@@ -324,6 +324,22 @@ def test_a_folder_that_is_not_a_hub_names_the_hub_and_says_why(hub, tmp_path, mo
     cli._TELEMETRY_EXTRA.clear()
 
 
+def test_an_unreadable_folder_nearby_does_not_stop_the_search(hub, tmp_path, monkeypatch):
+    """Another user's folder that can be listed but not entered: skip it and
+    still name the hub, instead of raising out of doctor."""
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    real_is_file = type(tmp_path).is_file
+
+    def is_file(self):
+        if self.parent == locked:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_is_file(self)
+
+    monkeypatch.setattr(type(tmp_path), "is_file", is_file)
+    assert doc.hubs_near(tmp_path) == [hub]
+
+
 def test_failed_checks_name_the_fix_and_the_count_says_which(hub, monkeypatch):
     cli._TELEMETRY_EXTRA.clear()
     monkeypatch.setenv("MODEL", "gemini/gemini-2.5-flash")
