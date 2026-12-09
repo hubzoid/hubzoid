@@ -11,7 +11,7 @@ All notable changes to Hubzoid. Versions follow the package version in
   the addresses a name resolves to when connecting (the connection goes only
   to those), and again on every redirect, which it follows itself (at most
   five). A cloud metadata address is never reached. An IPv6 address that
-  carries an IPv4 one (mapped, 6to4, NAT64 or the old `::a.b.c.d` form) is
+  carries an IPv4 one (mapped, 6to4, NAT64, SIIT or the old `::a.b.c.d` form) is
   checked as that IPv4 address, for connectors too.
   `HUBZOID_HTTP_GET_PRIVATE_HOSTS` lists hosts on a private address it may
   still reach, such as an intranet page. A body is read up to 2 MB.

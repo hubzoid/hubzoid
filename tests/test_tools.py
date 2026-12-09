@@ -375,6 +375,7 @@ def test_http_get_honors_allowlist(web_get, monkeypatch):
 @pytest.mark.parametrize("url", [
     "http://127.0.0.1:8000/admin", "http://localhost/", "http://[::1]/", "http://10.0.0.5/",
     "http://192.168.1.1/", "http://[::ffff:127.0.0.1]/", "http://0.0.0.0/", "http://[::127.0.0.1]/",
+    "http://[::ffff:0:7f00:1]/",
 ])
 def test_http_get_refuses_private_and_local_addresses(web_get, url):
     out = web_get.call(url)
