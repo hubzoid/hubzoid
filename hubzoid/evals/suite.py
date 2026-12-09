@@ -88,10 +88,20 @@ async def arun_cases(hub_dir: Path, cases: Iterable[EvalCase], *, judge: bool = 
         raise
     ok = bool(getattr(out[1], "ok", True))
     telemetry.run_finished(Path(hub_dir), kind="eval", trigger=trigger, surface=None,
-                           model=model or os.environ.get("MODEL"),
+                           model=model or _hub_model(hub_dir),
                            outcome="ok" if ok else "error", seconds=_time.monotonic() - started,
                            **_why(out[1], ok))
     return out
+
+
+def _hub_model(hub_dir) -> str | None:
+    """The model the hub's agent runs on: MODEL, else AGENTS.md's model."""
+    try:
+        from .. import runtime, settings
+
+        return runtime._resolve_model_id(Path(hub_dir), settings.load(Path(hub_dir)))
+    except Exception:  # noqa: BLE001 - the count goes without a model
+        return os.environ.get("MODEL")
 
 
 def _why(suite, ok: bool) -> dict:

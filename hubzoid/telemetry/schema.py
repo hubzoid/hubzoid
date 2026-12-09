@@ -163,6 +163,13 @@ _MODEL = re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,79}$")  # only ids from the publi
 _MAX_COUNT = 10_000_000
 _MAX_LIST = 50
 _CHECK_ID = re.compile(r"^[a-z][a-z0-9_]{0,30}(\.[a-z0-9_]{1,30}){0,3}$")
+# The first part of every doctor check id Hubzoid's code defines. A check a
+# hub names itself (an eval case, a hub.manifest.yaml probe) goes as its kind.
+_CHECK_GROUPS = frozenset({
+    "access", "agents", "auth", "backup", "config", "connectors", "data", "db", "deployment", "deps",
+    "evals", "exposure", "files", "get_started", "hub", "identity", "learning", "mcp", "model", "runner",
+    "runtime", "schedule", "scheduler", "secrets", "settings", "telemetry", "tools", "ui", "workflows"})
+_HUB_NAMED = {"eval": "eval.case", "probe": "probe.check"}
 _MAX_CHECKS = 20
 
 
@@ -211,9 +218,8 @@ def _value(kind, value):
     if kind == "check_ids":
         if not isinstance(value, (list, tuple)):
             return None
-        # An eval check is named after a hub's own case file: only its kind goes.
-        named = ["eval.case" if v.startswith("eval.") else v for v in value if isinstance(v, str)]
-        ids = [v for v in named if _CHECK_ID.match(v)]
+        named = [_HUB_NAMED.get(v.split(".", 1)[0], v) for v in value if isinstance(v, str)]
+        ids = [v for v in named if _CHECK_ID.match(v) and v.split(".", 1)[0] in (_CHECK_GROUPS | {"eval", "probe"})]
         return list(dict.fromkeys(ids))[:_MAX_CHECKS] or None
     if kind == "code_location":
         text = str(value)

@@ -81,7 +81,9 @@ def not_a_hub(folder: Path, *, exists: bool = True) -> Check:
     near = hubs_near(folder if exists else Path.cwd())
     shown = [_shown(p) for p in near]
     if near:
-        fix = (f"Run `hubzoid doctor {shown[0]}`: that folder is a hub."
+        import shlex
+
+        fix = (f"Run `hubzoid doctor {shlex.quote(shown[0])}`: that folder is a hub."
                + (f" Others here: {', '.join(shown[1:])}." if len(shown) > 1 else ""))
     else:
         fix = ("Make a starter hub with `hubzoid init my-hub`, then run `hubzoid doctor my-hub`. "

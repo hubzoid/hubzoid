@@ -145,6 +145,7 @@ def test_eval_runs_counted_on_success_and_failure(runs, hub, monkeypatch):
         raise RuntimeError("judge down")
 
     monkeypatch.setattr(suite, "_arun_cases", fine)
+    monkeypatch.delenv("MODEL", raising=False)
     assert asyncio.run(suite.arun_cases(hub, [], trigger="schedule"))[0] == Path("r.json")
     Suite.ok = False
     asyncio.run(suite.arun_cases(hub, [], trigger="ci"))
@@ -153,7 +154,7 @@ def test_eval_runs_counted_on_success_and_failure(runs, hub, monkeypatch):
         asyncio.run(suite.arun_cases(hub, [], trigger="cli"))
     assert [(r["kind"], r["trigger"], r["outcome"]) for r in runs] == [
         ("eval", "schedule", "ok"), ("eval", "ci", "error"), ("eval", "cli", "error")]
-    assert runs[0].get("model") is None  # the hub's MODEL, never the suite's agent name
+    assert runs[0].get("model") == "claude-local"  # the hub's model, never the suite's agent name
 
 
 def test_failed_eval_run_says_why(runs, hub, monkeypatch):

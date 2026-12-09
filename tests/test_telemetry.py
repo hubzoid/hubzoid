@@ -662,8 +662,9 @@ def test_system_details_from_fixed_lists(monkeypatch):
 def test_failed_check_ids_are_code_names_only():
     sent = schema.clean("cli_command", {"command": "doctor", "error_type": "checks_failed",
                                         "failed_checks": ["hub.agents_md", "model.credentials",
-                                                          "eval.acme-refunds", "eval.acme", "Not An Id",
-                                                          "/home/me/hub", "hub.agents_md"]})
-    assert sent["failed_checks"] == ["hub.agents_md", "model.credentials", "eval.case"]
+                                                          "eval.acme-refunds", "eval.acme", "probe.client_acme",
+                                                          "acme.check", "Not An Id", "/home/me/hub",
+                                                          "hub.agents_md"]})
+    assert sent["failed_checks"] == ["hub.agents_md", "model.credentials", "eval.case", "probe.check"]
     assert sent["error_type"] == "checks_failed"
     assert schema.clean("cli_command", {"failed_checks": "hub.agents_md"}) == {}
