@@ -229,5 +229,6 @@ MODEL_LABEL=                      # what /v1/models shows; blank = derive from A
 PORT=3080                         # UI port
 BRIDGE_PORT=8000                  # bridge port
 HTTP_ALLOWLIST=                   # comma-separated hostnames for http_get
+HUBZOID_HTTP_GET_PRIVATE_HOSTS=   # private/local hosts http_get may reach (public only by default)
 HUB_LOG_LEVEL=info                # info | debug | warning
 ```

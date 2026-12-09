@@ -87,16 +87,17 @@ def user_agent() -> str:
 
 
 def client(connector_url: str | None = None, *, timeout: httpx.Timeout | float | None = None,
-           deadline: float | None = None) -> httpx.Client:
+           deadline: float | None = None, rule: Rule | None = None) -> httpx.Client:
     """A client for one operation for the connector registered at
     ``connector_url`` (the address rule allows that server's own host).
     ``deadline``: seconds for everything the client does, ``DEADLINE`` by
-    default. Use a new client per operation."""
+    default. ``rule``: another address rule to apply instead (the web
+    tools' own). Use a new client per operation."""
     kwargs = {"timeout": timeout or TIMEOUT, "follow_redirects": False,
               "headers": {"User-Agent": user_agent()}}
     if _transport is not None:
         return httpx.Client(transport=_transport, **kwargs)
-    rule = rule_for(connector_url)
+    rule = rule or rule_for(connector_url)
     until = time.monotonic() + (DEADLINE if deadline is None else deadline)
     return httpx.Client(transport=_Transport(_Backend(rule, until)), mounts=_proxies(rule),
                         **kwargs)
