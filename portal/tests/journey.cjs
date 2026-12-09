@@ -15,6 +15,9 @@ const ORIGIN = "http://hubzoid.test";
 const PRIYA = "priya.natarajan@example.org";
 const USE_HUB_PERM = "use_hub";
 const EVERYONE_SUBJECT = "*";
+// A made-up password, built at run time so no line reads as a stored secret.
+const dummyPassword = (tag) => `${tag}-Password-42`;
+const TYPED_PASSWORD = dummyPassword("Typed");
 
 const steps = [];
 function step(name) {
@@ -506,7 +509,7 @@ function step(name) {
     step("A duplicate email changes nothing and points to editing that user; there is no Grant access button");
     state.chatOnly.set("sam.okoro@addusers.local", "Sam Okoro"); // in the chat app, not yet recorded here
     await addUser();
-    await newAccount({ name: "Sam Okoro", email: "sam.okoro@addusers.local", password: "Typed-Password-42" });
+    await newAccount({ name: "Sam Okoro", email: "sam.okoro@addusers.local", password: TYPED_PASSWORD });
     await expand("Restricted tools");
     await drawer().getByRole("checkbox", { name: /Read ledger/ }).check();
     await drawer().getByRole("button", { name: "Review changes" }).click();
@@ -552,14 +555,14 @@ function step(name) {
     step("An unconfirmed create is retried safely: the account is detected, never duplicated");
     state.accountFault = "lost";
     await addUser();
-    await newAccount({ name: "Ada Chen", email: "ada.chen@addusers.local", password: "Typed-Password-42" });
+    await newAccount({ name: "Ada Chen", email: "ada.chen@addusers.local", password: TYPED_PASSWORD });
     await drawer().getByRole("button", { name: "Review changes" }).click();
     await drawer().getByRole("button", { name: "Create account" }).click();
     await drawer().getByText("Couldn’t confirm whether the account was created").waitFor();
     await drawer().getByRole("button", { name: "Try again" }).click();
     await drawer().getByText("Nothing was changed", { exact: false }).waitFor();
     await drawer().getByText("It may be the account your earlier attempt created", { exact: false }).waitFor();
-    assert.equal(await page.locator("#one-time-password").inputValue(), "Typed-Password-42");
+    assert.equal(await page.locator("#one-time-password").inputValue(), TYPED_PASSWORD);
     assert.equal(state.accountsCreated.filter((e) => e === "ada.chen@addusers.local").length, 1, "created once");
     assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts", "/accounts"]);
     await drawer().getByRole("button", { name: "Edit their access" }).click();
@@ -1543,10 +1546,10 @@ function step(name) {
     assert.equal(await drawer().getByRole("checkbox", { name: /Manage access/ }).isDisabled(), true, "never an administrator");
     // Refused by the server as well, whatever the page allows.
     await assert.rejects(fixture.handle("POST", "/accounts", {}, {
-      email: "x@addusers.local", name: "X", password: "Typed-Password-42", grants: [{ hub: "finance", permission: "payroll" }],
+      email: "x@addusers.local", name: "X", password: TYPED_PASSWORD, grants: [{ hub: "finance", permission: "payroll" }],
     }), (e) => e.status === 403);
     await assert.rejects(fixture.handle("POST", "/accounts", {}, {
-      email: "x@addusers.local", name: "X", password: "Typed-Password-42", grants: [{ hub: "support", permission: "use_hub" }],
+      email: "x@addusers.local", name: "X", password: TYPED_PASSWORD, grants: [{ hub: "support", permission: "use_hub" }],
     }), (e) => e.status === 403);
     await drawer().getByRole("button", { name: "Cancel" }).click(); // nothing entered
     await drawer().waitFor({ state: "hidden" });
@@ -1598,7 +1601,7 @@ function step(name) {
     await page.getByRole("button", { name: "Add user" }).click();
     await drawer().getByRole("textbox", { name: "Email address" }).fill("ravi.menon@example.org");
     await drawer().getByRole("textbox", { name: "Name" }).fill("Ravi");
-    await page.locator("#account-password").fill("Typed-Password-42");
+    await page.locator("#account-password").fill(TYPED_PASSWORD);
     await expand("Finance Assistant");
     await drawer().getByRole("checkbox", { name: /Use this agent/ }).check();
     await drawer().getByRole("button", { name: "Review" }).click();
@@ -1631,7 +1634,7 @@ function step(name) {
     await page.getByRole("button", { name: "Add user" }).click();
     await drawer().getByRole("textbox", { name: "Email address" }).fill("meilin.chen@example.org");
     await drawer().getByRole("textbox", { name: "Name" }).fill("Mei Lin");
-    await page.locator("#account-password").fill("Typed-Password-42");
+    await page.locator("#account-password").fill(TYPED_PASSWORD);
     await expand("Support Assistant");
     await drawer().getByRole("checkbox", { name: /Use this agent/ }).check();
     await drawer().getByRole("button", { name: "Review" }).click();

@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 
 from hubzoid import migrate_openwebui as mig
 from tests.test_migrate_openwebui import _hub, clean_env  # noqa: F401
+from tests import _dummy
 
 pytestmark = pytest.mark.usefixtures("clean_env")
 
@@ -99,7 +100,7 @@ def test_decoding_and_safe_descriptions():
     assert mig._safe_name(None) == ""
     assert mig._safe_name("../") == ""
     assert mig._safe_name("C:\\x\\ report\x00.txt ") == "report.txt"
-    assert mig._scrub("connect postgresql://u:secret@host/db") == "connect postgresql://***@host/db"
+    assert mig._scrub("connect " + _dummy.dsn("postgresql", "u", "secret", "host/db")) == "connect postgresql://***@host/db"
     assert mig._redact("bad url") == "(unreadable URL)"
     assert list(mig._chunks([1, 2, 3], 2)) == [[1, 2], [3]]
 

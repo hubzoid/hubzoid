@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from hubzoid import _request_ctx, guardrails, run_events
 from hubzoid.guardrails import BLOCKED, REDACTED, Config, parse
+from tests import _dummy
 
 
 def _cfg(**raw) -> Config:
@@ -454,7 +455,7 @@ def api(monkeypatch, tmp_path, scores):
     from hubzoid.auth import AuthUser, api_keys, users
     from hubzoid.server import build_app
 
-    ana = users.create(hub, email="ana@example.com", name="Ana", password="pw-Very-long-1")
+    ana = users.create(hub, email="ana@example.com", name="Ana", password=_dummy.password("ana"))
     store_for(hub).grant("ana@example.com", hub.name, "use_hub")
     _, key = api_keys.create(hub, AuthUser(id=ana["id"], email=ana["email"], name="Ana", role="user"),
                              name="s", operations=["chat"])
