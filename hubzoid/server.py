@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 from urllib.parse import quote, unquote
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from . import _request_ctx, attachments
@@ -395,6 +395,14 @@ def build_app() -> FastAPI:
         if token not in api_keys:
             raise HTTPException(status_code=401, detail="invalid api key")
 
+    # Route dependencies: the key checks the handlers made first. Async, so
+    # they run on the event loop just as the inline calls did.
+    async def bridge_key(request: Request) -> None:
+        _auth(request)
+
+    async def chat_key(request: Request) -> None:
+        _auth(request, personal=True)
+
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
         return {"status": "ok", "hub": hub_dir.name, "agent": rt.name, "model": model_label}
@@ -420,6 +428,9 @@ def build_app() -> FastAPI:
         if not token or token.startswith("hzp_") or token not in api_keys:
             raise HTTPException(status_code=401, detail="invalid api key")
 
+    async def loopback_key(request: Request) -> None:
+        _loopback_key(request)
+
     def _busy(request: Request) -> bool:
         if inflight.busy():
             return True
@@ -430,24 +441,21 @@ def build_app() -> FastAPI:
             return True
 
     @app.post("/internal/drain")
-    async def drain_start(request: Request) -> dict:
+    async def drain_start(request: Request, _key: None = Depends(loopback_key)) -> dict:
         """Stop taking new work (``hubzoid.drain``); the supervisor stops the
         process once ``busy`` is false or its grace period ends."""
-        _loopback_key(request)
         from . import drain as drain_lib
 
         return {"draining": True, "since": drain_lib.start(), "busy": _busy(request)}
 
     @app.get("/internal/drain")
-    async def drain_state(request: Request) -> dict:
-        _loopback_key(request)
+    async def drain_state(request: Request, _key: None = Depends(loopback_key)) -> dict:
         from . import drain as drain_lib
 
         return {"draining": drain_lib.active(), "since": drain_lib.since(), "busy": _busy(request)}
 
     @app.get("/v1/models")
-    async def list_models(request: Request) -> JSONResponse:
-        _auth(request, personal=True)
+    async def list_models(request: Request, _key: None = Depends(chat_key)) -> JSONResponse:
         return JSONResponse(
             {
                 "object": "list",
@@ -458,8 +466,7 @@ def build_app() -> FastAPI:
         )
 
     @app.post("/v1/chat/completions")
-    async def chat_completions(request: Request):
-        _auth(request, personal=True)
+    async def chat_completions(request: Request, _key: None = Depends(chat_key)):
         from . import drain as drain_lib
 
         if drain_lib.active():
@@ -594,11 +601,10 @@ def build_app() -> FastAPI:
         )
 
     @app.post("/v1/files", status_code=201)
-    async def upload_file(request: Request):
+    async def upload_file(request: Request, _key: None = Depends(bridge_key)):
         """A channel's upload (Slack, Telegram, WhatsApp), with a bridge key, on
         the bridge only: the edge keeps /v1 internal. The same ``save`` as
         ``POST /api/chat/files``; the file id then goes in a /v1 file part."""
-        _auth(request)
         from .chat.files import receive_one
 
         name, mime, payload = await receive_one(request, settings.max_upload_bytes)
@@ -613,8 +619,8 @@ def build_app() -> FastAPI:
                              "kind": attachments.kind_of(desc["mime_type"])}, status_code=201)
 
     @app.post("/uploads/{chat_id}/{filename:path}")
-    async def post_upload_gone(chat_id: str, filename: str, request: Request):
-        _auth(request)
+    async def post_upload_gone(chat_id: str, filename: str, request: Request,
+                               _key: None = Depends(bridge_key)):
         raise HTTPException(status_code=410, detail={
             "code": "upload_route_gone",
             "message": "Upload each file to POST /v1/files (multipart field 'file'), then send "
