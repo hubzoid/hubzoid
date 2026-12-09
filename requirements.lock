@@ -258,7 +258,7 @@ keyring==25.7.0
     # via py-key-value-aio
 lazy-object-proxy==1.13.0
     # via openapi-spec-validator
-litellm==1.106.12
+litellm==1.108.28
     # via
     #   hubzoid (pyproject.toml)
     #   openai-agents
