@@ -447,7 +447,8 @@ class Hub:
 
     def call_llm(self, prompt: str, *, response_format: str = "text",
                  response_model=None, model: str | None = None,
-                 system: str | None = None, timeout: float | str = 120):
+                 system: str | None = None, timeout: float | str = 120,
+                 effort: str | None = None):
         """One model call with no tools.
 
         response_format="text" (default) returns a string; "json" returns the
@@ -455,6 +456,8 @@ class Hub:
         Passing a Pydantic model class as `response_model` asks for JSON
         matching its schema and returns a validated instance.
         `model` overrides the hub's model (any LiteLLM id, or claude-local).
+        `effort` ("low", "medium" or "high") sets this call's reasoning effort,
+        mapped per engine as for agent turns; unset, the model's own default.
         Side-effect free, so a failed call may be retried."""
         if _LLM is None:
             raise RuntimeError(
@@ -463,6 +466,12 @@ class Hub:
             )
         if response_format not in ("text", "json"):
             raise ValueError('response_format must be "text" or "json"')
+        if effort is not None:
+            from .. import reasoning
+
+            if reasoning.normalize(effort) is None:
+                raise ValueError('effort must be "low", "medium" or "high"')
+            effort = reasoning.normalize(effort)
         schema = None
         if response_model is not None:
             response_format = "json"
@@ -470,6 +479,8 @@ class Hub:
         from .deadlines import remaining
         spec = {"timeout": remaining(timeout), "prompt": prompt, "system": system, "model": model,
                 "response_format": response_format, "schema": schema}
+        if effort is not None:
+            spec["effort"] = effort   # only when set, so earlier checkpointed specs match
         ctx = _ctx()
         _recheck(ctx, "A model call")
         from .deadlines import scope

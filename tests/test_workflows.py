@@ -98,6 +98,13 @@ def test_call_llm_seam(engine, tmp_path):
         assert calls[0][0]["prompt"] == "hello"
         assert calls[0][0]["response_format"] == "text"
         assert calls[0][1]["hub_dir"] == tmp_path
+        assert "effort" not in calls[0][0]     # unset: today's spec, unchanged
+        with run_scope(hub="finance", workflow="w", hub_dir=tmp_path, engine=engine):
+            hub.call_llm("edit this", effort="Medium")
+            with pytest.raises(ValueError, match="effort"):
+                hub.call_llm("hi", effort="extreme")
+        assert calls[1][0]["effort"] == "medium"
+        assert len(calls) == 2
     finally:
         wctx._LLM = None
 

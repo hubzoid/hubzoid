@@ -229,6 +229,9 @@ def test_call_llm_follows_the_hub_and_litellm_gets_the_region(tmp_path, monkeypa
     monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
     runtime.complete_once(hub, {"prompt": "hi", "model": "bedrock/amazon.nova-pro-v1:0"})
     assert got["litellm"]["aws_region_name"] == "ap-south-1"
+    assert "reasoning_effort" not in got["litellm"]
+    runtime.complete_once(hub, {"prompt": "hi", "model": "bedrock/amazon.nova-pro-v1:0", "effort": "high"})
+    assert got["litellm"]["reasoning_effort"] == "high"
 
 
 # --- delegates, stations, chat model choices, pins -----------------------------------------
