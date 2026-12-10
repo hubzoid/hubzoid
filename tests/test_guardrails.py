@@ -82,6 +82,8 @@ def test_load_reads_the_main_agent_and_names_the_file(tmp_path):
     ("openai/gpt-5", None, "openai/gpt-5"),                # elsewhere the hub's own model
     ("openai/gpt-5", "gpt-5-mini", "gpt-5-mini"),
     ("openai/gpt-5", "anthropic/claude-haiku-4-5", "anthropic/claude-haiku-4-5"),
+    ("bedrock/sonnet", None, "bedrock/haiku"),             # a Claude model on Bedrock: Haiku there
+    ("bedrock/amazon.nova-pro-v1:0", None, "bedrock/amazon.nova-pro-v1:0"),   # not Claude: its own
 ])
 def test_the_checking_model_can_be_chosen(tmp_path, monkeypatch, hub_model, name, runs_on):
     monkeypatch.setenv("MODEL", hub_model)
@@ -90,7 +92,7 @@ def test_the_checking_model_can_be_chosen(tmp_path, monkeypatch, hub_model, name
 
 
 @pytest.mark.parametrize("hub_model", ["openai/gpt-5", "codex-local"])
-def test_a_model_the_hub_cannot_route_stops_the_hub(tmp_path, monkeypatch, hub_model):
+def test_a_model_the_hub_cannot_route_stops_the_hub(tmp_path, monkeypatch, capsys, hub_model):
     # A bare tier is a Claude name: on any other hub every check would fail and,
     # with on_error: allow, the hub would run unchecked.
     monkeypatch.setenv("MODEL", hub_model)
@@ -98,6 +100,14 @@ def test_a_model_the_hub_cannot_route_stops_the_hub(tmp_path, monkeypatch, hub_m
     with pytest.raises(ValueError, match="AGENTS.md: guardrails: model haiku is not a model this hub can run"):
         guardrails.load(hub)
     assert guardrails.load_quiet(hub) is None
+    # LiteLLM's provider list never reaches stdout (`hubzoid doctor --json`).
+    import litellm
+
+    monkeypatch.setattr(litellm, "suppress_debug_info", False)
+    capsys.readouterr()
+    with pytest.raises(ValueError):
+        guardrails.load(hub)
+    assert capsys.readouterr().out == ""
     # Personal data alone makes no model call, so the name is not looked at.
     pii = _hub(tmp_path / "p", "guardrails:\n  personal_data: redact\n  model: haiku\n")
     assert guardrails.load(pii).personal_data == "redact"

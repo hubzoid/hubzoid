@@ -216,6 +216,9 @@ def _check_model_name(hub_dir: Path, cfg: Config) -> None:
         return
     import litellm
 
+    # An unknown name makes LiteLLM print its provider list on stdout, which
+    # would break `hubzoid doctor --json`: the error below says it instead.
+    litellm.suppress_debug_info = True
     try:
         litellm.get_llm_provider(eff.model)
     except Exception:  # noqa: BLE001 — LiteLLM names no provider for it

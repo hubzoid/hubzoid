@@ -678,6 +678,22 @@ def _model(hub: Path, model: str | None = None) -> Check:
                  f"{model}: missing {', '.join(missing) or 'provider credentials'}", missing)
 
 
+def _codex_model(model: str) -> Check:
+    """``model.credentials`` for a ``codex-local`` model: the same login checks
+    as ``runtime.codex_login``, not a LiteLLM key."""
+    from . import logins
+    from .factory_codex import REVIEWED_CODEX_VERSIONS, codex_login
+
+    login = codex_login()
+    if login and login.signed_in and not login.problem:
+        return Check("model.credentials", "ok", f"{model}: signed in ({logins.describe(login)})")
+    if login and login.problem:
+        return Check("model.credentials", "fail", f"{model}: {logins.problem(login)} Run `{login.fix}`")
+    return Check("model.credentials", "fail",
+                 f"{model}: install Codex CLI {' or '.join(REVIEWED_CODEX_VERSIONS)} (or set "
+                 "HUBZOID_CODEX_BIN to one) and complete file-backed codex login as the service user")
+
+
 def _guardrail_model(hub: Path) -> Check | None:
     """``guardrails.model``: whether the model that runs the prompt injection
     and moderation checks has a key. None when no model check is on, or the
@@ -694,11 +710,21 @@ def _guardrail_model(hub: Path) -> Check | None:
         return None
     if cfg is None or not cfg.model_checks:
         return None
+    from . import bedrock
+
     model = guardrails.checker_model_id(hub, cfg)
     mine, hubs = runtime_lib.classify(model), runtime_lib.effective_model(hub)
-    if mine.engine != "litellm" and (mine.engine, mine.provider) == (hubs.engine, hubs.provider):
+    covered = (model == hubs.model
+               # the same Claude sign-in
+               or (mine.engine == hubs.engine == "claude" and mine.provider == hubs.provider == "subscription")
+               # a Bedrock tier, checked with the hub's tiers (`bedrock_used_tiers`)
+               or (mine.provider == hubs.provider == "bedrock" and mine.engine == hubs.engine == "claude"
+                   and bedrock.inner(model).lower() in bedrock.TIERS)
+               # the same Codex login, which runtime.codex_login checks
+               or mine.engine == hubs.engine == "codex")
+    if covered:
         return None
-    check = _model(hub, model)
+    check = _codex_model(model) if mine.engine == "codex" else _model(hub, model)
     return dataclasses.replace(check, id="guardrails.model", summary=f"Guardrail checks run on {check.summary}")
 
 

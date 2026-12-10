@@ -65,7 +65,8 @@ All notable changes to Hubzoid. Versions follow the package version in
   prompt injection and moderation check, and with `on_error: allow` every
   message went through unchecked. The hub now refuses to start and names the
   full id to write. `hubzoid doctor` adds a `guardrails.model` row when the
-  checking model needs its own key, and checks a Bedrock hub's checking tier.
+  checking model needs its own key or Codex login, and checks a Bedrock hub's
+  checking tier.
   [Choose the checking model](docs/guardrails.md#choose-the-checking-model)
   says which names work on which hub, and why a small model keeps replies fast.
 

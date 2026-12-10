@@ -52,6 +52,8 @@ def test_the_guardrail_model_is_checked_when_it_needs_its_own_key(hub, monkeypat
     monkeypatch.setenv("MODEL", "openai/gpt-5")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")                 # gitleaks:allow
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    _guard(hub)
+    assert doctor._guardrail_model(hub) is None                     # the hub's own model: model.credentials
     _guard(hub, "anthropic/claude-haiku-4-5")
     c = doctor._guardrail_model(hub)
     assert c.id == "guardrails.model" and c.status == "fail" and "ANTHROPIC_API_KEY" in c.summary
@@ -62,10 +64,35 @@ def test_the_guardrail_model_is_checked_when_it_needs_its_own_key(hub, monkeypat
     assert doctor._guardrail_model(hub) is None
 
 
-def test_a_bedrock_hub_checks_the_guardrail_tier(hub, monkeypatch):
+def test_a_codex_checking_model_has_its_login_checked(hub, monkeypatch):
+    from hubzoid import factory_codex
+    from hubzoid.logins import Login
+
+    monkeypatch.setenv("MODEL", "openai/gpt-5")
+    _guard(hub, "codex-local")
+    c = doctor._guardrail_model(hub)                                # no codex login (tests/conftest.py)
+    assert c.id == "guardrails.model" and c.status == "fail" and "Codex CLI" in c.summary
+    monkeypatch.setattr(factory_codex, "codex_login",
+                        lambda: Login("codex-local", True, problem="not_file_backed", fix="codex login --file"))
+    c = doctor._guardrail_model(hub)
+    assert c.status == "fail" and "codex login --file" in c.summary
+    monkeypatch.setattr(factory_codex, "codex_login", lambda: Login("codex-local", True, "chatgpt", "plus"))
+    assert doctor._guardrail_model(hub).status == "ok"
+    monkeypatch.setenv("MODEL", "codex-local")
+    assert doctor._guardrail_model(hub) is None                     # runtime.codex_login covers it
+
+
+def test_a_bedrock_hub_checks_the_guardrail_tier_or_its_own_id(hub, monkeypatch):
+    from hubzoid import bedrock
+
     monkeypatch.setenv("MODEL", "bedrock/sonnet")
     _guard(hub)
     assert doctor.bedrock_used_tiers(hub) == {"haiku"}             # the checks' default tier
+    assert doctor._guardrail_model(hub) is None                     # model.credentials checks that tier
+    monkeypatch.setattr(bedrock, "check", lambda model, used_tiers=None: [("fail", f"{model} not found")])
+    _guard(hub, "bedrock/anthropic.claude-does-not-exist")
+    c = doctor._guardrail_model(hub)
+    assert c.id == "guardrails.model" and c.status == "fail" and "claude-does-not-exist not found" in c.summary
 
 
 def test_backup_age(monkeypatch):
