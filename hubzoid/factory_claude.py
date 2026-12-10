@@ -248,14 +248,19 @@ class PrivateMcpConfig:
         self.close()
 
 
-def tool_free_options(system: str, model_pin: str | None = None, model: str | None = None):
+def tool_free_options(system: str, model_pin: str | None = None, model: str | None = None,
+                      effort: str | None = None):
     """One plain model turn: no tools, no MCP servers, no settings, one turn.
     Used by `hub.call_llm` on claude-local and the eval judge. `model` is the
-    call's own model setting, which decides whether an inherited key is blanked."""
+    call's own model setting, which decides whether an inherited key is blanked.
+    `effort` becomes a thinking budget, as REASONING_EFFORT does for agent turns."""
     opts: dict[str, Any] = dict(
         system_prompt=system, tools=[], allowed_tools=[], mcp_servers={},
         setting_sources=[], max_turns=1,
     )
+    budget = reasoninglib.claude_thinking_budget(effort)
+    if budget is not None:
+        opts["max_thinking_tokens"] = budget
     if model_pin is not None:
         opts["model"] = model_pin
     child_env = _child_env(model)
@@ -1842,7 +1847,8 @@ class ClaudeRuntime:
 
 async def claude_complete(prompt: str, *, system: str | None = None,
                           model_setting: str | None = None, hub_dir: Path | None = None,
-                          output_schema: dict | None = None) -> tuple[str, dict]:
+                          output_schema: dict | None = None,
+                          effort: str | None = None) -> tuple[str, dict]:
     """One tool-free, single-turn Claude call for `hub.call_llm` on claude-local.
 
     No tools, no MCP servers (strictly: not even the host account's), no
@@ -1858,7 +1864,8 @@ async def claude_complete(prompt: str, *, system: str | None = None,
     pin = _validate_model_pin(_parse_model_pin(model_setting), hub="call_llm",
                               bedrock=(model_setting or "").lower().startswith("bedrock/"))
     options = tool_free_options(
-        system or "You are a precise assistant. Answer the request directly.", pin, model_setting)
+        system or "You are a precise assistant. Answer the request directly.", pin, model_setting,
+        effort=effort)
     if output_schema is not None:
         import dataclasses
 

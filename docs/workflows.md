@@ -84,7 +84,7 @@ checks every workflow file loads.
 
 | Call | What it does | Retried |
 |---|---|---|
-| `hub.call_llm(prompt, *, response_format="text", response_model=None, model=None, system=None)` | One model call with no tools. Returns text; with `response_format="json"` a dict (the reply must be a JSON object); with a Pydantic `response_model` a validated instance. | Once, since it has no side effects |
+| `hub.call_llm(prompt, *, response_format="text", response_model=None, model=None, system=None, effort=None)` | One model call with no tools. Returns text; with `response_format="json"` a dict (the reply must be a JSON object); with a Pydantic `response_model` a validated instance. `effort` (`low`, `medium` or `high`) sets this call's reasoning effort, mapped per engine as `REASONING_EFFORT` is for chat; unset, the model's own default. | Once, since it has no side effects |
 | `hub.call_agent(task, *, response_model=None)` | The hub's full agent, with its tools, skills and knowledge. | Only with `agent_max_attempts: N` in `workflows/settings.yaml`, since a retry can repeat a write |
 | `hub.call_jev(state, questions, *, model="typesafe/jev-1.13")` | Experimental. Typed decisions from TypeSafe's Jev through OpenRouter: see [Decisions with Jev](#decisions-with-jev). Needs `JEV_OPENROUTER_API_KEY`. | Rate limits, server errors and timeouts: once |
 

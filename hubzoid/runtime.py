@@ -897,8 +897,10 @@ def complete_once(hub_dir, spec: dict, *, subject: str | None = None,
     """One tool-free model call: the seam behind a workflow's `hub.call_llm`.
 
     `spec` is plain data (so a DBOS step can checkpoint it): prompt, system,
-    model (default: the hub's model), response_format ("text" or "json") and an
-    optional JSON Schema. LiteLLM models use their JSON mode; claude-local runs a
+    model (default: the hub's model), response_format ("text" or "json"), an
+    optional JSON Schema and an optional reasoning ``effort`` (low, medium or
+    high: Codex's effort, a Claude thinking budget, LiteLLM's
+    ``reasoning_effort``; unset passes nothing). LiteLLM models use their JSON mode; claude-local runs a
     single turn with no tools. Both get the same instruction and the same
     tolerant parsing. Returns {"text", "json", "model"} and records a usage row
     (`surface`, `kind` and `chat_id` label it: the web app's conversation
@@ -925,6 +927,8 @@ def complete_once(hub_dir, spec: dict, *, subject: str | None = None,
     prompt = spec["prompt"] + (structured.json_instruction(spec.get("schema")) if want_json and not native else "")
     path_used = "native" if native else ("prompted" if want_json else None)
     system = spec.get("system")
+    from . import reasoning
+    effort = reasoning.normalize(spec.get("effort"))
     from .workflows.deadlines import remaining
     budget = min(float(spec.get("timeout", 120)), remaining(120))
     async def bounded(coro):
@@ -946,7 +950,7 @@ def complete_once(hub_dir, spec: dict, *, subject: str | None = None,
             from .factory_codex import CodexRuntime
             async def codex_complete():
                 rt = CodexRuntime(name="workflow", instructions=system or "Answer the user's request.",
-                                  registry={}, model_setting=model_id, tool_mode="off")
+                                  registry={}, model_setting=model_id, tool_mode="off", effort=effort)
                 with _request_ctx.chat_scope(None):
                     answer = await rt.run(prompt)
                     measured = _request_ctx.drain_usage()
@@ -958,7 +962,8 @@ def complete_once(hub_dir, spec: dict, *, subject: str | None = None,
             from .factory_claude import claude_complete
 
             text, usage = asyncio.run(bounded(claude_complete(prompt, system=system, model_setting=model_id,
-                                                              hub_dir=hub_dir, output_schema=schema)))
+                                                              hub_dir=hub_dir, output_schema=schema,
+                                                              effort=effort)))
             if native and usage.get("structured") != "native":
                 raise AgentRunError("The model returned no structured output for the requested schema.")
         else:
@@ -971,6 +976,8 @@ def complete_once(hub_dir, spec: dict, *, subject: str | None = None,
             bound = budgets.output_bound(model_id, prompt + (system or ""))
             if bound is not None:
                 kwargs["max_tokens"] = bound      # what the dollar limit still allows
+            if effort:
+                kwargs["reasoning_effort"] = effort
             if schema is not None:
                 kwargs["response_format"] = {"type": "json_schema",
                                              "json_schema": {"name": "result", "schema": schema}}

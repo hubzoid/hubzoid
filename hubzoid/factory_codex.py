@@ -120,7 +120,36 @@ def _codex() -> tuple[str, str]:
             f"npm install --prefix ~/.hubzoid/codex @openai/codex@{_newest_reviewed()}, then set "
             f"{_CODEX_BIN_ENV}=~/.hubzoid/codex/node_modules/.bin/codex. Other versions wait for a "
             f"tool-isolation review.")
+    _check_code_mode_host(binary)
     return binary, version
+
+
+_CODE_MODE_HOST = "codex-code-mode-host"
+
+
+def _check_code_mode_host(binary: str) -> None:
+    """Hubzoid turns on Codex's code mode host, a separate binary Codex runs
+    from beside its own. Without it every tool call fails inside Codex, before
+    any Hubzoid tool runs. The npm package ships it (the `codex` on PATH is then
+    a launcher script), so only a native binary installed on its own is checked."""
+    path = Path(binary)
+    real = path.resolve()
+    try:
+        with open(real, "rb") as fh:
+            head = fh.read(2)
+    except OSError:
+        return
+    if head == b"#!" or real.suffix in (".js", ".cmd", ".ps1"):
+        return
+    name = _CODE_MODE_HOST + (".exe" if real.suffix.lower() == ".exe" else "")
+    for folder in dict.fromkeys((real.parent, path.parent)):
+        host = folder / name
+        if host.is_file() and (os.name == "nt" or os.access(host, os.X_OK)):
+            return
+    raise RuntimeError(
+        f"{name} is missing next to {real}. Codex runs it for tool calls, so without it every "
+        f"tool call fails. Install it from the same Codex release ({_CODE_MODE_HOST}-<target>.tar.gz) "
+        f"into {real.parent}, or install Codex with npm, which includes it.")
 
 
 def _newest_reviewed() -> str:
@@ -523,6 +552,12 @@ class CodexRuntime:
                         # Not offered to this caller: answered like an unknown tool
                         # and not shown, so its existence is not disclosed.
                         result, success = "Tool is not available in this hub.", False
+                        # Logged as a refusal, as the Claude runtime logs it.
+                        from . import audit_log
+                        if audit_log.enabled():
+                            tool_name = f"{p['namespace']}.{name}" if p.get("namespace") else str(name or "")
+                            audit_log.tool_call(tool=tool_name, hub_dir=self.hub_dir, decision="deny",
+                                                reason="not offered", arguments=arguments)
                     else:
                         from agents import RunConfig
                         from agents.tool_context import ToolContext

@@ -6,6 +6,7 @@ switch and no account sync. A deployment that still needs Open WebUI stays on
 the 1.x line (`pip install "hubzoid<2"`). The sections for 1.x releases below
 describe those releases as they were.
 
+- [Upgrading to 2.2.3](#upgrading-to-223)
 - [Upgrading to 2.2.1](#upgrading-to-221)
 - [Upgrading to 2.2.0](#upgrading-to-220)
 - [Templates moved out of the package](#templates-moved-out-of-the-package)
@@ -17,6 +18,17 @@ describe those releases as they were.
 - [Upgrading to 1.2: MCP connectors in the Console](#upgrading-to-12-mcp-connectors-in-the-console)
 - [Upgrading to 1.1 from 1.0.x](#upgrading-to-11-from-10x)
 - [Upgrading to 1.0.1 from 0.9.x](#upgrading-to-101-from-09x)
+
+## Upgrading to 2.2.3
+
+There is no 2.2.2. No database change. Upgrade the package and restart.
+
+| What changes | What to do |
+|---|---|
+| **`http_get` reaches public addresses only.** A private, local or link-local address is refused, also after a redirect, and `HTTP_ALLOWLIST` alone no longer lets it reach one. `HTTP_ALLOWLIST` now applies to every redirect. | List an intranet or `localhost` host `http_get` must still reach in `HUBZOID_HTTP_GET_PRIVATE_HOSTS` as well. Add any domain an allowed site redirects to (a CDN, a sign-in host) to `HTTP_ALLOWLIST`. |
+| **A guardrail `model` the hub cannot run stops the hub** instead of turning the checks off. | Run `hubzoid doctor`. If the hub refuses to start, write the full model id it names in the guardrail's `model`. |
+| **`hubzoid deploy init aws` is no longer in the package.** | Write the files with the 2.2.1 release: `uvx hubzoid==2.2.1 deploy init aws . --image <image>` ([docs/deploy/aws.md](deploy/aws.md)). |
+| **Codex needs `codex-code-mode-host` next to a `codex` binary installed on its own.** An npm install includes it. | In a custom image that copies the `codex` binary from a Codex release, copy `codex-code-mode-host` from the same release next to it. |
 
 ## Upgrading to 2.2.1
 

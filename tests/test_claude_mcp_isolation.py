@@ -157,6 +157,10 @@ def test_call_llm_is_tool_free(monkeypatch):
     assert text == '{"ok": true}'
     _assert_tool_free(seen["options"])
     assert seen["options"].model == "haiku"
+    assert seen["options"].max_thinking_tokens is None
+    asyncio.run(factory_claude.claude_complete("edit it", model_setting="claude-local/haiku", effort="medium"))
+    _assert_tool_free(seen["options"])
+    assert seen["options"].max_thinking_tokens == 12_000    # REASONING_EFFORT's medium budget
 
 
 def test_eval_judge_is_tool_free(monkeypatch):

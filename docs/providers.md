@@ -87,7 +87,10 @@ What works and the limits:
   and is not a bill for subscription usage.
 - The base Docker image does not install or sign in to Codex. To use Codex in
   containers, add the pinned CLI and a service account login in a custom image.
-  API providers are the simpler container setup.
+  Installing it with npm includes everything. If you copy the `codex` binary
+  from a Codex release instead, put `codex-code-mode-host` from the same
+  release next to it: Codex runs it for tool calls, and Hubzoid refuses to
+  start Codex without it. API providers are the simpler container setup.
 
 Codex can also use a hub as an [MCP client](mcp-server.md), whatever runtime the
 hub uses. No client plugin is needed. `codex -p` selects a CLI profile. Hubzoid
