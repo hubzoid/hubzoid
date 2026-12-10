@@ -75,6 +75,34 @@ def test_load_reads_the_main_agent_and_names_the_file(tmp_path):
         guardrails.load(bad)
 
 
+@pytest.mark.parametrize("hub_model,name,runs_on", [
+    ("claude-local", None, "claude-local/haiku"),          # Haiku by default on a Claude hub
+    ("claude-local", "sonnet", "claude-local/sonnet"),
+    ("claude-local", "openai/gpt-5-mini", "openai/gpt-5-mini"),
+    ("openai/gpt-5", None, "openai/gpt-5"),                # elsewhere the hub's own model
+    ("openai/gpt-5", "gpt-5-mini", "gpt-5-mini"),
+    ("openai/gpt-5", "anthropic/claude-haiku-4-5", "anthropic/claude-haiku-4-5"),
+])
+def test_the_checking_model_can_be_chosen(tmp_path, monkeypatch, hub_model, name, runs_on):
+    monkeypatch.setenv("MODEL", hub_model)
+    hub = _hub(tmp_path, "guardrails:\n  prompt_injection: block\n" + (f"  model: {name}\n" if name else ""))
+    assert guardrails.checker_model_id(hub, guardrails.load(hub)) == runs_on
+
+
+@pytest.mark.parametrize("hub_model", ["openai/gpt-5", "codex-local"])
+def test_a_model_the_hub_cannot_route_stops_the_hub(tmp_path, monkeypatch, hub_model):
+    # A bare tier is a Claude name: on any other hub every check would fail and,
+    # with on_error: allow, the hub would run unchecked.
+    monkeypatch.setenv("MODEL", hub_model)
+    hub = _hub(tmp_path, "guardrails:\n  prompt_injection: block\n  model: haiku\n")
+    with pytest.raises(ValueError, match="AGENTS.md: guardrails: model haiku is not a model this hub can run"):
+        guardrails.load(hub)
+    assert guardrails.load_quiet(hub) is None
+    # Personal data alone makes no model call, so the name is not looked at.
+    pii = _hub(tmp_path / "p", "guardrails:\n  personal_data: redact\n  model: haiku\n")
+    assert guardrails.load(pii).personal_data == "redact"
+
+
 def test_a_sub_agent_cannot_set_guardrails(tmp_path):
     from hubzoid.loaders.agents import load_subagents
 

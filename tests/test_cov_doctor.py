@@ -40,6 +40,34 @@ def test_runner_checks(hub, monkeypatch):
     assert checks["runner.timeouts"].status == "fail" and checks["runner.timeouts"].detail == ["digest"]
 
 
+def _guard(hub, model=None):
+    (hub / "AGENTS.md").write_text("---\nname: desk\nguardrails:\n  prompt_injection: block\n"
+                                   + (f"  model: {model}\n" if model else "") + "---\nx")
+
+
+def test_the_guardrail_model_is_checked_when_it_needs_its_own_key(hub, monkeypatch):
+    monkeypatch.setenv("MODEL", "claude-local")
+    _guard(hub)
+    assert doctor._guardrail_model(hub) is None                     # Haiku on the hub's own sign-in
+    monkeypatch.setenv("MODEL", "openai/gpt-5")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")                 # gitleaks:allow
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    _guard(hub, "anthropic/claude-haiku-4-5")
+    c = doctor._guardrail_model(hub)
+    assert c.id == "guardrails.model" and c.status == "fail" and "ANTHROPIC_API_KEY" in c.summary
+    assert c.summary.startswith("Guardrail checks run on anthropic/claude-haiku-4-5")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")          # gitleaks:allow
+    assert doctor._guardrail_model(hub).status == "ok"
+    _guard(hub, "haiku")                                            # refused: the runtime.build row says why
+    assert doctor._guardrail_model(hub) is None
+
+
+def test_a_bedrock_hub_checks_the_guardrail_tier(hub, monkeypatch):
+    monkeypatch.setenv("MODEL", "bedrock/sonnet")
+    _guard(hub)
+    assert doctor.bedrock_used_tiers(hub) == {"haiku"}             # the checks' default tier
+
+
 def test_backup_age(monkeypatch):
     monkeypatch.delenv("HUBZOID_BACKUPS", raising=False)   # tests/conftest.py turns them off by default
     now = time.time()

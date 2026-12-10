@@ -190,9 +190,40 @@ def load(hub_dir: Path) -> Config | None:
 
     spec = load_main(Path(hub_dir)).spec
     try:
-        return parse(spec.guardrails)
+        cfg = parse(spec.guardrails)
+        if cfg is not None:
+            _check_model_name(Path(hub_dir), cfg)
+        return cfg
     except ValueError as exc:
         raise ValueError(f"{Path(hub_dir) / 'AGENTS.md'}: {exc}") from None
+
+
+def _check_model_name(hub_dir: Path, cfg: Config) -> None:
+    """Refuse a ``model`` this hub cannot route, such as a bare ``haiku`` on a
+    hub whose own model is an OpenAI one: every check would fail, and with
+    ``on_error: allow`` the hub would run unchecked. Whether its key is set
+    is `hubzoid doctor`'s ``guardrails.model`` row."""
+    if not cfg.model or not cfg.model_checks:
+        return
+    from . import runtime as runtime_lib
+
+    try:
+        eff = runtime_lib.effective_model(hub_dir, cfg.model)
+        hub_model = runtime_lib.follow_hub(hub_dir)
+    except Exception:  # noqa: BLE001 — an unreadable hub model is reported where it is built
+        return
+    if eff.engine != "litellm":
+        return
+    import litellm
+
+    try:
+        litellm.get_llm_provider(eff.model)
+    except Exception:  # noqa: BLE001 — LiteLLM names no provider for it
+        raise ValueError(
+            f"guardrails: model {cfg.model} is not a model this hub can run (its own model is {hub_model}). "
+            "A bare opus, sonnet or haiku works on a claude-local or Bedrock hub. Elsewhere, write the "
+            "full id, for example openai/gpt-5-mini or anthropic/claude-haiku-4-5, with its key in the "
+            "hub's .env") from None
 
 
 def load_quiet(hub_dir: Path) -> Config | None:
@@ -476,6 +507,14 @@ def checker_model(hub_dir: Path, cfg: Config) -> str | None:
     except Exception:  # noqa: BLE001 — fall back to the hub's own model
         return None
     return "haiku" if eff.engine == "claude" else None
+
+
+def checker_model_id(hub_dir: Path, cfg: Config) -> str:
+    """The full id of the model that runs the checks, as the call resolves
+    it against the hub's own model (``haiku`` -> ``claude-local/haiku``)."""
+    from . import runtime as runtime_lib
+
+    return runtime_lib.follow_hub(Path(hub_dir), checker_model(hub_dir, cfg))
 
 
 def classify(hub_dir: Path, text: str, cfg: Config, *, subject: str | None, surface: str,

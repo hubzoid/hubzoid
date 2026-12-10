@@ -59,6 +59,16 @@ All notable changes to Hubzoid. Versions follow the package version in
 - **`examples/embed-agui`** moved out of the main tree; docs link to it at the
   v2.2.1 tag. It was never part of the package or the image.
 
+### Fixed
+- **A guardrail `model` the hub cannot run stops the hub instead of turning
+  the checks off.** A bare `haiku` on an OpenAI or Codex hub failed every
+  prompt injection and moderation check, and with `on_error: allow` every
+  message went through unchecked. The hub now refuses to start and names the
+  full id to write. `hubzoid doctor` adds a `guardrails.model` row when the
+  checking model needs its own key, and checks a Bedrock hub's checking tier.
+  [Choose the checking model](docs/guardrails.md#choose-the-checking-model)
+  says which names work on which hub, and why a small model keeps replies fast.
+
 ## [2.2.1]
 
 Fixes from the 2.2.0 review. Suggesting learnings now needs a grant, the
