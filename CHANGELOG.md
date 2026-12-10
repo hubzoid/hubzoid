@@ -69,6 +69,28 @@ All notable changes to Hubzoid. Versions follow the package version in
   checking tier.
   [Choose the checking model](docs/guardrails.md#choose-the-checking-model)
   says which names work on which hub, and why a small model keeps replies fast.
+- **Evals on OpenAI reasoning models.** The judge asked for `temperature=0`,
+  which gpt-5 and the o-series refuse, so every judged case on them reported a
+  judge error. The judge now drops settings a model does not take.
+- **`hubzoid doctor` in the wrong folder.** Run where there is no `AGENTS.md`,
+  doctor now reports one failure that names the hubs it finds nearby (or
+  `hubzoid init`) and exits 2, instead of a list of follow-on failures.
+- **`hubzoid doctor --json`** no longer starts with LiteLLM's provider banner
+  when `MODEL` names a provider LiteLLM does not know. That model now fails
+  `model.credentials` with the fix, instead of passing.
+- **Ollama in doctor.** `ollama/` and `ollama_chat/` models pass without
+  `OLLAMA_API_BASE`, as they run with LiteLLM's default address.
+
+### Changed
+- **Doctor names the fix.** Failed checks carry a `fix` (also in `--json`),
+  printed as a `Fix:` line: which key to add to which `.env`, or how to sign in.
+- **Usage data says why a first run failed.** A failed `doctor` sends the ids
+  of the checks that failed and `not_a_hub`, `checks_failed` or
+  `evals_pending`. A failed eval run sends case counts and whether a case
+  broke, the judge broke or answers fell short. A command whose last events
+  are already being sent waits up to 1.5 s at exit, so its own count is not
+  lost. More LiteLLM providers are named instead of left out. See
+  [docs/telemetry.md](docs/telemetry.md).
 
 ## [2.2.1]
 

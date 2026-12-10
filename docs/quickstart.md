@@ -281,4 +281,7 @@ installation. Installing from PyPI tests the published version instead.
 - **The port is busy:** each running hub needs a unique public port **and**
   bridge port: `hubzoid run my-hub --port 3090 --bridge-port 8001`.
   `--port` alone does not change the bridge's default port, 8000.
-- **Configuration issue:** `hubzoid doctor my-hub` reports loader and setup errors.
+- **Configuration issue:** `hubzoid doctor my-hub` reports loader and setup errors,
+  each with a `Fix:` line naming the next step. Run it on the hub folder (the one
+  with `AGENTS.md`), not the folder above it: elsewhere it says which hubs it
+  found and exits 2.

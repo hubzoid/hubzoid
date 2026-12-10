@@ -20,7 +20,11 @@ TRIGGERS = ("chat", "schedule", "manual", "event", "mcp", "eval", "api", "tool",
 SURFACES = ("web", "api", "slack", "whatsapp", "telegram", "email", "mcp", "workflow", "github")
 RUNTIMES = ("claude-local", "codex-local", "litellm", "bedrock")
 PROVIDERS = ("anthropic", "openai", "openrouter", "bedrock", "azure", "gemini", "vertex_ai", "groq",
-             "mistral", "deepseek", "xai", "ollama", "together_ai", "fireworks_ai")
+             "mistral", "deepseek", "xai", "ollama", "together_ai", "fireworks_ai",
+             # LiteLLM prefixes builders use for local and other hosted models
+             "ollama_chat", "lm_studio", "hosted_vllm", "litellm_proxy", "cerebras", "sambanova",
+             "nvidia_nim", "perplexity", "huggingface", "dashscope", "moonshot", "zai", "cohere",
+             "deepinfra", "github_copilot")
 MODEL_KINDS = ("claude-local", "codex-local", "openrouter", "anthropic", "openai", "bedrock")
 MILESTONES = ("installed", "first_run", "first_answer", "first_answer_own_material",
               "first_correction_saved", "first_schedule_ran", "first_teammate_added")
@@ -35,7 +39,9 @@ CALLERS = ("claude_code", "codex", "cursor", "vscode", "terminal")
 STOP_REASONS = ("stopped",)
 
 # Field kinds: ("enum", values) · "bool" · "count" · "seconds" · "uuid" · "version"
-# · "day" · "code_location" · ("list", {field: kind}) for a list of small records.
+# · "day" · "code_location" · "check_ids" (doctor check ids such as ``hub.agents_md``:
+# names fixed in Hubzoid's code, never a hub's content) · ("list", {field: kind}) for a
+# list of small records.
 COMMON: dict[str, object] = {
     "schema": "count",
     "hubzoid_version": "version",
@@ -67,6 +73,7 @@ EVENTS: dict[str, dict[str, object]] = {
         "error_type": "error_type",
         "error_where": "code_location",
         "error_line": "count",
+        "failed_checks": "check_ids",
         "caller": ("enum", CALLERS),
         **FOLD,
         "model_kind": ("enum", MODEL_KINDS),
@@ -110,6 +117,10 @@ EVENTS: dict[str, dict[str, object]] = {
         "error_where": "code_location",
         "error_line": "count",
         "tool_calls": "count",
+        "cases": "count",
+        "cases_failed": "count",
+        "cases_errored": "count",
+        "judge_errors": "count",
         **FOLD,
     },
     "hub_stopped": {
@@ -151,6 +162,23 @@ _MAX_SECONDS = 366 * 24 * 3600  # a day's folded total can pass a week
 _MODEL = re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,79}$")  # only ids from the public table pass
 _MAX_COUNT = 10_000_000
 _MAX_LIST = 50
+# Every doctor check id Hubzoid's code defines (hubzoid/doctor.py; a test keeps
+# them in step). A check a hub names itself (an eval case, a hub.manifest.yaml
+# probe) goes as its kind only. Any other id goes as "other".
+DOCTOR_CHECKS = frozenset({
+    "access.restricted", "access.who", "agents.mode", "auth.bridge_keys", "auth.chat_signin",
+    "auth.google_merge", "backup.age", "config.layers", "connectors.files", "data.dir", "db.hub",
+    "db.network_fs", "db.operational", "db.read", "deployment.key", "deps.sqlite", "deps.versions",
+    "evals.quality", "exposure.bind", "exposure.local_mode", "files.s3", "get_started", "guardrails.model",
+    "hub.agents_md", "hub.dir", "hub.env", "identity.resolver", "learning.store", "mcp.access_group", "model.credentials",
+    "runner.config", "runner.timeouts", "runtime.build", "runtime.codex_login", "schedule.tasks",
+    "scheduler.health", "secrets.blank", "secrets.deployment", "secrets.hub", "secrets.missing",
+    "secrets.names", "secrets.overrides", "secrets.restricted", "secrets.store", "settings.files",
+    "settings.values", "telemetry.usage", "tools.legacy_management_flag", "tools.schemas", "ui.mode",
+    "ui.openwebui_data", "ui.openwebui_extra", "ui.retired_setting", "workflows.definitions",
+    "eval.case", "probe.check"})
+_HUB_NAMED = {"eval": "eval.case", "probe": "probe.check"}
+_MAX_CHECKS = 20
 
 
 def fields(event: str) -> dict[str, object]:
@@ -195,6 +223,12 @@ def _value(kind, value):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
             return None
         return round(max(0.0, min(float(value), _MAX_SECONDS)), 1)
+    if kind == "check_ids":
+        if not isinstance(value, (list, tuple)):
+            return None
+        named = [_HUB_NAMED.get(v.split(".", 1)[0], v) for v in value if isinstance(v, str)]
+        ids = [v if v in DOCTOR_CHECKS else "other" for v in named]
+        return list(dict.fromkeys(ids))[:_MAX_CHECKS] or None
     if kind == "code_location":
         text = str(value)
         return text if len(text) <= 160 and _WHERE.match(text) else None

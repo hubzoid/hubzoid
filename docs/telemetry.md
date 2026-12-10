@@ -145,6 +145,7 @@ the hub itself instead.
 | `outcome` | `ok`, `error`, `cancelled` |
 | `error_type` | The error's class name, such as `TimeoutError`, when it comes from Python or a known library. Otherwise `other` |
 | `error_where`, `error_line` | Where in Hubzoid's own code the error surfaced, such as `hubzoid.workflows.runtime:start` and `212`. With the version, this points at one line of Hubzoid's public source. Never the error message |
+| `failed_checks` | `doctor` only: the ids of the checks that failed, such as `hub.agents_md` or `model.credentials`. Only ids from Hubzoid's own list of checks are sent; anything else is sent as `other`. A check the hub names itself is sent by its kind only: `eval.case` for an eval case, `probe.check` for a `hub.manifest.yaml` probe. With it, `error_type` is `not_a_hub` (the folder has no AGENTS.md), `checks_failed` or `evals_pending` |
 | `caller` | What started the command: `claude_code`, `codex`, `cursor`, `vscode`, `terminal` or `other` |
 | `model_kind` | `init` only: `claude-local`, `codex-local`, `openrouter`, `anthropic`, `openai`, `bedrock` or `other` |
 | `key_saved` | `init` only: whether a provider key was saved. Never the key |
@@ -185,6 +186,7 @@ for a person is counted when it finishes.
 | `error_type` | As in `cli_command`, or a fixed failure kind such as `rate_limit` |
 | `error_where`, `error_line` | As in `cli_command` |
 | `tool_calls` | Chat only: how many tool calls the answer made. Never which tools |
+| `cases`, `cases_failed`, `cases_errored`, `judge_errors` | Eval runs only: how many cases ran, did not pass, broke while running, or had a judge that could not grade them. A failed eval run's `error_type` is then `case_error`, `judge_error` or `cases_failed`. Never a case's name, answer or reason |
 | `count`, `seconds_max` | Folded repeats only (see above) |
 
 ### `hub_stopped`
@@ -244,7 +246,7 @@ Events go to `https://telemetry.hubzoid.com`, a PostHog project run by the
 Hubzoid team. The project works out a rough location, then discards IP
 addresses, postal codes and coordinates. No person profiles are made. Sending happens on a background thread with a
 3 second limit and no retries: a slow or failing destination never slows or
-stops Hubzoid. A command waits at most half a second at exit, a server at most
+stops Hubzoid. A command waits at most half a second at exit (a second and a half when its last events are already being sent), a server at most
 two seconds.
 
 To send the events to your own PostHog instead, set

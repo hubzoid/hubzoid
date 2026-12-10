@@ -407,8 +407,23 @@ def test_slow_destination_bounded_exit_wait(home, monkeypatch):
         monkeypatch.setenv("HUBZOID_TELEMETRY_URL", slow.url)
         telemetry.cli_command("doctor")
         started = time.monotonic()
-        telemetry.flush()  # the CLI's exit wait
-        assert time.monotonic() - started < 0.9
+        telemetry.flush()  # the CLI's exit wait: longer while a post is under way, still bounded
+        assert time.monotonic() - started < sender.EXIT_WAIT_POSTING + 0.4
+    finally:
+        slow.close()
+
+
+def test_exit_wait_covers_the_count_behind_a_post(home, monkeypatch):
+    """An eval run posts its result first; the command's own count, queued at
+    exit behind that post, still goes out on a slow (not stuck) link."""
+    slow = Collector(delay=0.6)
+    try:
+        monkeypatch.setenv("HUBZOID_TELEMETRY_URL", slow.url)
+        telemetry.run_finished(None, kind="eval", trigger="cli", outcome="ok")
+        time.sleep(0.1)  # its post is under way
+        telemetry.cli_command("eval", subcommand="run")
+        telemetry.flush()
+        assert [e["event"] for e in slow.events()].count("cli_command") == 1
     finally:
         slow.close()
 
@@ -642,3 +657,21 @@ def test_system_details_from_fixed_lists(monkeypatch):
     props = schema.clean("cli_command", {**got, "hosting": "my-company-cloud", "distro": "acme-linux"})
     assert props["hosting"] == "other" and props["distro"] == "other"
     monkeypatch.setattr(system, "_cached", None)
+
+
+def test_failed_check_ids_are_code_names_only():
+    sent = schema.clean("cli_command", {"command": "doctor", "error_type": "checks_failed",
+                                        "failed_checks": ["hub.agents_md", "model.credentials",
+                                                          "eval.acme-refunds", "eval.acme", "probe.client_acme",
+                                                          "acme.check", "model.client_acme", "Not An Id",
+                                                          "/home/me/hub", "hub.agents_md"]})
+    assert sent["failed_checks"] == ["hub.agents_md", "model.credentials", "eval.case", "probe.check", "other"]
+    assert sent["error_type"] == "checks_failed"
+    assert schema.clean("cli_command", {"failed_checks": "hub.agents_md"}) == {}
+
+
+def test_every_doctor_check_id_is_allowed():
+    """A check added to doctor without its id here would be sent as "other"."""
+    source = (ROOT / "hubzoid" / "doctor.py").read_text()
+    ids = set(re.findall(r'Check\("([a-z_.]+)"', source)) | set(re.findall(r'"((?:db|secrets)\.[a-z_]+)"', source))
+    assert ids and ids <= schema.DOCTOR_CHECKS, ids - schema.DOCTOR_CHECKS

@@ -100,4 +100,6 @@ def test_a_litellm_judge_call_returns_text_and_usage(monkeypatch):
     assert text == '{"score": 8}' and usage["input_tokens"] == 12 and usage["output_tokens"] == 3
     assert usage["cost_usd"] is None and usage["model"] == "openrouter/openai/gpt-x"
     assert seen["temperature"] == 0 and seen["messages"][1] == {"role": "user", "content": "grade this"}
+    # gpt-5 and o-series refuse temperature=0: LiteLLM drops it instead of failing every case
+    assert seen["drop_params"] is True
     assert asyncio.run(judge.ask_model("openrouter/openai/gpt-x", "grade this")) == '{"score": 8}'

@@ -297,3 +297,68 @@ def test_a_public_url_recorded_by_the_gateway_counts(hub, monkeypatch):
     check = doc._local_mode_guard(auth_on=False, hub=hub)
     assert check.status == "warn" and "https://gw.example.org" in check.summary
     assert doc._local_mode_guard(auth_on=False).status == "ok"
+
+
+def test_a_folder_that_is_not_a_hub_names_the_hub_and_says_why(hub, tmp_path, monkeypatch):
+    """The first-run trap: doctor run where the hub is not (the folder init
+    made the hub in, or a clone). One failure with the next step, exit 2,
+    and a usage count that says so, instead of a list of follow-on failures."""
+    monkeypatch.chdir(tmp_path)
+    cli._TELEMETRY_EXTRA.clear()
+    r = CliRunner().invoke(cli.app, ["doctor", "--json"])
+    assert r.exit_code == 2, r.output
+    body = json.loads(r.output)
+    assert [c["id"] for c in body["checks"]] == ["hub.agents_md"]
+    assert "`hubzoid doctor hub`" in body["checks"][0]["fix"]
+    assert cli._TELEMETRY_EXTRA == {"error_type": "not_a_hub", "failed_checks": ["hub.agents_md"]}
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+    r = CliRunner().invoke(cli.app, ["doctor"])
+    assert r.exit_code == 2 and "hubzoid init my-hub" in r.output
+    inside = hub / "knowledge"
+    inside.mkdir()
+    check = doc.not_a_hub(inside)
+    assert str(hub) in check.fix                      # the hub it sits in
+    cli._TELEMETRY_EXTRA.clear()
+
+
+def test_an_unreadable_folder_nearby_does_not_stop_the_search(hub, tmp_path, monkeypatch):
+    """Another user's folder that can be listed but not entered: skip it and
+    still name the hub, instead of raising out of doctor."""
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    real_is_file = type(tmp_path).is_file
+
+    def is_file(self):
+        if self.parent == locked:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_is_file(self)
+
+    monkeypatch.setattr(type(tmp_path), "is_file", is_file)
+    assert doc.hubs_near(tmp_path) == [hub]
+
+
+def test_failed_checks_name_the_fix_and_the_count_says_which(hub, monkeypatch):
+    cli._TELEMETRY_EXTRA.clear()
+    monkeypatch.setenv("MODEL", "gemini/gemini-2.5-flash")
+    for key in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    r = CliRunner().invoke(cli.app, ["doctor", str(hub)])
+    assert r.exit_code == 1
+    assert "missing GEMINI_API_KEY (or GOOGLE_API_KEY)" in r.output and "Fix: Add GEMINI_API_KEY" in r.output
+    assert cli._TELEMETRY_EXTRA == {"error_type": "checks_failed", "failed_checks": ["model.credentials"]}
+    cli._TELEMETRY_EXTRA.clear()
+
+
+def test_model_checks_for_local_and_unknown_providers(hub, monkeypatch, capsys):
+    monkeypatch.delenv("OLLAMA_API_BASE", raising=False)
+    monkeypatch.setenv("MODEL", "ollama_chat/llama3.1")
+    assert doc._model(hub).status == "ok"             # Ollama needs no key or address
+    monkeypatch.setenv("MODEL", "nosuchprovider/model")
+    check = doc._model(hub)
+    assert check.status == "fail" and "provider-prefixed" in check.fix
+    assert capsys.readouterr().out == ""              # LiteLLM's banner never reaches `--json` stdout
+    monkeypatch.setenv("MODEL", "codex-local")
+    assert doc._model(hub).status == "ok"             # its login is runtime.codex_login's check

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -82,13 +83,43 @@ async def arun_cases(hub_dir: Path, cases: Iterable[EvalCase], *, judge: bool = 
     except BaseException as exc:
         cancelled = isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt))
         telemetry.run_finished(Path(hub_dir), kind="eval", trigger=trigger, surface=None,
+                               model=_hub_model(hub_dir, model),
                                outcome="cancelled" if cancelled else "error",
                                seconds=_time.monotonic() - started, error=None if cancelled else exc)
         raise
     ok = bool(getattr(out[1], "ok", True))
     telemetry.run_finished(Path(hub_dir), kind="eval", trigger=trigger, surface=None,
-                           outcome="ok" if ok else "error", seconds=_time.monotonic() - started)
+                           model=getattr(out[1], "model_id", None) or _hub_model(hub_dir, model),
+                           outcome="ok" if ok else "error", seconds=_time.monotonic() - started,
+                           **_why(out[1], ok))
     return out
+
+
+def _hub_model(hub_dir, override: str | None = None) -> str | None:
+    """The model the hub's agent runs on (MODEL, else AGENTS.md's model), or
+    ``override`` resolved against it. For a run that never built its
+    runtime; a run that did reports the model it was built with."""
+    try:
+        from .. import runtime
+
+        return runtime.follow_hub(Path(hub_dir), override)
+    except Exception:  # noqa: BLE001 - the count goes without a model
+        return override or os.environ.get("MODEL")
+
+
+def _why(suite, ok: bool) -> dict:
+    """Counts and a fixed failure kind for the eval run's usage count, so a
+    failed run says whether a case broke, the judge broke, or answers fell
+    short. Counts only: never a case name, answer or reason."""
+    cases = list(getattr(suite, "cases", None) or [])
+    errored = sum(1 for c in cases if getattr(c, "error", None))
+    judge_errors = sum(1 for c in cases if getattr(getattr(c, "judge", None), "error", None))
+    failed = sum(1 for c in cases if not c.passed)
+    kind = None
+    if not ok:
+        kind = "case_error" if errored else ("judge_error" if judge_errors else "cases_failed")
+    return {"error_type": kind, "cases": len(cases), "cases_failed": failed,
+            "cases_errored": errored, "judge_errors": judge_errors}
 
 
 async def _arun_cases(hub_dir: Path, cases: Iterable[EvalCase], *, judge: bool, run_as: str | None,

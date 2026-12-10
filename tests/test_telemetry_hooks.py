@@ -145,6 +145,7 @@ def test_eval_runs_counted_on_success_and_failure(runs, hub, monkeypatch):
         raise RuntimeError("judge down")
 
     monkeypatch.setattr(suite, "_arun_cases", fine)
+    monkeypatch.delenv("MODEL", raising=False)
     assert asyncio.run(suite.arun_cases(hub, [], trigger="schedule"))[0] == Path("r.json")
     Suite.ok = False
     asyncio.run(suite.arun_cases(hub, [], trigger="ci"))
@@ -153,7 +154,45 @@ def test_eval_runs_counted_on_success_and_failure(runs, hub, monkeypatch):
         asyncio.run(suite.arun_cases(hub, [], trigger="cli"))
     assert [(r["kind"], r["trigger"], r["outcome"]) for r in runs] == [
         ("eval", "schedule", "ok"), ("eval", "ci", "error"), ("eval", "cli", "error")]
-    assert "model" not in runs[0]
+    assert runs[0].get("model") == "claude-local"  # the hub's model, never the suite's agent name
+
+
+def test_failed_eval_run_says_why(runs, hub, monkeypatch):
+    """A failed eval run sends counts and a fixed kind: a case that broke, a
+    judge that could not grade, or answers that fell short. No names."""
+    from hubzoid.evals import suite
+    from hubzoid.evals.results import CaseResult, JudgeResult, SuiteResult
+
+    def judged(score, error=None):
+        return JudgeResult(score=score, threshold=7, error=error)
+
+    def run_with(*cases):
+        async def fake(*a, **kw):
+            return Path("r.json"), SuiteResult(hub="h", cases=list(cases))
+        monkeypatch.setattr(suite, "_arun_cases", fake)
+        asyncio.run(suite.arun_cases(hub, [], trigger="cli"))
+        return runs[-1]
+
+    monkeypatch.setenv("MODEL", "openai/gpt-5-mini")
+    ok = run_with(CaseResult("a", judge=judged(9)))
+    assert (ok["outcome"], ok["error_type"], ok["cases"], ok["cases_failed"]) == ("ok", None, 1, 0)
+    assert ok["model"] == "openai/gpt-5-mini"
+    short = run_with(CaseResult("a", judge=judged(3)), CaseResult("b", judge=judged(9)))
+    assert (short["error_type"], short["cases"], short["cases_failed"], short["judge_errors"]) == \
+        ("cases_failed", 2, 1, 0)
+    judge = run_with(CaseResult("a", judge=judged(0, "UnsupportedParamsError: temperature")))
+    assert (judge["error_type"], judge["judge_errors"]) == ("judge_error", 1)
+    broke = run_with(CaseResult("a", error="TimeoutError"), CaseResult("b", judge=judged(0, "x")))
+    assert (broke["error_type"], broke["cases_errored"], broke["cases_failed"]) == ("case_error", 1, 2)
+    built = SuiteResult(hub="h", cases=[CaseResult("a", judge=judged(9))], model_id="gemini/gemini-2.5-flash")
+    assert run_with(*built.cases)["model"] == "openai/gpt-5-mini"
+    monkeypatch.setattr(suite, "_arun_cases", lambda *a, **kw: _done(built))
+    asyncio.run(suite.arun_cases(hub, [], trigger="cli"))
+    assert runs[-1]["model"] == "gemini/gemini-2.5-flash"   # the model the runtime was built with
+
+
+async def _done(value):
+    return Path("r.json"), value
 
 
 def test_claude_child_gets_off_switch(monkeypatch, tmp_path):
