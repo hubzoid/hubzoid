@@ -70,15 +70,40 @@ async def test_protocol_tool_identity_usage_and_no_environment():
 
 
 @pytest.mark.asyncio
-async def test_unknown_tool_and_native_approval_are_refused():
+async def test_unknown_tool_and_native_approval_are_refused(monkeypatch):
+    from hubzoid import audit_log
+    logged = []
+    monkeypatch.setattr(audit_log, "enabled", lambda env=None: True)
+    monkeypatch.setattr(audit_log, "tool_call", lambda **kw: logged.append(kw))
     proc = Process(events(
-        {"id": 10, "method": "item/tool/call", "params": {"tool": "exec_command", "arguments": {}, "callId": "c"}},
+        {"id": 10, "method": "item/tool/call", "params": {"tool": "exec_command", "arguments": {"cmd": "ls"}, "callId": "c"}},
         {"id": 11, "method": "item/commandExecution/requestApproval", "params": {}},
     ))
     rt = CodexRuntime(name="test", instructions="", registry={})
     _ = [x async for x in rt._exchange(proc, "hi", "/tmp", {})]
     assert next(m for m in proc.messages if m.get("id") == 10)["result"]["success"] is False
     assert "error" in next(m for m in proc.messages if m.get("id") == 11)
+    # Logged as a refusal, as the Claude runtime logs a tool it does not offer (hubzoid#193).
+    assert logged == [{"tool": "exec_command", "hub_dir": None, "decision": "deny",
+                       "reason": "not offered", "arguments": {"cmd": "ls"}}]
+
+
+def test_a_native_codex_needs_its_code_mode_host(tmp_path):
+    from hubzoid.factory_codex import _check_code_mode_host
+    native = tmp_path / "native" / "codex"
+    native.parent.mkdir()
+    native.write_bytes(b"\x7fELF")
+    with pytest.raises(RuntimeError, match="codex-code-mode-host is missing"):
+        _check_code_mode_host(str(native))
+    host = native.parent / "codex-code-mode-host"
+    host.write_bytes(b"\x7fELF")
+    host.chmod(0o755)
+    _check_code_mode_host(str(native))
+    # The npm launcher: the package ships the host next to its own binary.
+    launcher = tmp_path / "npm" / "codex"
+    launcher.parent.mkdir()
+    launcher.write_text("#!/usr/bin/env node\n")
+    _check_code_mode_host(str(launcher))
 
 
 @pytest.mark.asyncio
