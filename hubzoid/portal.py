@@ -748,6 +748,12 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
             raise HTTPException(401, "Sign in to continue.")
         return str(who[0]), normalize(who[1])
 
+    def same_site_viewer(request: Request) -> tuple[str, str]:
+        """Route dependency: a request from this site, then the signed-in
+        person (the order the handlers checked them in)."""
+        _check_same_origin(request)
+        return require_viewer(request)
+
     def person_hub(hub: str) -> tuple[Path, str]:
         key = normalize(hub)
         for h in deployment.hubs(hub_dir):
@@ -766,7 +772,7 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
 
     @router.get("/my")
     @_denied
-    def my(request: Request):
+    def my(request: Request, viewer: tuple[str, str] = Depends(require_viewer)):
         """The signed-in person's own schedules and report links, on every agent.
         `api` is where each agent takes actions (its own bridge in a gateway)."""
         from .artifacts import series as series_lib
@@ -774,7 +780,7 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
         from .workflows import personal
         from .workflows.runtime import input_schemas, title_for, tool_permission
 
-        account, email = require_viewer(request)
+        account, email = viewer
         try:
             is_admin = resolver(request) is not None
         except HTTPException:
@@ -832,11 +838,12 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
 
     @router.get("/my/runs")
     @_denied
-    def my_runs(hub: str, request: Request, run_id: str | None = None):
+    def my_runs(hub: str, request: Request, run_id: str | None = None,
+                viewer: tuple[str, str] = Depends(require_viewer)):
         from .workflows import observe
         from .access.store import USE_HUB
 
-        account, email = require_viewer(request)
+        account, email = viewer
         path, key = person_hub(hub)
         gs = store_for(path)
         if gs.is_suspended(email) or not gs.can(email, key, USE_HUB):
@@ -845,7 +852,7 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
 
     @router.post("/my/runs", status_code=202)
     @_denied
-    def my_run_start(request: Request, payload: MyRun):
+    def my_run_start(request: Request, payload: MyRun, viewer: tuple[str, str] = Depends(same_site_viewer)):
         """Start a "Run for me" report as yourself (``workflows.api_runs``):
         the run the chat tool starts, recorded with ``trigger: "api"``. Read it
         with ``GET /my/runs?hub=&run_id=``. ``Idempotency-Key`` makes a retry
@@ -853,8 +860,7 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
         from .access.store import USE_HUB
         from .workflows import api_runs
 
-        _check_same_origin(request)
-        account, email = require_viewer(request)
+        account, email = viewer
         path, key = person_hub(payload.hub)
         gs = store_for(path)
         if gs.is_suspended(email) or not gs.can(email, key, USE_HUB):
@@ -876,10 +882,11 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
 
     @router.get("/my/schedules/{schedule_id}")
     @_denied
-    def my_schedule_edit(schedule_id: str, hub: str, request: Request):
+    def my_schedule_edit(schedule_id: str, hub: str, request: Request,
+                         viewer: tuple[str, str] = Depends(require_viewer)):
         from .workflows.runtime import input_schemas
 
-        account, email = require_viewer(request)
+        account, email = viewer
         path, key = person_hub(hub)
         s = own_schedule(path, key, schedule_id, email, account)
         schema = input_schemas(path, key).get(s.workflow)
@@ -893,11 +900,11 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
 
     @router.put("/my/schedules/{schedule_id}")
     @_denied
-    def save_my_schedule(schedule_id: str, request: Request, payload: ScheduleEdit):
+    def save_my_schedule(schedule_id: str, request: Request, payload: ScheduleEdit,
+                         viewer: tuple[str, str] = Depends(same_site_viewer)):
         from .workflows import personal
 
-        _check_same_origin(request)
-        account, email = require_viewer(request)
+        account, email = viewer
         path, key = person_hub(payload.hub)
         s = own_schedule(path, key, schedule_id, email, account)
         try:
@@ -910,10 +917,11 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
 
     @router.get("/my/schedules/{schedule_id}/runs")
     @_denied
-    def my_schedule_runs(schedule_id: str, hub: str, request: Request):
+    def my_schedule_runs(schedule_id: str, hub: str, request: Request,
+                         viewer: tuple[str, str] = Depends(require_viewer)):
         from .workflows import observe
 
-        account, email = require_viewer(request)
+        account, email = viewer
         path, key = person_hub(hub)
         found = own_schedule(path, key, schedule_id, email, account)
         return {"runs": observe.schedule_runs(path, found.id)}
@@ -921,13 +929,12 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
     @router.post("/my/schedules/{schedule_id}/{action}")
     @_denied
     def my_schedule_action(schedule_id: str, action: Literal["pause", "resume", "run_now", "stop"],
-                           request: Request, payload: HubAction):
+                           request: Request, payload: HubAction, viewer: tuple[str, str] = Depends(same_site_viewer)):
         """Pause, resume, run now or stop one's own schedule. Run now starts on
         the agent's own engine, so the page sends it to that agent's bridge."""
         from .workflows import control, personal
 
-        _check_same_origin(request)
-        account, email = require_viewer(request)
+        account, email = viewer
         path, key = person_hub(payload.hub)
         found = own_schedule(path, key, schedule_id, email, account)
         try:

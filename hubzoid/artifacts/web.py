@@ -37,7 +37,7 @@ import secrets
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -171,6 +171,12 @@ def build_router(hub_dir) -> APIRouter:
             raise HTTPException(401, "Sign in to view this artifact.")
         return subject
 
+    def same_site_subject(request: Request) -> str:
+        """Route dependency: a request from this site, then the signed-in
+        person (the order the handlers checked them in)."""
+        require_same_origin(request)
+        return api_subject(request)
+
     def meta(art: arts.Artifact, who: str, *, public: bool, base: str | None = None) -> dict:
         base = base or (f"/portal/p/{art.id}" if public else f"/portal/artifacts/{art.id}")
         # The file name ends the content URL: a browser's PDF viewer titles the
@@ -199,14 +205,13 @@ def build_router(hub_dir) -> APIRouter:
     # ---- JSON API (declared first; its paths never match the viewer's) ---------
 
     @router.get("/portal/artifacts/api/{artifact_id}")
-    def api_get(artifact_id: str, request: Request):
-        art, who = load(artifact_id, api_subject(request))
+    def api_get(artifact_id: str, request: Request, subject: str = Depends(api_subject)):
+        art, who = load(artifact_id, subject)
         return meta(art, who, public=False)
 
     @router.post("/portal/artifacts/api/{artifact_id}/audience")
-    def api_audience(artifact_id: str, payload: AudienceRequest, request: Request):
-        require_same_origin(request)
-        subject = api_subject(request)
+    def api_audience(artifact_id: str, payload: AudienceRequest, request: Request,
+                     subject: str = Depends(same_site_subject)):
         art, _ = load(artifact_id, subject)
         try:
             arts.set_audience(hub_dir, art, subject, payload.audience,
@@ -216,9 +221,8 @@ def build_router(hub_dir) -> APIRouter:
         return {"ok": True}
 
     @router.post("/portal/artifacts/api/{artifact_id}/link")
-    def api_link(artifact_id: str, payload: LinkRequest, request: Request):
-        require_same_origin(request)
-        subject = api_subject(request)
+    def api_link(artifact_id: str, payload: LinkRequest, request: Request,
+                 subject: str = Depends(same_site_subject)):
         art, _ = load(artifact_id, subject)
         try:
             if payload.action == "revoke":
@@ -229,9 +233,7 @@ def build_router(hub_dir) -> APIRouter:
             refused(exc)
 
     @router.delete("/portal/artifacts/api/{artifact_id}")
-    def api_delete(artifact_id: str, request: Request):
-        require_same_origin(request)
-        subject = api_subject(request)
+    def api_delete(artifact_id: str, request: Request, subject: str = Depends(same_site_subject)):
         art, _ = load(artifact_id, subject)
         try:
             arts.delete(hub_dir, art, subject)
@@ -345,22 +347,18 @@ def build_router(hub_dir) -> APIRouter:
         return info
 
     @router.get("/portal/series/api/{series_id}")
-    def series_api(series_id: str, request: Request):
-        subject = api_subject(request)
+    def series_api(series_id: str, request: Request, subject: str = Depends(api_subject)):
         found, art, who = series_for(series_id, subject)
         return {"series": series_info(found, subject, reader=False),
                 **meta(art, who, public=False)}
 
     @router.get("/portal/series/api/{series_id}/latest")
-    def series_latest(series_id: str, request: Request):
-        subject = api_subject(request)
+    def series_latest(series_id: str, request: Request, subject: str = Depends(api_subject)):
         found, art, _ = series_for(series_id, subject)
         return _latest_json(request, found, art)
 
     @router.post("/portal/series/api/{series_id}/update")
-    def series_update(series_id: str, request: Request):
-        require_same_origin(request)
-        subject = api_subject(request)
+    def series_update(series_id: str, request: Request, subject: str = Depends(same_site_subject)):
         found, _, _ = series_for(series_id, subject)
         if not can_update(found, subject):
             raise HTTPException(403, "Only the report's owner, or someone who runs this agent's "
@@ -376,13 +374,12 @@ def build_router(hub_dir) -> APIRouter:
         return {"ok": True, "run_id": run_id}
 
     @router.post("/portal/series/api/{series_id}/company")
-    def series_company(series_id: str, payload: CompanyLinkRequest, request: Request):
+    def series_company(series_id: str, payload: CompanyLinkRequest, request: Request,
+                       subject: str = Depends(same_site_subject)):
         """The owner turns a personal report's company link on or off."""
         from . import domains
         from ..access import store_for
 
-        require_same_origin(request)
-        subject = api_subject(request)
         found, _, who = series_for(series_id, subject)
         if found.team or subject != found.owner or who != "owner":
             raise HTTPException(404, _UNAVAILABLE)
@@ -475,16 +472,17 @@ def build_router(hub_dir) -> APIRouter:
 
     @router.get("/portal/artifacts/{artifact_id}/content")
     @router.get("/portal/artifacts/{artifact_id}/content/{_filename}")
-    def content(artifact_id: str, request: Request, _filename: str = ""):
-        art, _ = load(artifact_id, api_subject(request))
+    def content(artifact_id: str, request: Request, _filename: str = "",
+                subject: str = Depends(api_subject)):
+        art, _ = load(artifact_id, subject)
         try:
             return serve(arts.content_path(hub_dir, art), art, download=False)
         except arts.ArtifactError as exc:
             refused(exc)
 
     @router.get("/portal/artifacts/{artifact_id}/download")
-    def download(artifact_id: str, request: Request):
-        art, _ = load(artifact_id, api_subject(request))
+    def download(artifact_id: str, request: Request, subject: str = Depends(api_subject)):
+        art, _ = load(artifact_id, subject)
         try:
             return serve(arts.content_path(hub_dir, art), art, download=True)
         except arts.ArtifactError as exc:

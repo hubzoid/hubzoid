@@ -24,7 +24,7 @@ guardrails:
 | `personal_data_types` | `[email, phone, card]` | any of `email`, `phone`, `card` | Which built-in patterns `personal_data` uses |
 | `personal_data_patterns` | none | `name: regex` | The hub's own extra patterns, such as an internal ID |
 | `threshold` | `0.8` | above 0, at most 1 | A model check flags a message that scores at or above this |
-| `model` | Haiku on a Claude hub, else the hub's model | a model name | The model that runs `prompt_injection` and `moderation` |
+| `model` | Haiku on a Claude hub, else the hub's model | a model name | The model that runs `prompt_injection` and `moderation`. See [Choose the checking model](#choose-the-checking-model) |
 | `on_error` | `allow` | `allow`, `block` | What happens when a check cannot decide |
 
 Only `prompt_injection`, `moderation` and `personal_data` turn a check on. The
@@ -63,7 +63,7 @@ model sees and what people are shown.
 | `personal_data` | Email addresses, phone numbers as people write them (with a `+` country code, a bracketed area code, ten digits in a row, or 3-3-4 and 5-5 groups, 10 to 15 digits in all), card numbers of 13 to 19 digits that pass the Luhn check, and your own patterns. Dates, times and prices are left alone | No model call |
 
 The model checks run on the hub's own credentials, so a subscription hub
-spends nothing extra on an API. A Claude hub means `claude-local` or Bedrock.
+spends nothing extra on an API. A Claude hub means `claude-local`, or a Claude model on Bedrock.
 Each call is a usage row of kind `guardrail`.
 
 ## What is checked
@@ -96,6 +96,36 @@ guardrails:
 
 Start with `warn` to see what would be flagged before anything is stopped.
 Raise `threshold` if ordinary messages are flagged.
+
+## Choose the checking model
+
+`prompt_injection` and `moderation` share one model call on each message, and
+the agent starts only after it answers. So the checking model's speed is
+added to every reply: pick a small, fast one. `model` sets it:
+
+```yaml
+guardrails:
+  prompt_injection: block
+  model: haiku
+```
+
+| The hub's own model | Without `model` | What `model` accepts |
+|---|---|---|
+| `claude-local` | Haiku, on the hub's Claude sign-in | `opus`, `sonnet`, `haiku` or a `claude-*` id on the same sign-in, or any full id below |
+| A Claude model on Bedrock (`bedrock/sonnet`, a Bedrock Claude id) | Haiku, on Bedrock | `opus`, `sonnet`, `haiku` or a Bedrock Claude id on Bedrock, or any full id below |
+| Another Bedrock model (`bedrock/amazon.nova-pro-v1:0`, a `bedrock/converse/...` route), a LiteLLM model (`openai/...`, `openrouter/...` and others) or `codex-local` | The hub's own model | A full LiteLLM id, such as `openai/gpt-5-mini`, `anthropic/claude-haiku-4-5` or `openrouter/anthropic/claude-haiku-4.5`, with its key in the hub's `.env`. Also `claude-local/haiku` or `bedrock/haiku` |
+
+On a hub whose own model is not Claude, the checks use the hub's own model
+unless you set one. Set a small model there: a large or reasoning model
+makes every reply wait longer.
+
+A name the hub cannot run stops the hub from starting, as any wrong value
+does. A bare `haiku` on an OpenAI hub is one: write the full id instead.
+`hubzoid doctor` shows a `guardrails.model` row when the checking model needs
+a key the hub's own model does not, and fails it when that key is missing.
+On a Bedrock hub, doctor checks a checking tier (`haiku`) with the hub's other tiers, and any other Bedrock id on its own row.
+Each check is a usage row of kind `guardrail` with its duration, so you can
+compare models on your own messages.
 
 ## Mask personal data
 

@@ -146,9 +146,20 @@ def build_router(hub_dir: Path) -> APIRouter:
         return {**c.public(), "redirect_uri": oauth_flow.redirect_uri(origin, c.id),
                 "connections": counts.get(c.id, 0), "agents": registry.agents_of(hub_dir, c.id)}
 
+    # Route dependencies: the same checks the handlers made first, in the same
+    # order (who is asking, then that the request came from this site).
+    def admin_same_site(request: Request):
+        user = admin(request)
+        same_origin(request)
+        return user
+
+    def person_same_site(request: Request):
+        user = person(request)
+        same_origin(request)
+        return user
+
     @router.get("/portal/api/connectors")
-    def list_connectors(request: Request):
-        admin(request)
+    def list_connectors(request: Request, _user=Depends(admin)):
         origin = oauth_flow.origin_for(request, strict=False)
         counts = tokens.counts(hub_dir)
         return JSONResponse({"connectors": [entry(c, origin, counts)
@@ -183,9 +194,8 @@ def build_router(hub_dir: Path) -> APIRouter:
                                                 tokens.counts(hub_dir))}, headers=_NO_STORE)
 
     @router.delete("/portal/api/connectors/{connector_id}", status_code=204)
-    def delete_connector(connector_id: str, request: Request, expected_revision: str | None = None):
-        user = admin(request)
-        same_origin(request)
+    def delete_connector(connector_id: str, request: Request, expected_revision: str | None = None,
+                         user=Depends(admin_same_site)):
         editing.check(hub_dir, "connectors", always=True)
         try:
             registry.delete(hub_dir, connector_id, actor=user.email, expected_revision=expected_revision)
@@ -194,10 +204,8 @@ def build_router(hub_dir: Path) -> APIRouter:
         return Response(status_code=204)
 
     @router.put("/portal/api/connectors/{connector_id}/agents/{hub}", status_code=204)
-    def offer_connector(connector_id: str, hub: str, request: Request):
+    def offer_connector(connector_id: str, hub: str, request: Request, user=Depends(admin_same_site)):
         """Offer a registered connector in one agent."""
-        user = admin(request)
-        same_origin(request)
         editing.check(hub_dir, "connectors", always=True)
         _known_agent(hub)
         try:
@@ -207,10 +215,8 @@ def build_router(hub_dir: Path) -> APIRouter:
         return Response(status_code=204)
 
     @router.delete("/portal/api/connectors/{connector_id}/agents/{hub}", status_code=204)
-    def withdraw_connector(connector_id: str, hub: str, request: Request):
+    def withdraw_connector(connector_id: str, hub: str, request: Request, user=Depends(admin_same_site)):
         """Stop offering a connector in one agent (its grants there go too)."""
-        user = admin(request)
-        same_origin(request)
         editing.check(hub_dir, "connectors", always=True)
         try:
             registry.withdraw(hub_dir, connector_id, hub, actor=user.email)
@@ -229,9 +235,7 @@ def build_router(hub_dir: Path) -> APIRouter:
             raise _error(404, "unknown_agent", "There is no such agent.")
 
     @router.post("/portal/api/connectors/{connector_id}/test")
-    def test_connector(connector_id: str, request: Request):
-        user = admin(request)
-        same_origin(request)
+    def test_connector(connector_id: str, request: Request, user=Depends(admin_same_site)):
         c = registry.get(hub_dir, connector_id)
         if c is None:
             raise _error(404, "not_found", "No connector has this ID.")
@@ -243,8 +247,7 @@ def build_router(hub_dir: Path) -> APIRouter:
     # ---- People: their own connections -----------------------------------------
     @router.get("/api/connections")
     @router.get("/portal/api/connections")
-    def my_connections(request: Request):
-        user = person(request)
+    def my_connections(request: Request, user=Depends(person)):
         mine = {c.connector_id: c for c in tokens.for_user(hub_dir, user.id)}
         listed = [c for c in registry.list_all(hub_dir) if c.enabled or c.id in mine]
         used = per_user.used_by(hub_dir, user.email, [c.id for c in listed if c.enabled])
@@ -299,9 +302,7 @@ def build_router(hub_dir: Path) -> APIRouter:
 
     @router.delete("/api/connections/{connector_id}", status_code=204)
     @router.delete("/portal/api/connections/{connector_id}", status_code=204)
-    def disconnect(connector_id: str, request: Request):
-        user = person(request)
-        same_origin(request)
+    def disconnect(connector_id: str, request: Request, user=Depends(person_same_site)):
         if not registry.ID_RE.match(connector_id or ""):
             raise _error(404, "not_found", "No connector has this ID.")
         if tokens.disconnect(hub_dir, user.id, connector_id):

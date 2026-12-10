@@ -730,10 +730,12 @@ def _deployment_key(hub: Path) -> Check:
     return Check("deployment.key", "ok", f"Deployment key in {path}, fingerprint {fingerprint}", detail)
 
 
-def _model(hub: Path) -> Check:
+def _model(hub: Path, model: str | None = None) -> Check:
+    """``model.credentials``: whether the hub's model (or ``model``) has a
+    sign-in or key."""
     from . import runtime as runtime_lib, settings as settingslib
 
-    model = runtime_lib._resolve_model_id(hub, settingslib.load(hub))
+    model = model or runtime_lib._resolve_model_id(hub, settingslib.load(hub))
     from . import bedrock
 
     if bedrock.is_bedrock(model):
@@ -797,6 +799,56 @@ def _model(hub: Path) -> Check:
                  "or change MODEL there. Then run doctor again. docs/providers.md lists each provider.")
 
 
+def _codex_model(model: str) -> Check:
+    """``model.credentials`` for a ``codex-local`` model: the same login checks
+    as ``runtime.codex_login``, not a LiteLLM key."""
+    from . import logins
+    from .factory_codex import REVIEWED_CODEX_VERSIONS, codex_login
+
+    login = codex_login()
+    if login and login.signed_in and not login.problem:
+        return Check("model.credentials", "ok", f"{model}: signed in ({logins.describe(login)})")
+    if login and login.problem:
+        return Check("model.credentials", "fail", f"{model}: {logins.problem(login)} Run `{login.fix}`")
+    return Check("model.credentials", "fail",
+                 f"{model}: install Codex CLI {' or '.join(REVIEWED_CODEX_VERSIONS)} (or set "
+                 "HUBZOID_CODEX_BIN to one) and complete file-backed codex login as the service user")
+
+
+def _guardrail_model(hub: Path) -> Check | None:
+    """``guardrails.model``: whether the model that runs the prompt injection
+    and moderation checks has a key. None when no model check is on, or the
+    checks use the hub's own sign-in, which ``model.credentials`` covers (a
+    Bedrock tier through `bedrock_used_tiers`). A bad setting is the
+    ``runtime.build`` row."""
+    import dataclasses
+
+    from . import guardrails, runtime as runtime_lib
+
+    try:
+        cfg = guardrails.load(hub)
+    except Exception:  # noqa: BLE001 - runtime.build reports it
+        return None
+    if cfg is None or not cfg.model_checks:
+        return None
+    from . import bedrock
+
+    model = guardrails.checker_model_id(hub, cfg)
+    mine, hubs = runtime_lib.classify(model), runtime_lib.effective_model(hub)
+    covered = (model == hubs.model
+               # the same Claude sign-in
+               or (mine.engine == hubs.engine == "claude" and mine.provider == hubs.provider == "subscription")
+               # a Bedrock tier, checked with the hub's tiers (`bedrock_used_tiers`)
+               or (mine.provider == hubs.provider == "bedrock" and mine.engine == hubs.engine == "claude"
+                   and bedrock.inner(model).lower() in bedrock.TIERS)
+               # the same Codex login, which runtime.codex_login checks
+               or mine.engine == hubs.engine == "codex")
+    if covered:
+        return None
+    check = _codex_model(model) if mine.engine == "codex" else _model(hub, model)
+    return dataclasses.replace(check, id="guardrails.model", summary=f"Guardrail checks run on {check.summary}")
+
+
 def bedrock_used_tiers(hub: Path) -> set[str]:
     """The Claude tiers a Bedrock hub's tasks, sub-agents, stations and chat
     models ask for. Doctor checks only these strictly."""
@@ -825,6 +877,15 @@ def bedrock_used_tiers(hub: Path) -> set[str]:
 
         names += [e["model"] for e in service_for(hub).active().document["models"]["catalog"].values()]
     except Exception:  # noqa: BLE001
+        pass
+    try:
+        from . import guardrails
+
+        cfg = guardrails.load(hub)
+        checker = guardrails.checker_model(hub, cfg) if cfg is not None and cfg.model_checks else None
+        if checker:
+            names.append(checker)            # Haiku by default on a Bedrock hub
+    except Exception:  # noqa: BLE001 - runtime.build reports a bad setting
         pass
     used = set()
     for name in names:
@@ -1197,6 +1258,12 @@ def run(hub: Path, *, fetch_secrets: bool = True) -> list[Check]:
             checks.append(_model(hub))
         except Exception as exc:  # noqa: BLE001
             checks.append(Check("model.credentials", "warn", f"Could not check the model: {exc}"))
+        try:
+            guard = _guardrail_model(hub)
+            if guard:
+                checks.append(guard)
+        except Exception as exc:  # noqa: BLE001
+            checks.append(Check("guardrails.model", "warn", f"Could not check the guardrail model: {exc}"))
         try:
             checks += _store_checks(hub)
         except Exception as exc:  # noqa: BLE001
