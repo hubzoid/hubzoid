@@ -5,6 +5,22 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+## [2.2.3]
+
+Security and first-run fixes since 2.2.1. `http_get` reaches public addresses
+only, dependencies are updated for published advisories, a guardrail model the
+hub cannot run stops the hub, `hubzoid doctor` names the fix, and a workflow's
+`hub.call_llm` takes a reasoning effort. There is no 2.2.2: the version number
+was skipped. No database change.
+**Upgrading:** a hub whose `http_get` reaches an intranet or `localhost` site
+must also list that host in `HUBZOID_HTTP_GET_PRIVATE_HOSTS` (see Security).
+
+### Added
+- **`hub.call_llm(..., effort=)`** sets one call's reasoning effort (`low`,
+  `medium` or `high`), mapped as `REASONING_EFFORT` is for chat: a thinking
+  budget on claude-local, Codex's effort, LiteLLM's `reasoning_effort`. Unset,
+  nothing is passed, as before (hubzoid#197).
+
 ### Security
 - **`http_get` reaches public addresses only.** It now uses the connectors'
   address rule: a private, local or link-local address is refused, checked on
@@ -60,6 +76,12 @@ All notable changes to Hubzoid. Versions follow the package version in
   v2.2.1 tag. It was never part of the package or the image.
 
 ### Fixed
+- **Codex hubs log a refused tool call.** A call to a tool that is not offered
+  to the caller is written to the audit log as `deny` with `not offered`, as on
+  Claude. Codex is also refused at start when `codex-code-mode-host` is missing
+  next to a `codex` binary installed on its own; before, every tool call then
+  failed inside Codex with nothing logged. An npm install includes it
+  (hubzoid#193).
 - **A guardrail `model` the hub cannot run stops the hub instead of turning
   the checks off.** A bare `haiku` on an OpenAI or Codex hub failed every
   prompt injection and moderation check, and with `on_error: allow` every
