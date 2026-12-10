@@ -18,6 +18,11 @@ concurrency:
   group: windows-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Hubzoid's usage telemetry never leaves CI. Steps that start Hubzoid in a
+  # container or with a cleared environment pass this on explicitly.
+  HUBZOID_TELEMETRY: "0"
+
 jobs:
   startup:
     runs-on: windows-latest
