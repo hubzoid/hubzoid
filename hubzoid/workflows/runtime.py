@@ -1511,10 +1511,31 @@ def load_workflows(hub_dir) -> int:
                 sys.modules[mod_name] = module
                 try:
                     spec.loader.exec_module(module)
+                except ModuleNotFoundError as exc:
+                    named = _missing_package_at_load(exc, wf_dir.name, py.name)
+                    log.error("workflows: failed to load %s: %s", py, named)
+                    if named is exc:
+                        raise
+                    raise named from exc
                 except Exception:
                     log.exception("workflows: failed to load %s", py)
                     raise
     return len(_REGISTRY) - before
+
+
+def _missing_package_at_load(exc: ModuleNotFoundError, workflow: str, file: str) -> ModuleNotFoundError:
+    """A workflow file's own top-level import of a package that isn't
+    installed where the hub runs: the same error, naming the workflow, the
+    package and the fix. A missing Hubzoid module is left as is."""
+    package = (exc.name or "").split(".")[0]
+    if not package or package == "hubzoid" or getattr(exc, "_hubzoid_named", False):
+        return exc
+    named = ModuleNotFoundError(
+        f"Workflow {workflow!r} needs the Python package {package!r} (imported by workflows/{workflow}/{file}), "
+        f"and it is not installed where this hub runs. Add it to the hub's requirements.txt and install it, "
+        f"then start the hub again. ({exc})", name=exc.name)
+    named._hubzoid_named = True
+    return named
 
 
 def enqueue_options(wf, event=None, partition: str | None = None):

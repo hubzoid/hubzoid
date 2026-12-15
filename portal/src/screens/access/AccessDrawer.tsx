@@ -41,7 +41,6 @@ import {
   isService,
   normalizeSubject,
   personName,
-  personStatus,
   splitSections,
   toCatalog,
   type Catalog,
@@ -52,6 +51,7 @@ import {
   draftFor,
   emptyRow,
   lockFor,
+  awaitingApproval,
   pickDraft,
   planOperations,
   toggle,
@@ -81,7 +81,7 @@ const ALWAYS_OPEN = new Set(["hub", "obsolete"]);
  *  as exactly that, and every retry reuses the account. */
 type Outcome =
   | { type: "created"; created: AccountCreatedWithLink }
-  | { type: "exists" | "partial" | "uncertain" | "failed"; error: ApiError };
+  | { type: "exists" | "pending" | "partial" | "uncertain" | "failed"; error: ApiError };
 
 
 /**
@@ -268,18 +268,44 @@ export function AccessDrawer({
   // The new email already has an account: edit that person instead.
   const [lookup, setLookup] = useState<{ subject: string; person: Person | null } | null>(null);
   const existing = adding && lookup?.subject === subject ? lookup.person : null;
-  // A pending sign-up has an account that waits for an administrator (#208):
-  // say so, and let an administrator approve it here.
-  const awaitingApproval = !!existing && personStatus(existing) === "pending-approval";
+  // A pending sign-up has an account that waits for an administrator (#208).
+  // The server's status says so: such an account is always "unavailable" too.
+  const existingPending = !!existing && awaitingApproval(existing);
+  // The person being edited signed up and awaits approval: an organization
+  // administrator approves them on save ("Approve and give access").
+  const rowPending = !!draft && draft.mode === "edit" && awaitingApproval(draft.row);
   const [approving, setApproving] = useState(false);
   const [approveError, setApproveError] = useState("");
+  /** Approve the account. Already approved (a retry) counts as done. */
+  async function approve(target: string) {
+    try {
+      await request(`/accounts/${encodeURIComponent(target)}/approve`, {});
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === "not_pending")) throw e;
+    }
+  }
   async function approveExisting() {
     if (!existing) return;
     setApproving(true);
     setApproveError("");
     try {
-      await request(`/accounts/${encodeURIComponent(existing.subject)}/approve`, {});
-      setLookup({ subject, person: { ...existing, pending: false, status: "active" } });
+      await approve(existing.subject);
+      setLookup({ subject, person: { ...existing, pending: false, status: "active", account_unavailable: false } });
+    } catch (e) {
+      setApproveError(e instanceof ApiError ? e.message : errorText(e));
+    } finally {
+      setApproving(false);
+    }
+  }
+  /** Approve the person being edited, then show their access as it now is. */
+  async function approveRow() {
+    if (!draft) return;
+    setApproving(true);
+    setApproveError("");
+    try {
+      await approve(draft.row.subject);
+      await openPerson(draft.row.subject, undefined, draft.selected);
+      onReload();
     } catch (e) {
       setApproveError(e instanceof ApiError ? e.message : errorText(e));
     } finally {
@@ -467,6 +493,8 @@ export function AccessDrawer({
       const type =
         error.code === "account_exists"
           ? "exists"
+          : error.code === "pending"
+            ? "pending"
           : error.code === "partial"
             ? "partial"
             : !error.certain
@@ -510,6 +538,26 @@ export function AccessDrawer({
     onReload();
   }
 
+  /** Add user found a sign-up awaiting approval: approve it, then give the
+   *  staged access (#208). Organization administrators only. */
+  async function approveAndGrant() {
+    if (!draft) return;
+    const d = draft;
+    setDraft({ ...d, step: "saving" });
+    setRetryError(null);
+    try {
+      await approve(subject);
+      await request<AccountGranted>("/accounts/grant", { email: subject, grants: accountGrants(d) });
+      finish();
+      onSaved(`${subject} was approved and given access`);
+      return;
+    } catch (e) {
+      setRetryError(asApiError(e));
+    }
+    setDraft({ ...d, step: "review" });
+    onReload();
+  }
+
   async function save() {
     if (!draft || draft.step !== "review" || busy) return;
     const { operations } = draft;
@@ -520,13 +568,24 @@ export function AccessDrawer({
     }
     setDraft({ ...draft, step: "saving", progress: 0 });
     try {
+      // A sign-up awaiting approval is approved first, by an organization
+      // administrator who chose "Approve and give access" (#208).
+      let revision = access.revision;
+      if (rowPending && me?.org_admin && changes.added.length) {
+        await approve(subject);
+        // Approving moves the access revision. Save on the new one only when
+        // this person's access here is still what was reviewed.
+        const now = await request<Access>("/access" + query({ hub: target, q: subject, limit: 200 }));
+        const held = now.rows.find((r) => r.subject === subject)?.perms ?? [];
+        if ([...held].sort().join() === [...draft.row.perms].sort().join()) revision = now.revision;
+      }
       // One atomic request: the whole change set applies on the revision we
       // loaded, or none of it does (a concurrent edit returns 409). No partial
       // saves, so there is nothing to reconcile by hand.
       await request("/access/apply", {
         subject,
         hub: target,
-        expected_revision: access.revision,
+        expected_revision: revision,
         operations: operations.map((o) => ({ action: o.action, permission: o.permission })),
       });
       finish();
@@ -545,6 +604,7 @@ export function AccessDrawer({
   const outcomeTitle: Record<Outcome["type"], string> = {
     created: "User added",
     exists: "This user already exists",
+    pending: "Awaiting approval",
     partial: "Account created, access not granted",
     uncertain: "Not confirmed",
     failed: "Nothing was created",
@@ -597,6 +657,19 @@ export function AccessDrawer({
             >
               Back to the form
             </Button>
+          </Space>
+        );
+      if (outcome.type === "pending")
+        return (
+          <Space className="drawer-actions" wrap>
+            <Button disabled={saving} onClick={finish}>
+              {me?.org_admin ? "Cancel" : "Done"}
+            </Button>
+            {me?.org_admin && (
+              <Button type="primary" loading={saving} onClick={() => void approveAndGrant()}>
+                Approve and give access
+              </Button>
+            )}
           </Space>
         );
       return (
@@ -655,6 +728,8 @@ export function AccessDrawer({
           <Button type="primary" danger={removesEntry} onClick={() => void save()}>
             {isNew
               ? "Create account"
+              : rowPending && me?.org_admin && changes.added.length
+                ? "Approve and give access"
               : removesEntry
                 ? "Remove access"
                 : lines === 1
@@ -801,7 +876,7 @@ export function AccessDrawer({
                       status={touched && newProblems.email ? "error" : undefined}
                       onChange={(e) => setDraft({ ...draft, subject: e.target.value })}
                     />
-                    {awaitingApproval ? (
+                    {existingPending ? (
                       <Text className="field-help">
                         {subject} signed up and is awaiting approval.{" "}
                         {me?.org_admin ? (
@@ -875,7 +950,27 @@ export function AccessDrawer({
                   action={me?.org_admin && <a href={personHref(draft.row.subject)}>View user</a>}
                 />
               )}
-              {draft.row.account_unavailable && !draft.row.suspended && (
+              {rowPending && (
+                <Alert
+                  type="info"
+                  showIcon
+                  title="Awaiting approval"
+                  description={
+                    me?.org_admin
+                      ? `${name} signed up and is waiting for their account to be approved. Choose their access, then Approve and give access. Or approve them now.`
+                      : `${name} signed up and is waiting for their account to be approved. Ask an organization administrator to approve them under People, then give access.`
+                  }
+                  action={
+                    me?.org_admin && (
+                      <Button size="small" loading={approving} onClick={() => void approveRow()}>
+                        Approve
+                      </Button>
+                    )
+                  }
+                />
+              )}
+              {approveError && rowPending && <Alert type="error" showIcon title={approveError} />}
+              {draft.row.account_unavailable && !draft.row.suspended && !rowPending && (
                 <Alert
                   type="warning"
                   showIcon
@@ -1255,6 +1350,18 @@ function NewAccountOutcome({
             <OneTimePassword password={password} />
           </>
         )}
+        {retry}
+      </>
+    );
+  if (outcome.type === "pending")
+    return (
+      <>
+        <Alert
+          type="info"
+          showIcon
+          title={`${email} signed up and is awaiting approval`}
+          description={outcome.error.message}
+        />
         {retry}
       </>
     );

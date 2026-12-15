@@ -95,3 +95,81 @@ def test_the_listed_actions_match_one_check_at_a_time(client, hub):  # noqa: F81
         for row in wf.resources_with_actions(hub, email):
             assert row["allowed_actions"] == [a for a in wf.ACTIONS
                                               if wf.authorize(hub, email, row["key"], a).allowed]
+
+
+class _Counter:
+    """Counts SQL statements and workflow-file parses while it is open."""
+
+    def __init__(self):
+        self.queries = self.parses = 0
+
+    def _count(self, *a, **kw):
+        self.queries += 1
+
+    def __enter__(self):
+        import sqlalchemy as sa
+
+        from hubzoid.workflows import observe
+
+        self._real = real = observe.definitions
+
+        def parse(*a, **kw):
+            self.parses += 1
+            return real(*a, **kw)
+
+        observe.definitions = parse
+        sa.event.listen(sa.engine.Engine, "before_cursor_execute", self._count)
+        return self
+
+    def __exit__(self, *exc):
+        import sqlalchemy as sa
+
+        from hubzoid.workflows import observe
+
+        observe.definitions = self._real
+        sa.event.remove(sa.engine.Engine, "before_cursor_execute", self._count)
+
+
+def _people(hub, n):
+    gs = access.store_for(hub)
+    for i in range(n):
+        gs.grant(f"p{i}@example.org", hub.name, "use_hub", actor="test")
+        gs.grant(f"p{i}@example.org", hub.name, "workflows_view", actor="test")
+
+
+@pytest.mark.parametrize("path, who_", [("/api/workflow-access", "ana"), ("/api/workflow-access/resources", "ben")])
+def test_both_permission_endpoints_cost_the_same_for_3_or_30_people(client, hub, path, who_):  # noqa: F811
+    """#207: the workflow files are parsed once per request, and the number of
+    database queries does not grow with the number of people."""
+    headers = who(who_)
+    client.put("/api/workflow-access", headers=who("ana"), json={"yaml": POLICY, "expected_revision": 0})
+    _people(hub, 3)
+    client.get(path, headers=headers)   # warm caches (settings, engines)
+    with _Counter() as few:
+        assert client.get(path, headers=headers).status_code == 200
+    _people(hub, 30)
+    client.get(path, headers=headers)
+    with _Counter() as many:
+        body = client.get(path, headers=headers).json()
+    # The manager check reads them once, the list once.
+    assert few.parses == many.parses == (2 if path == "/api/workflow-access" else 1)
+    assert many.queries <= few.queries + 2, (few.queries, many.queries)
+    if path == "/api/workflow-access":
+        assert {g["subject"] for g in body["effective"]} >= {f"p{i}@example.org" for i in range(30)}
+
+
+def test_effective_lists_what_the_one_by_one_check_finds(client, hub):  # noqa: F811
+    from hubzoid.workflows import access as wf
+
+    client.put("/api/workflow-access", headers=who("ana"), json={"yaml": POLICY, "expected_revision": 0})
+    _people(hub, 4)
+    gs = access.store_for(hub)
+    gs.grant("p1@example.org", hub.name, "workflows_manage", actor="test")
+    gs.grant("p2@example.org", hub.name, "schedule_reports", actor="test")
+    gs.suspend("p3@example.org", actor="test")
+    rows = wf.effective(hub)
+    read_through = sorted((r["subject"], r["workflow"], r["action"], r["source"]) for r in rows
+                          if r["source"] != "workflow access")
+    people = sorted({s for s, _h, _p in gs.list_grants(hub.name) if "@" in s})
+    one_by_one = sorted((p, w, a, s) for p in people for w, a, s in wf._legacy(hub, p))
+    assert read_through == one_by_one and read_through

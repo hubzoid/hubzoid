@@ -504,3 +504,82 @@ def test_capabilities_name_the_upload_limit(hub, monkeypatch):
     with TestClient(build_app()) as c:
         caps = c.get("/api/chat/capabilities", headers=who("ana")).json()
     assert caps["uploads"] == {"max_file_bytes": 5 * 1024 * 1024}
+
+
+def _limits(client, monkeypatch, **limits):
+    svc = client.app.state.chat.files
+    real = svc.settings
+
+    def tight():
+        s = real()
+        return {**s, "limits": {**s["limits"], **limits}}
+
+    monkeypatch.setattr(svc, "settings", tight)
+
+
+def test_the_personal_allowance_refuses_with_403_quota_exceeded(client, monkeypatch):
+    """#6: 403, not 413, which the upload UI reads as "file too large"."""
+    _limits(client, monkeypatch, quota_bytes_per_person=10)
+    upload(client, b"123456")
+    r = client.post("/api/chat/files", headers=h(ORIGIN), files={"file": ("b.csv", b"789012", "text/csv")})
+    detail = r.json()["detail"]
+    assert r.status_code == 403 and detail["code"] == "quota_exceeded", r.text
+    assert detail["remaining_bytes"] == 4 and "allowance" in detail["message"]
+
+
+@pytest.mark.parametrize("off", [0, None])
+def test_an_allowance_of_0_or_unset_is_off(client, monkeypatch, off):
+    _limits(client, monkeypatch, quota_bytes_per_person=off, quota_bytes_per_conversation=off)
+    cid, _b = new_conv(client)
+    for i in range(3):
+        upload(client, b"x" * 1000, name=f"{i}.csv", conversation=cid)
+
+
+def test_the_conversation_allowance_counts_each_attached_file_once(client, monkeypatch):
+    _limits(client, monkeypatch, quota_bytes_per_conversation=10)
+    cid, _b = new_conv(client)
+    first = upload(client, b"123456", conversation=cid)
+    again = client.post(f"/api/conversations/{cid}/files/reuse", headers=h(ORIGIN), json={"file_id": first["file_id"]})
+    assert again.status_code == 201, again.text      # the same file again adds nothing
+    second = upload(client, b"789012", name="b.csv")
+    r = client.post(f"/api/conversations/{cid}/files/reuse", headers=h(ORIGIN), json={"file_id": second["file_id"]})
+    assert r.status_code == 403 and "quota_exceeded" in r.text, r.text
+    other, _ = new_conv(client)
+    ok = client.post(f"/api/conversations/{other}/files/reuse", headers=h(ORIGIN), json={"file_id": second["file_id"]})
+    assert ok.status_code == 201, ok.text
+
+
+def test_allowances_are_settings_that_refuse_a_negative_number():
+    from pydantic import ValidationError
+
+    from hubzoid.chat.file_service import LimitSettings
+
+    assert LimitSettings(quota_bytes_per_person=0, quota_bytes_per_conversation=0).quota_bytes_per_conversation == 0
+    with pytest.raises(ValidationError):
+        LimitSettings(quota_bytes_per_conversation=-1)
+
+
+def test_two_uploads_at_once_cannot_both_pass_the_allowance(client, hub, monkeypatch):
+    """The check and the write hold one lock per hub and owner."""
+    import threading
+
+    from hubzoid import attachments
+    from hubzoid.chat.file_service import Err
+
+    _limits(client, monkeypatch, quota_bytes_per_person=10)
+    results, start = [], threading.Barrier(4)
+
+    def one(i):
+        start.wait()
+        try:
+            attachments.save(hub, b"123456", f"{i}.txt", "text/plain", "racer")
+            results.append("ok")
+        except Err as exc:
+            results.append(exc.code)
+
+    threads = [threading.Thread(target=one, args=(i,)) for i in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(results) == ["ok", "quota_exceeded", "quota_exceeded", "quota_exceeded"]

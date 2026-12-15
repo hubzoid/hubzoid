@@ -160,17 +160,19 @@ def revision(hub_dir: Path) -> int:
         return int(conn.execute(sa.select(sa.func.max(r.revision)).where(r.hub_id == _hub(hub_dir))).scalar() or 0)
 
 
-def _legacy(hub_dir: Path, email: str, res: list[dict] | None = None) -> list[tuple[str, str, str]]:
+def _legacy(hub_dir: Path, email: str, res: list[dict] | None = None,
+            snap=None) -> list[tuple[str, str, str]]:
     """(workflow, action, source) the person holds through grants made before
     workflow access existed. ``res`` is this hub's resources() when the caller
-    already read them."""
+    already read them; ``snap`` an ``access.service.PeopleSnapshot`` (every
+    grant and block marker, read once) when the caller reads many people."""
     from .. import access
 
     out: list[tuple[str, str, str]] = []
     hub = Path(hub_dir).name
     try:
-        gs = access.store_for(Path(hub_dir))
-        if gs.is_suspended(email):
+        gs = snap if snap is not None else access.store_for(Path(hub_dir))
+        if (snap.blocked(email) if snap is not None else gs.is_suspended(email)):
             return []
         can = lambda perm: gs.can(email, hub, perm)  # noqa: E731
         from .runtime import tool_permission
@@ -275,17 +277,22 @@ def resources_with_actions(hub_dir: Path, email: str | None) -> list[dict]:
 
 def effective(hub_dir: Path) -> list[dict]:
     """Every explicit grant and every grant read through from earlier
-    permissions, for the Console's table."""
+    permissions, for the Console's table. The workflow files, the grants and
+    the block markers are each read once for everybody (#207), not once per
+    person and workflow."""
     out = [dict(g.as_dict(), source="workflow access") for g in explicit(hub_dir)]
     from .. import access
+    from ..access.service import PeopleSnapshot
 
+    hub = Path(hub_dir).name.strip().lower()
     try:
-        people = sorted({s for s, _h, _p in access.store_for(Path(hub_dir)).list_grants(Path(hub_dir).name)
-                         if "@" in (s or "")})
+        snap = PeopleSnapshot(access.store_for(Path(hub_dir)))
+        people = sorted({s for s, h, _p in snap.grants if h == hub and "@" in (s or "")})
     except Exception:  # noqa: BLE001
-        people = []
+        snap, people = None, []
+    res = resources(hub_dir) if people else []
     for email in people:
-        for wf, act, src in _legacy(hub_dir, email):
+        for wf, act, src in _legacy(hub_dir, email, res, snap):
             out.append({"subject": email, "workflow": wf, "action": act, "source": src})
     return out
 

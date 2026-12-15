@@ -735,9 +735,13 @@ function PersonDrawer({
               }
             />
           )}
-          {person.account_unavailable && !person.suspended && (
+          {person.status === "pending-approval" && !person.suspended ? (
+            // A sign-up awaiting approval also carries account_unavailable (#208).
+            <Alert type="info" showIcon title="Awaiting approval"
+                   description="They signed up and can’t use the chat app until their account is approved." />
+          ) : person.account_unavailable && !person.suspended ? (
             <Alert type="warning" showIcon title="Their account is unavailable (removed or not found)." />
-          )}
+          ) : null}
 
           {panel === "delete" && (
             <div className="agent-access">

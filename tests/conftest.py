@@ -230,3 +230,15 @@ def _no_real_logins_or_model_calls(request, monkeypatch):
     from hubzoid import cli
 
     monkeypatch.setattr(cli, "_claude_code_problem", lambda hub_dir, **kw: None)
+    monkeypatch.setattr(cli, "_start_model_check", lambda hub, env: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_bundled_claude(request, monkeypatch):
+    """claude-agent-sdk ships its own `claude`, which would make every "not
+    installed" test find one. Only e2e tests use it."""
+    if any(request.node.get_closest_marker(m) for m in _REAL_MODEL_MARKERS if m != "real_logins"):
+        return
+    from hubzoid import logins
+
+    monkeypatch.setattr(logins, "bundled_claude", lambda: None)

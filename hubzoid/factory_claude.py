@@ -36,7 +36,7 @@ import json
 import logging
 import os
 from pathlib import Path
-import shutil
+import shutil  # noqa: F401 - kept: callers and tests reach shutil.which through this module
 import subprocess
 import time
 from typing import Any, AsyncIterator
@@ -113,7 +113,8 @@ def ignored_key_note(login, *, bedrock: bool = False) -> str:
 
 
 def claude_login():
-    """The Claude Code login (`logins.Login`), or None when `claude` isn't installed.
+    """The Claude Code login (`logins.Login`), or None when there is no `claude`:
+    none on PATH and none bundled with claude-agent-sdk.
     Reads only loggedIn, authMethod and subscriptionType from `claude auth status`.
 
     Only a definite answer is kept for a few minutes: signed in, or the CLI
@@ -123,11 +124,11 @@ def claude_login():
     global _login_cache
     if _login_cache and time.monotonic() - _login_cache[0] < _LOGIN_TTL:
         return _login_cache[1]
-    from .logins import Login, tier
+    from .logins import Login, claude_binary, tier
 
-    binary = shutil.which("claude")
+    binary = claude_binary()
     if not binary:
-        _key_kept("no `claude` on PATH")
+        _key_kept("no `claude` on PATH or in claude-agent-sdk")
         return None
     # The CLI reports `api_key` whenever a key is in its environment and hides the
     # login. Ask without the keys: that is the login the child uses once they are

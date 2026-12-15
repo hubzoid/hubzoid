@@ -5,6 +5,22 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+### Added
+- **Storage allowances for uploads** (hubzoid#6): a new
+  `files.limits.quota_bytes_per_conversation` beside the existing
+  `files.limits.quota_bytes_per_person`, both now documented in the `chat:`
+  settings. Unset or `0` is off. Going over one answers 403 `quota_exceeded` with
+  `remaining_bytes`, and nothing is stored. The check and the write hold a
+  lock per person or conversation (a Postgres advisory lock across processes).
+  See docs/chat-config.md.
+- **`hubzoid run` asks the hub's model one test question as it starts** and
+  prints the reply, while the bridge starts. `--no-check` skips it.
+
+### Changed
+- **A personal storage allowance that is full now answers 403
+  `quota_exceeded`**, not 429. The upload screen reads every 413 as "file too
+  large".
+
 ### Fixed
 - **The eval judge works on Claude.** It no longer sends `temperature=0` to
   Claude or to reasoning models (gpt-5, o-series), which refuse it, and asks
@@ -12,18 +28,26 @@ All notable changes to Hubzoid. Versions follow the package version in
   (hubzoid#200).
 - **Windows: `eval run`, `doctor` and other commands no longer crash** with
   `UnicodeEncodeError` on a console that can't print ✓ or ✗; it prints `?`.
-- **`init` says when Claude Code is missing or signed out**, with the install
-  and `claude auth login` steps, and `hubzoid run` stops with them when a
-  claude-local hub has no `claude` installed.
-- **`/v1/chat/completions` caps its request body at 8 MiB**, as `/api/chat`
-  does, and answers 413 above it (hubzoid#6).
-- **The Workflow permissions page loads quickly on a large hub.** It read every
-  workflow file and grant once per workflow and action (hubzoid#207).
-- **Add user says a pending sign-up is awaiting approval**, with Approve for an
-  organization administrator, instead of "already has an account"
-  (hubzoid#208).
-- **A workflow step that imports a package the hub doesn't have** fails with
-  the workflow, the package and "add it to the hub's requirements.txt".
+- **`init` and `run` stop with the fix when Claude Code is missing or signed
+  out**, with the install and `claude auth login` steps. Claude Code counts as
+  installed when claude-agent-sdk carries its own copy, which is the one the
+  SDK runs. The supervisor's check reads a hub's `.env` only, never its named
+  secret.
+- **Chat requests are capped before they are read in full** (hubzoid#6):
+  `/v1/chat/completions` at 8 MiB, as `/api/chat` is, and settings documents
+  (chat settings, branding, Diagnostics) at 1 MiB. Above it they answer 413.
+- **The Workflow permissions page loads quickly on a large hub.** Both of its
+  requests read the workflow files, the grants and the account markers once,
+  not once per workflow, action and person (hubzoid#207).
+- **A sign-up awaiting approval is named as one** (hubzoid#208). Add user,
+  Save and the server say the person signed up and is awaiting approval, with
+  a new `pending` code, instead of "already has an account" or "removed". An
+  organization administrator gets **Approve and give access**; anyone else is
+  told to ask one. People and the agent's Access tab show "Awaiting approval"
+  instead of "unavailable (removed or not found)".
+- **A workflow that imports a package the hub doesn't have** fails with the
+  workflow, the package and "add it to the hub's requirements.txt", whether
+  the import is in a step or at the top of the file.
 
 ## [2.2.3]
 

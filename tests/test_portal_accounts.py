@@ -270,3 +270,54 @@ def test_add_user_records_their_phone(api):
         email="dan@x.org", name="Dan", password=PASSWORD, phone="919800000007",
         grants=[dict(hub="finance", permission="use_hub")]))
     assert r.status_code == 409 and not api.gs.identity("dan@x.org")
+
+
+def _pending_signup(api, email="ann@x.org"):
+    uid = api.owui.add_user(email, "Ann", role="pending")
+    api.gs.upsert_identity(email=email, owui_id=uid, pending=True)
+    return uid
+
+
+@pytest.mark.parametrize("who, says", [(ROOT, "Approve the account"), (DELEGATE, "organization administrator")])
+def test_add_user_for_a_pending_signup_says_awaiting_approval(api, who, says):
+    """#208: a sign-up awaiting approval gets its own code and says who
+    approves it, instead of the generic "already has an account"."""
+    _pending_signup(api)
+    r = _create(api.as_(who), [("finance", "ledger")])
+    body = r.json()
+    assert r.status_code == 409 and body["code"] == "pending", body
+    assert "awaiting approval" in body["detail"] and says in body["detail"]
+
+
+@pytest.mark.parametrize("who, says", [(ROOT, "Approve the account"), (DELEGATE, "organization administrator")])
+def test_giving_access_to_a_pending_signup_says_awaiting_approval(api, who, says):
+    _pending_signup(api)
+    rev = api.gs.revision()
+    r = api.as_(who).post("/portal/api/access/apply", json=dict(
+        subject="ann@x.org", hub="finance", expected_revision=rev,
+        operations=[dict(action="grant", permission="ledger")]))
+    body = r.json()
+    assert r.status_code == 409 and body["code"] == "pending", body
+    assert says in body["detail"] and not api.gs.can("ann@x.org", "finance", "ledger")
+
+
+def test_approve_then_give_access_works(api):
+    """"Approve and give access": the two calls the drawer makes."""
+    _pending_signup(api)
+    client = api.as_(ROOT)
+    assert client.post("/portal/api/accounts/ann@x.org/approve", json={}).status_code == 200
+    r = client.post("/portal/api/access/apply", json=dict(
+        subject="ann@x.org", hub="finance", expected_revision=api.gs.revision(),
+        operations=[dict(action="grant", permission="ledger")]))
+    assert r.status_code == 200, r.text
+    assert api.gs.can("ann@x.org", "finance", "ledger")
+
+
+def test_a_missing_account_keeps_the_unavailable_code(api):
+    uid = api.owui.add_user("gone@x.org", "Gone")
+    api.gs.upsert_identity(email="gone@x.org", owui_id=uid)
+    api.gs.mark_account_removed("gone@x.org", actor=ROOT)
+    r = api.as_(ROOT).post("/portal/api/access/apply", json=dict(
+        subject="gone@x.org", hub="finance", expected_revision=api.gs.revision(),
+        operations=[dict(action="grant", permission="ledger")]))
+    assert r.status_code == 409 and r.json()["code"] == "unavailable", r.text

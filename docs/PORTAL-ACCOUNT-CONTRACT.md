@@ -119,10 +119,15 @@ same as `status === "pending-approval"`: pre-granted emails also have
 
 Unchanged behaviour, clearer 409s:
 
-| Cause | 409 `detail` |
-|---|---|
-| `suspended` | `This person is blocked, so they can't be given access.` |
-| `account_unavailable` only | `This account is unavailable in the chat app (awaiting approval or removed). Approve or restore it in People, then refresh accounts.` |
+| Cause | 409 `code` | `detail` |
+|---|---|---|
+| `suspended` | `blocked` | `This person is blocked, so they can't be given access.` |
+| `status` `pending-approval` (a sign-up awaiting approval) | `pending` | Says the person signed up and is awaiting approval, and who approves it: an organization administrator is told to approve the account (here, or under People) and then give access; anyone else to ask an organization administrator. The body carries `subject`. |
+| `account_unavailable` otherwise (a removed or missing account) | `unavailable` | `This account is unavailable in the chat app (awaiting approval or removed). Approve or restore it in People, then refresh accounts.` |
+
+`POST /portal/api/access/apply` and a role change refuse the same way. An
+organization administrator's "Approve and give access" is
+`POST /portal/api/accounts/{subject}/approve` followed by the grant.
 
 Revokes to blocked subjects still succeed.
 
@@ -184,6 +189,7 @@ echo a value.
 | Status and code | Meaning |
 |---|---|
 | 409 `account_exists` | The email already has an account. Nothing was created or changed. The body carries `subject`; edit that user's access instead. |
+| 409 `pending` | The email signed up and is awaiting approval. Nothing was created. The body carries `subject`. An organization administrator approves the account (`POST /accounts/{subject}/approve`), then gives access with `POST /accounts/grant`. |
 | 409 `account_replaced` | The email belonged to a deleted account. Only an organization administrator can re-create it. |
 | 409 `blocked` | The email is blocked. Nothing was created. |
 | 403 `outside_ceiling`, `forbidden` | A grant the caller may not give. Nothing was created. |

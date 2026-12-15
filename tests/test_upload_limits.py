@@ -98,3 +98,45 @@ def test_chat_completions_still_names_bad_json(client):
     r = client.post("/v1/chat/completions", headers={**caller(MINIMAL), "content-type": "application/json"},
                     content=b"{not json")
     assert r.status_code == 400
+
+
+def _request(body: bytes, *, declared: bool = True):
+    from starlette.requests import Request
+
+    chunks = [body[i:i + 65536] for i in range(0, len(body), 65536)] or [b""]
+    sent = {"n": 0}
+
+    async def receive():
+        i = sent["n"]
+        sent["n"] += 1
+        return {"type": "http.request", "body": chunks[i] if i < len(chunks) else b"",
+                "more_body": i < len(chunks) - 1}
+
+    headers = [(b"content-type", b"application/json")]
+    if declared:
+        headers.append((b"content-length", str(len(body)).encode()))
+    return Request({"type": "http", "method": "POST", "path": "/", "headers": headers}, receive), sent
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_settings_routes_cap_the_json_body_before_reading_it_all(declared):
+    """#6: the control-plane JSON reader (chat config, branding, admin) stops at
+    1 MiB with 413, whether or not the size was declared."""
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from hubzoid.control import http
+
+    big = b'{"x": "' + b"a" * (2 * http.BODY_LIMIT) + b'"}'
+    req, sent = _request(big, declared=declared)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(http.body(req))
+    assert exc.value.status_code == 413 and exc.value.detail["code"] == "request_too_large"
+    assert sent["n"] < len(big) // 65536   # it stopped early
+    ok, _ = _request(b'{"a": 1}')
+    assert asyncio.run(http.body(ok)) == {"a": 1}
+    bad, _ = _request(b"[1]")
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(http.body(bad))
+    assert exc.value.status_code == 400

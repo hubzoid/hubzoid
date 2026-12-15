@@ -30,9 +30,32 @@ def conflict(current_revision: int | None, what: str = "this") -> HTTPException:
                  current_revision=current_revision)
 
 
-async def body(request: Request) -> dict:
+#: The largest JSON body a control-plane route reads (#6): settings documents
+#: are small, and a bigger body is refused before it is read in full.
+BODY_LIMIT = 1024 * 1024
+
+
+async def body(request: Request, limit: int = BODY_LIMIT) -> dict:
+    """The JSON object body, counting bytes as they arrive: 413
+    ``request_too_large`` past ``limit``, before the rest is read."""
+    import json
+
+    from starlette.requests import ClientDisconnect
+
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit:
+        raise error(413, "request_too_large", "That request is too large.")
+    chunks, size = [], 0
     try:
-        data = await request.json()
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > limit:
+                raise error(413, "request_too_large", "That request is too large.")
+            chunks.append(chunk)
+    except ClientDisconnect:
+        raise error(400, "client_disconnected", "The request ended before its body arrived.") from None
+    try:
+        data = json.loads(b"".join(chunks))
     except Exception as exc:  # noqa: BLE001
         raise error(400, "invalid_request", "The request body is not valid JSON.") from exc
     if not isinstance(data, dict):

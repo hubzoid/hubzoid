@@ -189,15 +189,17 @@ def _choose_initial_model() -> str | None:
         console.print("Choose one of the listed numbers.")
 
 
-def _hub_model(hub_dir: Path) -> str:
+def _hub_model(hub_dir: Path, *, secrets: bool = True) -> str:
     """The hub's effective MODEL, read without loading its settings into this
-    process: its files (and secrets), else this shell, else AGENTS.md."""
+    process: its files (and secrets), else this shell, else AGENTS.md.
+    ``secrets=False`` reads the hub's .env only and never fetches a named
+    secret: a supervisor that starts hubs must not hold their secrets."""
     from types import SimpleNamespace
 
     from . import config_secrets, runtime
 
     try:
-        value, _layer = config_secrets.resolve_key(hub_dir, "MODEL")
+        value, _layer = config_secrets.resolve_key(hub_dir, "MODEL", secrets=secrets)
     except Exception:  # noqa: BLE001 - an unreadable secret: the shell and AGENTS.md decide
         value = None
     return runtime._resolve_model_id(hub_dir, SimpleNamespace(model=value or os.environ.get("MODEL")))
@@ -211,13 +213,15 @@ def _claude_code_problem(hub_dir: Path, *, probe_login: bool = True) -> str | No
     """Why a claude-local hub can't answer, or None: Claude Code is not
     installed, or not signed in with no Anthropic key in this shell or the
     hub's files. Other models, and a hub whose settings can't be read, are
-    left to `hubzoid doctor`. ``probe_login=False`` checks only that `claude`
-    is installed: `run` never loads the agent runtime, which reading the
-    login needs."""
-    from . import config_secrets
+    left to `hubzoid doctor`. ``probe_login=False`` checks only that a
+    `claude` exists (on PATH or bundled with claude-agent-sdk) and reads the
+    hub's .env without fetching its secrets: the supervisor never loads the
+    agent runtime or a hub's secrets. `run` reads the login in a child
+    (`_start_model_check`)."""
+    from . import config_secrets, logins
 
     try:
-        model = _hub_model(hub_dir)
+        model = _hub_model(hub_dir, secrets=probe_login)
     except Exception:  # noqa: BLE001 - doctor reports an unreadable hub
         return None
     if not model.lower().startswith("claude-local"):
@@ -228,7 +232,7 @@ def _claude_code_problem(hub_dir: Path, *, probe_login: bool = True) -> str | No
         login = factory_claude.claude_login()
         if login and login.signed_in:
             return None
-    elif shutil.which("claude"):
+    elif logins.claude_binary():
         return None
     else:
         login = None
@@ -244,9 +248,13 @@ def _claude_code_problem(hub_dir: Path, *, probe_login: bool = True) -> str | No
             return None
     env_file = hub_dir / ".env"
     other = f"Or use a model API key: set MODEL and the provider's key in {env_file} (docs/providers.md)."
-    if login is None and not shutil.which("claude"):
+    if login is None:
         return (f"This hub uses Claude Code (MODEL={model}), and Claude Code is not installed. "
                 f"Install it ({CLAUDE_CODE_INSTALL}), then sign in with `claude auth login`. {other}")
+    if not shutil.which("claude"):   # only the SDK's own copy: signing in needs the command
+        return (f"This hub uses Claude Code (MODEL={model}), and Claude Code is not signed in. "
+                f"Install Claude Code ({CLAUDE_CODE_INSTALL}), then run `claude auth login` in your "
+                f"own terminal. {other}")
     return (f"This hub uses Claude Code (MODEL={model}), and Claude Code is not signed in. "
             f"Run `claude auth login` in your own terminal. {other}")
 
@@ -254,11 +262,82 @@ def _claude_code_problem(hub_dir: Path, *, probe_login: bool = True) -> str | No
 def _stop_without_claude_code(hub_dir: Path) -> None:
     """`hubzoid run` stops at once, with the fix, when its claude-local hub
     has no `claude` to answer with: it would otherwise start and fail on the
-    first question. A signed-out `claude` is named by init and doctor."""
+    first question. A signed-out `claude` stops `run` a moment later, from
+    the start-up check (`_start_model_check`)."""
     problem = _claude_code_problem(hub_dir, probe_login=False)
     if problem:
         console.print(f"[red]Claude Code isn't ready.[/red] {escape(problem)}")
         raise typer.Exit(2)
+
+
+CHECK_PROMPT = "Reply with the single word: ready"
+CHECK_SECONDS = 45
+# `check-model` exit codes: 0 answered, 1 did not answer (run carries on), 2
+# Claude Code is missing or signed out (run stops).
+CHECK_STOP = 2
+
+
+def _start_model_check(hub: Path, env: dict[str, str]):
+    """Start `hubzoid check-model` for `run`'s one hub: it reads the Claude
+    Code login and asks the hub's model one test question in its own process,
+    while the bridge starts, so the supervisor never loads the agent runtime.
+    Returns the process, or None when there is nothing to check."""
+    return subprocess.Popen([sys.executable, "-m", "hubzoid", "check-model", str(hub)], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            encoding="utf-8", errors="replace")
+
+
+def _finish_model_check(proc) -> bool:
+    """Print what the start-up check found. False when Claude Code is missing
+    or signed out, and `run` stops."""
+    if proc is None:
+        return True
+    try:
+        out, _ = proc.communicate(timeout=CHECK_SECONDS + 30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        console.print("[yellow]The model did not answer the test question in time. "
+                      "Check it with `hubzoid doctor`.[/yellow]")
+        return True
+    lines = [line for line in (out or "").splitlines() if line.strip()]
+    text = lines[-1] if lines else "The start-up check gave no answer."
+    if proc.returncode == 0:
+        console.print(f"[green]✓[/green] {escape(text)}")
+    elif proc.returncode == CHECK_STOP:
+        console.print(f"[red]Claude Code isn't ready.[/red] {escape(text)}")
+        return False
+    else:
+        console.print(f"[yellow]{escape(text)}[/yellow]")
+    return True
+
+
+@app.command("check-model", hidden=True)
+def check_model(hub: Path = typer.Argument(..., help="Hub folder.")) -> None:
+    """`run`'s start-up check: stop (exit 2) when the hub's Claude Code is
+    missing or signed out, else ask its model one test question and print the
+    reply (exit 0), or why it did not answer (exit 1)."""
+    from . import runtime
+    from .redaction import scrub_error
+
+    hub = hub.resolve()
+    problem = _claude_code_problem(hub)
+    if problem:
+        typer.echo(problem)
+        raise typer.Exit(CHECK_STOP)
+    try:
+        model = _hub_model(hub)
+        out = runtime.complete_once(hub, {"prompt": CHECK_PROMPT, "timeout": CHECK_SECONDS},
+                                    surface="diagnostics", kind="check")
+        reply = " ".join(str((out or {}).get("text") or "").split())
+    except Exception as exc:  # noqa: BLE001 - said in one line, never a traceback
+        typer.echo(f"The hub's model did not answer a test question: {scrub_error(exc)}. "
+                   "Check it with `hubzoid doctor`.")
+        raise typer.Exit(1)
+    if not reply:
+        typer.echo(f"{model} returned an empty reply to a test question. Check it with `hubzoid doctor`.")
+        raise typer.Exit(1)
+    typer.echo(f"{model} answered a test question: {reply[:80]}")
 
 
 def _check_local_reply(hub_dir: Path) -> None:
@@ -655,6 +734,8 @@ def run(
                                                      "hubzoid.yaml names this service in the hub's "
                                                      "HUBZOID_BRIDGE_UPSTREAM. See docs/DEPLOYING.md."),
     no_open: bool = typer.Option(False, "--no-open", help="Do not open the web app in a browser. It opens only from a terminal, on a loopback host."),
+    no_check: bool = typer.Option(False, "--no-check", help="One hub only: skip the start-up check that reads the "
+                                                         "Claude Code login and asks the hub's model one test question."),
     slack: bool = typer.Option(
         False,
         "--slack", "-s",
@@ -879,13 +960,20 @@ def run(
     sup = _supervisor([unit, edge], state, table={
         "default": f"http://127.0.0.1:{br_port}", "default_fallbacks": [], "routes": routes})
     previous = _install_shutdown_handlers()
+    check = None
     try:
+        if not no_check:
+            console.print("[cyan]→ check[/cyan]   asking the hub's model one test question")
+            check = _start_model_check(hub, dict(bridge_env))
         console.print(f"[cyan]→ bridge[/cyan]  http://127.0.0.1:{br_port}  (hub: {hub.name})")
         if not sup.start_all([unit]).get(unit.name):
             console.print(f"[red]bridge failed to come up[/red]  ({escape(unit.error or unit.last_exit)}). "
                           f"It is tried again; `hubzoid logs {unit.name}` shows why.")
         else:
             console.print("[green]→ bridge[/green]  ready")
+        if not _finish_model_check(check):
+            raise typer.Exit(2)
+        check = None
         if not sup.start(edge).get("ok"):
             console.print(f"[red]The web app could not open port {ui_port} on {escape(host)}. Is another "
                           "program using it? Choose another with --port.[/red]")
@@ -907,6 +995,8 @@ def run(
             _open_browser(url)
         _wait_any(unit.procs + edge.procs, supervisor=sup)
     finally:
+        if check is not None and check.poll() is None:
+            check.kill()
         try:
             _stop_groups([p for p in (edge.procs + unit.procs)[::-1]])
         finally:
@@ -3330,6 +3420,9 @@ def schedule_run(
             raise
         except Exception as e:  # noqa: BLE001 — report, then fall through to the error
             _wf.shutdown()
+            if getattr(e, "_hubzoid_named", False):   # a workflow needs a package this Python lacks
+                console.print(f"[red]✗ {escape(str(e))}[/red]")
+                raise typer.Exit(2)
             known_wf = f"(workflow load failed: {e})"
 
         known = ", ".join(sorted(by_name)) or "(none)"
@@ -4670,7 +4763,7 @@ app.add_typer(_telemetry_app, name="telemetry",
 # Entry point: the CLI plus its usage count (docs/telemetry.md)
 # ---------------------------------------------------------------------------
 # Long-lived or internal commands: the hub itself reports them (hub_started).
-_UNCOUNTED = frozenset({"run", "gateway", "service", "runner", "check-hub"})
+_UNCOUNTED = frozenset({"run", "gateway", "service", "runner", "check-hub", "check-model"})
 _UNCOUNTED_SUB = frozenset({("slack", "run"), ("inbound", "run"), ("telemetry", "show")})
 # Filled by a command with what its usage count may add: `init` the model it
 # set up, a failing `doctor` why it failed (fixed kinds and check ids only).

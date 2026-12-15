@@ -28,6 +28,7 @@ import hashlib
 import json
 import logging
 import re
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -57,6 +58,11 @@ _REF = re.compile(r"^(env:[A-Z_][A-Z0-9_]{0,63}|secret:(deployment|hub/[^/]+|cha
 
 
 # -- settings ------------------------------------------------------------------------------
+
+# One lock per (hub, allowance) in this process: see FileService.quota_lock.
+_QUOTA_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_QUOTA_GUARD = threading.Lock()
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -102,7 +108,11 @@ class LimitSettings(_Strict):
     max_file_bytes: int = Field(26_214_400, ge=1, le=2_147_483_648)
     max_files_per_message: int = Field(10, ge=1, le=100)
     allowed_mime_types: list[str] = Field(default_factory=lambda: list(DEFAULT_TYPES))
-    quota_bytes_per_person: int | None = Field(None, ge=1)
+    # Storage allowances (#6): the bytes one person's files may hold in this
+    # hub, and the bytes of the files attached to one conversation. Unset or 0
+    # turns one off.
+    quota_bytes_per_person: int | None = Field(None, ge=0)
+    quota_bytes_per_conversation: int | None = Field(None, ge=0)
 
     @field_validator("allowed_mime_types")
     @classmethod
@@ -350,15 +360,53 @@ class FileService:
                       allowed=lim["allowed_mime_types"])
         return mime
 
+    def quota_lock(self, scope: str) -> threading.Lock:
+        """This process's lock for one allowance (an owner, or ``conv:<id>``) in
+        this hub: two uploads at once can't both pass the check."""
+        with _QUOTA_GUARD:
+            return _QUOTA_LOCKS.setdefault((self.hub, scope), threading.Lock())
+
+    def lock_quota(self, conn, scope: str) -> None:
+        """Hold the same allowance across processes until ``conn``'s
+        transaction ends: a Postgres advisory lock. SQLite writers already
+        take the database in turn, and the process lock covers one bridge."""
+        if conn.engine.dialect.name == "postgresql":
+            digest = hashlib.sha256(f"hubzoid-quota:{self.hub}:{scope}".encode()).digest()
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(:k)"),
+                         {"k": int.from_bytes(digest[:8], "big", signed=True)})
+
     def _check_quota(self, conn, owner_id: str, size: int) -> None:
-        quota = self.settings()["limits"]["quota_bytes_per_person"]
-        if quota is None:
+        """403 ``quota_exceeded`` (not 413: the upload UI reads every 413 as
+        "file too large") when the owner's files would go over their allowance."""
+        quota = self.settings()["limits"].get("quota_bytes_per_person")
+        if not quota:
             return
         used = conn.execute(sa.select(sa.func.coalesce(sa.func.sum(files.c.size_bytes), 0)).where(
-            files.c.owner_principal_id == owner_id, files.c.deleted_at.is_(None))).scalar() or 0
+            files.c.hub_id == self.hub, files.c.owner_principal_id == owner_id,
+            files.c.deleted_at.is_(None))).scalar() or 0
         if used + size > quota:
-            raise Err(429, "quota_exceeded", "This would go over your storage allowance. Delete files you no longer "
-                                             "need.", remaining_bytes=max(0, quota - used))
+            raise Err(403, "quota_exceeded", "This would go over your storage allowance. Delete files you no longer "
+                                             "need.", remaining_bytes=max(0, quota - used), quota_bytes=quota)
+
+    def check_conversation_quota(self, conn, resource_type: str, resource_id: str, file_id: str | None,
+                                 size: int) -> None:
+        """403 ``quota_exceeded`` when the files attached to one conversation
+        (each file counted once) would go over its allowance."""
+        quota = self.settings()["limits"].get("quota_bytes_per_conversation")
+        if not quota:
+            return
+        attached = sa.select(references.c.file_id).where(
+            references.c.resource_type == resource_type, references.c.resource_id == resource_id,
+            references.c.deleted_at.is_(None))
+        query = sa.select(sa.func.coalesce(sa.func.sum(files.c.size_bytes), 0)).where(
+            files.c.file_id.in_(attached), files.c.deleted_at.is_(None))
+        if file_id:
+            query = query.where(files.c.file_id != file_id)
+        used = conn.execute(query).scalar() or 0
+        if used + size > quota:
+            raise Err(403, "quota_exceeded", "This conversation's files would go over its storage allowance. Remove "
+                                             "files it no longer needs, or start a new conversation.",
+                      remaining_bytes=max(0, quota - used), quota_bytes=quota)
 
     # -- access ----------------------------------------------------------------------------------
     def _row(self, conn, file_id: str):
@@ -408,15 +456,27 @@ class FileService:
         is not."""
         if check_type:
             mime = self._check_type(name, mime, len(data))
+        with self.quota_lock(actor_id):
+            return self._register_locked(actor_id, name, mime, data, origin=origin,
+                                         conversation_id=conversation_id, local_name=local_name)
+
+    def _register_locked(self, actor_id: str, name: str, mime: str, data: bytes, *, origin: str,
+                         conversation_id: str | None, local_name: str | None) -> dict:
         with self.engine.connect() as conn:
             self._check_quota(conn, actor_id, len(data))
+            if conversation_id:
+                self.check_conversation_quota(conn, "conversation", conversation_id, None, len(data))
         config_id, store = self._store()
         key = st.new_key()
         store.put(key, data)
         fid = str(uuid.uuid4())
         try:
             with self.engine.begin() as conn:
+                self.lock_quota(conn, actor_id)
                 self._check_quota(conn, actor_id, len(data))
+                if conversation_id:
+                    self.lock_quota(conn, f"conv:{conversation_id}")
+                    self.check_conversation_quota(conn, "conversation", conversation_id, None, len(data))
                 conn.execute(files.insert().values(
                     file_id=fid, hub_id=self.hub, owner_principal_id=actor_id, storage_config_id=config_id,
                     object_key=key, content_sha256=sha256(data), size_bytes=len(data), mime_type=mime,

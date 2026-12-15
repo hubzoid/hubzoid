@@ -455,6 +455,7 @@ _NO_OWUI = textwrap.dedent('''
     cli._stop_groups = cli._stop_processes
     cli._ensure_port_available = lambda *a: None
     cli._claude_code_problem = lambda *a, **k: None  # no `claude` on this PATH
+    cli._start_model_check = lambda *a, **k: None
     cli.signal.signal = lambda *a, **k: None
     result = CliRunner().invoke(cli.app, ["run", sys.argv[1], "--port", "3811",
                                           "--bridge-port", "3812", "--no-open"])
@@ -496,6 +497,7 @@ _LIGHT = textwrap.dedent('''
     cli._stop_groups = cli._stop_processes
     cli._ensure_port_available = lambda *a: None
     cli._claude_code_problem = lambda *a, **k: None  # no `claude` on this PATH
+    cli._start_model_check = lambda *a, **k: None
     result = CliRunner().invoke(cli.app, ["run", sys.argv[1], "--port", "3813",
                                           "--bridge-port", "3814", "--no-open"])
     print("EXIT", result.exit_code)
@@ -630,3 +632,48 @@ def test_the_gateways_bridge_wait_can_be_raised_and_a_silent_bridge_is_not_blame
     monkeypatch.setenv("HUBZOID_GATEWAY_BRIDGE_TIMEOUT", "soon")
     assert cli._gateway_bridge_timeout() == 180.0
     assert cli._health_of("http://127.0.0.1:9/healthz") is None  # nothing listening: "did not answer"
+
+
+class _Check:
+    """A finished `hubzoid check-model` child."""
+
+    def __init__(self, code, out):
+        self.returncode, self._out = code, out
+
+    def communicate(self, timeout=None):
+        return self._out, ""
+
+    def poll(self):
+        return self.returncode
+
+
+def test_run_prints_the_test_answer_and_starts(tmp_path, launched, monkeypatch):
+    started = []
+    monkeypatch.setattr(cli, "_start_model_check",
+                        lambda hub, env: started.append(hub) or _Check(0, "claude-local answered a test question: ready\n"))
+    res = _run(_hub(tmp_path))
+    assert res.exit_code == 0, res.output
+    assert started and "answered a test question: ready" in res.output and "Hubzoid is ready" in res.output
+
+
+def test_run_stops_when_claude_code_is_signed_out(tmp_path, launched, monkeypatch):
+    monkeypatch.setattr(cli, "_start_model_check", lambda hub, env: _Check(
+        2, "This hub uses Claude Code (MODEL=claude-local), and Claude Code is not signed in. "
+           "Run `claude auth login` in your own terminal.\n"))
+    res = _run(_hub(tmp_path))
+    out = " ".join(res.output.split())
+    assert res.exit_code == 2 and "Claude Code isn't ready" in out and "claude auth login" in out
+    assert "Hubzoid is ready" not in out
+
+
+def test_run_carries_on_when_the_model_does_not_answer(tmp_path, launched, monkeypatch):
+    monkeypatch.setattr(cli, "_start_model_check", lambda hub, env: _Check(
+        1, "The hub's model did not answer a test question: timeout. Check it with `hubzoid doctor`.\n"))
+    res = _run(_hub(tmp_path))
+    assert res.exit_code == 0 and "did not answer a test question" in res.output and "Hubzoid is ready" in res.output
+
+
+def test_no_check_skips_the_test_question(tmp_path, launched, monkeypatch):
+    monkeypatch.setattr(cli, "_start_model_check", lambda hub, env: pytest.fail("asked"))
+    res = _run(_hub(tmp_path), "--no-check")
+    assert res.exit_code == 0, res.output

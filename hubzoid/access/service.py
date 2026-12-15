@@ -109,6 +109,14 @@ UNAVAILABLE_MSG = (
     "This account is unavailable in the chat app (awaiting approval or removed). "
     "Approve or restore it in People, then refresh accounts."
 )
+PENDING_MSG = (
+    "This person already signed up and is awaiting approval. An organization "
+    "administrator approves the account under People, then access can be given."
+)
+PENDING_ADMIN_MSG = (
+    "This person already signed up and is awaiting approval. Approve the account "
+    "(here, or under People), then give access."
+)
 EXISTS_MSG = (
     "A user with this email already exists. Nothing was changed: edit that user's "
     "access instead."
@@ -550,7 +558,7 @@ class AccessService:
             if flags["suspended"]:
                 raise Denied(409, "blocked", "This person is blocked, so they can't be given access.")
             if flags["account_unavailable"] and not new_account:
-                raise Denied(409, "unavailable", UNAVAILABLE_MSG)
+                _refuse_unavailable(gs, subject, scope.org_admin)
         return ops
 
     def _check_delegate(self, actor: Actor, scope: Scope, subject: str, hub: str,
@@ -948,9 +956,8 @@ class AccessService:
             # same case as an unavailable one.
             gone = self.links_mode() and self._account_gone(identity["owui_id"])
             if identity.get("pending") and not gone:
-                raise Denied(409, "account_exists",
-                             "This person already signed up and is awaiting approval. "
-                             "Approve the account instead.")
+                raise Denied(409, "pending", PENDING_ADMIN_MSG if scope.org_admin else PENDING_MSG,
+                             extra=dict(subject=email))
             if not flags["account_unavailable"] and not gone:
                 raise Denied(409, "account_exists", EXISTS_MSG, extra=dict(subject=email))
             if not scope.org_admin:
@@ -1216,7 +1223,7 @@ class AccessService:
                 raise Denied(409, "blocked", "This user is blocked, so they can't be made an "
                                              "administrator. Nothing was changed.")
             if flags["account_unavailable"]:
-                raise Denied(409, "unavailable", UNAVAILABLE_MSG)
+                _refuse_unavailable(self.store, subject, True)
         if not want:
             self._check_last_admin(directory, subject, console=console, chat=chat)
         if chat != want:
@@ -1706,6 +1713,16 @@ def directory_disabled(engine, subject: str) -> bool:
     except Exception:  # noqa: BLE001 - no account table (an older store): not disabled
         return False
     return bool(row) and row[0] == "disabled"
+
+
+def _refuse_unavailable(gs, subject: str, org_admin: bool) -> None:
+    """Refuse a change for an account the chat app can't use: `pending` (with
+    who approves it) for a sign-up awaiting approval, else `unavailable`."""
+    identity = gs.identity(subject) or {}
+    if identity.get("owui_id") and identity.get("pending"):
+        raise Denied(409, "pending", PENDING_ADMIN_MSG if org_admin else PENDING_MSG,
+                     extra=dict(subject=normalize(subject)))
+    raise Denied(409, "unavailable", UNAVAILABLE_MSG)
 
 
 def _account_status(subject: str, identity: dict, flags: dict) -> str:
