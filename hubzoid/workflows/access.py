@@ -160,9 +160,10 @@ def revision(hub_dir: Path) -> int:
         return int(conn.execute(sa.select(sa.func.max(r.revision)).where(r.hub_id == _hub(hub_dir))).scalar() or 0)
 
 
-def _legacy(hub_dir: Path, email: str) -> list[tuple[str, str, str]]:
+def _legacy(hub_dir: Path, email: str, res: list[dict] | None = None) -> list[tuple[str, str, str]]:
     """(workflow, action, source) the person holds through grants made before
-    workflow access existed."""
+    workflow access existed. ``res`` is this hub's resources() when the caller
+    already read them."""
     from .. import access
 
     out: list[tuple[str, str, str]] = []
@@ -174,9 +175,9 @@ def _legacy(hub_dir: Path, email: str) -> list[tuple[str, str, str]]:
         can = lambda perm: gs.can(email, hub, perm)  # noqa: E731
         from .runtime import tool_permission
 
-        for res in resources(hub_dir):  # "Run for me" grants on each report
-            if res["kind"] == "code" and can(tool_permission(res["key"])):
-                out.append((res["key"], "run", tool_permission(res["key"])))
+        for r in (resources(hub_dir) if res is None else res):  # "Run for me" grants on each report
+            if r["kind"] == "code" and can(tool_permission(r["key"])):
+                out.append((r["key"], "run", tool_permission(r["key"])))
         # Repeated requests ("repeat this every Monday") are each person's own,
         # run as them with their own access: everyone who uses the agent may
         # run and schedule them, unless the hub turns them off
@@ -203,13 +204,20 @@ def _legacy(hub_dir: Path, email: str) -> list[tuple[str, str, str]]:
     return out
 
 
-def authorize(hub_dir: Path, email: str | None, workflow: str, action: str) -> Decision:
-    """The one check for an action on a workflow. Fails closed."""
-    if action not in ACTIONS:
-        return Decision(False, f"unknown action {action}")
-    email = _norm(email)
+@dataclass(frozen=True)
+class _Holdings:
+    """What one person holds in one hub, read once: the base access refusal
+    (or None), their explicit grants and their earlier grants. Checking many
+    workflows and actions against it reads the store and the workflow files
+    once, not once per check (#207)."""
+    denied: Decision | None
+    explicit: tuple = ()
+    legacy: tuple = ()
+
+
+def _holdings(hub_dir: Path, email: str, res: list[dict] | None = None) -> _Holdings:
     if not email:
-        return Decision(False, "not signed in")
+        return _Holdings(Decision(False, "not signed in"))
     from ..access import evaluator
 
     try:
@@ -217,27 +225,52 @@ def authorize(hub_dir: Path, email: str | None, workflow: str, action: str) -> D
         # comes first; workflow grants only narrow it.
         base = evaluator.authorize(Path(hub_dir), email, "use_hub", hub=Path(hub_dir).name)
         if not base.allowed:
-            return Decision(False, "account suspended" if base.reason in ("account_inactive", "blocked",
-                                                                          "credentials_revoked")
-                            else "no access to this hub")
+            return _Holdings(Decision(False, "account suspended" if base.reason in ("account_inactive", "blocked",
+                                                                                    "credentials_revoked")
+                                      else "no access to this hub"))
     except Exception:  # noqa: BLE001 - fail closed
-        return Decision(False, "access check unavailable")
+        return _Holdings(Decision(False, "access check unavailable"))
+    mine = tuple(gr for gr in explicit(hub_dir) if gr.subject in (email, EVERYONE))
+    return _Holdings(None, mine, tuple(_legacy(hub_dir, email, res)))
+
+
+def _decide(held: _Holdings, workflow: str, action: str) -> Decision:
+    if action not in ACTIONS:
+        return Decision(False, f"unknown action {action}")
+    if held.denied is not None:
+        return held.denied
     sources = []
-    for gr in explicit(hub_dir):
-        if gr.action == action and gr.workflow in (workflow, "*") and gr.subject in (email, EVERYONE):
+    for gr in held.explicit:
+        if gr.action == action and gr.workflow in (workflow, "*"):
             sources.append(f"grant: {gr.subject} {gr.workflow} {gr.action}")
-    for wf, act, src in _legacy(hub_dir, email):
+    for wf, act, src in held.legacy:
         if act == action and wf in (workflow, "*"):
             sources.append(f"earlier grant: {src}")
-    if action == "schedule" and sources and not authorize(hub_dir, email, workflow, "run").allowed:
+    if action == "schedule" and sources and not _decide(held, workflow, "run").allowed:
         return Decision(False, "schedule needs run too")
     if sources:
         return Decision(True, "granted", tuple(sources))
     return Decision(False, "missing_grant")
 
 
+def authorize(hub_dir: Path, email: str | None, workflow: str, action: str) -> Decision:
+    """The one check for an action on a workflow. Fails closed."""
+    if action not in ACTIONS:
+        return Decision(False, f"unknown action {action}")
+    return _decide(_holdings(hub_dir, _norm(email)), workflow, action)
+
+
 def allowed_actions(hub_dir: Path, email: str | None, workflow: str) -> list[str]:
-    return [a for a in ACTIONS if authorize(hub_dir, email, workflow, a).allowed]
+    held = _holdings(hub_dir, _norm(email))
+    return [a for a in ACTIONS if _decide(held, workflow, a).allowed]
+
+
+def resources_with_actions(hub_dir: Path, email: str | None) -> list[dict]:
+    """resources(), each with the person's allowed_actions: the workflow files
+    and the person's grants are read once for the whole list."""
+    res = resources(hub_dir)
+    held = _holdings(hub_dir, _norm(email), res)
+    return [dict(r, allowed_actions=[a for a in ACTIONS if _decide(held, r["key"], a).allowed]) for r in res]
 
 
 def effective(hub_dir: Path) -> list[dict]:

@@ -59,3 +59,39 @@ def test_anyone_signed_in_sees_their_own_actions_and_nothing_else(client):
                          ("put", "/api/workflow-access")):
         r = getattr(client, method)(path, headers=ben, **({} if method == "get" else {"json": {"yaml": POLICY}}))
         assert r.status_code == 403 and "manages access" in r.json()["detail"]["message"], path
+
+
+def test_the_workflow_list_reads_the_files_and_grants_once(client, monkeypatch):
+    """#207: the permissions page timed out on a hub with many workflows and
+    people, because every workflow × action re-read every workflow file and
+    every grant. One request now reads each once."""
+    from hubzoid.access import evaluator
+    from hubzoid.workflows import access as wf
+
+    ana, ben = who("ana"), who("ben")
+    client.put("/api/workflow-access", headers=ana, json={"yaml": POLICY, "expected_revision": 0})
+    counts = {"resources": 0, "explicit": 0, "base": 0}
+
+    def counted(name, fn):
+        def wrapper(*a, **kw):
+            counts[name] += 1
+            return fn(*a, **kw)
+        return wrapper
+
+    monkeypatch.setattr(wf, "resources", counted("resources", wf.resources))
+    monkeypatch.setattr(wf, "explicit", counted("explicit", wf.explicit))
+    monkeypatch.setattr(evaluator, "authorize", counted("base", evaluator.authorize))
+    items = client.get("/api/workflow-access/resources", headers=ben).json()["items"]
+    assert len(items) > 1
+    assert counts == {"resources": 1, "explicit": 1, "base": 1}
+
+
+def test_the_listed_actions_match_one_check_at_a_time(client, hub):  # noqa: F811
+    from hubzoid.workflows import access as wf
+
+    ana = who("ana")
+    client.put("/api/workflow-access", headers=ana, json={"yaml": POLICY, "expected_revision": 0})
+    for email in ("ben@example.org", "ana@example.org", "nobody@example.org", ""):
+        for row in wf.resources_with_actions(hub, email):
+            assert row["allowed_actions"] == [a for a in wf.ACTIONS
+                                              if wf.authorize(hub, email, row["key"], a).allowed]

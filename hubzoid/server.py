@@ -472,10 +472,11 @@ def build_app() -> FastAPI:
         if drain_lib.active():
             return JSONResponse({"error": {"message": drain_lib.MESSAGE, "type": "unavailable"}},
                                 status_code=503, headers={"Retry-After": "5"})
-        try:
-            body = await request.json()
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=400, detail=f"invalid json: {exc}")
+        from .chat import engine_routes
+
+        # The same 8 MiB cap as /api/chat (#6): an uncapped body could fill the
+        # bridge's memory before any check ran.
+        body = await engine_routes.read_json(request, engine_routes.MESSAGE_BODY_LIMIT)
 
         messages = body.get("messages") or []
         if not isinstance(messages, list) or not messages:

@@ -203,6 +203,64 @@ def _hub_model(hub_dir: Path) -> str:
     return runtime._resolve_model_id(hub_dir, SimpleNamespace(model=value or os.environ.get("MODEL")))
 
 
+_CLAUDE_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+CLAUDE_CODE_INSTALL = "https://docs.claude.com/en/docs/claude-code/setup"
+
+
+def _claude_code_problem(hub_dir: Path, *, probe_login: bool = True) -> str | None:
+    """Why a claude-local hub can't answer, or None: Claude Code is not
+    installed, or not signed in with no Anthropic key in this shell or the
+    hub's files. Other models, and a hub whose settings can't be read, are
+    left to `hubzoid doctor`. ``probe_login=False`` checks only that `claude`
+    is installed: `run` never loads the agent runtime, which reading the
+    login needs."""
+    from . import config_secrets
+
+    try:
+        model = _hub_model(hub_dir)
+    except Exception:  # noqa: BLE001 - doctor reports an unreadable hub
+        return None
+    if not model.lower().startswith("claude-local"):
+        return None
+    if probe_login:
+        from . import factory_claude
+
+        login = factory_claude.claude_login()
+        if login and login.signed_in:
+            return None
+    elif shutil.which("claude"):
+        return None
+    else:
+        login = None
+    # A key in this shell or the hub's .env answers without a login. A key
+    # that may sit in a named AWS secret is not fetched here: doctor checks it.
+    for key in (*_CLAUDE_KEY_VARS, "AWS_SECRET_NAME", "HUBZOID_HUB_SECRET_NAME"):
+        if os.environ.get(key):
+            return None
+        try:
+            if config_secrets.resolve_key(hub_dir, key, secrets=False)[0]:
+                return None
+        except Exception:  # noqa: BLE001 - an unreadable .env: doctor says why
+            return None
+    env_file = hub_dir / ".env"
+    other = f"Or use a model API key: set MODEL and the provider's key in {env_file} (docs/providers.md)."
+    if login is None and not shutil.which("claude"):
+        return (f"This hub uses Claude Code (MODEL={model}), and Claude Code is not installed. "
+                f"Install it ({CLAUDE_CODE_INSTALL}), then sign in with `claude auth login`. {other}")
+    return (f"This hub uses Claude Code (MODEL={model}), and Claude Code is not signed in. "
+            f"Run `claude auth login` in your own terminal. {other}")
+
+
+def _stop_without_claude_code(hub_dir: Path) -> None:
+    """`hubzoid run` stops at once, with the fix, when its claude-local hub
+    has no `claude` to answer with: it would otherwise start and fail on the
+    first question. A signed-out `claude` is named by init and doctor."""
+    problem = _claude_code_problem(hub_dir, probe_login=False)
+    if problem:
+        console.print(f"[red]Claude Code isn't ready.[/red] {escape(problem)}")
+        raise typer.Exit(2)
+
+
 def _check_local_reply(hub_dir: Path) -> None:
     """One real call after init, when the hub's model is a signed-in Claude Code
     or Codex: say that login answered, or why not. Never stops init."""
@@ -552,10 +610,15 @@ def init(
 
     if selected_model and not saved_key:
         _check_local_reply(hub_dir)
+    claude_problem = None if saved_key else _claude_code_problem(hub_dir)
 
     console.print("\nNext:")
     step = 1
-    if not selected_model:
+    if claude_problem:
+        console.print(f"[red]Claude Code isn't ready.[/red] {escape(claude_problem)}")
+        console.print(f"  {step}. Fix the model above, then check it with `hubzoid doctor`.")
+        step += 1
+    elif not selected_model:
         console.print(f"  {step}. Check the model in {escape(str(env_dst))}: MODEL=claude-local uses a "
                       "signed-in `claude` CLI. Without one, set an OpenRouter, Anthropic or OpenAI key there.")
         step += 1
@@ -695,6 +758,8 @@ def run(
                       "`hubzoid init` for a starter hub. See docs/authoring.md.")
         raise typer.Exit(2)
 
+    if not no_ui:
+        _stop_without_claude_code(hub)
     settings = _load_settings(hub)
     ui_port = port or settings.ui_port
     br_port = bridge_port or settings.bridge_port
@@ -1433,6 +1498,8 @@ def _run_deployment(hubs: list[Path], *, port: int | None, host: str, public_url
                           "deployment secret is named in the gateway's environment. Use "
                           "HUBZOID_HUB_SECRET_NAME for a hub secret.")
 
+    for h in hub_dirs:
+        _stop_without_claude_code(h)
     deployment_env = os.environ.copy()
     # Where people reach the edge, as `pub` below: the public URL (also one a
     # hub's .env still carries), else this machine's own address on a loopback
@@ -4661,10 +4728,27 @@ def _watch_ctrl_c():
         return None
 
 
+def _safe_console_streams() -> None:
+    """Never crash on a mark the console can't print. A Windows console on a
+    legacy code page (cp1252, cp437) or a redirected stream can't encode ✓ or ✗
+    and raised UnicodeEncodeError mid-command (HUB-211). Such a stream now
+    prints '?' for the characters it lacks."""
+    for stream in (sys.stdout, sys.stderr):
+        encoding = getattr(stream, "encoding", None) or "utf-8"
+        try:
+            "✓✗…".encode(encoding)
+        except (UnicodeEncodeError, LookupError):
+            try:
+                stream.reconfigure(errors="replace")
+            except (AttributeError, ValueError, OSError):  # not a TextIOWrapper
+                pass
+
+
 def main() -> None:
     """`hubzoid`: run the command, then queue its anonymous usage count. The
     count never changes the command's output or exit code, and waits at most
     half a second at exit (1.5 s while its last events are being posted)."""
+    _safe_console_streams()
     argv = sys.argv[1:]
     name, sub = _telemetry_names(argv)
     counted = bool(name) and name not in _UNCOUNTED and (name, sub) not in _UNCOUNTED_SUB \

@@ -8,6 +8,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -100,6 +101,54 @@ def test_a_litellm_judge_call_returns_text_and_usage(monkeypatch):
     assert text == '{"score": 8}' and usage["input_tokens"] == 12 and usage["output_tokens"] == 3
     assert usage["cost_usd"] is None and usage["model"] == "openrouter/openai/gpt-x"
     assert seen["temperature"] == 0 and seen["messages"][1] == {"role": "user", "content": "grade this"}
-    # gpt-5 and o-series refuse temperature=0: LiteLLM drops it instead of failing every case
     assert seen["drop_params"] is True
     assert asyncio.run(judge.ask_model("openrouter/openai/gpt-x", "grade this")) == '{"score": 8}'
+
+
+@pytest.mark.parametrize("model", ["anthropic/claude-sonnet-5-5", "claude-opus-5-5", "openrouter/anthropic/claude-haiku-5-5",
+                                   "openai/gpt-5.2", "o3-mini"])
+def test_the_judge_sends_no_temperature_to_models_that_refuse_it(monkeypatch, model):
+    import litellm
+
+    seen = {}
+
+    async def fake(**kw):
+        seen.update(kw)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"score": 8}'))], usage=None)
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    monkeypatch.setattr(litellm, "completion_cost", lambda completion_response: None)
+    asyncio.run(judge._ask_litellm(model, "grade this"))
+    assert "temperature" not in seen
+
+
+def test_the_judge_retries_once_without_a_refused_temperature(monkeypatch):
+    import litellm
+
+    calls = []
+
+    async def fake(**kw):
+        calls.append(kw)
+        if "temperature" in kw:
+            raise RuntimeError("BadRequestError: temperature is not supported for this model")
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"score": 8}'))], usage=None)
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    monkeypatch.setattr(litellm, "completion_cost", lambda completion_response: None)
+    text, _ = asyncio.run(judge._ask_litellm("mistral/mistral-large", "grade this"))
+    assert text == '{"score": 8}' and len(calls) == 2 and "temperature" not in calls[1]
+
+
+def test_the_judge_does_not_retry_other_errors(monkeypatch):
+    import litellm
+
+    calls = []
+
+    async def fake(**kw):
+        calls.append(kw)
+        raise RuntimeError("rate limited")
+
+    monkeypatch.setattr(litellm, "acompletion", fake)
+    with pytest.raises(RuntimeError, match="rate limited"):
+        asyncio.run(judge._ask_litellm("mistral/mistral-large", "grade this"))
+    assert len(calls) == 1

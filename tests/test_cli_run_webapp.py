@@ -454,6 +454,7 @@ _NO_OWUI = textwrap.dedent('''
     cli._wait_any = lambda *a, **k: None
     cli._stop_groups = cli._stop_processes
     cli._ensure_port_available = lambda *a: None
+    cli._claude_code_problem = lambda *a, **k: None  # no `claude` on this PATH
     cli.signal.signal = lambda *a, **k: None
     result = CliRunner().invoke(cli.app, ["run", sys.argv[1], "--port", "3811",
                                           "--bridge-port", "3812", "--no-open"])
@@ -494,6 +495,7 @@ _LIGHT = textwrap.dedent('''
     cli._wait_any = lambda *a, **k: None
     cli._stop_groups = cli._stop_processes
     cli._ensure_port_available = lambda *a: None
+    cli._claude_code_problem = lambda *a, **k: None  # no `claude` on this PATH
     result = CliRunner().invoke(cli.app, ["run", sys.argv[1], "--port", "3813",
                                           "--bridge-port", "3814", "--no-open"])
     print("EXIT", result.exit_code)

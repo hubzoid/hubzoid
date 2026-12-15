@@ -215,7 +215,8 @@ _REAL_MODEL_MARKERS = ("e2e", "e2e_llm", "e2e_ui", "e2e_browser", "real_logins")
 def _no_real_logins_or_model_calls(request, monkeypatch):
     """Unit tests never start `claude` or `codex` to read a login and never make
     the one real check call (init, the model.reply diagnostic). The probes say
-    neither CLI is installed and the check says the model answered. Tests of
+    neither CLI is installed and the check says the model answered, and init
+    and run do not stop for a missing Claude Code. Tests of
     those functions are marked ``real_logins`` and fake the CLIs themselves;
     e2e tests use the real ones."""
     if any(request.node.get_closest_marker(m) for m in _REAL_MODEL_MARKERS):
@@ -226,3 +227,6 @@ def _no_real_logins_or_model_calls(request, monkeypatch):
     monkeypatch.setattr(factory_claude, "claude_login", lambda: None)
     monkeypatch.setattr(factory_codex, "codex_login", lambda: None)
     monkeypatch.setattr(runtime, "reply_check", lambda hub_dir, **kw: (True, ""))
+    from hubzoid import cli
+
+    monkeypatch.setattr(cli, "_claude_code_problem", lambda hub_dir, **kw: None)

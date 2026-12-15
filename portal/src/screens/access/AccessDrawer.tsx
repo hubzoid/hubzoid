@@ -41,6 +41,7 @@ import {
   isService,
   normalizeSubject,
   personName,
+  personStatus,
   splitSections,
   toCatalog,
   type Catalog,
@@ -267,6 +268,24 @@ export function AccessDrawer({
   // The new email already has an account: edit that person instead.
   const [lookup, setLookup] = useState<{ subject: string; person: Person | null } | null>(null);
   const existing = adding && lookup?.subject === subject ? lookup.person : null;
+  // A pending sign-up has an account that waits for an administrator (#208):
+  // say so, and let an administrator approve it here.
+  const awaitingApproval = !!existing && personStatus(existing) === "pending-approval";
+  const [approving, setApproving] = useState(false);
+  const [approveError, setApproveError] = useState("");
+  async function approveExisting() {
+    if (!existing) return;
+    setApproving(true);
+    setApproveError("");
+    try {
+      await request(`/accounts/${encodeURIComponent(existing.subject)}/approve`, {});
+      setLookup({ subject, person: { ...existing, pending: false, status: "active" } });
+    } catch (e) {
+      setApproveError(e instanceof ApiError ? e.message : errorText(e));
+    } finally {
+      setApproving(false);
+    }
+  }
   useEffect(() => {
     if (!adding || emailProblem(subject)) return;
     let live = true;
@@ -782,7 +801,20 @@ export function AccessDrawer({
                       status={touched && newProblems.email ? "error" : undefined}
                       onChange={(e) => setDraft({ ...draft, subject: e.target.value })}
                     />
-                    {existing ? (
+                    {awaitingApproval ? (
+                      <Text className="field-help">
+                        {subject} signed up and is awaiting approval.{" "}
+                        {me?.org_admin ? (
+                          <Button type="link" size="small" className="inline-link" loading={approving}
+                                  onClick={() => void approveExisting()}>
+                            Approve
+                          </Button>
+                        ) : (
+                          "An organization administrator can approve them in People."
+                        )}
+                        {approveError && <Text type="danger"> {approveError}</Text>}
+                      </Text>
+                    ) : existing ? (
                       <Text className="field-help">
                         {subject} already has an account.{" "}
                         <Button type="link" size="small" className="inline-link" onClick={() => void editExisting()}>

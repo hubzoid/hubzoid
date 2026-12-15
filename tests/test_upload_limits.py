@@ -82,3 +82,19 @@ def test_upload_accepts_under_cap_and_a_file_part_attaches_it(client):
                 {"type": "text", "text": "read"}, {"type": "file", "file": {"file_id": r.json()["file_id"]}}]}]})
     assert done.status_code == 200, done.text
     assert (MINIMAL / ".hubzoid/chats/under-cap/uploads/ok.txt").read_bytes() == b"x" * 512
+
+
+def test_chat_completions_body_over_8_mib_is_413_before_parse(client):
+    """#6: /v1/chat/completions has the same 8 MiB body cap as /api/chat."""
+    from hubzoid.chat.engine_routes import MESSAGE_BODY_LIMIT
+
+    big = b'{"messages": [{"role": "user", "content": "' + b"x" * (MESSAGE_BODY_LIMIT + 1) + b'"}]}'
+    r = client.post("/v1/chat/completions", headers={**caller(MINIMAL), "content-type": "application/json"},
+                    content=big)
+    assert r.status_code == 413 and r.json()["detail"]["code"] == "request_too_large"
+
+
+def test_chat_completions_still_names_bad_json(client):
+    r = client.post("/v1/chat/completions", headers={**caller(MINIMAL), "content-type": "application/json"},
+                    content=b"{not json")
+    assert r.status_code == 400

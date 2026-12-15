@@ -488,3 +488,80 @@ def test_a_key_only_claude_setup_is_offered_by_init(monkeypatch):
         assert cli._available_local_models() == ["claude-local"]
     finally:
         factory_claude.clear_login_cache()
+
+
+def _no_claude_keys(monkeypatch):
+    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+                "AWS_SECRET_NAME", "HUBZOID_HUB_SECRET_NAME", "MODEL"):
+        monkeypatch.delenv(key, raising=False)
+
+
+def _claude_hub(tmp_path, env="MODEL=claude-local\n"):
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    (hub / ".env").write_text(env)
+    return hub
+
+
+@pytest.mark.real_logins
+def test_a_claude_hub_without_claude_code_names_the_install(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+    from hubzoid import factory_claude
+
+    _no_claude_keys(monkeypatch)
+    monkeypatch.setattr(factory_claude, "claude_login", lambda: None)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    problem = cli._claude_code_problem(_claude_hub(tmp_path))
+    assert "Claude Code is not installed" in problem and "claude auth login" in problem
+
+
+@pytest.mark.real_logins
+def test_a_claude_hub_signed_out_names_the_login(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+    from hubzoid import factory_claude
+    from hubzoid.logins import Login
+
+    _no_claude_keys(monkeypatch)
+    monkeypatch.setattr(factory_claude, "claude_login", lambda: Login("claude-local", False))
+    problem = cli._claude_code_problem(_claude_hub(tmp_path))
+    assert "not signed in" in problem and "`claude auth login`" in problem
+
+
+@pytest.mark.real_logins
+@pytest.mark.parametrize("env", ["MODEL=claude-local\nANTHROPIC_API_KEY=sk-ant-x\n",  # gitleaks:allow
+                                 "MODEL=openai/gpt-4o-mini\n"])
+def test_a_key_or_another_model_needs_no_claude_code(tmp_path, monkeypatch, env):
+    import hubzoid.cli as cli
+    from hubzoid import factory_claude
+
+    _no_claude_keys(monkeypatch)
+    monkeypatch.setattr(factory_claude, "claude_login", lambda: None)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    assert cli._claude_code_problem(_claude_hub(tmp_path, env)) is None
+
+
+@pytest.mark.real_logins
+def test_run_stops_with_the_fix_when_claude_code_is_not_installed(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+
+    _no_claude_keys(monkeypatch)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    hub = _claude_hub(tmp_path)
+    res = runner.invoke(app, ["run", str(hub), "--no-open"])
+    out = " ".join(res.output.split())
+    assert res.exit_code == 2 and "Claude Code isn't ready" in out and "claude auth login" in out
+
+
+@pytest.mark.real_logins
+def test_init_says_claude_code_is_missing_before_run(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+    from hubzoid import factory_claude
+
+    _no_claude_keys(monkeypatch)
+    monkeypatch.setattr(factory_claude, "claude_login", lambda: None)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    res = _run_init(tmp_path, "hub")
+    out = " ".join(res.output.split())
+    assert res.exit_code == 0, res.output
+    assert "Claude Code isn't ready" in out and "Claude Code is not installed" in out

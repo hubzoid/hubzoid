@@ -5,6 +5,26 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+### Fixed
+- **The eval judge works on Claude.** It no longer sends `temperature=0` to
+  Claude or to reasoning models (gpt-5, o-series), which refuse it, and asks
+  once more without it when another provider refuses the setting
+  (hubzoid#200).
+- **Windows: `eval run`, `doctor` and other commands no longer crash** with
+  `UnicodeEncodeError` on a console that can't print ✓ or ✗; it prints `?`.
+- **`init` says when Claude Code is missing or signed out**, with the install
+  and `claude auth login` steps, and `hubzoid run` stops with them when a
+  claude-local hub has no `claude` installed.
+- **`/v1/chat/completions` caps its request body at 8 MiB**, as `/api/chat`
+  does, and answers 413 above it (hubzoid#6).
+- **The Workflow permissions page loads quickly on a large hub.** It read every
+  workflow file and grant once per workflow and action (hubzoid#207).
+- **Add user says a pending sign-up is awaiting approval**, with Approve for an
+  organization administrator, instead of "already has an account"
+  (hubzoid#208).
+- **A workflow step that imports a package the hub doesn't have** fails with
+  the workflow, the package and "add it to the hub's requirements.txt".
+
 ## [2.2.3]
 
 Security and first-run fixes since 2.2.1. `http_get` reaches public addresses

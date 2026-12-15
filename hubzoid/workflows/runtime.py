@@ -586,6 +586,23 @@ def _run_inputs(chat: dict, env: dict):
     return inputs_lib.validate(model, data, max_bytes=chat["max_input_bytes"])
 
 
+def _missing_package(exc: ModuleNotFoundError, fn: Callable) -> ModuleNotFoundError:
+    """A step's own import of a package that isn't installed where the hub
+    runs (a hosted pip install has only Hubzoid's): the same error, naming the
+    workflow, the package and the fix. A missing Hubzoid module is left as is."""
+    package = (exc.name or "").split(".")[0]
+    if not package or package == "hubzoid" or getattr(exc, "_hubzoid_named", False):
+        return exc
+    ctx = context._run.get()
+    where = f"Workflow {ctx.workflow!r}" if ctx and ctx.workflow else "This workflow"
+    named = ModuleNotFoundError(
+        f"{where} needs the Python package {package!r} (step {fn.__name__}), and it is not installed "
+        f"where this hub runs. Add it to the hub's requirements.txt and install it, then run the workflow "
+        f"again. ({exc})", name=exc.name)
+    named._hubzoid_named = True
+    return named
+
+
 def step(fn: Callable | None = None, *, max_attempts: int = 1):
     """A durable step for the author's own side effects (posting, emailing).
     At-least-once — make it idempotent. Opt into retries with
@@ -610,12 +627,18 @@ def step(fn: Callable | None = None, *, max_attempts: int = 1):
             @wraps(f)
             async def checked(*args, **kwargs):
                 check()
-                return await f(*args, **kwargs)
+                try:
+                    return await f(*args, **kwargs)
+                except ModuleNotFoundError as exc:
+                    raise _missing_package(exc, f) from exc
         else:
             @wraps(f)
             def checked(*args, **kwargs):
                 check()
-                return f(*args, **kwargs)
+                try:
+                    return f(*args, **kwargs)
+                except ModuleNotFoundError as exc:
+                    raise _missing_package(exc, f) from exc
         if max_attempts and max_attempts > 1:
             # Out of attempts, the workflow sees the step's own last error
             # (a TimeoutError stays a TimeoutError), not DBOS's wrapper.

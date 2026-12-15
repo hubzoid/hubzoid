@@ -56,11 +56,7 @@ def mount(app: FastAPI, ctx) -> None:
     async def get_resources(request: Request):
         email = await who(request)
 
-        def read():
-            return {"items": [dict(r, allowed_actions=wf.allowed_actions(hub_dir, email, r["key"]))
-                              for r in wf.resources(hub_dir)]}
-
-        return await db(read)
+        return {"items": await db(wf.resources_with_actions, hub_dir, email)}
 
     @app.get("/api/workflow-access/subjects")
     async def get_subjects(request: Request):
