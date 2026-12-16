@@ -183,6 +183,13 @@ def test_the_manifest_and_key_describe_the_deployment(live):
         assert (gw / "secret.key").is_file()
 
 
+def _children(marker):
+    """The long-lived children `run` started: its units, not the one-off
+    start-up check (`hubzoid check-model`), which has exited by then."""
+    rows = [json.loads(line) for line in marker.read_text().splitlines()] if marker.exists() else []
+    return [r for r in rows if 'check-model' not in r['command']]
+
+
 @pytest.mark.parametrize('journey', ['standalone-edge-exit', 'gateway-startup-stop'])
 def test_service_failure_and_startup_stop_release_owned_processes(tmp_path, journey):
     """Exercise the real CLI and uvicorn children, without a provider call.
@@ -241,7 +248,7 @@ cli.app()
         try:
             deadline = time.monotonic() + 90
             while time.monotonic() < deadline:
-                children = [json.loads(line) for line in marker.read_text().splitlines()] if marker.exists() else []
+                children = _children(marker)
                 assert proc.poll() is None, log_path.read_text()[-4000:]
                 if journey == 'gateway-startup-stop' and children:
                     try:
@@ -267,7 +274,7 @@ cli.app()
                 os.kill(children[-1]['pid'], signal.SIGTERM)
                 deadline = time.monotonic() + 30
                 while time.monotonic() < deadline:
-                    children = [json.loads(line) for line in marker.read_text().splitlines()]
+                    children = _children(marker)
                     assert proc.poll() is None, log_path.read_text()[-4000:]
                     if len(children) == 3:
                         try:
