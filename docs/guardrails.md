@@ -114,8 +114,7 @@ guardrails:
 | `claude-local` | Haiku, on the hub's Claude sign-in | `opus`, `sonnet`, `haiku` or a `claude-*` id on the same sign-in, or any full id below |
 | A Claude model on Bedrock (`bedrock/sonnet`, a Bedrock Claude id) | Haiku, on Bedrock | `opus`, `sonnet`, `haiku` or a Bedrock Claude id on Bedrock, or any full id below |
 | Another Bedrock model (`bedrock/amazon.nova-pro-v1:0`, a `bedrock/converse/...` route), a LiteLLM model (`openai/...`, `openrouter/...` and others) or `codex-local` | The hub's own model | A full LiteLLM id, such as `openai/gpt-5-mini`, `anthropic/claude-haiku-4-5` or `openrouter/anthropic/claude-haiku-4.5`, with its key in the hub's `.env`. Also `claude-local/haiku` or `bedrock/haiku` |
-
-| Any hub | | `jev` (Jev's default model, `typesafe/jev-1.13`) or `jev/<model>`, with `JEV_OPENROUTER_API_KEY` in the hub's `.env`. See [Check on Jev](#check-on-jev) |
+| Any hub | | Also `jev` (Jev's default model, `typesafe/jev-1.13`) or `jev/<model>`, with `JEV_OPENROUTER_API_KEY` in the hub's `.env`. See [Check on Jev](#check-on-jev) |
 
 A Gemini checker on a `claude-local` hub, with `GEMINI_API_KEY` in the hub's `.env`:
 

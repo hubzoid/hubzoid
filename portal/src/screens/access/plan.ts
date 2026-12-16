@@ -209,6 +209,8 @@ export type Draft = {
   /** A failed save whose outcome we couldn't confirm (network/5xx), as opposed
    *  to a definite client rejection (4xx) that committed nothing. */
   uncertain?: boolean;
+  /** The sign-up was approved before the access change failed. */
+  approved?: boolean;
   notice?: string;
 };
 

@@ -344,6 +344,20 @@ def test_server_errors_are_retried_once(hub_dir, monkeypatch, status):
     assert len(sent) == 2
 
 
+
+def test_a_guardrail_retry_logs_no_provider_text(hub_dir, monkeypatch, caplog):
+    # The provider's error may quote the message being checked: a guardrail
+    # check's retry line names the status only. Other callers keep the detail.
+    _serve(monkeypatch, _error(503, "echo: my card is 4111"), _reply_for(NOUL),
+           _error(503, "echo: my card is 4111"), _reply_for(NOUL))
+    with caplog.at_level("WARNING", logger=jev.log.name):
+        jev.call(hub_dir, {"state": "my card is 4111", "questions": NOUL}, kind="guardrail")
+    assert "4111" not in caplog.text and "JevError (HTTP 503)" in caplog.text
+    caplog.clear()
+    with caplog.at_level("WARNING", logger=jev.log.name):
+        jev.call(hub_dir, {"state": "x", "questions": NOUL})
+    assert "echo: my card is 4111" in caplog.text
+
 def test_persistent_server_error_fails_clearly(hub_dir, monkeypatch):
     _serve(monkeypatch, _error(502, "Provider returned error"))
     with pytest.raises(jev.JevError, match=r"server error \(HTTP 502\): Provider returned error; gave up"):

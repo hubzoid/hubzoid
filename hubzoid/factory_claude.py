@@ -78,6 +78,12 @@ def clear_login_cache() -> None:
     _login_cache, _probe_warned = None, False
 
 
+def login_known() -> bool:
+    """The last `claude_login` here had a definite answer (signed in, or the
+    CLI saying cleanly that it is not), not a probe that failed or timed out."""
+    return bool(_login_cache and time.monotonic() - _login_cache[0] < _LOGIN_TTL)
+
+
 def api_key_vars() -> list[str]:
     """The Anthropic API-key variables set in this environment (names only)."""
     return [k for k in _API_KEY_VARS if os.environ.get(k)]

@@ -222,7 +222,9 @@ def call(hub_dir, spec: dict, *, subject: str | None = None, surface: str = "wor
     `model` (default typesafe/jev-1.13). Returns the API's reply with its
     `answers` validated. Records one usage row (`kind`, default `jev`; the
     guardrail pre-check passes `guardrail`) per call, retries included,
-    attributed to `subject` on `surface`."""
+    attributed to `subject` on `surface`. With kind `guardrail` a retry's
+    log line leaves out the provider's error text, which may quote the
+    message."""
     import asyncio
     import httpx
 
@@ -289,7 +291,11 @@ def call(hub_dir, spec: dict, *, subject: str | None = None, surface: str = "wor
                 if err.retryable:
                     err.args = (f"{err.args[0]}; gave up after {attempt} attempts",)
                 raise err
-            log.warning("jev: %s; retrying in %.1fs", err, wait)
+            # A guardrail check sends a person's message: the provider's error
+            # text may quote it, so that log line names the status only.
+            shown = (f"{type(err).__name__}" + (f" (HTTP {err.status})" if err.status else "")
+                     if kind == "guardrail" else err)
+            log.warning("jev: %s; retrying in %.1fs", shown, wait)
             if wait >= budget - (time.monotonic() - started):
                 raise JevError("Jev overall deadline would be exceeded by retry")
             _sleep(wait)

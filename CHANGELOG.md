@@ -27,7 +27,8 @@ pending sign-up as 409 `account_exists`, should read 403 `quota_exceeded` and
 - **The prompt-injection and moderation pre-check can run on Jev**
   (`guardrails.model: jev`, or `jev/<model>`): one `noul` question per check,
   on `JEV_OPENROUTER_API_KEY` only. A hub without that key does not start, and
-  `hubzoid doctor` fails its `guardrails.model` row. See docs/guardrails.md,
+  `hubzoid doctor` fails its `guardrails.model` row. A retried check logs the
+  HTTP status only, never the provider's error text. See docs/guardrails.md,
   which also shows a Gemini checker on a Claude hub.
 - **`hubzoid run` asks the hub's model one test question as it starts** and
   prints the reply, while the bridge starts. The question is one real model
@@ -50,7 +51,8 @@ pending sign-up as 409 `account_exists`, should read 403 `quota_exceeded` and
   out**, with the install and `claude auth login` steps. Claude Code counts as
   installed when claude-agent-sdk carries its own copy, which is the one the
   SDK runs. The supervisor's check reads a hub's `.env` only, never its named
-  secret.
+  secret. A `claude auth status` that times out or gives no readable answer
+  does not stop `run`: the test question decides.
 - **Chat requests are capped before they are read in full** (hubzoid#6):
   `/v1/chat/completions` at 8 MiB, as `/api/chat` is, and settings documents
   (chat settings, branding, Diagnostics) at 1 MiB. Above it they answer 413.
@@ -62,7 +64,9 @@ pending sign-up as 409 `account_exists`, should read 403 `quota_exceeded` and
   a new `pending` code, instead of "already has an account" or "removed". An
   organization administrator gets **Approve and give access**; anyone else is
   told to ask one. People and the agent's Access tab show "Awaiting approval"
-  instead of "unavailable (removed or not found)".
+  instead of "unavailable (removed or not found)". **Approve** keeps the
+  access the administrator unchecked unchecked, and an approval followed by a
+  refused access change says the account was approved.
 - **A workflow that imports a package the hub doesn't have** fails with the
   workflow, the package and "add it to the hub's requirements.txt", whether
   the import is in a step or at the top of the file.

@@ -304,7 +304,8 @@ export function AccessDrawer({
     setApproveError("");
     try {
       await approve(draft.row.subject);
-      await openPerson(draft.row.subject, undefined, draft.selected);
+      // Keep exactly what was chosen: an unchecked grant stays unchecked.
+      await openPerson(draft.row.subject, undefined, draft.selected, true);
       onReload();
     } catch (e) {
       setApproveError(e instanceof ApiError ? e.message : errorText(e));
@@ -360,7 +361,7 @@ export function AccessDrawer({
   }, [setDraft]);
 
   /** Open one person's access here, from the search or an existing email. */
-  async function openPerson(target: string, known?: Person, keep: string[] = []) {
+  async function openPerson(target: string, known?: Person, keep: string[] = [], exact = false) {
     if (!draft) return;
     const search = draft.search ?? (draft.mode === "add" ? draft.subject : undefined);
     setChecking(true);
@@ -373,7 +374,7 @@ export function AccessDrawer({
       setPassword("");
       setTouched(false);
       setProblems({});
-      setDraft({ ...next, selected: [...new Set([...next.selected, ...keep])] });
+      setDraft({ ...next, selected: exact ? [...new Set(keep)] : [...new Set([...next.selected, ...keep])] });
     } finally {
       setChecking(false);
     }
@@ -567,12 +568,14 @@ export function AccessDrawer({
       return;
     }
     setDraft({ ...draft, step: "saving", progress: 0 });
+    let approved = false;
     try {
       // A sign-up awaiting approval is approved first, by an organization
       // administrator who chose "Approve and give access" (#208).
       let revision = access.revision;
       if (rowPending && me?.org_admin && changes.added.length) {
         await approve(subject);
+        approved = true;
         // Approving moves the access revision. Save on the new one only when
         // this person's access here is still what was reviewed.
         const now = await request<Access>("/access" + query({ hub: target, q: subject, limit: 200 }));
@@ -595,7 +598,8 @@ export function AccessDrawer({
       // uncertain — the atomic write may have landed just before the response
       // was lost. Say so honestly and reload to show the real current state.
       const uncertain = e instanceof ApiError ? !e.certain : true;
-      setDraft({ ...draft, step: "failed", progress: 0, failure: errorText(e), uncertain });
+      // The approval stands even when the access change after it fails.
+      setDraft({ ...draft, step: "failed", progress: 0, failure: errorText(e), uncertain, approved });
       onReload();
     }
   }
@@ -623,7 +627,9 @@ export function AccessDrawer({
           : draft?.step === "failed"
             ? draft.uncertain
               ? "Save not confirmed"
-              : "Nothing was saved"
+              : draft.approved
+                ? "Approved, access not saved"
+                : "Nothing was saved"
             : draft?.mode === "pick"
               ? "Add user"
               : draft?.mode === "add"
@@ -1213,7 +1219,9 @@ function ReviewList({
           title={
             draft.uncertain
               ? "Couldn’t confirm whether the changes were saved"
-              : "No changes were saved"
+              : draft.approved
+                ? "The account was approved, but its access changes were not saved"
+                : "No changes were saved"
           }
           // Reopen <name> below says what to do next.
           description={draft.failure}

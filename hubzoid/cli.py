@@ -317,13 +317,15 @@ def _finish_model_check(proc) -> bool:
 def check_model(hub: Path = typer.Argument(..., help="Hub folder.")) -> None:
     """`run`'s start-up check: stop (exit 2) when the hub's Claude Code is
     missing or signed out, else ask its model one test question and print the
-    reply (exit 0), or why it did not answer (exit 1)."""
-    from . import runtime
+    reply (exit 0), or why it did not answer (exit 1). A login probe that
+    timed out or gave no readable answer is not "signed out": the test
+    question decides then."""
+    from . import factory_claude, logins, runtime
     from .redaction import scrub_error
 
     hub = hub.resolve()
     problem = _claude_code_problem(hub)
-    if problem:
+    if problem and (factory_claude.login_known() or not logins.claude_binary()):
         typer.echo(problem)
         raise typer.Exit(CHECK_STOP)
     try:

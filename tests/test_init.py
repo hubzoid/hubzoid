@@ -630,11 +630,40 @@ def test_check_model_stops_or_prints_the_reply(tmp_path, monkeypatch, problem, c
     import hubzoid.cli as cli
     from hubzoid import runtime
 
+    from hubzoid import factory_claude
+
     monkeypatch.setattr(cli, "_claude_code_problem", lambda hub, **kw: problem)
+    monkeypatch.setattr(factory_claude, "login_known", lambda: True)
     monkeypatch.setattr(runtime, "complete_once", lambda hub, spec, **kw: {"text": " ready \n"})
     res = runner.invoke(app, ["check-model", str(_claude_hub(tmp_path))])
     assert res.exit_code == code
     assert ("not signed in" in res.output) if code else ("answered a test question: ready" in res.output)
+
+
+@pytest.mark.real_logins
+def test_check_model_does_not_stop_when_the_login_probe_times_out(tmp_path, monkeypatch):
+    """`claude auth status` timing out is no proof of a sign-out: the test
+    question runs, and its answer is what `run` prints."""
+    import hubzoid.cli as cli
+    from hubzoid import factory_claude, logins, runtime
+
+    def slow(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, 10)
+
+    monkeypatch.setattr(logins, "claude_binary", lambda: "/usr/local/bin/claude")
+    monkeypatch.setattr(factory_claude.subprocess, "run", slow)
+    for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "AWS_SECRET_NAME",
+              "HUBZOID_HUB_SECRET_NAME"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(runtime, "complete_once", lambda hub, spec, **kw: {"text": "ready"})
+    hub = _claude_hub(tmp_path)
+    factory_claude.clear_login_cache()
+    try:
+        assert cli._claude_code_problem(hub)     # the probe alone says "not signed in"
+        res = runner.invoke(app, ["check-model", str(hub)])
+    finally:
+        factory_claude.clear_login_cache()
+    assert res.exit_code == 0 and "answered a test question: ready" in res.output
 
 
 @pytest.mark.real_logins
