@@ -5,6 +5,17 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+## [2.2.4]
+
+Bug and first-run fixes since 2.2.3. The eval judge works on Claude, the
+Workflow permissions page loads on a large hub, a sign-up awaiting approval is
+named as one, Windows consoles no longer crash on ✓ and ✗, `init` and `run`
+stop with the fix when Claude Code is missing, and chat requests and uploads
+have size caps and storage allowances. No database change.
+**Upgrading:** an API client that reads a full storage allowance as 429, or a
+pending sign-up as 409 `account_exists`, should read 403 `quota_exceeded` and
+409 `pending` (see docs/UPGRADING.md).
+
 ### Added
 - **Storage allowances for uploads** (hubzoid#6): a new
   `files.limits.quota_bytes_per_conversation` beside the existing
