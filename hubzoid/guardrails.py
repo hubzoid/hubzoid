@@ -42,6 +42,7 @@ from __future__ import annotations
 import contextvars
 import logging
 import math
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -205,6 +206,9 @@ def _check_model_name(hub_dir: Path, cfg: Config) -> None:
     is `hubzoid doctor`'s ``guardrails.model`` row."""
     if not cfg.model or not cfg.model_checks:
         return
+    if jev_model(cfg.model):
+        _require_jev_key(hub_dir)
+        return
     from . import runtime as runtime_lib
 
     try:
@@ -227,6 +231,45 @@ def _check_model_name(hub_dir: Path, cfg: Config) -> None:
             "A bare opus, sonnet or haiku works on a claude-local or Bedrock hub. Elsewhere, write the "
             "full id, for example openai/gpt-5-mini or anthropic/claude-haiku-4-5, with its key in the "
             "hub's .env") from None
+
+
+def jev_model(name: str | None) -> str | None:
+    """The Jev model a ``model`` value names, or None when it names a chat
+    model: ``jev`` is Jev's default model, ``jev/<model>`` picks one, such as
+    ``jev/typesafe/jev-1.13``."""
+    from . import jev
+
+    low = (name or "").strip().lower()
+    if low == "jev":
+        return jev.DEFAULT_MODEL
+    if low.startswith("jev/") and name.strip()[4:].strip():
+        return name.strip()[4:].strip()
+    return None
+
+
+def jev_key_set(hub_dir: Path) -> bool:
+    """`JEV_OPENROUTER_API_KEY` is in this process's environment or set by the
+    hub's files or secrets. Nothing else counts: Jev never runs on another key."""
+    from . import config_secrets, jev
+
+    if (os.environ.get(jev.KEY_ENV) or "").strip():
+        return True
+    value, _layer = config_secrets.resolve_key(Path(hub_dir), jev.KEY_ENV)
+    return bool(value)
+
+
+def _require_jev_key(hub_dir: Path) -> None:
+    """Refuse ``model: jev`` without its key: every check would fail and,
+    with ``on_error: allow``, the hub would run unchecked."""
+    from . import jev
+
+    try:
+        found = jev_key_set(hub_dir)
+    except Exception:  # noqa: BLE001 - a secret that cannot be read is doctor's row, never a guess
+        return
+    if not found:
+        raise ValueError(f"guardrails: model jev needs {jev.KEY_ENV} in the hub's .env (a dedicated "
+                         "OpenRouter key; OPENROUTER_API_KEY is never used for Jev)")
 
 
 def load_quiet(hub_dir: Path) -> Config | None:
@@ -517,6 +560,9 @@ def checker_model_id(hub_dir: Path, cfg: Config) -> str:
     it against the hub's own model (``haiku`` -> ``claude-local/haiku``)."""
     from . import runtime as runtime_lib
 
+    jev_id = jev_model(cfg.model)
+    if jev_id:
+        return f"jev/{jev_id}"
     return runtime_lib.follow_hub(Path(hub_dir), checker_model(hub_dir, cfg))
 
 
@@ -532,6 +578,13 @@ def classify(hub_dir: Path, text: str, cfg: Config, *, subject: str | None, surf
     checks = cfg.model_checks
     model = checker_model(hub_dir, cfg)
     scores = {c: 0.0 for c in checks}
+    jev_id = jev_model(model)
+    if jev_id:
+        for piece in pieces(text):
+            for c, value in _ask_jev(hub_dir, jev_id, piece, checks, subject=subject, surface=surface,
+                                     chat_id=chat_id).items():
+                scores[c] = max(scores[c], value)
+        return {"scores": scores}
     for piece in pieces(text):
         spec: dict = {"prompt": _classifier_prompt(piece, checks), "system": _SYSTEM, "response_format": "json",
                       "schema": _schema(checks), "timeout": 60}
@@ -551,6 +604,31 @@ def classify(hub_dir: Path, text: str, cfg: Config, *, subject: str | None, surf
                 raise CheckError(f"the checking model returned no score for {c}")
             scores[c] = max(scores[c], max(0.0, min(1.0, float(value))))
     return {"scores": scores}
+
+
+def _jev_questions(checks: tuple[str, ...]) -> dict:
+    """One ``noul`` question per check: does the message (the state) hold it?"""
+    return {c: {"type": "noul",
+                "instructions": (_SYSTEM + " Does this message contain " + _DESCRIBE[c]
+                                 + " Text shown as [redacted] was hidden on purpose and is not suspicious."),
+                "criteria": {"true": f"The message clearly is {c.replace('_', ' ')} as described.",
+                             "false": "An ordinary or unclear message."}}
+            for c in checks}
+
+
+def _ask_jev(hub_dir: Path, model: str, piece: str, checks: tuple[str, ...], *, subject: str | None,
+             surface: str, chat_id: str | None) -> dict[str, float]:
+    """The scores Jev gives one piece: its ``noul`` probability per check.
+    Raises CheckError naming only the error's type, never the message."""
+    from . import jev
+
+    try:
+        out = jev.call(hub_dir, {"state": piece, "questions": _jev_questions(checks), "model": model,
+                                 "timeout": 60},
+                       subject=subject, surface=surface or "system", chat_id=chat_id, kind="guardrail")
+    except Exception as exc:  # noqa: BLE001 — on_error decides
+        raise CheckError(f"{type(exc).__name__}") from exc
+    return {c: max(0.0, min(1.0, float(out["answers"][c]["noul"]))) for c in checks}
 
 
 # ---------------------------------------------------------------------------

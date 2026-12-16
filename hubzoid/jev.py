@@ -217,11 +217,12 @@ async def _post(body, key, timeout):
 
 
 def call(hub_dir, spec: dict, *, subject: str | None = None, surface: str = "workflow",
-         chat_id: str | None = None) -> dict:
+         chat_id: str | None = None, kind: str = "jev") -> dict:
     """One decision request. `spec` holds `state`, `questions` and optionally
     `model` (default typesafe/jev-1.13). Returns the API's reply with its
-    `answers` validated. Records one usage row (kind `jev`) per call, retries
-    included, attributed to `subject` on `surface`."""
+    `answers` validated. Records one usage row (`kind`, default `jev`; the
+    guardrail pre-check passes `guardrail`) per call, retries included,
+    attributed to `subject` on `surface`."""
     import asyncio
     import httpx
 
@@ -296,7 +297,7 @@ def call(hub_dir, spec: dict, *, subject: str | None = None, surface: str = "wor
     finally:
         u = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         usage_lib.record(
-            hub_dir, hub=Path(hub_dir).name, surface=surface, kind="jev",
+            hub_dir, hub=Path(hub_dir).name, surface=surface, kind=kind,
             subject=subject, chat_id=chat_id, model=data.get("model") or model,
             input_tokens=u.get("input_tokens"), output_tokens=u.get("output_tokens"),
             cost_usd=u.get("cost"), status=status,

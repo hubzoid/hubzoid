@@ -24,6 +24,11 @@ pending sign-up as 409 `account_exists`, should read 403 `quota_exceeded` and
   `remaining_bytes`, and nothing is stored. The check and the write hold a
   lock per person or conversation (a Postgres advisory lock across processes).
   See docs/chat-config.md.
+- **The prompt-injection and moderation pre-check can run on Jev**
+  (`guardrails.model: jev`, or `jev/<model>`): one `noul` question per check,
+  on `JEV_OPENROUTER_API_KEY` only. A hub without that key does not start, and
+  `hubzoid doctor` fails its `guardrails.model` row. See docs/guardrails.md,
+  which also shows a Gemini checker on a Claude hub.
 - **`hubzoid run` asks the hub's model one test question as it starts** and
   prints the reply, while the bridge starts. The question is one real model
   call, so a hub on an API key pays for a few tokens each start. `--no-check`

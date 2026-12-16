@@ -827,10 +827,16 @@ def _guardrail_model(hub: Path) -> Check | None:
 
     try:
         cfg = guardrails.load(hub)
-    except Exception:  # noqa: BLE001 - runtime.build reports it
-        return None
+    except Exception:  # noqa: BLE001 - runtime.build reports it; a missing Jev key is this row
+        cfg = None
+        jev_row = _guardrail_jev(hub, None)
+        if jev_row:
+            return jev_row
     if cfg is None or not cfg.model_checks:
         return None
+    jev_row = _guardrail_jev(hub, cfg)
+    if jev_row:
+        return jev_row
     from . import bedrock
 
     model = guardrails.checker_model_id(hub, cfg)
@@ -847,6 +853,36 @@ def _guardrail_model(hub: Path) -> Check | None:
         return None
     check = _codex_model(model) if mine.engine == "codex" else _model(hub, model)
     return dataclasses.replace(check, id="guardrails.model", summary=f"Guardrail checks run on {check.summary}")
+
+
+def _guardrail_jev(hub: Path, cfg) -> Check | None:
+    """The ``guardrails.model`` row for ``model: jev``: its own key, and no
+    other, or None when the checks do not run on Jev. With no ``cfg`` (the
+    setting was refused) it reads the main agent's value itself."""
+    from . import guardrails, jev
+
+    if cfg is None:
+        from .loaders.agents import load_main
+
+        try:
+            cfg = guardrails.parse(load_main(hub).spec.guardrails)
+        except Exception:  # noqa: BLE001 - runtime.build reports it
+            return None
+        if cfg is None or not cfg.model_checks:
+            return None
+    model = guardrails.jev_model(cfg.model)
+    if not model:
+        return None
+    try:
+        found = guardrails.jev_key_set(hub)
+    except Exception as exc:  # noqa: BLE001 - a secret that cannot be read
+        return Check("guardrails.model", "warn", f"Guardrail checks run on Jev ({model}): could not read "
+                     f"{jev.KEY_ENV} ({type(exc).__name__})")
+    if found:
+        return Check("guardrails.model", "ok", f"Guardrail checks run on Jev ({model}): {jev.KEY_ENV} set")
+    return Check("guardrails.model", "fail", f"Guardrail checks run on Jev ({model}): {jev.KEY_ENV} is missing",
+                 None, f"Set {jev.KEY_ENV}, a dedicated OpenRouter key, in {_shown(hub / '.env')} yourself, "
+                 "never in a chat. OPENROUTER_API_KEY is never used for Jev.")
 
 
 def bedrock_used_tiers(hub: Path) -> set[str]:
