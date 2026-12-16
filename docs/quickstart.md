@@ -93,6 +93,10 @@ port (3080 by default, `--port` to change it) and prints one ready line:
   Connect Claude Code: claude mcp add --transport http my-hub http://127.0.0.1:3080/mcp
 ```
 
+While the bridge starts, `run` asks the hub's model one test question and
+prints the answer, so a signed-out Claude Code or a wrong key shows up at once.
+With an API key that is one small paid call each start; `--no-check` skips it.
+
 From a terminal it opens the page in your browser (`--no-open` to skip). Pick
 a suggested prompt such as "A customer wants a refund 40 days after delivery.
 What can we offer?". The agent answers from `knowledge/house-rules.md` and

@@ -25,7 +25,9 @@ pending sign-up as 409 `account_exists`, should read 403 `quota_exceeded` and
   lock per person or conversation (a Postgres advisory lock across processes).
   See docs/chat-config.md.
 - **`hubzoid run` asks the hub's model one test question as it starts** and
-  prints the reply, while the bridge starts. `--no-check` skips it.
+  prints the reply, while the bridge starts. The question is one real model
+  call, so a hub on an API key pays for a few tokens each start. `--no-check`
+  skips it.
 
 ### Changed
 - **A personal storage allowance that is full now answers 403

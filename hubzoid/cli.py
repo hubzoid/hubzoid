@@ -281,7 +281,8 @@ def _start_model_check(hub: Path, env: dict[str, str]):
     """Start `hubzoid check-model` for `run`'s one hub: it reads the Claude
     Code login and asks the hub's model one test question in its own process,
     while the bridge starts, so the supervisor never loads the agent runtime.
-    Returns the process, or None when there is nothing to check."""
+    The question is one real model call: with an API-key model it is billed
+    like any other (a few tokens). Returns the started process."""
     return subprocess.Popen([sys.executable, "-m", "hubzoid", "check-model", str(hub)], env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             encoding="utf-8", errors="replace")
@@ -735,7 +736,8 @@ def run(
                                                      "HUBZOID_BRIDGE_UPSTREAM. See docs/DEPLOYING.md."),
     no_open: bool = typer.Option(False, "--no-open", help="Do not open the web app in a browser. It opens only from a terminal, on a loopback host."),
     no_check: bool = typer.Option(False, "--no-check", help="One hub only: skip the start-up check that reads the "
-                                                         "Claude Code login and asks the hub's model one test question."),
+                                                         "Claude Code login and asks the hub's model one test question "
+                                                         "(one model call, billed like any other)."),
     slack: bool = typer.Option(
         False,
         "--slack", "-s",
