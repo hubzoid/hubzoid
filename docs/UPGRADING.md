@@ -6,6 +6,7 @@ switch and no account sync. A deployment that still needs Open WebUI stays on
 the 1.x line (`pip install "hubzoid<2"`). The sections for 1.x releases below
 describe those releases as they were.
 
+- [Upgrading to 2.2.5](#upgrading-to-225)
 - [Upgrading to 2.2.4](#upgrading-to-224)
 - [Upgrading to 2.2.3](#upgrading-to-223)
 - [Upgrading to 2.2.1](#upgrading-to-221)
@@ -19,6 +20,18 @@ describe those releases as they were.
 - [Upgrading to 1.2: MCP connectors in the Console](#upgrading-to-12-mcp-connectors-in-the-console)
 - [Upgrading to 1.1 from 1.0.x](#upgrading-to-11-from-10x)
 - [Upgrading to 1.0.1 from 0.9.x](#upgrading-to-101-from-09x)
+
+## Upgrading to 2.2.5
+
+No database change. Upgrade the package and restart.
+
+| What changes | What to do |
+|---|---|
+| **`hubzoid test`, `eval run` and `schedule run` on a folder that isn't a hub exit 2** with `hubzoid init my-hub` as the fix, instead of a traceback or "no eval cases". | A script that ran these from the wrong folder should run them from the hub's folder or pass the hub. |
+| **An administrator can switch an existing account to Google sign-in only** (Settings > People, `hubzoid admin set-sign-in <email> --google-only`). The password is cleared and the person is signed out. Once set, Microsoft or another single sign-on can't sign the account in or be linked to it, and the switch is refused for an account that already signs in with one. | Nothing, unless you use it. **Switch back to password** (`--password`) gives a one-time link, and works only while password sign-in is on. See [Access management](access-management.md). |
+| **`hubzoid run` closes an open web app stream 5 seconds after it is asked to stop.** Running work is still drained first. | Nothing. |
+| **Usage telemetry sends two more events**, `page_opened` (the kind of page, never its address) and `message_sent` (never the message), and `hub_started` says whether the model has its sign-in (`model_ready`). | Nothing. `HUBZOID_TELEMETRY=off` still turns all of it off. See [Telemetry](telemetry.md). |
+| **Hosted MCP tools carry `readOnlyHint` and `destructiveHint`**, and `note_correction` and `offer_to_keep` are no longer offered over MCP. | An assistant that called those two over MCP uses `save_memory` and `save_learning`. A hub's own read-only tool can say so with `declare(tool, "read")`. See [MCP server](mcp-server.md). |
 
 ## Upgrading to 2.2.4
 
