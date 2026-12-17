@@ -262,6 +262,17 @@ approves it under **People → the person → Approve**, or with `hubzoid admin
 set-role <email> user` (or `admin`). A new account has no access to any agent
 until someone grants it.
 
+### Invite-only (sign-up off)
+
+With both kinds of self sign-up off, only administrators create accounts: Add
+user (or `hubzoid admin create`) makes the account, gives its access and
+returns a sign-in link to send. Access can't be given to an email that has no
+account: the person could never sign up to use it. The portal, the API and the
+agent's access tools refuse it (`409 no_account`) and point to Add user.
+Access an email already holds can still be removed. `hubzoid grant` on the
+command line writes the access store directly and is not checked. Turn either
+kind of sign-up on and access can again wait for a sign-up.
+
 ## Sessions
 
 - The session cookie `hz_session` is HttpOnly, `SameSite=Lax`, path `/`, and
