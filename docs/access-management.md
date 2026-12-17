@@ -107,7 +107,9 @@ unused sign-in link stops working. The change is recorded in **Activity** as
 owner, can't be switched. Neither can an account that also signs in with
 Microsoft or another single sign-on, because Google sign-in only would leave
 that way in open: they unlink it first (Settings > Security), or keep the
-password.
+password. After the switch, Google sign-in only holds: another provider can't
+sign the account in, attach to it by email or be linked to it, until it is
+switched back to a password.
 
 Google attaches to an account by email only while the account has never been
 used. A person who has signed in before and never linked Google (Settings >

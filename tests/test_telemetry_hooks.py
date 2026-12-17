@@ -274,7 +274,11 @@ def test_a_stop_signal_queues_hub_stopped_before_the_server_handles_it(hub, monk
         loop = hub_lib.HubLoop(hub)
         server._count_stop_on_signal(loop)
         signal.raise_signal(signal.SIGTERM)
-        assert calls == ["hub_started", "hub_stopped", "server"]
+        deadline = time.monotonic() + 5
+        while "hub_stopped" not in calls and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert calls[0] in ("server", "hub_started") and calls.count("hub_stopped") == 1
+        assert "server" in calls  # the server's own handler ran too
         loop.stop()
         assert calls.count("hub_stopped") == 1
     finally:

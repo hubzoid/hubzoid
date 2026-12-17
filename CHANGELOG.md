@@ -14,7 +14,8 @@ All notable changes to Hubzoid. Versions follow the package version in
   Google identity linked can't sign in with Google: **Switch back to password**
   (`--password`) gives a one-time link. Recorded as `account_sign_in_changed`.
   Refused for an account that also signs in with Microsoft or another single
-  sign-on, and switching back is refused while password sign-in is off.
+  sign-on, and switching back is refused while password sign-in is off. Once
+  set, another provider can't sign the account in or be linked to it.
 
 ### Fixed
 
@@ -29,6 +30,9 @@ All notable changes to Hubzoid. Versions follow the package version in
   question`), not a warning or a log-mode usage event the check wrote to stderr.
 - **`hub_stopped` is sent when a web app tab is open.** It is queued as soon as
   the hub is asked to stop, instead of after open connections close.
+- **`hubzoid run` stops in seconds with a web app tab open.** Its open stream
+  is closed after 5 seconds (running work is drained first, as before),
+  instead of the hub waiting until it is killed.
 
 ### Changed
 

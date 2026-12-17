@@ -1201,7 +1201,13 @@ class AccessService:
                          "This user signs in through your company directory, which manages "
                          "their sign-in.")
         email = identity["subject"]
+        if current == sign_in == "google":
+            # Passwords off reads as "google" for any external sign-in: an
+            # account on Microsoft alone isn't Google only yet.
+            self._refuse_other_sign_in(identity["owui_id"])
         if current == sign_in:
+            if sign_in == "google":
+                self._record_sign_in(email, sign_in)  # enforced from now on (auth.oidc.google_only)
             return dict(subject=email, sign_in=sign_in, changed=False)
         if sign_in == "google":
             self._check_google(email)
@@ -1221,6 +1227,19 @@ class AccessService:
         else:
             out.update(link=result.get("link"), expires_at=result.get("expires_at"))
         return out
+
+    def _refuse_other_sign_in(self, account_id: str) -> None:
+        from ..access.accounts import other_sign_in
+
+        try:
+            names = other_sign_in(self.hub_dir, account_id)
+        except Exception:  # noqa: BLE001 - a directory without identities
+            return
+        if names:
+            raise Denied(409, "other_sign_in_linked",
+                         f"This account also signs in with {names}, which Google sign-in only would "
+                         "not turn off. Keep the password, or have them unlink it under Settings > "
+                         "Security first.")
 
     def _reset_with_link(self, actor: Actor, identity: dict, password: str | None) -> dict:
         if password:

@@ -640,11 +640,16 @@ function PersonDrawer({
         setShownLink(result);
         setPanel("password");
         message.success(`${name} signs in with a password again. Send them the link to set it.`);
-      } else if (result.needs_link) {
-        message.warning(`${name} now signs in with Google only. They haven’t linked Google yet, so if `
-          + "they can’t sign in, choose Switch back to password.");
       } else {
-        message.success(`${name} now signs in with Google only. They were signed out everywhere.`);
+        // The switch ended every earlier link: never offer one still on screen.
+        setShownLink(null);
+        setPanel("");
+        if (result.needs_link) {
+          message.warning(`${name} now signs in with Google only. They haven’t linked Google yet, so if `
+            + "they can’t sign in, choose Switch back to password.");
+        } else {
+          message.success(`${name} now signs in with Google only. They were signed out everywhere.`);
+        }
       }
       info.reload();
       data.reload();

@@ -76,6 +76,20 @@ def sign_in_options(hub_dir: Path) -> dict:
     return out
 
 
+def _other_names(linked: list[dict]) -> str:
+    """The sign-ins other than Google linked to an account, named for people
+    ("Microsoft", "single sign-on"), or ""."""
+    others = sorted({str(i.get("provider") or "") for i in linked} - {"google"})
+    return " and ".join(dict.fromkeys({"microsoft": "Microsoft"}.get(p, "single sign-on") for p in others))
+
+
+def other_sign_in(hub_dir: Path, account_id: str) -> str:
+    """``_other_names`` for one account of this deployment."""
+    from ..auth import users
+
+    return _other_names(users.store(Path(hub_dir)).identities_for(str(account_id)))
+
+
 def _env(hub_dir: Path) -> dict:
     from dotenv import dotenv_values
 
@@ -270,9 +284,8 @@ class HubzoidAccounts:
             raise AccountError(409, "local_owner", "This is the local owner of a server without "
                                                    "sign-in. It signs in on this machine only.")
         linked = self._run(st.identities_for, account_id) if sign_in == "google" else []
-        others = sorted({str(i.get("provider") or "") for i in linked} - {"google"})
-        if others:
-            names = " and ".join({"microsoft": "Microsoft"}.get(p, "single sign-on") for p in others)
+        names = _other_names(linked)
+        if names:
             raise AccountError(409, "other_sign_in_linked",
                                f"This account also signs in with {names}, which Google sign-in only "
                                "would not turn off. Keep the password, or have them unlink it under "
@@ -284,7 +297,13 @@ class HubzoidAccounts:
         except KeyError:
             raise AccountError(409, "not_found", "The account no longer exists.")
         if sign_in == "password":
-            return self.issue_link(account_id, purpose="reset_password", created_by=created_by)
+            try:
+                return self.issue_link(account_id, purpose="reset_password", created_by=created_by)
+            except Exception:
+                # No link, so no way to set the password: put it back, and a
+                # retry starts again (never "already signs in with a password").
+                self._run(st.set_password_enabled, account_id, False)
+                raise
         return {"google_linked": any(i.get("provider") == "google" for i in linked),
                 "used": account.get("last_login_at") is not None}
 

@@ -560,3 +560,27 @@ def test_a_directory_account_is_never_matched_by_email(hub, idp, monkeypatch):
         conn.execute(sa.update(users_table).where(users_table.c.id == user["id"])
                      .values(managed_by="okta"))
     assert error_of(sign_in(client(hub))) == "managed_account"
+
+
+def test_a_google_only_account_never_signs_in_or_links_with_another_provider(hub, idp, monkeypatch):
+    """An administrator's Google sign-in only holds after the switch: the
+    generic provider can't attach by email, sign in through an old link, or be
+    linked later (docs/access-management.md)."""
+    from hubzoid.access import store_for
+    from hubzoid.access.service import SIGN_IN_PREFIX
+
+    monkeypatch.setenv("OAUTH_MERGE_ACCOUNTS_BY_EMAIL", "true")
+    user = existing(hub)
+    store_for(hub).set_metadata(SIGN_IN_PREFIX + "ana@example.com", "google")
+    assert error_of(sign_in(client(hub))) == "google_only"          # no attach by email
+    assert users.store(hub).find_identity(idp.issuer, "user-1") is None
+    users.store(hub).link_identity(provider="oidc", issuer=idp.issuer, subject="user-1",
+                                   user_id=user["id"], email="ana@example.com")
+    assert error_of(sign_in(client(hub))) == "google_only"          # nor through a link made before
+    provider = oidc.provider("oidc")
+    with pytest.raises(oidc.SignInRefused) as exc:                  # nor linked later
+        oidc.link_to(hub, provider, {"iss": idp.issuer, "sub": "user-2", "email": "ana@example.com"},
+                     user["id"])
+    assert exc.value.code == "google_only"
+    store_for(hub).set_metadata(SIGN_IN_PREFIX + "ana@example.com", "password")  # switched back
+    assert sign_in(client(hub)).headers["location"] == "/c/abc"

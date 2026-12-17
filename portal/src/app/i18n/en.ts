@@ -136,6 +136,7 @@ export const en = {
       managed_account: "This account signs in through your company directory. Use that button instead.",
       not_linked: "That email already has an account here. Sign in the usual way, then link this provider in Settings > Security.",
       linked_elsewhere: "That sign-in already belongs to another account.",
+      google_only: "This account signs in with Google only. Use the Google button.",
       sign_in_first: "Sign in first.",
       not_you: "That sign-in belongs to a different person.",
       session_ended:

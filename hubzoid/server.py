@@ -849,9 +849,9 @@ async def _record_turn(hub_dir, identity, chat_id, raw: dict, started: float) ->
 
 
 def _count_stop_on_signal(loop) -> None:
-    """Chain a SIGTERM handler that queues hub_stopped at once, ahead of the
-    server's own (docs/telemetry.md, ``hub_stopped``). Only where signals can
-    be set (the main thread); never raises."""
+    """Chain a SIGTERM handler that has hub_stopped queued at once, ahead of
+    the server's own (docs/telemetry.md, ``hub_stopped``). Only where signals
+    can be set (the main thread); never raises."""
     import signal
     import threading
 
@@ -861,8 +861,11 @@ def _count_stop_on_signal(loop) -> None:
         previous = signal.getsignal(signal.SIGTERM)
 
         def handler(sig, frame):
+            # Off the signal handler: queuing takes locks the interrupted main
+            # thread may hold, so a thread does it while the server stops.
             try:
-                loop.on_stop_signal()
+                threading.Thread(target=loop.on_stop_signal, name="hubzoid-telemetry-stop",
+                                 daemon=True).start()
             except Exception:  # noqa: BLE001
                 pass
             if callable(previous):

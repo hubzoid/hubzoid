@@ -384,6 +384,10 @@ def test_google_only_is_refused_with_another_sign_in_linked_or_passwords_off(hub
         service.set_sign_in(actor(), "cy@example.com", "google")
     assert exc.value.code == "other_sign_in_linked" and "Microsoft" in exc.value.message
     assert users.find_by_email(hub, "cy@example.com")["password_enabled"]  # nothing changed
+    users.store(hub).set_password_enabled(cy["id"], False)  # Microsoft alone reads as "google"
+    with pytest.raises(Denied) as exc:
+        service.set_sign_in(actor(), "cy@example.com", "google")
+    assert exc.value.code == "other_sign_in_linked"
     service.create_account(actor(), email="di@example.com", name="Di", grants=[])
     assert service.set_sign_in(actor(), "di@example.com", "google")["changed"]
     monkeypatch.setenv("ENABLE_PASSWORD_AUTH", "false")
@@ -391,6 +395,14 @@ def test_google_only_is_refused_with_another_sign_in_linked_or_passwords_off(hub
         service.set_sign_in(actor(), "di@example.com", "password")
     assert exc.value.code == "password_sign_in_off"
     assert not users.find_by_email(hub, "di@example.com")["password_enabled"]
+    monkeypatch.delenv("ENABLE_PASSWORD_AUTH")
+    from hubzoid.access import accounts as accountlib
+
+    monkeypatch.setattr(accountlib.HubzoidAccounts, "issue_link",
+                        lambda self, *a, **k: (_ for _ in ()).throw(RuntimeError("store down")))
+    with pytest.raises(Exception):
+        service.set_sign_in(actor(), "di@example.com", "password")
+    assert not users.find_by_email(hub, "di@example.com")["password_enabled"]  # put back: a retry starts again
 
 
 def test_approve_role_and_delete(hub, owner):
