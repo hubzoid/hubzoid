@@ -59,9 +59,11 @@ class Meter:
     def __enter__(self):
         import sqlalchemy as sa
 
-        try:
+        import hubzoid
+
+        if (Path(hubzoid.__file__).parent / "read_once.py").is_file():
             from hubzoid.read_once import current
-        except ImportError:  # a release before read_once: count every thread
+        else:  # a release before read_once: count every thread
             def current():
                 return True
 
