@@ -148,7 +148,9 @@ def measure(n: int, *, only: str = "", runs: int = 1, monkeypatch=None, tmp: Pat
     mp = MonkeyPatch() if own else monkeypatch
     errors = [] if errors is None else errors
     try:
-        hub = make_hub(Path(tmp or tempfile.mkdtemp()), mp)
+        root = Path(tmp or tempfile.mkdtemp())
+        root.mkdir(parents=True, exist_ok=True)
+        hub = make_hub(root, mp)
         mp.setenv("HUBZOID_AUTH", "true")
         from hubzoid.auth import AuthUser, sessions, users
 
