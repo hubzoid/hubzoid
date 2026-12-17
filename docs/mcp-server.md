@@ -112,7 +112,7 @@ Each tool carries MCP annotations:
 | Tool | Annotations |
 |---|---|
 | A tool of class `read` in `hubzoid/tool_classes.py` | `readOnlyHint: true` |
-| A built-in tool that only adds something: `save_memory`, `update_memory` (the old entry is kept), `save_learning`, `remember`, `propose_hub_change`, `propose_access_change`, `propose_new_account` | `readOnlyHint: false`, `destructiveHint: false` |
+| A built-in tool that only adds something for a person to review: `save_learning`, `remember`, `propose_hub_change`, `propose_access_change`, `propose_new_account`. A hub's tool or workflow with one of these names is not the built-in | `readOnlyHint: false`, `destructiveHint: false` |
 | Any other tool, including one that can overwrite, withdraw or stop something, such as `write_artifact`, `change_learning` or `schedule_workflow`, and every workflow's own tool | `readOnlyHint: false` (MCP then treats it as possibly destructive) |
 
 A hub tool in `tools_local/` has only the class it declares, even when it has

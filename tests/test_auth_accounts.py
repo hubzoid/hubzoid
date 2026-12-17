@@ -398,12 +398,57 @@ def test_google_only_is_refused_with_another_sign_in_linked_or_passwords_off(hub
     monkeypatch.delenv("ENABLE_PASSWORD_AUTH")
     from hubzoid.access import accounts as accountlib
 
+    di = users.find_by_email(hub, "di@example.com")
+    sessions.create_session(hub, di, method="oidc")  # signed in with Google meanwhile
     monkeypatch.setattr(accountlib.HubzoidAccounts, "issue_link",
                         lambda self, *a, **k: (_ for _ in ()).throw(RuntimeError("store down")))
     with pytest.raises(Exception):
         service.set_sign_in(actor(), "di@example.com", "password")
     assert not users.find_by_email(hub, "di@example.com")["password_enabled"]  # put back: a retry starts again
+    assert live_sessions(hub, di["id"]) == 1  # nothing they sign in with changed, so they stay signed in
 
+
+def test_google_only_is_never_set_without_its_enforcement(hub, owner, monkeypatch):
+    """Google sign-in only is recorded for the account id before the switch,
+    and before a Google-only account is created: if it can't be, nothing
+    changes. A check of the account's other sign-ins that fails refuses."""
+    from hubzoid.access import accounts as accountlib
+    from hubzoid.access import store as storelib
+    from hubzoid.access.service import GOOGLE_ONLY_PREFIX
+    from hubzoid.auth import oidc
+
+    service = AccessService(hub)
+    _google(monkeypatch)
+    service.create_account(actor(), email="ed@example.com", name="Ed", grants=[])
+    real = storelib.GrantStore.set_metadata
+
+    def refuse(self, key, value):
+        if key.startswith(GOOGLE_ONLY_PREFIX):
+            raise RuntimeError("store down")
+        return real(self, key, value)
+
+    with monkeypatch.context() as m:
+        m.setattr(storelib.GrantStore, "set_metadata", refuse)
+        with pytest.raises(Denied) as exc:
+            service.set_sign_in(actor(), "ed@example.com", "google")
+        assert exc.value.status == 503 and exc.value.code == "unavailable"
+        assert users.find_by_email(hub, "ed@example.com")["password_enabled"]  # still a password account
+        with pytest.raises(Denied) as exc:
+            service.create_account(actor(), email="fi@example.com", name="Fi", grants=[], sign_in="google")
+        assert exc.value.code == "unavailable"
+        assert users.find_by_email(hub, "fi@example.com") is None  # never created
+    assert service.set_sign_in(actor(), "ed@example.com", "google")["changed"]
+    ed = users.find_by_email(hub, "ed@example.com")
+    assert store_for(hub).metadata(GOOGLE_ONLY_PREFIX + ed["id"]) is True and oidc.google_only(hub, ed)
+    service.create_account(actor(), email="fi@example.com", name="Fi", grants=[], sign_in="google")
+    assert oidc.google_only(hub, users.find_by_email(hub, "fi@example.com"))
+    with monkeypatch.context() as m:
+        m.setattr(accountlib, "other_sign_in", lambda *a: (_ for _ in ()).throw(RuntimeError("down")))
+        with pytest.raises(Denied) as exc:                          # unknown: never lock them out
+            service.set_sign_in(actor(), "ed@example.com", "google")
+        assert exc.value.code == "unavailable"
+    service.set_sign_in(actor(), "ed@example.com", "password")
+    assert store_for(hub).metadata(GOOGLE_ONLY_PREFIX + ed["id"]) is None
 
 def test_approve_role_and_delete(hub, owner):
     service = AccessService(hub)

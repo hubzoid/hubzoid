@@ -167,7 +167,15 @@ def test_served_tools_are_documented_for_an_assistant(tmp_path):
         hints = tool.annotations
         assert hints is not None and hints.readOnlyHint is (tool_classes.classify(ft) == "read"), name
     hint = lambda name: mcp_server._make_tool(registry[name], hub).annotations  # noqa: E731
-    assert hint("save_memory").destructiveHint is False      # only adds
+    assert hint("save_learning").destructiveHint is False    # only adds a suggestion
+    assert hint("save_memory").destructiveHint is None       # can replace an entry
+    assert hint("update_memory").destructiveHint is None
+    marked = {name for name, ft in registry.items() if tool_classes.is_add_only(ft)}
+    assert marked == mcp_server.ADD_ONLY_TOOLS & set(registry) and "save_learning" in marked
+    # Any other tool with an add-only built-in's name (a workflow) isn't that built-in.
+    import dataclasses
+    workflow = tool_classes.declare(dataclasses.replace(registry["save_learning"]), "external_write")
+    assert mcp_server.tool_annotations(workflow) == {"readOnlyHint": False}
     assert hint("write_artifact").destructiveHint is None    # can overwrite: the MCP default
     assert hint("change_learning").destructiveHint is None   # can withdraw or rewrite a suggestion
 

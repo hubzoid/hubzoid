@@ -240,6 +240,7 @@ class Orchestrator:
                                       run_id=plan.run_id, branch_id=plan.branch_id, fence=plan.fence,
                                       prefix=plan.prefix, on_update=self._update, on_finish=self._finished,
                                       session_slot=slot, attached=_attached(path),
+                                      new_message=plan.kind in ("send", "revise"),
                                       guard=lambda: self.engine.run_state(plan.run_id, plan.branch_id, plan.fence))
             run.builder.waiting_source = slot
         except Exception as exc:  # noqa: BLE001 - the admission is released, never left running

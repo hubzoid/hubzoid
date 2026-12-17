@@ -396,13 +396,13 @@ async def call_registry_tool(hub_dir: Path, name: str, arguments: dict, identity
 
 
 #: Built-in tools whose only effect is to add something: a proposal or
-#: suggestion a person reviews, or a memory entry that keeps the one it
-#: replaces. Only these are served as not destructive. A tool that can
-#: overwrite, withdraw or stop something (write_artifact, change_learning,
-#: schedule_workflow, whose confirm also takes a stop code, delete_memory, the
-#: sandbox) keeps the MCP default.
+#: suggestion a person reviews. Only these are served as not destructive. A
+#: tool that can overwrite, replace, withdraw or stop something
+#: (write_artifact, change_learning, save_memory and update_memory, which can
+#: replace an entry, schedule_workflow, whose confirm also takes a stop code,
+#: delete_memory, the sandbox) keeps the MCP default.
 ADD_ONLY_TOOLS = frozenset({
-    "save_memory", "update_memory", "save_learning", "remember",
+    "save_learning", "remember",
     "propose_hub_change", "propose_access_change", "propose_new_account",
 })
 
@@ -410,14 +410,16 @@ ADD_ONLY_TOOLS = frozenset({
 def tool_annotations(ft) -> dict:
     """MCP tool hints. A ``read`` (``tool_classes``) is read-only; a hub's own
     tool is a read only when it declared that class. A built-in in
-    ``ADD_ONLY_TOOLS`` is not destructive. Everything else keeps the MCP
+    ``ADD_ONLY_TOOLS``, marked where it is made, is not destructive. Everything else keeps the MCP
     defaults (may write, may be destructive). Hints help the assistant ask the
     person at the right time; they grant nothing."""
     from . import tool_classes
 
     if tool_classes.classify(ft) == "read":
         return {"readOnlyHint": True}
-    if ft.name in ADD_ONLY_TOOLS and getattr(ft, "_hz_source", None) is None:
+    if tool_classes.is_add_only(ft):
+        # Marked where the built-in is made (tool_classes.add_only): a hub's
+        # tool or workflow with its name never is.
         return {"readOnlyHint": False, "destructiveHint": False}
     return {"readOnlyHint": False}
 

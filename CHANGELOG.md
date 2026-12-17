@@ -27,7 +27,11 @@ reference. No database change.
   (`--password`) gives a one-time link. Recorded as `account_sign_in_changed`.
   Refused for an account that also signs in with Microsoft or another single
   sign-on, and switching back is refused while password sign-in is off. Once
-  set, another provider can't sign the account in or be linked to it.
+  set, another provider can't sign the account in or be linked to it. The
+  setting belongs to the account id, not the email, is saved before the
+  account is created or switched, and a sign-in that can't read it is refused.
+  `hubzoid admin create --google-only` records it too. An account made Google
+  only before 2.2.5 is restricted once it is switched again.
 - **Run a hub over the API.** Four routes for a program or an AI agent with no
   shell on the server, for the hub's administrators:
   `GET /api/hubs/{hub_id}/status` (state, pid, restarts, files that need a
@@ -66,9 +70,15 @@ reference. No database change.
   question`), not a warning or a log-mode usage event the check wrote to stderr.
 - **`hub_stopped` is sent when a web app tab is open.** It is queued as soon as
   the hub is asked to stop, instead of after open connections close.
-- **`hubzoid run` stops in seconds with a web app tab open.** Its open stream
-  is closed after 5 seconds (running work is drained first, as before),
-  instead of the hub waiting until it is killed.
+- **`hubzoid run` stops in seconds with a web app tab open.** On Ctrl+C or
+  SIGTERM, running work (chat and API answers, and now hosted MCP tool calls,
+  which a drain didn't wait for) gets up to 15 seconds, as `hubzoid stop`
+  drains it, then what is still open (a tab's stream) is closed after 5 seconds,
+  instead of the hub waiting until it is killed. A deployment's hubs stop the
+  same way.
+- **Prices in answers no longer show as math.** A single `$` is text, so
+  "$500 … $650" isn't drawn as an italic formula with its spaces dropped. A
+  formula goes between `$$` and `$$`.
 
 ### Changed
 
@@ -84,8 +94,9 @@ reference. No database change.
   other events do. `daily_summary` is documented as one row per hub.
 - **Hosted MCP tools are easier for an assistant to use.** Every tool now
   carries MCP hints: a read (`hubzoid/tool_classes.py`) is
-  `readOnlyHint: true`, and a built-in tool that only adds something (a
-  suggestion for review, a memory entry) is `destructiveHint: false`. A hub's
+  `readOnlyHint: true`, and a built-in tool that only adds a suggestion or
+  proposal for review is `destructiveHint: false` (memory tools, which can
+  replace an entry, keep the default). A hub's
   own tool gets only the class it declares, even when it has a built-in
   tool's name. Hints grant nothing;
   access is still checked on every call. Every built-in tool's arguments are

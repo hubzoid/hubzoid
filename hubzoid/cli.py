@@ -959,13 +959,15 @@ def run(
     if behind:
         _run_hub_service(hub, bridge_cmd, bridge_env, br_port=br_port, bridge_host=bridge_host)
         return
+    # Under a supervisor (this one-hub run, or a deployment's `--no-ui`
+    # bridges), running work is drained before the stop, also for Ctrl+C
+    # (`Supervisor.shutdown`). An open web app tab still holds a stream: close
+    # it after a few seconds so the shutdown runs, rather than wait until the
+    # process is killed.
+    bridge_cmd += ["--timeout-graceful-shutdown", str(BRIDGE_SHUTDOWN_SECONDS)]
     if no_ui:
         _run_hub_process(hub, bridge_cmd, bridge_env, br_port=br_port)
         return
-    # Under the supervisor, running work is drained before the stop. An open
-    # web app tab still holds a stream: close it after a few seconds so the
-    # shutdown runs, rather than wait until the process is killed.
-    bridge_cmd += ["--timeout-graceful-shutdown", str(BRIDGE_SHUTDOWN_SECONDS)]
 
     # One hub is a deployment of one: the supervisor runs its bridge (and its
     # 1.x channels) as one unit and the edge as another, restarts either on its

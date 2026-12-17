@@ -208,10 +208,13 @@ class RunManager:
     def start(self, *, conversation_id: str, chat_key: str, message_id: str, prompt: str, user,
               title: str | None = None, run_id: str | None = None, branch_id: str | None = None,
               fence: int = 0, prefix: list | None = None, on_update=None, on_finish=None,
-              session_slot=None, guard=None, attached: bool = False) -> Run:
+              session_slot=None, guard=None, attached: bool = False, new_message: bool = True) -> Run:
         """Begin writing ``message_id`` (already stored as 'running'). Must be
         called on the event loop, with the conversation claimed. ``chat_key``
-        is the conversation's ``store.chat_key``, the run's chat scope."""
+        is the conversation's ``store.chat_key``, the run's chat scope.
+        ``new_message``: the reply answers a message the person just sent or
+        edited (counted as ``message_sent``), not a regenerate, continue or
+        comparison of one already counted."""
         builder = MessageBuilder(message_id, conversation_id,
                                  show_tools=getattr(self.ctx.settings, "show_tools", "compact") != "off")
         if prefix:
@@ -225,7 +228,8 @@ class RunManager:
                   branch_id=branch_id, fence=fence, on_update=on_update, on_finish=on_finish,
                   session_slot=session_slot, guard=guard)
         self._runs[message_id] = run
-        _count_message(self.ctx.hub_dir, run, attached)
+        if new_message:
+            _count_message(self.ctx.hub_dir, run, attached)
         self._publish(run, builder.start())
         if title:
             self._publish(run, builder.title(title))
