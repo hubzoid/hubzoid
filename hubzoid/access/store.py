@@ -888,7 +888,8 @@ class GrantStore:
         try:
             with self._engine.begin() as conn:
                 row = conn.execute(
-                    text("SELECT subject, owui_id FROM hz_identities WHERE subject=:s"),
+                    text("SELECT subject, owui_id, email, phone, display, pending "
+                         "FROM hz_identities WHERE subject=:s"),
                     {"s": subject},
                 ).fetchone()
                 fields = {
@@ -913,7 +914,17 @@ class GrantStore:
                     self._bump_revision(conn)
                 if owui_id:
                     self._flag(conn, "account_unavailable:" + subject, pending)
-                if row:
+                same = row is not None and all(
+                    new is None or new == old
+                    for new, old in ((fields["e"], row[2]), (fields["o"], row[1]),
+                                     (fields["p"], row[3]), (fields["d"], row[4]))
+                ) and int(row[5] or 0) == fields["pend"]
+                if same:
+                    # Every verified request records the viewer: when nothing
+                    # changed, write nothing (a write per page view, and it
+                    # emptied the request's read-once answers).
+                    pass
+                elif row:
                     conn.execute(
                         text(
                             "UPDATE hz_identities SET "
