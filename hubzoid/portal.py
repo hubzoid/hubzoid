@@ -50,6 +50,7 @@ from .access.service import (  # noqa: F401 — the account-state helpers stay i
     deleted_by_console,
 )
 from .access.session import require_same_origin, verified_email
+from .read_once import per_file
 from .access.store import (
     MANAGE_ACCESS,
     ORG,
@@ -59,6 +60,11 @@ from .access.store import (
 
 log = logging.getLogger("hubzoid.portal")
 
+
+
+@per_file
+def _channel_text(path: str) -> str:
+    return Path(path).read_text(errors="ignore")
 
 
 def _present(hub_dir: Path, hub: str) -> dict[str, bool]:
@@ -77,7 +83,7 @@ def _present(hub_dir: Path, hub: str) -> dict[str, bool]:
         from .intake import service as intake
 
         channels = [p for p in (hub_dir / "channels").glob("*.y*ml")] if (hub_dir / "channels").is_dir() else []
-        inbound = any(any(word in p.read_text(errors="ignore") for word in ("provider: email", "whatsapp"))
+        inbound = any(any(word in _channel_text(str(p)) for word in ("provider: email", "whatsapp"))
                       for p in channels)
         out["intake"] = inbound or bool(intake.list_items(hub_dir, limit=1).get("items"))
     except Exception:  # noqa: BLE001
