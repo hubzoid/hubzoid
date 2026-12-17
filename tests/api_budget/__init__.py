@@ -174,6 +174,12 @@ def measure(n: int, *, only: str = "", runs: int = 1, monkeypatch=None, tmp: Pat
         hub = make_hub(root, mp, **(env or {}))
         mp.setenv("HUBZOID_AUTH", "true")
         mp.setenv("HUBZOID_TELEMETRY", "off")  # its sender thread's statements would count
+        try:  # counts, not time: a slow test machine must not make a request read again
+            import hubzoid.read_once as _ro
+        except ImportError:  # a release before read_once
+            _ro = None
+        if hasattr(_ro, "MAX_AGE"):
+            mp.setattr(_ro, "MAX_AGE", 3600.0)
         from hubzoid.auth import AuthUser, sessions, users
 
         acct = users.create(hub, email=ADMIN, name="Admin", role="admin")

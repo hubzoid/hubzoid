@@ -17,6 +17,9 @@ thing once per request, and this module makes that the default:
   own change.
 * The scope closes when the response starts. A streamed body, a background
   task or a long poll reads fresh every time.
+* An answer is kept at most ``MAX_AGE`` seconds. A long request (a chat
+  answer that is not streamed runs the whole agent before it responds) still
+  sees an administrator's block, a suspension or a new grant made meanwhile.
 * ``@per_file`` marks a parse of one file: it is parsed again only when the
   file changes, so listing many workflows or definitions reads only the
   changed ones.
@@ -51,6 +54,10 @@ log = logging.getLogger(__name__)
 F = TypeVar("F", bound=Callable[..., Any])
 
 _MISS = object()
+
+#: Seconds an answer is reused within one request. A page reads everything it
+#: needs well within this; a long request reads again after it.
+MAX_AGE = 2.0
 
 
 class Scope:
@@ -132,15 +139,18 @@ def per_request(fn: F | None = None, *, copy: bool = False) -> F:
             key = _key(f, args, kwargs)
             if key is None:
                 return f(*args, **kwargs)
+            now = time.monotonic()
             with s.lock:
-                hit = s.answers.get(key, _MISS)
-            if hit is _MISS:
+                kept = s.answers.get(key, _MISS)
+            if kept is not _MISS and now - kept[0] <= MAX_AGE:
+                hit = kept[1]
+            else:
                 writes = s.writes
                 hit = f(*args, **kwargs)
                 with s.lock:
                     # A write while it ran may have made this answer stale.
                     if s.open and s.writes == writes:
-                        s.answers[key] = hit
+                        s.answers[key] = (now, hit)
             return _copy.copy(hit) if copy else hit
 
         wrapper.__wrapped_read__ = f  # type: ignore[attr-defined]
@@ -279,8 +289,11 @@ class ReadOnce:
                     message = dict(message, headers=headers)
                 if ms >= _limit("HUBZOID_SLOW_REQUEST_MS", 1000) or \
                         s.queries >= _limit("HUBZOID_CHATTY_REQUEST_SQL", 100):
+                    from .redaction import redact_url_credentials
+
+                    # A sign-in link carries its one-time token in the path.
                     log.warning("slow request: %s %s took %.0f ms with %d SQL statements",
-                                method, path, ms, s.queries)
+                                method, redact_url_credentials(path), ms, s.queries)
             await send(message)
 
         try:

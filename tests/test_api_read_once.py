@@ -117,6 +117,45 @@ def test_unhashable_arguments_and_errors_are_not_remembered():
     assert seen == [["a"], ["a"], "boom", "boom"]
 
 
+def test_a_long_request_reads_again_after_max_age(monkeypatch):
+    """A chat answer that is not streamed runs the whole agent inside one
+    request: a block or a grant made meanwhile must reach its later checks."""
+    state = {"blocked": False}
+    seen = []
+    clock = [100.0]
+    monkeypatch.setattr(read_once.time, "monotonic", lambda: clock[0])
+
+    @read_once.per_request
+    def blocked(who):
+        seen.append(who)
+        return state["blocked"]
+
+    with read_once.scope():
+        assert blocked("meera") is False
+        state["blocked"] = True           # another request blocks her
+        clock[0] += read_once.MAX_AGE / 2
+        assert blocked("meera") is False  # one page's reads still reused
+        clock[0] += read_once.MAX_AGE
+        assert blocked("meera") is True
+    assert seen == ["meera", "meera"]
+
+
+def test_the_slow_request_log_hides_a_sign_in_link(monkeypatch, caplog):
+    monkeypatch.setenv("HUBZOID_SLOW_REQUEST_MS", "0")
+    app = FastAPI()
+    app.add_middleware(read_once.ReadOnce)
+
+    @app.post("/api/auth/link/{token}")
+    def link(token: str):
+        return {}
+
+    with caplog.at_level("WARNING", logger="hubzoid.read_once"), TestClient(app) as client:
+        client.post("/api/auth/link/SECRET-ONE-TIME-TOKEN")
+    logged = " ".join(r.getMessage() for r in caplog.records)
+    assert "slow request: POST /api/auth/link/" in logged
+    assert "SECRET-ONE-TIME-TOKEN" not in logged
+
+
 def test_a_file_is_parsed_again_only_when_it_changes(tmp_path):
     parsed = []
 
