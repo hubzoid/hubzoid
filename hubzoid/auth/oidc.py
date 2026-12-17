@@ -670,22 +670,22 @@ def fresh_enough(claims: Mapping, handshake: Mapping) -> bool:
 def google_only(hub_dir: Path, account: Mapping) -> bool:
     """Whether an administrator set this account to Google sign-in only
     (``AccessService.set_sign_in``, or created it that way). Another provider
-    then neither signs it in nor links to it. An account with password
-    sign-in on never is, so a marker left by an earlier account with the same
-    email doesn't count. Raises SignInRefused("unavailable") when the setting
-    can't be read: a failed read never opens the account to another provider."""
-    if not account or account.get("password_enabled") or not account.get("email"):
+    then neither signs it in nor links to it. Recorded per account id
+    (``GOOGLE_ONLY_PREFIX``), so a new account with the same email never
+    inherits it; an account with password sign-in on never is. Raises
+    SignInRefused("unavailable") when the setting can't be read: a failed read
+    never opens the account to another provider."""
+    if not account or account.get("password_enabled") or not account.get("id"):
         return False
     try:
         from ..access import store_for
-        from ..access.service import SIGN_IN_PREFIX
-        from ..access.store import normalize
+        from ..access.service import GOOGLE_ONLY_PREFIX
 
-        marker = store_for(Path(hub_dir)).metadata(SIGN_IN_PREFIX + normalize(account["email"]))
+        marker = store_for(Path(hub_dir)).metadata(GOOGLE_ONLY_PREFIX + str(account["id"]))
     except Exception:  # noqa: BLE001
         log.warning("auth: whether an account is Google sign-in only could not be read")
         raise SignInRefused("unavailable")
-    return marker == "google"
+    return marker is not None
 
 
 def link_to(hub_dir: Path, p: Provider, claims: Mapping, user_id: str) -> str:

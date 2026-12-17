@@ -567,11 +567,11 @@ def test_a_google_only_account_never_signs_in_or_links_with_another_provider(hub
     generic provider can't attach by email, sign in through an old link, or be
     linked later (docs/access-management.md)."""
     from hubzoid.access import store_for
-    from hubzoid.access.service import SIGN_IN_PREFIX
+    from hubzoid.access.service import GOOGLE_ONLY_PREFIX
 
     monkeypatch.setenv("OAUTH_MERGE_ACCOUNTS_BY_EMAIL", "true")
     user = existing(hub, password_enabled=False)
-    store_for(hub).set_metadata(SIGN_IN_PREFIX + "ana@example.com", "google")
+    store_for(hub).set_metadata(GOOGLE_ONLY_PREFIX + user["id"], True)
     assert error_of(sign_in(client(hub))) == "google_only"          # no attach by email
     assert users.store(hub).find_identity(idp.issuer, "user-1") is None
     users.store(hub).link_identity(provider="oidc", issuer=idp.issuer, subject="user-1",
@@ -582,22 +582,21 @@ def test_a_google_only_account_never_signs_in_or_links_with_another_provider(hub
         oidc.link_to(hub, provider, {"iss": idp.issuer, "sub": "user-2", "email": "ana@example.com"},
                      user["id"])
     assert exc.value.code == "google_only"
-    store_for(hub).set_metadata(SIGN_IN_PREFIX + "ana@example.com", "password")  # switched back
+    store_for(hub).clear_metadata(GOOGLE_ONLY_PREFIX + user["id"])  # switched back
     assert sign_in(client(hub)).headers["location"] == "/c/abc"
 
 
 def test_google_only_fails_closed_and_belongs_to_the_account_not_the_email(hub, idp, monkeypatch):
     """A Google-only setting that can't be read refuses the other provider
-    instead of letting it in. A marker left by a deleted account doesn't bind
-    a new account with the email: deleting clears it, and a password account
-    never counts as Google only."""
+    instead of letting it in. It belongs to the account id: a new account with
+    the email never inherits it, and a password account never counts."""
     from hubzoid.access import store_for
-    from hubzoid.access.service import SIGN_IN_PREFIX
+    from hubzoid.access.service import GOOGLE_ONLY_PREFIX
 
     monkeypatch.setenv("OAUTH_MERGE_ACCOUNTS_BY_EMAIL", "true")
     user = existing(hub, password_enabled=False)
     gs = store_for(hub)
-    gs.set_metadata(SIGN_IN_PREFIX + "ana@example.com", "google")
+    gs.set_metadata(GOOGLE_ONLY_PREFIX + user["id"], True)
 
     def broken(self, key, default=None):
         raise RuntimeError("store down")
@@ -611,7 +610,8 @@ def test_google_only_fails_closed_and_belongs_to_the_account_not_the_email(hub, 
     assert users.store(hub).find_identity(idp.issuer, "user-1") is None
 
     assert users.delete(hub, user["id"])
-    assert gs.metadata(SIGN_IN_PREFIX + "ana@example.com") is None  # forgotten with the account
-    gs.set_metadata(SIGN_IN_PREFIX + "ana@example.com", "google")   # a marker left behind anyway
-    again = existing(hub)                                            # a password account
+    again = existing(hub, password_enabled=False)                    # same email, new account
     assert oidc.google_only(hub, again) is False
+    gs.set_metadata(GOOGLE_ONLY_PREFIX + again["id"], True)
+    users.store(hub).set_password_enabled(again["id"], True)
+    assert oidc.google_only(hub, users.get(hub, again["id"])) is False  # password on: not Google only

@@ -147,9 +147,12 @@ class HubzoidAccounts:
                 "sign_in": sign_in_of(user)}
 
     def create(self, *, email: str, name: str, password: str | None = None,
-               role: str = "user", password_enabled: bool = True) -> dict:
+               role: str = "user", password_enabled: bool = True,
+               account_id: str | None = None) -> dict:
         """A new active account with the user role. ``password`` is optional:
-        without one the person sets it through a one-time link."""
+        without one the person sets it through a one-time link. ``account_id``
+        is the id to create it with (one chosen first so a setting can be
+        recorded for it before it exists)."""
         from ..auth import passwords, users
 
         if role != "user":
@@ -160,7 +163,7 @@ class HubzoidAccounts:
         try:
             user = self._run(st.create, email=email, name=name, role="user", status="active",
                              password=password or None, password_enabled=password_enabled,
-                             source="admin")
+                             source="admin", id=account_id)
         except users.AccountExists:
             raise AccountError(409, "account_exists", "An account with this email already exists.")
         except users.InvalidAccount as exc:

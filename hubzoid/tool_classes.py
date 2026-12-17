@@ -53,6 +53,7 @@ BUILTIN: dict[str, str] = {
 
 _CLASS_ATTR = "hz_class"
 _ACTION_ATTR = "hz_action"
+_ADD_ONLY_ATTR = "hz_add_only"
 
 
 def check(cls: str) -> str:
@@ -101,6 +102,18 @@ def classify(tool: Any) -> str:
     if getattr(tool, "_hz_source", None) is not None:
         return UNCLASSIFIED
     return BUILTIN.get(getattr(tool, "name", ""), UNCLASSIFIED)
+
+
+def add_only(tool: Any) -> Any:
+    """Mark a built-in tool whose only effect is to add something a person
+    reviews (served over MCP as not destructive). Set where the built-in is
+    made, so a hub's tool or workflow with the same name never has it."""
+    setattr(tool, _ADD_ONLY_ATTR, True)
+    return tool
+
+
+def is_add_only(tool: Any) -> bool:
+    return bool(getattr(tool, _ADD_ONLY_ATTR, False)) and getattr(tool, "_hz_source", None) is None
 
 
 def action_of(tool: Any) -> str | None:

@@ -174,7 +174,7 @@ def create(
 ) -> None:
     """Create an account, optionally an Administrator or the deployment's owner."""
     from ..access import store_for
-    from ..access.service import SIGN_IN_PREFIX
+    from ..access.service import GOOGLE_ONLY_PREFIX, SIGN_IN_PREFIX
     from ..access.store import MANAGE_ACCESS, ORG, USE_HUB
     from . import links, oidc, users
 
@@ -199,23 +199,29 @@ def create(
     secret = _ask_password() if password else None
     role = "admin" if (admin or owner) else "user"
     display = name.strip() or email.split("@", 1)[0]
+    new_id = None
+    if google_only:
+        import uuid
+
+        new_id = str(uuid.uuid4())
+        try:  # before it exists, so it is never unrestricted (auth.oidc.google_only)
+            gs.set_metadata(GOOGLE_ONLY_PREFIX + new_id, True)
+        except Exception:  # noqa: BLE001
+            _fail("Google sign-in only could not be saved, so the account was not created. "
+                  "Try again.")
     try:
         user = st.create(email=email, name=display, role=role, status="active",
-                         password=secret, password_enabled=not google_only, source="admin")
+                         password=secret, password_enabled=not google_only, source="admin",
+                         id=new_id)
     except users.AccountExists:
         _fail(f"An account for {email} already exists.")
     except users.InvalidAccount as exc:
         _fail(exc.message, 2)
     secret = None  # noqa: F841 — not kept past the hash
-    # How it signs in, as the Console records it: Google sign-in only is then
-    # enforced against other providers (auth.oidc.google_only).
-    try:
+    try:  # how it signs in, as People shows it
         gs.set_metadata(SIGN_IN_PREFIX + email, "google" if google_only else "password")
     except Exception:  # noqa: BLE001
-        if google_only:
-            st.purge(user["id"])
-            _fail("Google sign-in only could not be saved, so the account was not created. "
-                  "Try again.")
+        pass
     operator = _operator()
     recorded = (gs.identity(email) or {}).get("owui_id")
     replaced = bool(recorded and recorded != user["id"])

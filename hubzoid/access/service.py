@@ -132,6 +132,11 @@ EXISTS_MSG = (
 #: "google"); `account_deleted:<email>` is the chat-app id of an account the
 #: Console deleted, so People no longer lists that person.
 SIGN_IN_PREFIX = "sign_in:"
+#: `google_only:<account id>`: Google sign-in only is enforced for this
+#: account (`auth.oidc.google_only`). Keyed by the account id, which is never
+#: reused, and written before the account is created or switched, so the
+#: restriction never lags the account. `sign_in:<email>` is only what People shows.
+GOOGLE_ONLY_PREFIX = "google_only:"
 DELETED_PREFIX = "account_deleted:"
 ROLES = ("user", "admin")
 
@@ -856,10 +861,17 @@ class AccessService:
         directory = self.accounts()
         from .accounts import AccountError
 
+        new_id = None
+        if links and sign_in == "google":
+            import uuid
+
+            new_id = str(uuid.uuid4())
+            self._enforce_google_only(new_id)  # before it exists: never unrestricted
         try:
             if links:
                 created = directory.create(email=email, name=name, password=secret, role="user",
-                                           password_enabled=sign_in == "password")
+                                           password_enabled=sign_in == "password",
+                                           **({"account_id": new_id} if new_id else {}))
             else:
                 created = directory.create(email=email, name=name, password=secret, role="user")
         except AccountError as exc:
@@ -882,15 +894,7 @@ class AccessService:
                          "The chat app created an unexpected account and it could not be removed. "
                          f"Check the account for {email} in the chat app.")
         account = dict(subject=email, name=name, sign_in=sign_in)
-        try:
-            self._record_sign_in(email, sign_in, strict=sign_in == "google")
-        except Denied:
-            if self._remove_new(directory, created):
-                raise
-            raise Denied(502, "partial",
-                         f"The account for {email} was created without access, but Google sign-in "
-                         "only could not be saved and the account could not be removed. Delete it "
-                         "in Settings > People and try again.", extra=dict(subject=email))
+        self._record_sign_in(email, sign_in)
         try:
             revision = self._bind_with_grants(actor, email, created, name, by_hub,
                                               replace=replace, request_id=request_id)
@@ -1049,22 +1053,37 @@ class AccessService:
         except (AccountError, Denied):
             return False  # unknown: treat the binding as current (the safer refusal)
 
-    def _record_sign_in(self, email: str, sign_in: str, *, strict: bool = False) -> None:
-        """Remember how this account signs in, so a Google-only account's
-        password is shown as managed through Google and no other provider signs
-        it in (`auth.oidc.google_only`). Best effort for "password": a missing
+    def _record_sign_in(self, email: str, sign_in: str) -> None:
+        """Remember how this account signs in, so People shows a Google-only
+        account's password as managed through Google. Best effort: a missing
         marker only means the Console offers a reset it would otherwise explain
-        away. ``strict`` (Google only) refuses with 503 instead, since without
-        the marker the restriction isn't enforced."""
+        away. Enforcement is `_enforce_google_only`."""
         try:
             self.store.set_metadata(SIGN_IN_PREFIX + normalize(email), sign_in)
         except Exception:  # noqa: BLE001
-            if strict:
-                log.error("account sign-in: Google sign-in only could not be recorded")
-                raise Denied(503, "unavailable",
-                             "How this account signs in could not be saved, so nothing was "
-                             "changed. Try again.")
             log.warning("account sign-in: how the account signs in could not be recorded")
+
+    def _enforce_google_only(self, account_id: str) -> None:
+        """Record Google sign-in only for this account id before the account
+        is created or switched (`GOOGLE_ONLY_PREFIX`). While the account still
+        has password sign-in on, it restricts nothing, so a create or switch
+        that then fails leaves nothing to undo. Refuses with 503 when it can't
+        be saved: nothing has changed then."""
+        try:
+            self.store.set_metadata(GOOGLE_ONLY_PREFIX + str(account_id), True)
+        except Exception:  # noqa: BLE001
+            log.error("account sign-in: Google sign-in only could not be recorded")
+            raise Denied(503, "unavailable",
+                         "How this account signs in could not be saved, so nothing was changed. "
+                         "Try again.")
+
+    def _lift_google_only(self, account_id: str) -> None:
+        """Back on password sign-in: the record goes (best effort, since a
+        password account ignores it)."""
+        try:
+            self.store.clear_metadata(GOOGLE_ONLY_PREFIX + str(account_id))
+        except Exception:  # noqa: BLE001
+            log.warning("account sign-in: the Google sign-in only record could not be cleared")
 
     def _remove_new(self, directory, created: dict) -> bool:
         try:
@@ -1222,8 +1241,10 @@ class AccessService:
             self._refuse_other_sign_in(identity["owui_id"])
         if current == sign_in:
             if sign_in == "google":
-                # Enforced from now on (auth.oidc.google_only).
-                self._record_sign_in(email, sign_in, strict=True)
+                # Enforced from now on (auth.oidc.google_only), also for an
+                # account made Google only before 2.2.5.
+                self._enforce_google_only(identity["owui_id"])
+                self._record_sign_in(email, sign_in)
             return dict(subject=email, sign_in=sign_in, changed=False)
         if sign_in == "google":
             self._check_google(email)
@@ -1234,19 +1255,13 @@ class AccessService:
         who = actor.subject if isinstance(actor, Actor) else actor
         if sign_in == "google":
             # Recorded first, so the switch never stands without its
-            # enforcement. While the password is still on the marker restricts
-            # nothing (auth.oidc.google_only), and a failed switch puts it back.
-            self._record_sign_in(email, sign_in, strict=True)
-            try:
-                result = self._directory_call(directory.set_sign_in, identity["owui_id"], sign_in,
-                                              created_by=who)
-            except Exception:
-                self._record_sign_in(email, "password")
-                raise
-        else:
-            result = self._directory_call(directory.set_sign_in, identity["owui_id"], sign_in,
-                                          created_by=who)
-            self._record_sign_in(email, sign_in)
+            # enforcement, whatever happens to the switch itself.
+            self._enforce_google_only(identity["owui_id"])
+        result = self._directory_call(directory.set_sign_in, identity["owui_id"], sign_in,
+                                      created_by=who)
+        if sign_in == "password":
+            self._lift_google_only(identity["owui_id"])
+        self._record_sign_in(email, sign_in)
         self._audit(actor, "account_sign_in_changed", subject=email, hub=ORG)
         out = dict(subject=email, sign_in=sign_in, changed=True)
         if sign_in == "google":
@@ -1261,8 +1276,11 @@ class AccessService:
 
         try:
             names = other_sign_in(self.hub_dir, account_id)
-        except Exception:  # noqa: BLE001 - a directory without identities
-            return
+        except Exception:  # noqa: BLE001 - unknown: never lock them out of their only way in
+            log.warning("account sign-in: the account's other sign-ins could not be read")
+            raise Denied(503, "unavailable",
+                         "This account's sign-ins could not be checked, so nothing was changed. "
+                         "Try again.")
         if names:
             raise Denied(409, "other_sign_in_linked",
                          f"This account also signs in with {names}, which Google sign-in only would "

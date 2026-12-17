@@ -668,7 +668,7 @@ def build_app() -> FastAPI:
         # the sub-app's 404 instead of FastAPI's (cosmetic difference only).
         # Mounting at "/mcp" instead would serve the endpoint at /mcp/ and
         # 307-redirect POST /mcp, which not every MCP client follows.
-        app.mount("/", mcp_app)
+        app.mount("/", _CountCalls(mcp_app, inflight))
 
     return app
 
@@ -688,6 +688,27 @@ class _InFlight:
 
     def busy(self) -> bool:
         return self.n > 0
+
+
+class _CountCalls:
+    """Hosted MCP's requests count as running work (`_InFlight`), so a drain
+    waits for a tool call as it does for a chat answer and the scheduler's
+    idle gate sees it. Only POSTs: a client's GET holds a notification stream
+    open for as long as it is connected, which is no work."""
+
+    def __init__(self, app, inflight: _InFlight) -> None:
+        self.app = app
+        self.inflight = inflight
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") != "http" or scope.get("method") != "POST":
+            await self.app(scope, receive, send)
+            return
+        self.inflight.enter()
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self.inflight.leave()
 
 
 # ---------------------------------------------------------------------------

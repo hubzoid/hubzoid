@@ -410,17 +410,16 @@ ADD_ONLY_TOOLS = frozenset({
 def tool_annotations(ft) -> dict:
     """MCP tool hints. A ``read`` (``tool_classes``) is read-only; a hub's own
     tool is a read only when it declared that class. A built-in in
-    ``ADD_ONLY_TOOLS`` is not destructive. Everything else keeps the MCP
+    ``ADD_ONLY_TOOLS``, marked where it is made, is not destructive. Everything else keeps the MCP
     defaults (may write, may be destructive). Hints help the assistant ask the
     person at the right time; they grant nothing."""
     from . import tool_classes
 
     if tool_classes.classify(ft) == "read":
         return {"readOnlyHint": True}
-    if (ft.name in ADD_ONLY_TOOLS and getattr(ft, "_hz_source", None) is None
-            and tool_classes.classify(ft) == tool_classes.BUILTIN.get(ft.name)):
-        # The built-in itself: a hub's tool or workflow with its name has a
-        # source or its own class (a workflow is an external write).
+    if tool_classes.is_add_only(ft):
+        # Marked where the built-in is made (tool_classes.add_only): a hub's
+        # tool or workflow with its name never is.
         return {"readOnlyHint": False, "destructiveHint": False}
     return {"readOnlyHint": False}
 

@@ -778,7 +778,9 @@ class Supervisor:
         for t in threads:
             t.start()
         for t in threads:
-            t.join(timeout=30)
+            # Channels, the drain and the bridge's own stop each have a bound
+            # (15 s, SHUTDOWN_GRACE_SECONDS, 15 s then a kill): wait for all of it.
+            t.join(timeout=60)
         for u in edges:
             stop_procs(u.procs)
 

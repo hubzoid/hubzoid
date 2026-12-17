@@ -151,7 +151,9 @@ def make(hub_dir) -> list[FunctionTool]:
                             "required": ["id"]},
         on_invoke_tool=status_invoke, strict_json_schema=False)
     # ``remember`` is now the old name of save_learning (hubzoid.learnings.tools).
-    return [read_tool, propose_tool, status_tool]
+    from .. import tool_classes
+
+    return [read_tool, tool_classes.add_only(propose_tool), status_tool]
 
 
 def gate(ft: FunctionTool, hub_dir, access, permission: str) -> FunctionTool:

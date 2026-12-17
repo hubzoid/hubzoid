@@ -26,9 +26,10 @@ message. No database change.
   Refused for an account that also signs in with Microsoft or another single
   sign-on, and switching back is refused while password sign-in is off. Once
   set, another provider can't sign the account in or be linked to it. The
-  setting is saved before the switch, and a sign-in that can't read it is
-  refused. `hubzoid admin create --google-only` records it too, and deleting
-  an account clears it.
+  setting belongs to the account id, not the email, is saved before the
+  account is created or switched, and a sign-in that can't read it is refused.
+  `hubzoid admin create --google-only` records it too. An account made Google
+  only before 2.2.5 is restricted once it is switched again.
 
 ### Fixed
 
@@ -44,8 +45,9 @@ message. No database change.
 - **`hub_stopped` is sent when a web app tab is open.** It is queued as soon as
   the hub is asked to stop, instead of after open connections close.
 - **`hubzoid run` stops in seconds with a web app tab open.** On Ctrl+C or
-  SIGTERM, running work now gets up to 15 seconds, as `hubzoid stop` drains
-  it, then what is still open (a tab's stream) is closed after 5 seconds,
+  SIGTERM, running work (chat and API answers, and now hosted MCP tool calls,
+  which a drain didn't wait for) gets up to 15 seconds, as `hubzoid stop`
+  drains it, then what is still open (a tab's stream) is closed after 5 seconds,
   instead of the hub waiting until it is killed. A deployment's hubs stop the
   same way.
 - **Prices in answers no longer show as math.** A single `$` is text, so

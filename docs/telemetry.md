@@ -186,8 +186,9 @@ conversation or who opened it.
 
 One when a chat message reaches the hub, before any answer, with repeats
 folded (see above). With `run_finished` it shows a message that never got an
-answer. Background tasks handed to the hub are not messages. Never the
-message itself.
+answer. Background tasks handed to the hub are not messages, and neither is
+answering one again (regenerate, continue, compare); an edited message is.
+Never the message itself.
 
 | Field | Values |
 |---|---|

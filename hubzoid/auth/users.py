@@ -379,7 +379,7 @@ class UserStore:
 
         ``end_sessions=False`` only undoes an "on" that set no password yet
         (``AccountDirectory.set_sign_in`` when its link fails): the person's
-        sessions and keys stay, since nothing they sign in with changed."""
+        sessions, keys and links stay, since nothing they sign in with changed."""
         if self._managed(user_id):
             raise InvalidAccount("This account signs in through the company directory, so "
                                  "the directory decides how it signs in.")
@@ -391,7 +391,6 @@ class UserStore:
                 raise KeyError(user_id)
             if not enabled and end_sessions:
                 self._revoke(conn, user_id, time.time(), credentials=True)
-            if not enabled:
                 conn.execute(links.delete().where(links.c.user_id == str(user_id),
                                                   links.c.used_at.is_(None)))
 
@@ -633,15 +632,16 @@ def delete(hub_dir: Path, user_id: str) -> bool:
 
 
 def _forget_sign_in(hub_dir: Path, email: str) -> None:
-    """Drop how a deleted account signed in (``sign_in:<email>``), so a new
-    account with the email doesn't inherit Google sign-in only."""
+    """Drop what People showed for a deleted account (``sign_in:<email>``), so
+    a new account with the email isn't shown as Google only. (Enforcement is
+    per account id and never carries over.)"""
     try:
         from ..access import store_for
         from ..access.service import SIGN_IN_PREFIX
         from ..access.store import normalize
 
         store_for(hub_dir).clear_metadata(SIGN_IN_PREFIX + normalize(email))
-    except Exception:  # noqa: BLE001 - a password account ignores it (auth.oidc.google_only)
+    except Exception:  # noqa: BLE001 - display only
         log.warning("account delete: how the account signed in could not be cleared")
 
 

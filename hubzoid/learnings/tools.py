@@ -212,4 +212,6 @@ def make(hub_dir) -> list[FunctionTool]:
                                                           "the reviewer. Only what the person said."}},
                             "required": ["id", "action"]},
         on_invoke_tool=change_invoke, strict_json_schema=False)
-    return [save_tool, search_tool, change_tool, remember_tool]
+    from .. import tool_classes
+
+    return [tool_classes.add_only(save_tool), search_tool, change_tool, tool_classes.add_only(remember_tool)]

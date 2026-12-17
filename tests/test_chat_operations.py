@@ -770,3 +770,19 @@ def test_a_session_is_recorded_under_the_settings_it_started_with(client, monkey
     with client.app.state.chat.engine.engine.connect() as conn:
         bound = conn.execute(sa.select(g.bindings).where(g.bindings.c.branch_id == b["id"])).first()
     assert bound is not None and bound.config_digest == "at-start"
+
+
+def test_only_a_sent_message_is_counted_not_a_regenerate(client, monkeypatch):
+    """message_sent counts what the person sent (send, revise), once: answering
+    the same message again (regenerate, continue, compare) adds nothing."""
+    from hubzoid import telemetry
+
+    sent = []
+    monkeypatch.setattr(telemetry, "message_sent", lambda hub_dir, **kw: sent.append(kw))
+    cid, b = new_conv(client)
+    first = send(client, cid, "one", b)
+    wait_run(client, first["run_id"])
+    regen = op(client, cid, {"kind": "regenerate", "target_message_id": first["user_message_id"]})
+    assert regen.status_code == 202, regen.text
+    wait_run(client, regen.json()["run_id"])
+    assert len(sent) == 1
