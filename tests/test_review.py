@@ -115,3 +115,42 @@ def test_left_out_temporary_deleted_and_opted_out(client):
         with pytest.raises(review.ReviewError) as e:
             review.read_chat(client.hub, cid, reviewer=REV)
         assert e.value.status == 404
+
+
+def test_a_page_of_chats_reads_the_same_for_3_or_30_chats(client):
+    """Each chat's message count and first question come from one statement
+    each for the whole page, not two per chat."""
+    from hubzoid import access
+    from hubzoid.chat import store as cstore
+    from tests.api_budget import Meter
+
+    access.store_for(client.hub).grant(REV, client.hub.name, "review_conversations", actor="owner@example.org")
+    st = cstore.for_hub(client.hub)
+
+    def chat(i):
+        cid = cstore.new_id("c")
+        st.create_conversation(conv_id=cid, owner_id="u_ana", owner_email="ana@example.org", hub=client.hub.name,
+                               agent=client.hub.name, title=f"Chat {i}", now=1000.0 + i)
+        parent = None
+        for k, (role, text) in enumerate((("user", f"First question {i}"), ("assistant", "An answer"),
+                                          ("user", "A second question"))):
+            mid = cstore.new_id("m")
+            st.insert_message(message_id=mid, conversation_id=cid, parent_id=parent, role=role,
+                              content=[{"type": "text", "text": text}], text=text, now=1000.0 + i + k / 10)
+            parent = mid
+        st.touch(cid, now=1000.0 + i)
+
+    def cost(n):
+        for i in range(len(review.list_chats(client.hub, reviewer=REV, limit=100)["chats"]), n):
+            chat(i)
+        with Meter() as m:
+            m.start()
+            page = review.list_chats(client.hub, reviewer=REV)
+            return page, m.stop()[0]
+
+    _page, few = cost(3)
+    page, many = cost(30)
+    assert few == many
+    assert len(page["chats"]) == review.PAGE and page["next_before"]
+    newest = page["chats"][0]
+    assert (newest["title"], newest["messages"], newest["preview"]) == ("Chat 29", 3, "First question 29")

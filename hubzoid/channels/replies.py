@@ -259,6 +259,24 @@ def outbox(hub_dir, hub: str, cid: str, *, state: str | None = None, thread: str
     return out
 
 
+def uncertain_counts(hub_dir, hub: str, limit: int = 200) -> dict[str, int]:
+    """How many replies of each connection have an unknown outcome
+    (``outbox(state="ambiguous")``), in one statement (the channels list)."""
+    from sqlalchemy import text as sql
+
+    from ..work_items import store as wstore
+
+    with wstore.engine(Path(hub_dir)).connect() as c:
+        rows = c.execute(sql("SELECT target_json FROM hz_operations WHERE hub=:h AND name LIKE 'channel.%' "
+                             "AND state='ambiguous'"), {"h": hub}).scalars().all()
+    out: dict[str, int] = {}
+    for raw in rows:
+        m = re.search(r'"channel":"([^"]*)"', raw or "")
+        if m:
+            out[m.group(1)] = min(out.get(m.group(1), 0) + 1, limit)
+    return out
+
+
 def resolve(conn: Connection, op_id: str, *, decision: str, actor: str, evidence=None,
             acknowledge_duplicate_risk: bool = False) -> dict:
     """Settle an uncertain reply. `check` asks the provider for the part's

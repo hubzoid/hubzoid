@@ -380,6 +380,28 @@ def counts(hub_dir, hub: str, cid: str) -> dict:
     return {"deliveries": {s: n for s, n in rows}, "threads": threads, "last_delivery_at": last}
 
 
+def counts_all(hub_dir, hub: str) -> dict[str, dict]:
+    """``counts`` of every connection of the hub, in three statements (the
+    channels list). A connection with nothing yet is missing."""
+    out: dict[str, dict] = {}
+
+    def of(cid: str) -> dict:
+        return out.setdefault(cid, {"deliveries": {}, "threads": 0, "last_delivery_at": None})
+
+    with engine(hub_dir).connect() as c:
+        for cid, status, n in c.execute(text("SELECT connection_id, status, COUNT(*) FROM hz_channel_deliveries "
+                                             "WHERE hub=:h GROUP BY connection_id, status"), {"h": hub}):
+            of(cid)["deliveries"][status] = n
+        for cid, n in c.execute(text("SELECT connection_id, COUNT(*) FROM hz_channel_threads WHERE hub=:h "
+                                     "GROUP BY connection_id"), {"h": hub}):
+            of(cid)["threads"] = n or 0
+        for cid, last in c.execute(text("SELECT connection_id, MAX(created) FROM hz_channel_deliveries WHERE "
+                                        "hub=:h AND status NOT IN ('quarantined') GROUP BY connection_id"),
+                                   {"h": hub}):
+            of(cid)["last_delivery_at"] = last
+    return out
+
+
 # -- account links ----------------------------------------------------------------
 
 def resolve_link(hub_dir, hub: str, provider: str, workspace_id: str, external_id: str) -> dict | None:

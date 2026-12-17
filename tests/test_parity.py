@@ -241,6 +241,32 @@ def test_review_bound_to_exact_digest(hub, refs):
     assert svc.diff(clean["id"], later["id"])["added"] == ["HZP-000003"]
 
 
+def test_the_list_reads_the_same_for_3_or_30_candidates(hub, refs):
+    """Candidates, their reviews and freezes are read in three statements,
+    each candidate shown as get shows it."""
+    from tests.api_budget import Meter
+
+    svc = store.ParityService(hub)
+    c = svc.create(bundle(), actor="o")
+    rv = svc.review(c["id"], digest=c["digest"], expected_revision=1, decision="approve", actor="o")
+    svc.freeze(c["id"], digest=c["digest"], review_id=rv["review_id"], expected_revision=2, source_root=refs,
+               actor="o")
+
+    def cost(n):
+        while len(svc.list()) < n:
+            svc.create(bundle(ledger=[ob(1), ob(2), ob(3 + len(svc.list()))]), actor="o")
+        with Meter() as m:
+            m.start()
+            out = svc.list()
+            return out, m.stop()[0]
+
+    _few, few = cost(3)
+    many, statements = cost(30)
+    assert few == statements == 3
+    assert many == [svc.get(x["id"]) for x in many]
+    assert next(x for x in many if x["id"] == c["id"])["status"] == "frozen"
+
+
 def test_unsigned_review_cannot_freeze(hub, refs):
     svc = store.ParityService(hub)
     c = svc.create(bundle(), actor="o")
