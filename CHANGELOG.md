@@ -8,8 +8,9 @@ All notable changes to Hubzoid. Versions follow the package version in
 ## [2.2.4]
 
 Bug and first-run fixes since 2.2.3. The eval judge works on Claude, the
-Workflow permissions page loads on a large hub, a sign-up awaiting approval is
-named as one, Windows consoles no longer crash on ✓ and ✗, `init` and `run`
+Workflow permissions page and every other page load quickly on a large hub,
+the Runs page loads on Postgres before anything has run, a sign-up awaiting
+approval is named as one, Windows consoles no longer crash on ✓ and ✗, `init` and `run`
 stop with the fix when Claude Code is missing, and chat requests and uploads
 have size caps and storage allowances. Learning limits can be set per hub in a
 multi-hub deployment, a cut-off Dreaming run no longer shows "Running"
@@ -82,6 +83,18 @@ pending sign-up as 409 `account_exists`, should read 403 `quota_exceeded` and
 - **The Workflow permissions page loads quickly on a large hub.** Both of its
   requests read the workflow files, the grants and the account markers once,
   not once per workflow, action and person (hubzoid#207).
+- **Every API reads each thing once per request.** What #207 did for one page
+  is now the default for every endpoint, new ones included: grants, accounts,
+  settings and files are read once per request, and a workflow or definition
+  file is parsed again only when it changes. On Postgres with 300 people the
+  Access page went from 3,981 SQL statements to 39, Summary from 301 to 138,
+  Workflows from 267 to 107 and Runs from 109 to 41, and no page's statements
+  grow with the number of people any more (a test now fails if one does).
+  A write, or an answer more than 2 seconds old, is read again, so a long
+  request still sees a block or a grant made meanwhile. A request slower than
+  `HUBZOID_SLOW_REQUEST_MS` (1000) or running `HUBZOID_CHATTY_REQUEST_SQL`
+  (100) statements or more is logged as a warning; `HUBZOID_SERVER_TIMING=1`
+  adds a `Server-Timing` header (docs/DEPLOYING.md).
 - **The Runs page loads on Postgres before anything has run.** Until the
   workflow engine first starts there, DBOS has no tables yet, and Runs,
   personal runs and run counts answered 503 "Run history unavailable". They
