@@ -43,7 +43,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from .. import secretbox
 from ..access.identity import normalize
@@ -420,7 +420,17 @@ def get(hub_dir, cid: str) -> Connector | None:
 
 
 def list_all(hub_dir) -> list[Connector]:
-    return sorted((_with_cache(hub_dir, d) for d in definitions(hub_dir).values()),
+    from dataclasses import replace
+
+    found = definitions(hub_dir)
+    try:   # which have a cached client registration, in one read (`_with_cache`)
+        with engine(hub_dir).connect() as conn:
+            registered = {cid for cid, enc in conn.execute(text(
+                "SELECT id, client_info_enc FROM hz_connectors WHERE id IN :ids").bindparams(
+                bindparam("ids", expanding=True)), {"ids": sorted(found)}) if enc} if found else set()
+    except Exception:  # noqa: BLE001 - a store that can't be read means no cached client
+        registered = set()
+    return sorted((replace(d.connector, registered=cid in registered) for cid, d in found.items()),
                   key=lambda c: (c.name, c.id))
 
 

@@ -102,6 +102,28 @@ def list_rows(hub_dir, *, state: str | None = None, owner_kind: str | None = Non
     return [_decode(r) for r in rows]
 
 
+def rows_by_owner(hub_dir, owner_kind: str, owner_ids, *, limit: int = 200) -> dict[str, list[dict]]:
+    """`list_rows(owner_kind=, owner_id=)` for many owners in one read:
+    {owner id: its newest `limit` rows}."""
+    from sqlalchemy import bindparam
+
+    out: dict[str, list[dict]] = {o: [] for o in owner_ids}
+    if not out:
+        return out
+    sql = ("SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY owner_id ORDER BY created DESC) AS nth "
+           "FROM hz_sandboxes WHERE hub=:h AND owner_kind=:k AND owner_id IN :o) AS newest WHERE nth <= :n "
+           "ORDER BY created DESC")
+    with _engine(hub_dir).connect() as c:
+        rows = c.execute(text(sql).bindparams(bindparam("o", expanding=True)),
+                         {"h": _hub(hub_dir), "k": owner_kind, "o": sorted(out),
+                          "n": max(1, min(limit, 500))}).mappings().all()
+    for r in rows:
+        row = _decode(r)
+        row.pop("nth", None)
+        out[row["owner_id"]].append(row)
+    return out
+
+
 def _update(hub_dir, sandbox_id: str, *, expected_revision: int | None = None, **fields) -> dict:
     fields = {k: (wi_store.dumps(v) if k in _JSON and v is not None and not isinstance(v, str) else v)
               for k, v in fields.items()}

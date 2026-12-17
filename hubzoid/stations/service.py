@@ -631,13 +631,16 @@ def view_for(hub_dir, item_id: str, viewer: str) -> dict:
     if not visible:
         raise not_found()
     handoffs = list_handoffs(hub_dir, item_id)
+    rows = list_calls(hub_dir, item_id)
+    boxed = [r["id"] for r in rows if (r.get("definition_json") or {}).get("sandbox")]
+    if boxed:
+        from ..sandbox import service as sandbox_service
+        sandboxes = sandbox_service.rows_by_owner(hub_dir, "station_call", boxed, limit=10)
     calls = []
-    for r in list_calls(hub_dir, item_id):
+    for r in rows:
         out = call_view(r, full=full)
         if (r.get("definition_json") or {}).get("sandbox"):
-            from ..sandbox import service as sandbox_service
-            boxes = [sandbox_service.view(b) for b in sandbox_service.list_rows(
-                hub_dir, owner_kind="station_call", owner_id=r["id"], limit=10)]
+            boxes = [sandbox_service.view(b) for b in sandboxes[r["id"]]]
             out["sandboxes"] = boxes if full else [{k: b[k] for k in ("id", "state", "end_reason", "profile_id")}
                                                    for b in boxes]
         calls.append(out)

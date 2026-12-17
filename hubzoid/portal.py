@@ -710,17 +710,18 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
         Never the report itself: that stays with its owner."""
         import time
 
-        from .usage import run_cost
+        from .usage import run_costs
         from .workflows import personal
         from .workflows.runtime import input_schemas
 
         path = Path(require_hub(admin, hub))
         key = normalize(hub)
         schemas = input_schemas(path, key)
-        since = time.time() - 30 * 86400
+        found = personal.for_hub(path, key)
+        costs = run_costs(path, key, [f"ps-{s.id}-" for s in found], time.time() - 30 * 86400)
         rows = [dict(personal.row(s, schemas.get(s.workflow)), owner=s.owner,
-                     cost_30d=round(run_cost(path, key, f"ps-{s.id}-", since), 4))
-                for s in personal.for_hub(path, key)]
+                     cost_30d=round(costs[f"ps-{s.id}-"], 4))
+                for s in found]
         return {"schedules": rows}
 
     @router.get("/schedules/{schedule_id}/runs")
@@ -797,7 +798,7 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
             path, key = Path(h["path"]), normalize(h["key"])
             mine = [s for s in personal.for_owner(path, key, email)
                     if personal.owned_by(path, s, email, account)]
-            made = [s for s in series_lib.for_owner(path, key, email) if series_lib.owned(path, s, email, account)]
+            made = series_lib.owned_only(path, series_lib.for_owner(path, key, email), email, account)
             usable = not blocked and gs.can(email, key, USE_HUB)
             if not (mine or made or usable):
                 continue
@@ -1044,7 +1045,7 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
         from .inbound.routing import hub_slug
         from .artifacts import public_base_url
         from .workflows import events
-        from .workflows.observe import catalog
+        from .workflows.observe import definitions, markdown_catalog
 
         path = Path(require_hub(admin, hub))
         try:
@@ -1054,32 +1055,40 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
         if not specs:
             return {"webhooks": []}
         by_webhook: dict[str, list[str]] = {}
-        for w in catalog(path):
+        # The declarations alone: the full catalog also resolves who each
+        # workflow runs as, a read per workflow this page never shows.
+        for w in definitions(path) + markdown_catalog(path):
             if w.get("webhook"):
                 by_webhook.setdefault(w["webhook"], []).append(w["name"])
         base = public_base_url(path)
         slug = hub_slug(path, {})
         since = time.time() - 86400
-        out = []
+        counts: dict[str, dict[str, int]] = {}
+        failures: dict[str, list[dict]] = {}
+        # Every webhook's counts and latest five failures, in two reads.
         with events._engine(path).connect() as conn:  # noqa: SLF001 — read model
-            for name, spec in sorted(specs.items()):
-                counts = {s: 0 for s in ("accepted", "running", "succeeded", "failed")}
-                for state, n in conn.execute(text(
-                        "SELECT state, count(*) FROM hz_workflow_events WHERE hub=:h AND "
-                        "webhook=:w AND created >= :t GROUP BY state"),
-                        {"h": normalize(hub), "w": name, "t": since}):
-                    counts["running" if state == "retrying" else state] = (
-                        counts.get("running" if state == "retrying" else state, 0) + int(n))
-                failures = [dict(r) for r in conn.execute(text(
-                    "SELECT id, workflow, created, updated, attempt, error FROM "
-                    "hz_workflow_events WHERE hub=:h AND webhook=:w AND state='failed' "
-                    "ORDER BY updated DESC LIMIT 5"), {"h": normalize(hub), "w": name}).mappings()]
-                for f in failures:
-                    f["redrive"] = f"hubzoid schedule redrive {shlex.quote(f['id'])} --hub {shlex.quote(str(path.resolve()))}"
-                out.append(dict(
-                    name=name, url=f"{base}/webhooks/{slug}/{name}",
-                    verify=spec.get("verify", "header"), workflows=by_webhook.get(name, []),
-                    last_24h=counts, failures=failures))
+            for webhook, state, n in conn.execute(text(
+                    "SELECT webhook, state, count(*) FROM hz_workflow_events WHERE hub=:h AND "
+                    "created >= :t GROUP BY webhook, state"), {"h": normalize(hub), "t": since}):
+                state = "running" if state == "retrying" else state
+                mine = counts.setdefault(webhook, {})
+                mine[state] = mine.get(state, 0) + int(n)
+            for r in conn.execute(text(
+                    "SELECT webhook, id, workflow, created, updated, attempt, error FROM (SELECT webhook, id, "
+                    "workflow, created, updated, attempt, error, ROW_NUMBER() OVER (PARTITION BY webhook "
+                    "ORDER BY updated DESC) AS nth FROM hz_workflow_events WHERE hub=:h AND state='failed') "
+                    "AS latest WHERE nth <= 5 ORDER BY webhook, updated DESC"), {"h": normalize(hub)}).mappings():
+                f = {k: r[k] for k in ("id", "workflow", "created", "updated", "attempt", "error")}
+                f["redrive"] = f"hubzoid schedule redrive {shlex.quote(f['id'])} --hub {shlex.quote(str(path.resolve()))}"
+                failures.setdefault(r["webhook"], []).append(f)
+        out = []
+        for name, spec in sorted(specs.items()):
+            out.append(dict(
+                name=name, url=f"{base}/webhooks/{slug}/{name}",
+                verify=spec.get("verify", "header"), workflows=by_webhook.get(name, []),
+                last_24h={**{s: 0 for s in ("accepted", "running", "succeeded", "failed")},
+                          **counts.get(name, {})},
+                failures=failures.get(name, [])))
         return {"webhooks": out}
 
     @router.get("/runs")
