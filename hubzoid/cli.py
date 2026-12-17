@@ -3431,8 +3431,8 @@ def schedule_run(
         candidates = definitions(hub)
         want = task_name.replace('-', '_')
         match_def = next((w for w in candidates if w['name'] == want), None)
-        if match_def is None:
-            _require_hub(hub)   # the wrong folder: say so, not "no task named ..."
+        if match_def is None and not tasks and not problems and not candidates:
+            _require_hub(hub)   # nothing to run here: name the wrong folder, not "no task named ..."
         if match_def and match_def['error']:
             console.print(f"[red]{match_def['error']}[/red]")
             raise typer.Exit(2)
