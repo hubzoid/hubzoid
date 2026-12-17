@@ -399,12 +399,12 @@ async def test_a_message_is_counted_when_it_arrives_and_pages_by_kind(hub, monke
         await client.post("/api/chat", headers=ORIGIN, json=chat_body(
             "c_msg000001", "the refund policy", agent=agent, message_id="m_user1000a",
             assistant_id="m_asst1000a"))
-        for path in ("/", "/c/c_msg000001", "/s/abc", "/auth", "/settings", "/portal/"):
+        for path in ("/", "/c/c_msg000001", "/s/abc", "/auth", "/settings", "/inbox", "/portal/"):
             await client.get(path)
     await _until(lambda: len(sent) == 1)
     assert sent[0]["surface"] == "web" and sent[0]["attachments"] is False
     assert "refund" not in repr(sent)
-    assert pages == ["chat", "chat", "shared", "sign_in", "workspace", "console"]
+    assert pages == ["chat", "chat", "shared", "sign_in", "console", "workspace"]  # /portal/ goes to /settings
 
 
 @pytest.mark.asyncio

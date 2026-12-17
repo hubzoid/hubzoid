@@ -169,7 +169,6 @@ def page_opened(hub_dir: Path | None, page: str) -> None:
     the page's kind is sent, never its address. Reaches ``first_page_opened``."""
     try:
         capture("page_opened", {"page": page}, hub_dir, store=hub_dir is not None)
-        _first("first_page_opened", hub_dir)
     except Exception:  # noqa: BLE001
         pass
 
@@ -182,22 +181,8 @@ def message_sent(hub_dir: Path | None, *, surface: str | None, model: str | None
     try:
         capture("message_sent", {"surface": surface, "_model": model, "attachments": bool(attachments)},
                 hub_dir, store=hub_dir is not None)
-        _first("first_message_sent", hub_dir)
     except Exception:  # noqa: BLE001
         pass
-
-
-_firsts: set[tuple[str, str]] = set()  # (milestone, hub) already queued from this process
-
-
-def _first(name: str, hub_dir: Path | None) -> None:
-    """Queue a milestone once per process and hub, so a page load or a message
-    costs nothing more after the first."""
-    key = (name, str(hub_dir))
-    if key in _firsts:
-        return
-    _firsts.add(key)
-    milestone(name, hub_dir, store=hub_dir is not None)
 
 
 def milestone(name: str, hub_dir: Path | None = None, *, store: bool = False) -> None:
@@ -345,6 +330,10 @@ def _follow_ups(event: str, raw: dict, hub_dir: Path | None) -> list[str]:
     names: list[str] = []
     if event == "hub_started":
         names.append("first_run")
+    elif event == "page_opened":
+        names.append("first_page_opened")
+    elif event == "message_sent":
+        names.append("first_message_sent")
     elif event == "run_finished":
         if raw.get("trigger") == "schedule":
             names.append("first_schedule_ran")

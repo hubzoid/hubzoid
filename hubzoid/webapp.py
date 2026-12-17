@@ -86,10 +86,11 @@ def _shell(hub_dir: Path | None = None) -> Response:
 
 def page_kind(path: str) -> str:
     """The kind of page a shell path is, for the anonymous ``page_opened``
-    count (docs/telemetry.md). Never the address itself."""
+    count (docs/telemetry.md). Never the address itself. The Console is
+    /settings (/portal/ sends the browser there, so it is counted once)."""
     first = (path or "/").strip("/").split("/", 1)[0]
     return {"": "chat", "c": "chat", "new": "chat", "s": "shared", "auth": "sign_in",
-            "account": "account"}.get(first, "workspace")
+            "account": "account", "settings": "console"}.get(first, "workspace")
 
 
 def _count_page(hub_dir: Path | None, path: str) -> None:

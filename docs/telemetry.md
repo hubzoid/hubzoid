@@ -179,7 +179,7 @@ conversation or who opened it.
 
 | Field | Values |
 |---|---|
-| `page` | `chat` (the chat page, a conversation or a new chat), `shared` (a shared conversation), `sign_in`, `account`, `workspace` (settings, sources, requests, inbox), `console` |
+| `page` | `chat` (the chat page, a conversation or a new chat), `shared` (a shared conversation), `sign_in`, `account`, `console` (Settings), `workspace` (sources, requests, inbox, workspace) |
 | `count` | Folded repeats only (see above) |
 
 ### `message_sent`
