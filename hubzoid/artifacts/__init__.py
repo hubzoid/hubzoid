@@ -225,6 +225,20 @@ def get(hub_dir, artifact_id: str, *, include_deleted: bool = False) -> Artifact
     return art
 
 
+def get_many(hub_dir, artifact_ids) -> dict[str, Artifact]:
+    """`get` for many ids in one read: {id: artifact} for those that exist
+    and are not deleted."""
+    from sqlalchemy import bindparam
+
+    wanted = sorted({i for i in artifact_ids if isinstance(i, str) and ID_RE.match(i)})
+    if not wanted:
+        return {}
+    with _engine(hub_dir).connect() as c:
+        rows = c.execute(text(f"SELECT {_COLS} FROM hz_artifacts WHERE id IN :ids").bindparams(
+            bindparam("ids", expanding=True)), {"ids": wanted}).fetchall()
+    return {art.id: art for art in map(_row, rows) if not art.deleted}
+
+
 def for_run(hub_dir, hub: str, run_id: str) -> list[Artifact]:
     """Published copies for a run. Callers must establish the run's owner."""
     with _engine(hub_dir).connect() as c:
@@ -232,6 +246,23 @@ def for_run(hub_dir, hub: str, run_id: str) -> list[Artifact]:
                               "AND deleted IS NULL ORDER BY created, id"),
                          {"h": hub, "r": run_id}).fetchall()
     return [_row(r) for r in rows]
+
+
+def for_runs(hub_dir, hub: str, run_ids) -> dict[str, list[Artifact]]:
+    """`for_run` for many runs in one read: {run id: copies}."""
+    from sqlalchemy import bindparam
+
+    ids = sorted({r for r in run_ids if r})
+    if not ids:
+        return {}
+    with _engine(hub_dir).connect() as c:
+        rows = c.execute(text(f"SELECT {_COLS} FROM hz_artifacts WHERE hub=:h AND run_id IN :r "
+                              "AND deleted IS NULL ORDER BY created, id").bindparams(
+                                  bindparam("r", expanding=True)), {"h": hub, "r": ids}).fetchall()
+    out: dict[str, list[Artifact]] = {}
+    for art in map(_row, rows):
+        out.setdefault(art.run_id, []).append(art)
+    return out
 
 
 def latest(hub_dir, hub: str, key: str) -> Artifact | None:

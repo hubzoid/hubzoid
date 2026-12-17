@@ -315,6 +315,12 @@ def build_app() -> FastAPI:
 
     app = FastAPI(title="Hubzoid API", version=__version__, lifespan=_lifespan)
     app.state.runtime = rt
+    from .read_once import ReadOnce
+
+    # Every request reads each shared thing once (hubzoid#207): see read_once.
+    # Added first, so it is the innermost layer: its scope closes when the
+    # endpoint itself starts the response, before a streamed body runs.
+    app.add_middleware(ReadOnce)
     app.add_middleware(_ClientAddress)
     from . import openapi_doc
 

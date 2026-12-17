@@ -23,6 +23,8 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
+from .read_once import per_file
+
 log = logging.getLogger("hubzoid.webapp")
 
 DIST = Path(__file__).parent / "portal_dist"
@@ -53,6 +55,13 @@ _MOUNTS = (
 _NO_CACHE = {"Cache-Control": "no-cache, no-store, must-revalidate"}
 
 
+@per_file
+def _page(path: Path) -> str:
+    """The built page, read again only when a build replaces it: every page
+    load serves it."""
+    return Path(path).read_text(encoding="utf-8")
+
+
 def _shell(hub_dir: Path | None = None) -> Response:
     index = DIST / "index.html"
     if index.is_file():
@@ -63,7 +72,7 @@ def _shell(hub_dir: Path | None = None) -> Response:
 
         from .ui.branding_store import brand_name
 
-        page = index.read_text(encoding="utf-8").replace(
+        page = _page(index).replace(
             "<title>Hubzoid</title>", f"<title>{escape(brand_name(hub_dir))}</title>", 1)
         return HTMLResponse(page, headers=_NO_CACHE)
     return HTMLResponse(

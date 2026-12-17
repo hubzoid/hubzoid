@@ -150,6 +150,23 @@ class ChatContext:
         }
 
 
+def accounts(hub_dir: Path, ids) -> dict[str, dict]:
+    """``users.get`` for many account ids in one query: {id: account} for the
+    ones that exist."""
+    import sqlalchemy as sa
+
+    from ..auth import users
+    from ..auth.schema import users as rows_of
+
+    ids = [str(i) for i in dict.fromkeys(ids) if i]
+    if not ids:
+        return {}
+    st = users.store(hub_dir)
+    with st.engine.connect() as conn:
+        rows = conn.execute(sa.select(rows_of).where(rows_of.c.id.in_(ids))).all()
+    return {r.id: users._public(r) for r in rows}
+
+
 def message_json(message: dict) -> dict:
     out = {
         "id": message["id"],

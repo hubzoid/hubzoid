@@ -110,13 +110,38 @@ def test_schedule_cost_and_latest_runs_projection(client, monkeypatch):  # noqa:
     monkeypatch.setattr(personal, 'row', lambda *a: {'id': 's1', 'title': 'Daily'})
     monkeypatch.setattr(personal, 'get', lambda *a: schedule)
     monkeypatch.setattr(runtime, 'input_schemas', lambda *a: {})
-    monkeypatch.setattr(usage, 'run_cost', lambda *a: 0.123456)
+    monkeypatch.setattr(usage, 'run_costs', lambda hub, key, prefixes, since: {p: 0.123456 for p in prefixes})
     monkeypatch.setattr(observe, 'schedule_runs', lambda *a: [{'id': 'run-1', 'state': 'SUCCESS'}])
     out = client.get('/portal/api/schedules', params={'hub': client.hub})
     assert out.status_code == 200 and out.json() == {'schedules': [
         {'id': 's1', 'title': 'Daily', 'owner': 'owner@example.org', 'cost_30d': 0.1235}]}
     out = client.get('/portal/api/schedules/s1/runs', params={'hub': client.hub})
     assert out.status_code == 200 and out.json()['runs'] == [{'id': 'run-1', 'state': 'SUCCESS'}]
+
+
+def test_schedule_costs_are_read_at_once_and_match_one_by_one(tmp_path, monkeypatch):
+    import time
+
+    from sqlalchemy import text
+
+    from hubzoid import db, migrations, usage
+
+    monkeypatch.delenv("HUBZOID_OPERATIONAL_DB", raising=False)
+    eng = db.operational_engine(tmp_path)
+    migrations.upgrade(eng, "operational")
+    now = time.time()
+    with eng.begin() as c:
+        for chat, cost, at, hub in [("ps-a-1", 0.5, now, "h"), ("ps-a-2", 0.25, now, "h"), ("ps-ab-1", 1.0, now, "h"),
+                                    ("ps-b-1", 2.0, now - 40 * 86400, "h"), ("ps-b-2", 4.0, now, "other"),
+                                    ("tool-x", 8.0, now, "h")]:
+            c.execute(text("INSERT INTO hz_usage (ts, hub, surface, kind, chat_id, cost_usd, status) "
+                           "VALUES (:t, :h, 'workflow', 'run', :c, :v, 'ok')"), {"t": at, "h": hub, "c": chat, "v": cost})
+    prefixes = ["ps-a-", "ps-ab-", "ps-b-", "ps-c-"]
+    since = now - 30 * 86400
+    assert usage.run_costs(tmp_path, "h", prefixes, since) == {
+        p: usage.run_cost(tmp_path, "h", p, since) for p in prefixes} == {
+        "ps-a-": 0.75, "ps-ab-": 1.0, "ps-b-": 0.0, "ps-c-": 0.0}
+    assert usage.run_costs(tmp_path, "h", [], since) == {}
 
 
 def test_run_history_failure_is_actionable_and_scrubbed(client, monkeypatch):  # noqa: F811

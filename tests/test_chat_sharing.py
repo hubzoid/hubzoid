@@ -256,3 +256,24 @@ def test_an_owner_who_is_deleted_or_blocked_stops_their_links(client, hub, monke
         from hubzoid.access import store_for
         store_for(hub).suspend("ana@example.org", actor="admin@example.org")
     assert client.get(f"/api/shares/{token}", headers=who("ben")).status_code == 404
+
+
+def test_collaborators_cost_the_same_for_3_or_30_people(client, hub):
+    """The members' names are read in one query, not one per member."""
+    from hubzoid.auth import users
+    from tests.chat_helpers import costs_the_same
+
+    cid, _ = as_owner_conversation(client)
+    url = f"/api/conversations/{cid}/collaborators"
+
+    def members(n):
+        for i in range(n):
+            if users.find_by_email(hub, f"m{i}@example.org") is None:
+                users.create(hub, email=f"m{i}@example.org", name=f"Member {i}")
+        rev = client.get(url).json()["revision"]
+        assert client.put(url, headers=ORIGIN, json={"expected_revision": rev, "members": [
+            {"principal_id": f"m{i}@example.org", "role": "viewer"} for i in range(n)]}).status_code == 200
+
+    members(3)
+    costs_the_same(client, [url], lambda: members(30))
+    assert {m["name"] for m in client.get(url).json()["members"]} == {f"Member {i}" for i in range(30)}

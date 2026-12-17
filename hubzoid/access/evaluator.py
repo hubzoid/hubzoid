@@ -35,6 +35,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..read_once import per_request
 from .identity import normalize
 
 log = logging.getLogger("hubzoid.access")
@@ -70,8 +71,10 @@ def clear_cache() -> None:
         _cache.clear()
 
 
+@per_request
 def _account_state(hub_dir: Path, account_id: str | None, email: str) -> tuple[str, int | None]:
-    """(status, credential counter) of the account, by id when known."""
+    """(status, credential counter) of the account, by id when known. Read
+    once per request: a page checks many workflows or tools for one person."""
     from ..auth import users
 
     if not account_id and "@" not in email:

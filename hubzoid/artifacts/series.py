@@ -28,6 +28,8 @@ from pathlib import Path
 
 from sqlalchemy import text
 
+from ..read_once import per_request
+
 log = logging.getLogger("hubzoid.artifacts")
 
 TEAM, PERSONAL = "team", "personal"
@@ -130,7 +132,19 @@ def owned(hub_dir, s: Series, email: str, account: str | None) -> bool:
     this email and, when that copy recorded an account, for this account."""
     from . import get as get_artifact
 
-    art = get_artifact(hub_dir, s.last_artifact) if s.last_artifact else None
+    return _owns(get_artifact(hub_dir, s.last_artifact) if s.last_artifact else None, email, account)
+
+
+def owned_only(hub_dir, found: list[Series], email: str, account: str | None) -> list[Series]:
+    """The series of `found` that are this account's (`owned`), with one read
+    of their newest copies."""
+    from . import get_many
+
+    copies = get_many(hub_dir, [s.last_artifact for s in found if s.last_artifact])
+    return [s for s in found if _owns(copies.get(s.last_artifact), email, account)]
+
+
+def _owns(art, email: str, account: str | None) -> bool:
     if art is None or art.owner != email:
         return False
     return not art.owner_account or art.owner_account == account
@@ -147,6 +161,24 @@ def team_series(hub_dir, hub: str) -> list[Series]:
 
 def touched_by(hub_dir, hub: str, run_id: str) -> list[Series]:
     return _many(hub_dir, "hub=:h AND last_run=:r", {"h": hub, "r": run_id}, order="key")
+
+
+def touched_by_runs(hub_dir, hub: str, run_ids) -> dict[str, list[Series]]:
+    """`touched_by` for many runs in one read: {run id: series}."""
+    from sqlalchemy import bindparam
+
+    ids = sorted({r for r in run_ids if r})
+    if not ids:
+        return {}
+    with _engine(hub_dir).connect() as c:
+        rows = c.execute(text(f"SELECT {_COLS} FROM hz_report_series WHERE hub=:h AND last_run IN :r "
+                              "ORDER BY key").bindparams(bindparam("r", expanding=True)),
+                         {"h": hub, "r": ids}).fetchall()
+    out: dict[str, list[Series]] = {}
+    for r in rows:
+        item = Series(**dict(r._mapping))
+        out.setdefault(item.last_run, []).append(item)
+    return out
 
 
 def _token_hash(token: str) -> str:
@@ -398,14 +430,12 @@ def next_update(hub_dir, series: Series, *, now: float | None = None) -> float |
         return None
     try:
         if series.team:
-            from ..access import store_for
-            from ..workflows.observe import definitions
             from ..workflows.schedule_grammar import next_after
 
-            row = next((d for d in definitions(hub_dir) if d["name"] == series.workflow), None)
+            row = _definitions(hub_dir).get(series.workflow)
             if not row or not row.get("schedule") or row.get("error"):
                 return None
-            if series.workflow in store_for(hub_dir).paused_workflows(series.hub):
+            if series.workflow in _paused(hub_dir, series.hub):
                 return None
             at = datetime.fromtimestamp(now, tz=timezone.utc)
             return next_after(row["schedule"], row.get("timezone") or "UTC", at).timestamp()
@@ -418,6 +448,25 @@ def next_update(hub_dir, series: Series, *, now: float | None = None) -> float |
     except Exception:  # noqa: BLE001 — a hint, never an error page
         log.debug("artifacts: next update unknown for %s", series.id, exc_info=True)
     return None
+
+
+@per_request
+def _definitions(hub_dir) -> dict:
+    """The hub's workflow declarations by name (the first of a name), read
+    once per request: a page of many team series asks for each one's."""
+    from ..workflows.observe import definitions
+
+    out: dict = {}
+    for row in definitions(hub_dir):
+        out.setdefault(row["name"], row)
+    return out
+
+
+@per_request
+def _paused(hub_dir, hub: str) -> frozenset:
+    from ..access import store_for
+
+    return frozenset(store_for(hub_dir).paused_workflows(hub))
 
 
 def state(hub_dir, series: Series) -> dict:

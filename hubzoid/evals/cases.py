@@ -48,6 +48,7 @@ with "Turn") instead of `## Prompt`. The turns run as one conversation;
 """
 from __future__ import annotations
 
+import copy
 import logging
 import re
 from dataclasses import dataclass, field
@@ -56,6 +57,7 @@ from typing import Any
 
 from .. import frontmatter
 from .._fs import resolve_bucket
+from ..read_once import per_file
 from ..scheduling import CronExpr, parse_cron
 
 log = logging.getLogger("hubzoid.evals")
@@ -364,6 +366,13 @@ def parse(path: Path, *, case_id: str | None = None) -> EvalCase:
     )
 
 
+@per_file
+def _parsed(path: Path, case_id: str) -> EvalCase:
+    """`parse`, again only when the file changes (the Console lists every case
+    on each visit). Callers get a copy."""
+    return parse(path, case_id=case_id)
+
+
 def discover(hub_dir: Path, *, strict: bool = True,
              errors: list[tuple[str, str]] | None = None) -> list[EvalCase]:
     """Load every case under `<hub>/evals/`, subfolders included, sorted by id.
@@ -405,7 +414,7 @@ def discover(hub_dir: Path, *, strict: bool = True,
             continue
         seen[case_id.lower()] = case_id
         try:
-            cases.append(parse(path, case_id=case_id))
+            cases.append(copy.copy(_parsed(path, case_id)))
         except EvalCaseError as exc:
             if strict:
                 raise

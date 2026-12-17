@@ -267,11 +267,12 @@ class SharingService:
                 g.member_sets.c.conversation_id == conv["id"])).scalar() or 0
             rows = conn.execute(sa.select(g.members).where(g.members.c.conversation_id == conv["id"])
                                 .order_by(g.members.c.created_at)).all()
-        from ..auth import users
+        from .common import accounts
 
+        people = accounts(self.hub_dir, [r.principal_id for r in rows if r.principal_type == "user"])
         out = []
         for r in rows:
-            u = users.get(self.hub_dir, r.principal_id) if r.principal_type == "user" else None
+            u = people.get(r.principal_id) if r.principal_type == "user" else None
             out.append({"principal_type": r.principal_type, "principal_id": r.principal_id, "role": r.role,
                         "email": (u or {}).get("email"), "name": (u or {}).get("name")})
         return {"revision": rev, "owner_id": conv["owner_id"], "members": out, "effective_role": role}

@@ -27,6 +27,7 @@ from ..assertions import hub_key
 from ..control import canonical
 from ..control.yamlfile import YamlError
 from ..control import yamlfile
+from ..read_once import per_file, per_request
 from . import registry, store
 from .errors import ChannelError, not_found
 from .models import ChannelConfig
@@ -277,6 +278,7 @@ def _check_target(hub_dir: Path, cfg: ChannelConfig, lines) -> list[dict]:
     return out
 
 
+@per_request
 def _main_name(hub_dir: Path) -> str:
     try:
         from ..loaders import agents as agents_loader
@@ -306,9 +308,16 @@ def load_text(hub_dir, text: str, *, path: str | None = None, expected_id: str |
     return validate(hub_dir, loaded.data, lines=loaded.lines, path=path, expected_id=expected_id)
 
 
+@per_file
+def _text(path: str) -> str:
+    """A channel file's text, read again only when it changes: every
+    capabilities list and channels page reads all of them."""
+    return Path(path).read_text(encoding="utf-8")
+
+
 def load_file(hub_dir, path: Path, *, expected_id: str | None = None) -> Validation:
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = _text(str(path))
     except OSError as exc:
         return Validation(False, [{"code": "invalid_config", "field": "/", "line": None,
                                    "message": f"Cannot read {path}: {exc.strerror}."}])

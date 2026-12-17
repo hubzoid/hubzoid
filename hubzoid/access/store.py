@@ -39,6 +39,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
+from ..read_once import per_request
 from . import db_tables
 from .identity import normalize
 
@@ -182,6 +183,7 @@ class GrantStore:
 
     # ---- reads ---------------------------------------------------------------
 
+    @per_request
     def _read_revision(self) -> int:
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -375,11 +377,11 @@ class GrantStore:
                      "AND permission=:p LIMIT 1"), {"s": subject, "h": hub, "p": action}
             ).fetchone() is not None
 
+    @per_request
     def is_reader(self, subject: str) -> bool:
         """Whether `subject` is a reader-only account: created when they first
         opened a report through its company link."""
-        with self._engine.connect() as conn:
-            return self._meta_get(conn, "reader_only:" + normalize(subject)) == "1"
+        return "reader_only:" in self._markers(subject)
 
     def set_reader(self, subject: str, reader: bool = True) -> None:
         subject = normalize(subject)
@@ -388,6 +390,7 @@ class GrantStore:
         with self._engine.begin() as conn:
             self._flag(conn, "reader_only:" + subject, reader)
 
+    @per_request
     def everyone_can_use(self, hub: str) -> bool:
         """Whether an "everyone signed in" grant (from before 1.1) opens `hub`."""
         with self._engine.connect() as conn:
@@ -412,6 +415,7 @@ class GrantStore:
         self.set_reader(subject)
         return True
 
+    @per_request(copy=True)
     def permissions_for(self, subject: str, hub: str) -> set[str]:
         """Every permission `subject` effectively holds in `hub` (direct +
         org-wide + wildcard-subject). Used by the portal and
@@ -436,6 +440,7 @@ class GrantStore:
             out.add(perm)
         return out
 
+    @per_request(copy=True)
     def hubs_for(self, subject: str) -> set[str]:
         """The hubs `subject` may open (`use_hub`), for the visibility mirror.
         Excludes the org domain; a wildcard `use_hub` grant means "all hubs" and
@@ -454,6 +459,7 @@ class GrantStore:
             ).fetchall()
         return {h for (h,) in rows}
 
+    @per_request(copy=True)
     def list_grants(self, hub: str | None = None) -> list[tuple[str, str, str]]:
         """All (subject, hub, permission) rows, optionally for one hub."""
         self._refresh_if_stale()
@@ -566,6 +572,7 @@ class GrantStore:
             return None
         return float(min(times))
 
+    @per_request
     def workflow_default(self, hub: str | None = None) -> str | None:
         """The setup default for workflow runs (see provision_owner), or None.
         A store provisioned before this key existed falls back to the hub's
@@ -881,7 +888,8 @@ class GrantStore:
         try:
             with self._engine.begin() as conn:
                 row = conn.execute(
-                    text("SELECT subject, owui_id FROM hz_identities WHERE subject=:s"),
+                    text("SELECT subject, owui_id, email, phone, display, pending "
+                         "FROM hz_identities WHERE subject=:s"),
                     {"s": subject},
                 ).fetchone()
                 fields = {
@@ -906,7 +914,17 @@ class GrantStore:
                     self._bump_revision(conn)
                 if owui_id:
                     self._flag(conn, "account_unavailable:" + subject, pending)
-                if row:
+                same = row is not None and all(
+                    new is None or new == old
+                    for new, old in ((fields["e"], row[2]), (fields["o"], row[1]),
+                                     (fields["p"], row[3]), (fields["d"], row[4]))
+                ) and int(row[5] or 0) == fields["pend"]
+                if same:
+                    # Every verified request records the viewer: when nothing
+                    # changed, write nothing (a write per page view, and it
+                    # emptied the request's read-once answers).
+                    pass
+                elif row:
                     conn.execute(
                         text(
                             "UPDATE hz_identities SET "
@@ -965,6 +983,7 @@ class GrantStore:
                                 {"p": digits}).fetchmany(2)
         return rows[0][0] if len(rows) == 1 else None
 
+    @per_request(copy=True)
     def identity(self, subject: str) -> dict | None:
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -1106,6 +1125,16 @@ class GrantStore:
             ).fetchone()
         return row[0] if row else default
 
+    def attr_values(self, hub: str, key: str) -> dict[str, str]:
+        """{subject: value} of one attribute for everyone in `hub`, in one read
+        (`get_attr` for many people)."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                text("SELECT subject, v FROM hz_identity_attrs WHERE hub=:h AND k=:k"),
+                {"h": normalize(hub), "k": key},
+            ).fetchall()
+        return {s: v for s, v in rows}
+
     def attrs_for(self, hub: str, subject: str) -> dict:
         hub = normalize(hub)
         subject = normalize(subject)
@@ -1132,12 +1161,25 @@ class GrantStore:
                 },
             )
 
+    @per_request
     def is_suspended(self, subject: str) -> bool:
+        return bool(self._markers(subject) & {"suspended:", "account_unavailable:"})
+
+    @per_request
+    def _markers(self, subject: str) -> frozenset[str]:
+        """Which of the subject's account markers are on ("1"), by prefix:
+        the admin block, the unavailable account and the reader-only account.
+        One statement for is_suspended and is_reader, which every signed-in
+        request asks."""
+        subject = normalize(subject)
+        prefixes = ("suspended:", "account_unavailable:", "reader_only:")
+        keys = {p + subject: p for p in prefixes}
         with self._engine.connect() as conn:
-            return any(
-                self._meta_get(conn, prefix + normalize(subject)) == "1"
-                for prefix in ("suspended:", "account_unavailable:")
-            )
+            rows = conn.execute(
+                text("SELECT k, v FROM hz_meta WHERE k IN (:a, :b, :c)"),
+                dict(zip("abc", keys)),
+            ).fetchall()
+        return frozenset(keys[k] for k, v in rows if v == "1" and k in keys)
 
     def suspend(self, subject: str, *, actor: str, suspended=True,
                 surface: str | None = None, request_id: str | None = None,
@@ -1248,6 +1290,7 @@ class GrantStore:
             c.commit()
         return health
 
+    @per_request(copy=True)
     def paused_workflows(self, hub: str) -> set[str]:
         """Scheduled work the operator paused in `hub` (`md:<task>` for markdown
         tasks, the function name for code workflows). Dispatchers skip these."""

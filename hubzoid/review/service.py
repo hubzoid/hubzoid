@@ -137,6 +137,23 @@ def _flagged(c, hub_dir: Path, flt: str):
     raise ReviewError(f"Unknown filter. Use one of: {', '.join(FILTERS)}.", code="invalid_filter")
 
 
+def _page_messages(c, ids: list[str]) -> tuple[dict[str, int], dict[str, str | None]]:
+    """For one page of chats, in two statements: how many messages people and
+    the agent wrote in each, and the first thing a person asked."""
+    from ..chat.store import messages as msgs
+
+    if not ids:
+        return {}, {}
+    live = (msgs.c.conversation_id.in_(ids), msgs.c.deleted_at.is_(None))
+    counts = dict(c.execute(sa.select(msgs.c.conversation_id, sa.func.count()).where(
+        *live, msgs.c.role.in_(("user", "assistant"))).group_by(msgs.c.conversation_id)).all())
+    ranked = sa.select(msgs.c.conversation_id, msgs.c.text, sa.func.row_number().over(
+        partition_by=msgs.c.conversation_id, order_by=msgs.c.created_at).label("n")).where(
+        *live, msgs.c.role == "user").subquery()
+    firsts = dict(c.execute(sa.select(ranked.c.conversation_id, ranked.c.text).where(ranked.c.n == 1)).all())
+    return counts, firsts
+
+
 def list_chats(hub_dir: Path, *, reviewer: str, via: str = "app", credential: str = "", flt: str | None = None,
                query: str | None = None, before: float | None = None, limit: int = PAGE) -> dict:
     """One page of chats, newest first. Logged as a read of what it shows."""
@@ -161,17 +178,12 @@ def list_chats(hub_dir: Path, *, reviewer: str, via: str = "app", credential: st
             q = q.where(convs.c.updated_at < float(before))
         rows = c.execute(q.order_by(convs.c.updated_at.desc()).limit(limit + 1)).all()
         page, more = rows[:limit], len(rows) > limit
+        counts, firsts = _page_messages(c, [r.id for r in page])
         items = []
         for r in page:
-            n = c.execute(sa.select(sa.func.count()).where(msgs.c.conversation_id == r.id,
-                                                           msgs.c.deleted_at.is_(None),
-                                                           msgs.c.role.in_(("user", "assistant")))).scalar()
-            first = c.execute(sa.select(msgs.c.text).where(msgs.c.conversation_id == r.id, msgs.c.role == "user",
-                                                           msgs.c.deleted_at.is_(None))
-                              .order_by(msgs.c.created_at).limit(1)).scalar()
             items.append({"id": r.id, "title": _scrub(r.title or "Untitled chat"), "owner": r.owner_email,
-                          "source": r.source, "updated_at": r.updated_at, "messages": int(n or 0),
-                          "preview": _scrub((first or "")[:200])})
+                          "source": r.source, "updated_at": r.updated_at, "messages": int(counts.get(r.id) or 0),
+                          "preview": _scrub((firsts.get(r.id) or "")[:200])})
         # Logged before anything is returned, in the same transaction: no log row, no answer.
         _log(c, hub_dir, reviewer=reviewer, via=via, credential=credential, action="search" if query else "list",
              query=" ".join(x for x in (query, f"filter:{flt}" if flt else None) if x) or None,

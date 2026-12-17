@@ -100,11 +100,14 @@ async def _read_limited(request: Request, limit: int) -> bytes:
     return b"".join(chunks)
 
 
-def summary(hub_dir: Path, row: dict) -> dict:
-    counts = store.counts(hub_dir, row["hub"], row["id"])
+def summary(hub_dir: Path, row: dict, counts: dict | None = None, uncertain: dict | None = None) -> dict:
+    """One connection for the list. ``counts`` and ``uncertain`` are read for
+    every connection at once by ``list_all``."""
+    counts = counts if counts is not None else store.counts(hub_dir, row["hub"], row["id"])
     deliveries = counts["deliveries"]
     try:
-        uncertain = len(replies.outbox(hub_dir, row["hub"], row["id"], state="ambiguous", limit=200))
+        uncertain = (uncertain.get(row["id"], 0) if uncertain is not None else
+                     len(replies.outbox(hub_dir, row["hub"], row["id"], state="ambiguous", limit=200)))
     except Exception:  # noqa: BLE001
         uncertain = None
     return {"id": row["id"], "provider": row["provider"], "status": row["status"], "revision": row["revision"],
@@ -131,7 +134,13 @@ def _open(hub_dir: Path, row: dict) -> dict | None:
 def list_all(hub_dir: Path) -> dict:
     hub = config_lib.hub_of(hub_dir)
     rows = store.list_connections(hub_dir, hub)
-    items = [summary(hub_dir, r) for r in rows]
+    counts = store.counts_all(hub_dir, hub)
+    try:
+        uncertain = replies.uncertain_counts(hub_dir, hub)
+    except Exception:  # noqa: BLE001 - each row then says it could not tell
+        uncertain = None
+    empty = {"deliveries": {}, "threads": 0, "last_delivery_at": None}
+    items = [summary(hub_dir, r, counts.get(r["id"], empty), uncertain) for r in rows]
     applied = {r["id"] for r in rows}
     unapplied = []
     for path in config_lib.files(hub_dir):

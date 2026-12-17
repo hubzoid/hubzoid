@@ -583,3 +583,33 @@ def test_two_uploads_at_once_cannot_both_pass_the_allowance(client, hub, monkeyp
     for t in threads:
         t.join()
     assert sorted(results) == ["ok", "quota_exceeded", "quota_exceeded", "quota_exceeded"]
+
+
+def test_references_and_artifacts_cost_the_same_for_3_or_30(client, hub):
+    """Whether each conversation using a file is readable is one query for all
+    of them, and a conversation's artifacts come with their versions at once."""
+    from hubzoid import memory
+    from hubzoid.auth import local_owner
+    from tests.chat_helpers import costs_the_same
+
+    chat = client.app.state.chat
+    owner = chat.engine.actor(local_owner(hub))
+    f = upload(client, b"a,b\n1,2\n")
+    home, _ = new_conv(client)
+    folder = memory.chat_artifact_dir(hub, f"web-{home}")
+
+    def add(start, stop):
+        for i in range(start, stop):
+            cid, _ = new_conv(client)
+            assert client.post(f"/api/conversations/{cid}/files/reuse", headers=h(ORIGIN),
+                               json={"file_id": f["file_id"]}).status_code == 201
+            (folder / f"report-{i}.md").write_text(f"# Report {i}\n")
+        chat.files.capture_artifacts(conversation_id=home, branch_id=None, actor_id=owner.id, run_id=None,
+                                     message_id=None, since=0)
+
+    add(0, 3)
+    refs, arts = f"/api/chat/files/{f['file_id']}/references", f"/api/chat/artifacts?conversation_id={home}"
+    costs_the_same(client, [refs, arts], lambda: add(3, 30))
+    assert len(client.get(refs).json()["items"]) == 30
+    items = client.get(arts).json()["items"]
+    assert len(items) == 30 and all(len(a["versions"]) == 1 for a in items)
