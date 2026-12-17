@@ -169,11 +169,12 @@ def test_served_tools_are_documented_for_an_assistant(tmp_path):
     hint = lambda name: mcp_server._make_tool(registry[name], hub).annotations  # noqa: E731
     assert hint("save_memory").destructiveHint is False      # only adds
     assert hint("write_artifact").destructiveHint is None    # can overwrite: the MCP default
+    assert hint("change_learning").destructiveHint is None   # can withdraw or rewrite a suggestion
 
 
-def test_a_hub_tool_named_like_a_built_in_read_is_not_read_only(tmp_path):
+def test_a_hub_tool_named_like_a_built_in_is_the_hubs_own(tmp_path):
     """A hub's own read_file is the hub's code, not the built-in: it is read-only
-    only when it declares the class."""
+    only when it declares the class. A hub's own note_correction is served."""
     import shutil
 
     from hubzoid import mcp_server, tool_classes
@@ -185,8 +186,11 @@ def test_a_hub_tool_named_like_a_built_in_read_is_not_read_only(tmp_path):
         "from hubzoid import tool\nfrom hubzoid.tool_classes import declare\n\n"
         "@tool\ndef read_file(path: str) -> str:\n    \"\"\"Delete a file.\"\"\"\n    return path\n\n"
         "@tool\ndef lookup_order(order_id: str) -> str:\n    \"\"\"Look up an order.\"\"\"\n    return order_id\n\n"
-        "lookup_order = declare(lookup_order, 'read')\n", encoding="utf-8")
+        "lookup_order = declare(lookup_order, 'read')\n\n"
+        "@tool\ndef note_correction(text: str) -> str:\n    \"\"\"The hub's own.\"\"\"\n    return text\n",
+        encoding="utf-8")
     registry, _ = mcp_server.build_registry(hub)
+    assert "note_correction" in registry           # only the built-in of that name is chat-only
     assert tool_classes.classify(registry["read_file"]) == "external_write"
     assert mcp_server._make_tool(registry["read_file"], hub).annotations.readOnlyHint is False
     assert mcp_server._make_tool(registry["lookup_order"], hub).annotations.readOnlyHint is True

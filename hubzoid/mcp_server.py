@@ -136,7 +136,9 @@ def build_registry(
         # The adapter replaces the call itself, so the account check and audit go back on top.
         registry["ask_question"] = _run_checked(mcp_parity.ask_question_tool(registry["ask_question"]), hub_dir)
     for name in CHAT_SCOPED_TOOLS:
-        registry.pop(name, None)
+        # Only the built-in: a hub's own tool of that name is still served.
+        if name in registry and getattr(registry[name], "_hz_source", None) is None:
+            registry.pop(name)
     # Read-only admin tools, for agent administrators only (MCP surface only).
     from .admin import mcp_tools as admin_tools
 
@@ -396,11 +398,12 @@ async def call_registry_tool(hub_dir: Path, name: str, arguments: dict, identity
 #: Built-in tools whose only effect is to add something: a proposal or
 #: suggestion a person reviews, or a memory entry that keeps the one it
 #: replaces. Only these are served as not destructive. A tool that can
-#: overwrite or remove (write_artifact, change_schedule, delete_memory, the
+#: overwrite, withdraw or stop something (write_artifact, change_learning,
+#: schedule_workflow, whose confirm also takes a stop code, delete_memory, the
 #: sandbox) keeps the MCP default.
 ADD_ONLY_TOOLS = frozenset({
-    "save_memory", "update_memory", "save_learning", "remember", "change_learning",
-    "propose_hub_change", "propose_access_change", "propose_new_account", "schedule_workflow",
+    "save_memory", "update_memory", "save_learning", "remember",
+    "propose_hub_change", "propose_access_change", "propose_new_account",
 })
 
 

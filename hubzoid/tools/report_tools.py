@@ -107,6 +107,7 @@ def _person_timezone(hub_dir, email: str) -> str | None:
     return _request_ctx.browser_zone(account) or _request_ctx.browser_zone((email or "").lower())
 
 def make(ctx) -> list:
+    from .. import tool_classes
     from ..workflows import runtime
     from ..workflows.boot import schedules_enabled
 
@@ -133,7 +134,9 @@ def make(ctx) -> list:
             log.warning("report_tools: workflow %r has the name of another tool; not offered in chat", wf.name)
             continue
         try:
-            tools.append(_run_tool(hub_dir, wf))
+            # A workflow's tool runs the workflow, whatever its name: never a
+            # built-in read it might be named like (tool_classes.classify).
+            tools.append(tool_classes.declare(_run_tool(hub_dir, wf), "external_write"))
             taken.add(wf.name.lower())
         except Exception:  # noqa: BLE001 — one broken workflow never breaks chat
             log.exception("report_tools: %s can't be offered in chat", wf.name)
