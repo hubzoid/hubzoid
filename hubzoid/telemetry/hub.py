@@ -148,7 +148,23 @@ def facts(hub_dir: Path) -> dict:
         "email": _truthy(env.get("HUBZOID_EMAIL_DELIVERY")),
         "gateway": env.get("HUBZOID_GATEWAY") == "1",
         "own_material": own_material(hub_dir),
+        "model_ready": model_ready(hub_dir, model),
     }
+
+
+def model_ready(hub_dir: Path, model: str) -> bool | None:
+    """Whether the hub's model has its sign-in or key, as ``hubzoid doctor``'s
+    ``model.credentials`` finds it: a signed-in Claude Code or Codex, or the
+    provider's key. None when it could not be checked. No model call."""
+    try:
+        from .. import doctor, runtime as runtime_lib
+
+        if runtime_lib.classify(model).engine == "codex":
+            return doctor._codex_model(model).status == "ok"
+        check = doctor._model(hub_dir, model)
+        return None if check.status == "warn" else check.status == "ok"
+    except Exception:  # noqa: BLE001
+        return None
 
 
 # ---- daily summary ----------------------------------------------------------------

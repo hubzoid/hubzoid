@@ -29,6 +29,13 @@ All notable changes to Hubzoid. Versions follow the package version in
 - **Usage telemetry counts `hubzoid run`'s start-up model check**, with
   `error_type` `claude_code_missing` or `model_no_answer` when the hub's model
   could not answer.
+- **Usage telemetry has no blind spot between a start and an answer**
+  (docs/telemetry.md). `hub_started` says whether the hub's model has its
+  sign-in or key (`model_ready`). Two new events: `page_opened` (the kind of
+  web app page a browser loaded, never its address) and `message_sent` (a chat
+  message reached the hub, before any answer, never the message), with the
+  milestones `first_page_opened` and `first_message_sent`. Repeats fold as the
+  other events do. `daily_summary` is documented as one row per hub.
 
 ## [2.2.4]
 

@@ -164,6 +164,42 @@ def hub_stopped(hub_dir: Path, uptime: float) -> None:
             hub_dir, store=True)
 
 
+def page_opened(hub_dir: Path | None, page: str) -> None:
+    """A browser loaded one of the web app's pages (``schema.PAGES``). Only
+    the page's kind is sent, never its address. Reaches ``first_page_opened``."""
+    try:
+        capture("page_opened", {"page": page}, hub_dir, store=hub_dir is not None)
+        _first("first_page_opened", hub_dir)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def message_sent(hub_dir: Path | None, *, surface: str | None, model: str | None = None,
+                 attachments: bool = False) -> None:
+    """A chat message reached the hub, before any answer: with run_finished it
+    shows a message that never got one. Never the message. Reaches
+    ``first_message_sent``."""
+    try:
+        capture("message_sent", {"surface": surface, "_model": model, "attachments": bool(attachments)},
+                hub_dir, store=hub_dir is not None)
+        _first("first_message_sent", hub_dir)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+_firsts: set[tuple[str, str]] = set()  # (milestone, hub) already queued from this process
+
+
+def _first(name: str, hub_dir: Path | None) -> None:
+    """Queue a milestone once per process and hub, so a page load or a message
+    costs nothing more after the first."""
+    key = (name, str(hub_dir))
+    if key in _firsts:
+        return
+    _firsts.add(key)
+    milestone(name, hub_dir, store=hub_dir is not None)
+
+
 def milestone(name: str, hub_dir: Path | None = None, *, store: bool = False) -> None:
     if name in schema.MILESTONES:
         capture("milestone", {"name": name}, hub_dir, store=store)

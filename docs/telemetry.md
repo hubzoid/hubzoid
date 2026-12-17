@@ -106,7 +106,7 @@ Each event also carries a random install id, made on first use and kept in
 Delete that file for a new id. The id is random and is not linked to you,
 your computer or your account.
 
-There are six events.
+There are eight events.
 
 ### Loops and repeats
 
@@ -168,7 +168,33 @@ names are never sent.
 | `provider` | The model provider, such as `anthropic` or `openrouter`, from a fixed list |
 | `sign_in`, `mcp_server`, `postgres`, `sandbox`, `slack`, `whatsapp`, `telegram`, `email`, `gateway` | Whether each is turned on |
 | `own_material` | Whether the hub holds knowledge files beyond the starter sample |
+| `model_ready` | Whether the hub's model has its sign-in or key, as `hubzoid doctor`'s `model.credentials` finds it: a signed-in Claude Code or Codex, or the provider's key. No model call is made for it. Absent when it could not be checked. Whether the model then answered is the `check-model` command (see `cli_command`) |
 | `count` | Folded restarts with the same setup only (see above) |
+
+### `page_opened`
+
+One each time a browser loads a page of the hub's web app, with repeats
+folded (see above). Only the kind of page is sent, never its address, a
+conversation or who opened it.
+
+| Field | Values |
+|---|---|
+| `page` | `chat` (the chat page, a conversation or a new chat), `shared` (a shared conversation), `sign_in`, `account`, `workspace` (settings, sources, requests, inbox), `console` |
+| `count` | Folded repeats only (see above) |
+
+### `message_sent`
+
+One when a chat message reaches the hub, before any answer, with repeats
+folded (see above). With `run_finished` it shows a message that never got an
+answer. Background tasks handed to the hub are not messages. Never the
+message itself.
+
+| Field | Values |
+|---|---|
+| `surface` | As in `run_finished`: `web` for the chat page, `api` for an API key or an embedding app, or the channel |
+| `runtime`, `provider`, `model` | As in `run_finished`, for the hub's model |
+| `attachments` | Whether the message carried a file or an image. Never which |
+| `count` | Folded repeats only (see above) |
 
 ### `run_finished`
 
@@ -217,6 +243,8 @@ the next event. Its id is fixed per install, so a repeat is kept once.
 |---|---|
 | `installed` | The first event from a new install, whichever command sends it |
 | `first_run` | A hub started |
+| `first_page_opened` | A page of a hub's web app was opened in a browser |
+| `first_message_sent` | A chat message reached a hub |
 | `first_answer` | A chat, workflow or task finished well, an eval case ran to an answer, a hub tool answered over MCP, or `hubzoid test` got a reply |
 | `first_answer_own_material` | The same, on a hub with your own knowledge files |
 | `first_correction_saved` | A proposed hub change was applied |
@@ -226,7 +254,9 @@ the next event. Its id is fixed per install, so a repeat is kept once.
 ### `daily_summary`
 
 A running hub sends one per finished UTC day it was used, counted from its own
-usage records.
+usage records. It is one row per hub: an install that runs several hubs sends
+one for each, with the same install id and each hub's own `project_id`, so
+add them up per install for the install's day.
 
 | Field | Values |
 |---|---|

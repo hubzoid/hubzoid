@@ -87,6 +87,8 @@ def show_cmd(path: Path = _HUB) -> None:
         examples.append(("hub_started", hub_lib.facts(hub)))
         examples.append(("run_finished", {"kind": "chat", "trigger": "chat", "surface": "web",
                                           "_model": "claude-local", "outcome": "ok", "duration": "5_30s"}))
+        examples.append(("page_opened", {"page": "chat"}))
+        examples.append(("message_sent", {"surface": "web", "_model": "claude-local", "attachments": False}))
     for event, props in examples:
         body = _envelope(event, props, shown, hub, now, values, False)
         body.pop("uuid", None)

@@ -84,6 +84,23 @@ def _shell(hub_dir: Path | None = None) -> Response:
     )
 
 
+def page_kind(path: str) -> str:
+    """The kind of page a shell path is, for the anonymous ``page_opened``
+    count (docs/telemetry.md). Never the address itself."""
+    first = (path or "/").strip("/").split("/", 1)[0]
+    return {"": "chat", "c": "chat", "new": "chat", "s": "shared", "auth": "sign_in",
+            "account": "account"}.get(first, "workspace")
+
+
+def _count_page(hub_dir: Path | None, path: str) -> None:
+    try:
+        from . import telemetry
+
+        telemetry.page_opened(hub_dir, page_kind(path))
+    except Exception:  # noqa: BLE001 - a count never stops a page
+        pass
+
+
 def mount(app: FastAPI, hub_dir: Path, **ctx) -> None:
     """Register the web app on the bridge. ``ctx`` carries runtime, inflight and
     settings from ``server.build_app`` for the modules that need them."""
@@ -97,7 +114,8 @@ def mount(app: FastAPI, hub_dir: Path, **ctx) -> None:
             raise
         module.mount(app, hub_dir, **ctx)
 
-    def shell(request: Request) -> Response:  # noqa: ARG001 - sync: reading the brand touches files
+    def shell(request: Request) -> Response:  # sync: reading the brand touches files
+        _count_page(hub_dir, request.url.path)
         return _shell(hub_dir)
 
     for path in SHELL_PATHS:

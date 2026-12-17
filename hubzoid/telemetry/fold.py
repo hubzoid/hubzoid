@@ -27,7 +27,7 @@ FIRST = 3          # sent one by one, per kind, per install, per UTC day
 EVERY = 3600.0     # held repeats of a kind go out at most this often
 MAX_KINDS = 100    # kinds per event per day; past this, one kind per event name
 KEEP_DAYS = 8      # held counts older than this are dropped (sending was off)
-FOLDED = ("cli_command", "run_finished", "hub_started", "hub_stopped")
+FOLDED = ("cli_command", "run_finished", "hub_started", "hub_stopped", "page_opened", "message_sent")
 _NUMBERS = ("seconds", "duration", "tool_calls", "error_line", "uptime", "runs")
 _SUMS = ("seconds", "tool_calls", "uptime", "runs")
 

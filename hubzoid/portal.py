@@ -1629,7 +1629,20 @@ def mount_portal(app, hub_dir) -> None:
     if dist.is_dir():
         from fastapi.staticfiles import StaticFiles
 
-        app.mount("/portal", StaticFiles(directory=str(dist), html=True), name="portal")
+        class _Console(StaticFiles):
+            async def get_response(self, path: str, scope):
+                # The Console's page itself (not its assets): one anonymous
+                # page_opened count (docs/telemetry.md).
+                if path in ("", ".", "index.html"):
+                    try:
+                        from . import telemetry
+
+                        telemetry.page_opened(hub_dir, "console")
+                    except Exception:  # noqa: BLE001
+                        pass
+                return await super().get_response(path, scope)
+
+        app.mount("/portal", _Console(directory=str(dist), html=True), name="portal")
         log.info("portal: serving SPA from %s", dist)
     else:
         log.info("portal: API mounted; static SPA not built (no portal_dist/)")

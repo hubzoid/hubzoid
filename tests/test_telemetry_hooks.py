@@ -61,6 +61,21 @@ def test_hub_facts_are_counts_only(hub, monkeypatch):
     assert hub_lib.own_material(hub) is True
 
 
+def test_hub_facts_say_whether_the_model_has_its_sign_in(hub, monkeypatch):
+    from hubzoid import doctor
+
+    monkeypatch.setenv("MODEL", "openrouter/anthropic/claude-haiku-4.5")
+    for status, ready in (("ok", True), ("fail", False), ("warn", None)):
+        monkeypatch.setattr(doctor, "_model", lambda hub, model, s=status: doctor.Check("model.credentials", s, "x"))
+        assert hub_lib.facts(hub)["model_ready"] is ready
+    monkeypatch.setattr(doctor, "_model", lambda hub, model: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert hub_lib.facts(hub)["model_ready"] is None
+    monkeypatch.setenv("MODEL", "codex-local")
+    telemetry._cache.clear()  # the hub's model is kept a minute
+    monkeypatch.setattr(doctor, "_codex_model", lambda model: doctor.Check("model.credentials", "ok", "x"))
+    assert hub_lib.facts(hub)["model_ready"] is True
+
+
 def test_daily_summary_counts_in_sql(hub):
     from hubzoid import usage as usage_lib
 

@@ -26,6 +26,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, AsyncIterator
 
 from .. import _request_ctx, access, run_events
@@ -142,6 +143,32 @@ def _admit(hub_dir, run) -> dict | None:
         scope={"hubs": list(run.key_hubs)} if run.key_hubs is not None else None)
 
 
+def _count_message(hub_dir, run, attached: bool) -> None:
+    """The anonymous ``message_sent`` count (docs/telemetry.md), before any
+    answer. Only where it came from and whether it carried a file; never the
+    message. Returns at once and never raises."""
+    if hub_dir is None:
+        return
+    try:
+        import os
+
+        from .. import telemetry
+        from ..auth import automated
+        from ..channels import open_mode, router as channel_router
+
+        surface = "web"
+        if run.credential == channel_router.CHANNEL_CREDENTIAL:
+            surface = channel_router.parse_channel_credential(run.credential_id)[0] or "web"
+        elif run.credential == open_mode.GUEST_CREDENTIAL:
+            surface = "slack"
+        elif run.credential == "app" or automated(run.credential):
+            surface = "api"
+        telemetry.message_sent(Path(hub_dir), surface=surface, model=os.environ.get("MODEL"),
+                               attachments=attached)
+    except Exception:  # noqa: BLE001 - usage counts never stop a reply
+        pass
+
+
 class RunManager:
     """The replies this bridge is writing."""
 
@@ -181,7 +208,7 @@ class RunManager:
     def start(self, *, conversation_id: str, chat_key: str, message_id: str, prompt: str, user,
               title: str | None = None, run_id: str | None = None, branch_id: str | None = None,
               fence: int = 0, prefix: list | None = None, on_update=None, on_finish=None,
-              session_slot=None, guard=None) -> Run:
+              session_slot=None, guard=None, attached: bool = False) -> Run:
         """Begin writing ``message_id`` (already stored as 'running'). Must be
         called on the event loop, with the conversation claimed. ``chat_key``
         is the conversation's ``store.chat_key``, the run's chat scope."""
@@ -198,6 +225,7 @@ class RunManager:
                   branch_id=branch_id, fence=fence, on_update=on_update, on_finish=on_finish,
                   session_slot=session_slot, guard=guard)
         self._runs[message_id] = run
+        _count_message(self.ctx.hub_dir, run, attached)
         self._publish(run, builder.start())
         if title:
             self._publish(run, builder.title(title))

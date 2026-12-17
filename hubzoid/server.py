@@ -522,6 +522,8 @@ def build_app() -> FastAPI:
         prompt = _flatten_messages(messages)
         if not prompt:
             raise HTTPException(status_code=400, detail="empty prompt after flattening messages")
+        if not request.headers.get("x-hubzoid-task", "").strip():
+            _count_message(hub_dir, identity, attached=bool(images) or _has_file_parts(body))
 
         if bool(body.get("stream", False)):
             return StreamingResponse(
@@ -843,6 +845,34 @@ async def _record_turn(hub_dir, identity, chat_id, raw: dict, started: float) ->
     _count_turn(hub_dir, identity, raw, started,
                 outcome="ok" if status == "ok" else ("cancelled" if status in ("cancelled", "stopped") else "error"),
                 error_type=raw.get("error_kind") or raw.get("error_class"))
+
+
+def _has_file_parts(body: dict) -> bool:
+    """Whether the request's messages carry an image or a stored file."""
+    try:
+        for message in body.get("messages") or []:
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, list) and any(isinstance(p, dict) and p.get("type") not in (None, "text")
+                                                 for p in content):
+                return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
+
+
+def _count_message(hub_dir, identity, *, attached: bool) -> None:
+    """Queue this message's anonymous count before any answer (docs/telemetry.md,
+    ``message_sent``), so a message that never got one still shows. Background
+    tasks are not messages. Returns at once."""
+    if hub_dir is None:
+        return
+    try:
+        from . import telemetry
+
+        telemetry.message_sent(Path(hub_dir), surface=getattr(identity, "surface", None) or "api",
+                               model=os.environ.get("MODEL"), attachments=attached)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _count_turn(hub_dir, identity, raw: dict | None, started: float, *, outcome: str,
