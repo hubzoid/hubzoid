@@ -68,6 +68,7 @@ def _grant(client, subject):
     return r
 
 
+@pytest.mark.signup_open
 def test_pre_granted_email_is_awaiting_signup(client):
     assert _grant(client, "new@x.org").status_code == 200
     expected = dict(
@@ -77,6 +78,7 @@ def test_pre_granted_email_is_awaiting_signup(client):
     assert _state(_person(client, "new@x.org")) == expected
 
 
+@pytest.mark.signup_open
 def test_pending_owui_user_is_pending_approval_not_blocked(client):
     # An OWUI signup awaiting approval: owui_id bound, role=pending. The store
     # sets account_unavailable=1 for it; the old ladder rendered that as
@@ -92,6 +94,7 @@ def test_pending_owui_user_is_pending_approval_not_blocked(client):
     assert client.gs.is_suspended("pend@x.org") is True
 
 
+@pytest.mark.signup_open
 def test_deleted_owui_account_is_blocked_with_account_unavailable(client):
     assert _grant(client, "gone@x.org").status_code == 200
     client.gs.upsert_identity(email="gone@x.org", owui_id="u-gone", pending=False)
@@ -105,6 +108,7 @@ def test_deleted_owui_account_is_blocked_with_account_unavailable(client):
     assert _state(_person(client, "gone@x.org")) == expected
 
 
+@pytest.mark.signup_open
 def test_admin_block_reports_suspended(client):
     assert _grant(client, "bob@x.org").status_code == 200
     client.gs.upsert_identity(email="bob@x.org", owui_id="u-bob")
