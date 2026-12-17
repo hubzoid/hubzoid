@@ -137,7 +137,7 @@ def fill(path: str, params: dict) -> str:
 
 
 def measure(n: int, *, only: str = "", runs: int = 1, monkeypatch=None, tmp: Path | None = None,
-            errors: list | None = None) -> dict:
+            errors: list | None = None, env: dict | None = None) -> dict:
     """{route path: result} for every GET route on a hub seeded with ``n``."""
     from _pytest.monkeypatch import MonkeyPatch
     from fastapi.testclient import TestClient
@@ -150,8 +150,9 @@ def measure(n: int, *, only: str = "", runs: int = 1, monkeypatch=None, tmp: Pat
     try:
         root = Path(tmp or tempfile.mkdtemp())
         root.mkdir(parents=True, exist_ok=True)
-        hub = make_hub(root, mp)
+        hub = make_hub(root, mp, **(env or {}))
         mp.setenv("HUBZOID_AUTH", "true")
+        mp.setenv("HUBZOID_TELEMETRY", "off")  # its sender thread's statements would count
         from hubzoid.auth import AuthUser, sessions, users
 
         acct = users.create(hub, email=ADMIN, name="Admin", role="admin")
@@ -270,6 +271,7 @@ def main(argv=None):
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--compare", nargs=2, metavar=("SMALL", "LARGE"))
     ap.add_argument("--top", type=int, default=60)
+    ap.add_argument("--database-url", default="", help="measure on this database (Postgres)")
     ap.add_argument("--trace", metavar="ROUTE", help="print the SQL one route runs, by call site")
     args = ap.parse_args(argv)
     if args.trace:
@@ -282,7 +284,8 @@ def main(argv=None):
         return
     logging.disable(logging.CRITICAL)
     errors: list = []
-    res = measure(args.n, only=args.only, runs=args.runs, errors=errors)
+    env = {"DATABASE_URL": args.database_url} if args.database_url else None
+    res = measure(args.n, only=args.only, runs=args.runs, errors=errors, env=env)
     for e in errors:
         print("seed error:", e)
     ok = [r for r in res.values() if "ms" in r]
