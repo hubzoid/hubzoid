@@ -288,6 +288,25 @@ and exits 2 when the gate cannot be trusted. The full list of conditions and a
 ready workflow file are in [CI for a hub](ci.md). Keep `.hubzoid/evals/*.json`
 as a build artifact.
 
+## Start from the API
+
+A program or an AI agent with an API key that holds `manage` starts the hub's
+evals without a shell on the server:
+
+```bash
+hubzoid api POST /api/hubs/my-hub/evals/runs --data '{"cases": ["refund-window"], "judge": true}'
+hubzoid api GET /api/hubs/my-hub/evals/runs/<run_id>
+```
+
+Leave `cases` out to run every enabled case. The start answers `202` with the
+`run_id` and a `Location` to poll, and the run ends as `passed`, `failed`,
+`error` or `cancelled`. One run goes at a time (`409 eval_running`). The run
+uses the hub's own process, runs as the caller unless a case names its own
+`run_as`, and writes the same results file with `trigger: "api"`. Its `result`
+link opens that file. Run states are kept in memory, so after a restart read
+the results under `/portal/api/evals/runs?hub=<key>`. See
+[The API for AI agents](api-for-agents.md).
+
 ## Running on a schedule
 
 Add a cron to any case and it runs inside `hubzoid run`:

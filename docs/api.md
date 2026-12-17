@@ -2,8 +2,10 @@
 
 The Hubzoid API is what another program can call on a Hubzoid agent: a script,
 a CI job, your own app's server or another agent framework. Use it to ask an
-agent, follow its runs, decide approvals, start reports and receive webhooks.
-To put the chat inside your own app for your users, see [Embedding](embedding.md).
+agent, follow its runs, decide approvals, start reports, receive webhooks and
+manage hubs. To put the chat inside your own app for your users, see
+[Embedding](embedding.md). An AI agent that sets up or runs a deployment
+starts at [The API for AI agents](api-for-agents.md).
 
 ```bash
 curl -s https://hub.example.com/b/support-agent/v1/chat/completions \
@@ -23,7 +25,9 @@ routes. Each route carries:
 | Request and response schemas | On the main routes, plus the event formats |
 
 The web app's own routes are left out. Use the reference for exact shapes and
-this page for how the pieces fit together.
+this page for how the pieces fit together. From a terminal, `hubzoid api list
+[AREA]` lists the published routes as JSON and `hubzoid api METHOD PATH
+--schema` prints one route's shapes, both read from the deployment itself.
 
 ## Addresses
 
@@ -352,6 +356,25 @@ Delivery:
 - `GET /api/chat/notification-deliveries` shows a target's history. Email and
   Slack targets are not delivered in this release.
 
+## Manage a hub
+
+The routes behind Settings are published too, so a script or an AI agent with
+a key that holds `manage` can do what the person may do there:
+
+| Job | Routes |
+|---|---|
+| Check and run a hub | `GET /api/hubs/{hub_id}/status`, `POST .../reload`, `GET .../logs`, `POST .../doctor` |
+| Run evals | `POST /api/hubs/{hub_id}/evals/runs`, `GET .../evals/runs/{run_id}`, `/portal/api/evals` |
+| Settings, secrets and policies | `/api/hubs/{hub_id}/settings`, `/api/hubs/{hub_id}/secrets`, `/api/secrets`, `/api/hitl/config`, `/api/workflow-access` |
+| Connectors and knowledge | `/portal/api/connectors`, `/api/connections`, `/api/chat/retrieval` |
+| People and access | `/portal/api/access`, `/portal/api/people`, `/portal/api/access-changes` |
+| Budgets, schedules, usage and audit | `/portal/api/hubs/{hub}/budgets`, `/portal/api/schedules`, `/portal/api/usage`, `/portal/api/audit` |
+| The deployment | `/portal/api/hubs`, `/api/agents`, `/api/admin/capabilities`, `/api/admin/config` |
+
+A reload and an eval run answer `202` with a URL to poll. Writes take
+`expected_revision`, and most have a `validate` route. Recipes and the steps
+that stay with a person are in [The API for AI agents](api-for-agents.md).
+
 ## Stability
 
 - `stable` routes keep their paths, methods, required request fields and
@@ -379,6 +402,9 @@ Delivery:
 | Workflows | `/portal/api/my`, `/my/runs`, `/my/schedules`, `/portal/api/workflows`, `/workflows/run`, `/portal/api/runs` | beta |
 | Webhooks | `/api/chat/notification-targets`, `/api/chat/notification-deliveries` | beta |
 | Embedded chat | `/api/agui` and its threads | stable |
+| Manage a hub | `/api/hubs/{hub_id}/...` (status, reload, logs, evals, settings, secrets, doctor), `/api/secrets`, `/api/hitl`, `/api/workflow-access`, `/api/agents`, `/api/admin/capabilities`, `/api/admin/config` | beta |
+| Settings sections | `/portal/api/hubs`, `/access`, `/people`, `/access-changes`, `/connectors`, `/schedules`, `/usage`, `/audit`, `/evals`, budgets, `/api/connections` | beta |
+| Knowledge | `/api/chat/retrieval` | beta |
 
 Routes not in the reference, such as the work-item routes, may change without
 notice.

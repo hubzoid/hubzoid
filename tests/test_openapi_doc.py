@@ -42,11 +42,20 @@ def test_the_reference_is_exactly_the_published_api(client):
     # Every published route exists in the app, and nothing else is listed.
     assert listed == {(m.lower(), p) for m, p, _s in PUBLISHED}
     paths = set(schema["paths"])
-    assert not [p for p in paths if p.startswith(("/internal", "/api/parity", "/api/admin", "/api/auth/mfa"))]
+    assert not [p for p in paths if p.startswith(("/internal", "/api/parity", "/api/auth/mfa", "/api/me/api-keys",
+                                                  "/api/admin/diagnostics", "/api/admin/domains", "/scim"))]
+    # Of /api/admin, only what the caller may do and the deployment settings' plan and apply.
+    assert {p for p in paths if p.startswith("/api/admin")} == {
+        "/api/admin/capabilities", "/api/admin/config", "/api/admin/config/validate", "/api/admin/config/plans",
+        "/api/admin/config/plans/{plan_id}/apply", "/api/admin/config/export"}
     assert "/v1/files" not in paths and not [p for p in paths if p.startswith("/api/chat/files/uploads")]
     assert {"/api/chat", "/api/runs/{run_ref}/cancel", "/portal/api/my/runs"} <= paths
-    assert not [p for p in paths if p.startswith("/portal/") and not p.startswith(("/portal/api/my",
-                "/portal/api/workflows", "/portal/api/runs", "/portal/api/hubs/{hub}/operations"))]
+    assert not [p for p in paths if p.startswith("/portal/") and not p.startswith((
+                "/portal/api/my", "/portal/api/workflows", "/portal/api/runs", "/portal/api/hubs",
+                "/portal/api/evals", "/portal/api/connectors", "/portal/api/access", "/portal/api/change-requests/",
+                "/portal/api/people", "/portal/api/schedules", "/portal/api/usage", "/portal/api/audit"))]
+    # A person confirms or rejects access change requests, and sets passwords: never published.
+    assert not [p for p in paths if p.endswith(("/confirm", "/reject")) or p.startswith("/portal/api/accounts")]
     assert schema["security"] == [{"personalKey": []}]
     assert client.get("/api/openapi.json").json()["paths"].keys() == schema["paths"].keys()
 

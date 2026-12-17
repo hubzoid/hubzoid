@@ -44,6 +44,7 @@ from typing import Callable
 log = logging.getLogger("hubzoid.supervisor")
 
 ENV_PID = "HUBZOID_SUPERVISOR_PID"
+ENV_STATE = "HUBZOID_SUPERVISOR_STATE"
 GRACE_SECONDS = 120.0
 #: When the whole deployment stops (Ctrl+C, SIGTERM), the running work a hub
 #: is given before its bridge is asked to stop. The bridge then closes what
@@ -185,6 +186,10 @@ def spawn(spec: Spec, *, name: str, log_dir: Path | None = None):
     copied to the unit's log file and to this process's output."""
     env = dict(spec.env)
     env[ENV_PID] = str(os.getpid())
+    if log_dir is not None:
+        # The state folder holds the control socket's pointer: a hub's own
+        # status, reload and log routes ask this supervisor through it.
+        env[ENV_STATE] = str(Path(log_dir).parent)
     proc = subprocess.Popen(spec.cmd, env=env, start_new_session=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     threading.Thread(target=_pump, args=(proc, name, log_for(name, log_dir)),
