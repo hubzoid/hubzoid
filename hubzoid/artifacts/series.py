@@ -163,6 +163,24 @@ def touched_by(hub_dir, hub: str, run_id: str) -> list[Series]:
     return _many(hub_dir, "hub=:h AND last_run=:r", {"h": hub, "r": run_id}, order="key")
 
 
+def touched_by_runs(hub_dir, hub: str, run_ids) -> dict[str, list[Series]]:
+    """`touched_by` for many runs in one read: {run id: series}."""
+    from sqlalchemy import bindparam
+
+    ids = sorted({r for r in run_ids if r})
+    if not ids:
+        return {}
+    with _engine(hub_dir).connect() as c:
+        rows = c.execute(text(f"SELECT {_COLS} FROM hz_report_series WHERE hub=:h AND last_run IN :r "
+                              "ORDER BY key").bindparams(bindparam("r", expanding=True)),
+                         {"h": hub, "r": ids}).fetchall()
+    out: dict[str, list[Series]] = {}
+    for r in rows:
+        item = Series(**dict(r._mapping))
+        out.setdefault(item.last_run, []).append(item)
+    return out
+
+
 def _token_hash(token: str) -> str:
     return hashlib.sha256(("domain:" + token).encode()).hexdigest()
 

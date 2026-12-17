@@ -248,6 +248,23 @@ def for_run(hub_dir, hub: str, run_id: str) -> list[Artifact]:
     return [_row(r) for r in rows]
 
 
+def for_runs(hub_dir, hub: str, run_ids) -> dict[str, list[Artifact]]:
+    """`for_run` for many runs in one read: {run id: copies}."""
+    from sqlalchemy import bindparam
+
+    ids = sorted({r for r in run_ids if r})
+    if not ids:
+        return {}
+    with _engine(hub_dir).connect() as c:
+        rows = c.execute(text(f"SELECT {_COLS} FROM hz_artifacts WHERE hub=:h AND run_id IN :r "
+                              "AND deleted IS NULL ORDER BY created, id").bindparams(
+                                  bindparam("r", expanding=True)), {"h": hub, "r": ids}).fetchall()
+    out: dict[str, list[Artifact]] = {}
+    for art in map(_row, rows):
+        out.setdefault(art.run_id, []).append(art)
+    return out
+
+
 def latest(hub_dir, hub: str, key: str) -> Artifact | None:
     """The newest artifact published in `hub` with latest key `key` before
     report series (1.2 and earlier), or None. Who may open it is still `role`'s

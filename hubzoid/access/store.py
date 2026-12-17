@@ -1279,6 +1279,7 @@ class GrantStore:
             c.commit()
         return health
 
+    @per_request(copy=True)
     def paused_workflows(self, hub: str) -> set[str]:
         """Scheduled work the operator paused in `hub` (`md:<task>` for markdown
         tasks, the function name for code workflows). Dispatchers skip these."""

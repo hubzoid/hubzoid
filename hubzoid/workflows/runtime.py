@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .. import db
+from ..read_once import per_file
 from . import context
 
 log = logging.getLogger("hubzoid.workflows")
@@ -1109,6 +1110,14 @@ def start_run(name: str, envelope: dict, *, workflow_id: str | None = None):
     return _DBOS.enqueue_workflow_with_options(options, _HUB_NAME, None, dict(envelope))
 
 
+@per_file
+def _file_digest(path: Path) -> bytes:
+    """A workflow file's content digest, read again only when the file changes."""
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).digest()
+
+
 def load_definitions(hub_dir) -> list[WorkflowDef]:
     """The hub's workflow declarations with their input models, without the
     engine: each workflow file is imported in a mode where `@workflow` only
@@ -1129,7 +1138,7 @@ def load_definitions(hub_dir) -> list[WorkflowDef]:
 
     digest = hashlib.sha256()
     for py in files:
-        digest.update(str(py).encode() + b"\0" + py.read_bytes() + b"\0")
+        digest.update(str(py).encode() + b"\0" + _file_digest(py) + b"\0")
     cache_key = str(Path(hub_dir).resolve())
     with _def_lock:
         cached = _DEF_CACHE.get(cache_key)
