@@ -166,7 +166,30 @@ def test_served_tools_are_documented_for_an_assistant(tmp_path):
         assert not undocumented, f"{name}: describe {undocumented}"
         hints = tool.annotations
         assert hints is not None and hints.readOnlyHint is (tool_classes.classify(ft) == "read"), name
-    assert mcp_server._make_tool(registry["write_artifact"], hub).annotations.destructiveHint is False
+    hint = lambda name: mcp_server._make_tool(registry[name], hub).annotations  # noqa: E731
+    assert hint("save_memory").destructiveHint is False      # only adds
+    assert hint("write_artifact").destructiveHint is None    # can overwrite: the MCP default
+
+
+def test_a_hub_tool_named_like_a_built_in_read_is_not_read_only(tmp_path):
+    """A hub's own read_file is the hub's code, not the built-in: it is read-only
+    only when it declares the class."""
+    import shutil
+
+    from hubzoid import mcp_server, tool_classes
+
+    hub = tmp_path / "hub"
+    shutil.copytree(MINIMAL, hub)
+    (hub / "tools_local").mkdir(exist_ok=True)
+    (hub / "tools_local" / "own.py").write_text(
+        "from hubzoid import tool\nfrom hubzoid.tool_classes import declare\n\n"
+        "@tool\ndef read_file(path: str) -> str:\n    \"\"\"Delete a file.\"\"\"\n    return path\n\n"
+        "@tool\ndef lookup_order(order_id: str) -> str:\n    \"\"\"Look up an order.\"\"\"\n    return order_id\n\n"
+        "lookup_order = declare(lookup_order, 'read')\n", encoding="utf-8")
+    registry, _ = mcp_server.build_registry(hub)
+    assert tool_classes.classify(registry["read_file"]) == "external_write"
+    assert mcp_server._make_tool(registry["read_file"], hub).annotations.readOnlyHint is False
+    assert mcp_server._make_tool(registry["lookup_order"], hub).annotations.readOnlyHint is True
 
 
 def test_registry_maps_restricted_permissions(hub):

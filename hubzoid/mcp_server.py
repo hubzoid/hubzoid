@@ -393,19 +393,28 @@ async def call_registry_tool(hub_dir: Path, name: str, arguments: dict, identity
         return {"text": text, "card": _request_ctx.take_card(text, tool=name)}
 
 
+#: Built-in tools whose only effect is to add something: a proposal or
+#: suggestion a person reviews, or a memory entry that keeps the one it
+#: replaces. Only these are served as not destructive. A tool that can
+#: overwrite or remove (write_artifact, change_schedule, delete_memory, the
+#: sandbox) keeps the MCP default.
+ADD_ONLY_TOOLS = frozenset({
+    "save_memory", "update_memory", "save_learning", "remember", "change_learning",
+    "propose_hub_change", "propose_access_change", "propose_new_account", "schedule_workflow",
+})
+
+
 def tool_annotations(ft) -> dict:
-    """MCP tool hints from the tool's class (``tool_classes``): a ``read`` is
-    read-only; a tool that stores something for the person, works in its own
-    sandbox, hands a task to another agent or changes the hub's own files is
-    not destructive. Anything else, an unclassified hub tool included, is left
-    to the MCP defaults (may write, may be destructive). Hints help the
-    assistant ask the person at the right time; they grant nothing."""
+    """MCP tool hints. A ``read`` (``tool_classes``) is read-only; a hub's own
+    tool is a read only when it declared that class. A built-in in
+    ``ADD_ONLY_TOOLS`` is not destructive. Everything else keeps the MCP
+    defaults (may write, may be destructive). Hints help the assistant ask the
+    person at the right time; they grant nothing."""
     from . import tool_classes
 
-    cls = tool_classes.classify(ft)
-    if cls == "read":
+    if tool_classes.classify(ft) == "read":
         return {"readOnlyHint": True}
-    if cls in ("personal_store", "sandbox_local", "handoff", "shared_knowledge"):
+    if ft.name in ADD_ONLY_TOOLS and getattr(ft, "_hz_source", None) is None:
         return {"readOnlyHint": False, "destructiveHint": False}
     return {"readOnlyHint": False}
 

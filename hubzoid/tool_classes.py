@@ -90,12 +90,16 @@ def copy_tool(tool: Any, **changes) -> Any:
 
 def classify(tool: Any) -> str:
     """The tool's class: what it declared, else the built-in table, else
-    ``external_write``. Accepts a tool object or a tool name."""
+    ``external_write``. Accepts a tool object or a tool name. A hub's own tool
+    (``tools_local/``, marked ``_hz_source``) gets only the class it declared:
+    one named like a built-in, such as ``read_file``, is not that built-in."""
     if isinstance(tool, str):
         return BUILTIN.get(tool, UNCLASSIFIED)
     declared = getattr(tool, _CLASS_ATTR, None)
     if declared in CLASSES:
         return declared
+    if getattr(tool, "_hz_source", None) is not None:
+        return UNCLASSIFIED
     return BUILTIN.get(getattr(tool, "name", ""), UNCLASSIFIED)
 
 

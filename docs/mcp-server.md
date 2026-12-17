@@ -107,16 +107,17 @@ workflows' "Run for me" tools and, when its sandbox is on, the sandbox tools.
 
 ### Tool hints
 
-Each tool carries MCP annotations from its class in `hubzoid/tool_classes.py`:
+Each tool carries MCP annotations:
 
-| Class | Annotations |
+| Tool | Annotations |
 |---|---|
-| `read` | `readOnlyHint: true` |
-| `personal_store`, `sandbox_local`, `handoff`, `shared_knowledge` | `readOnlyHint: false`, `destructiveHint: false` |
-| `external_write`, `source_push`, and any tool without a class | `readOnlyHint: false` (MCP then treats it as possibly destructive) |
+| A tool of class `read` in `hubzoid/tool_classes.py` | `readOnlyHint: true` |
+| A built-in tool that only adds something: `save_memory`, `update_memory` (the old entry is kept), `save_learning`, `remember`, `change_learning`, `propose_hub_change`, `propose_access_change`, `propose_new_account`, `schedule_workflow` | `readOnlyHint: false`, `destructiveHint: false` |
+| Any other tool, including one that can overwrite or remove, such as `write_artifact` | `readOnlyHint: false` (MCP then treats it as possibly destructive) |
 
-A hub tool in `tools_local/` has no class unless it declares one, so it is
-served as a possible write. Declare a tool that only reads:
+A hub tool in `tools_local/` has only the class it declares, even when it has
+a built-in tool's name, so without one it is served as a possible write.
+Declare a tool that only reads:
 
 ```python
 from hubzoid import tool

@@ -7,9 +7,11 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ### Changed
 - **Hosted MCP tools are easier for an assistant to use.** Every tool now
-  carries MCP hints from its class in `hubzoid/tool_classes.py`: a read is
-  `readOnlyHint: true`, and a tool that stores something for the person or
-  suggests a change for review is `destructiveHint: false`. Hints grant nothing;
+  carries MCP hints: a read (`hubzoid/tool_classes.py`) is
+  `readOnlyHint: true`, and a built-in tool that only adds something (a
+  suggestion for review, a memory entry) is `destructiveHint: false`. A hub's
+  own tool gets only the class it declares, even when it has a built-in
+  tool's name. Hints grant nothing;
   access is still checked on every call. Every built-in tool's arguments are
   described, and the shortest descriptions (`write_artifact`, `read_file`,
   `grep_data`, `web_search`, `list_knowledge`, `load_skill`, `eval_status` and
