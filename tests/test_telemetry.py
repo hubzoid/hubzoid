@@ -849,6 +849,8 @@ def test_status_answers_when_files_cannot_be_read(home, tmp_path, monkeypatch):
     assert got.exit_code == 0 and "could not be read (PermissionError)" in got.output, got.output
 
 
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root ignores folder permissions")
+@pytest.mark.skipif(sys.platform == "win32", reason="chmod does not make a folder read-only on Windows")
 def test_unwritable_config_folder_is_not_writable(home):
     folder = state.FileState().folder
     folder.parent.mkdir(parents=True)
