@@ -604,7 +604,7 @@ def _schedule_tools(hub_dir: Path) -> list:
         on_invoke_tool=schedule_invoke, strict_json_schema=False)
     my_tool = FunctionTool(
         name="my_schedules",
-        description="List the person's own report schedules and recover pending confirmation codes from earlier turns of this chat.",
+        description="List the person's own report schedules and recover pending confirmation codes from earlier turns of this conversation.",
         params_json_schema={"type": "object", "properties": {}, "additionalProperties": False},
         on_invoke_tool=my_schedules_invoke, strict_json_schema=False)
     change_tool = FunctionTool(
@@ -614,7 +614,8 @@ def _schedule_tools(hub_dir: Path) -> list:
                      "they say yes). Recover missing confirmation codes with my_schedules. Only their own schedules."),
         params_json_schema={"type": "object", "properties": {
             "schedule": {"type": "string", "description": "The schedule's name from my_schedules."},
-            "action": {"type": "string", "enum": ["pause", "resume", "run_now", "change", "stop"]},
+            "action": {"type": "string", "enum": ["pause", "resume", "run_now", "change", "stop"],
+                       "description": "pause, resume and run_now act at once; change and stop need the person's yes."},
             "inputs": {"type": "object", "description": "For change: all replacement report inputs. Omit to keep them."},
             "cadence": {"type": "string", "description": "For change: the new cadence."},
             "timezone": {"type": "string", "description": "For change: a new time zone. Optional."},

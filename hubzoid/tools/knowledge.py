@@ -75,6 +75,10 @@ def make(ctx) -> list:
     def list_knowledge() -> str:
         """List every knowledge document available in the hub.
 
+        Call it first when a question may be answered by the hub's own
+        documents (policies, prices, procedures), then read one with
+        read_knowledge.
+
         Returns:
             Markdown bullet list of `name: description`.
         """
@@ -83,6 +87,9 @@ def make(ctx) -> list:
     @tool
     def read_knowledge(name: str) -> str:
         """Read the full body of a knowledge document by name.
+
+        Find names with list_knowledge. Answer from what the document says,
+        and name it as the source.
 
         Args:
             name: The `name` from the document's frontmatter (or its filename stem).

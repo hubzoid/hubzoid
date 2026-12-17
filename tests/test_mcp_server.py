@@ -144,6 +144,31 @@ def test_registry_excludes_chat_scoped_tools():
     assert "read_file" in registry
 
 
+def test_served_tools_are_documented_for_an_assistant(tmp_path):
+    """Every built-in tool an assistant gets over MCP says what it does, describes
+    each argument and carries hints from its class (a read is read-only)."""
+    import shutil
+
+    from hubzoid import mcp_server, tool_classes
+    from hubzoid.loaders import tools_local
+
+    hub = tmp_path / "ops"
+    shutil.copytree(FIXTURES / "operations_hub", hub)
+    registry, _ = mcp_server.build_registry(hub)
+    own = set(tools_local.load_all(hub))  # the hub's own tools are its author's to describe
+    for name, ft in registry.items():
+        if name in own:
+            continue
+        tool = mcp_server._make_tool(ft, hub)
+        assert len(tool.description or "") >= 60, f"{name}: say what it does and when to use it"
+        props = (tool.parameters or {}).get("properties") or {}
+        undocumented = [arg for arg, spec in props.items() if not spec.get("description")]
+        assert not undocumented, f"{name}: describe {undocumented}"
+        hints = tool.annotations
+        assert hints is not None and hints.readOnlyHint is (tool_classes.classify(ft) == "read"), name
+    assert mcp_server._make_tool(registry["write_artifact"], hub).annotations.destructiveHint is False
+
+
 def test_registry_maps_restricted_permissions(hub):
     from hubzoid import mcp_server
 

@@ -53,6 +53,10 @@ def make(ctx) -> list:
     def grep_data(pattern: str, path: str = "raw_data", context: int = 0) -> str:
         """Search inside <hub>/raw_data/ for a regex pattern.
 
+        Use it to find exact values in raw data or code, such as an order
+        number, a name or a function, before reading whole files. Example:
+        pattern "INV-2041", path "raw_data/invoices".
+
         Args:
             pattern: Regex (or plain string) to search for. Use simple
                 literal strings unless you need regex syntax.

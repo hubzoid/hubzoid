@@ -68,8 +68,70 @@ who manage the agent ([diagnostics](diagnostics.md)), and
 [cards](cards.md) when the hub has `mcp-apps.yaml`.
 
 Not over MCP: `record_feedback` rates the hub's answer in a chat, and over MCP
-the answer is the assistant's own. The hub's own `connectors/.mcp.json` servers
-are not passed on.
+the answer is the assistant's own. `note_correction` and `offer_to_keep` work on
+the chat's last message and its one-tap cards, which MCP has not got. Over MCP
+the assistant uses `save_memory` and `save_learning` when the person asks. The
+hub's own `connectors/.mcp.json` servers are not passed on.
+
+## Tool reference
+
+Each built-in tool below says when to use it, describes each argument, and
+carries MCP hints from its [tool class](#tool-hints). A person sees only the
+tools their grants allow. An agent adds its own tools from `tools_local/`, its
+workflows' "Run for me" tools and, when its sandbox is on, the sandbox tools.
+
+| Group | Tools | Read only |
+|---|---|---|
+| Knowledge and skills | `list_knowledge`, `read_knowledge`, `list_skills`, `load_skill`, `search_sources` | yes |
+| Hub files and data | `list_files`, `read_file`, `grep_data`, `read_hub_file` | yes |
+| The web | `web_search`, `http_get` | yes |
+| Utilities | `current_time`, `render_jinja` | yes |
+| Files | `write_artifact`, `make_excel`, `make_pdf`, `make_word`, `upload_file` | no |
+| | `list_artifacts`, `read_upload`, `read_upload_full` | yes |
+| Questions and approvals | `ask_question` | no |
+| | `my_requests` | yes |
+| Workflows | `run_workflow`, `pause_workflow`, `resume_workflow`, `cancel_workflow_run`, `schedule_workflow`, `change_schedule`, `repeat_request` | no |
+| | `list_workflows`, `workflow_runs`, `my_schedules`, `my_reports` | yes |
+| The person's memory | `save_memory`, `update_memory`, `delete_memory`, `remove_memory` | no |
+| | `search_memories`, `search_chats` | yes |
+| Team learnings | `save_learning` (old name `remember`), `change_learning` | no |
+| | `search_learnings`, `list_signals` | yes |
+| Hub changes | `propose_hub_change` | no |
+| | `hub_change_status` | yes |
+| Access | `propose_access_change`, `propose_new_account`, `connect_account` | no |
+| | `explain_access`, `who_has_access`, `my_management_scope` | yes |
+| Reviewing and Dreaming | `run_dreaming` | no |
+| | `list_conversations`, `read_conversation`, `dreaming_status`, `explain_dreaming` | yes |
+| Diagnostics, for people who manage the agent | `agent_health`, `eval_status`, `recent_denials` | yes |
+| Sub-agents | `handover_<name>`, with the `mcp_delegates` grant | no |
+
+### Tool hints
+
+Each tool carries MCP annotations from its class in `hubzoid/tool_classes.py`:
+
+| Class | Annotations |
+|---|---|
+| `read` | `readOnlyHint: true` |
+| `personal_store`, `sandbox_local`, `handoff`, `shared_knowledge` | `readOnlyHint: false`, `destructiveHint: false` |
+| `external_write`, `source_push`, and any tool without a class | `readOnlyHint: false` (MCP then treats it as possibly destructive) |
+
+A hub tool in `tools_local/` has no class unless it declares one, so it is
+served as a possible write. Declare a tool that only reads:
+
+```python
+from hubzoid import tool
+from hubzoid.tool_classes import declare
+
+@tool
+def lookup_order(order_id: str) -> str:
+    """Look up an order by ID."""
+    ...
+
+lookup_order = declare(lookup_order, "read")
+```
+
+Hints help the assistant decide when to ask the person. They grant nothing:
+access is still checked on every call.
 
 ## Access
 

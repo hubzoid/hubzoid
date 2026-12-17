@@ -61,8 +61,13 @@ def make(hub_dir) -> list[FunctionTool]:
                                   "dry_run true first: it counts what would be read and how many model calls a "
                                   "real run makes, without making any."),
                      params_json_schema={**obj, "properties": {
-                         "dry_run": {"type": "boolean"}, "focus": {"type": "string"},
-                         "since_days": {"type": "integer"}}, "required": []},
+                         "dry_run": {"type": "boolean", "description": "true (the default) only counts what a "
+                                     "run would read and cost. false runs it."},
+                         "focus": {"type": "string", "description": "Optional: one topic to look at, e.g. "
+                                   "'refunds'."},
+                         "since_days": {"type": "integer", "description": "Optional: read chats from the last "
+                                        "this many days. Left out, it reads the chats since the last run."}},
+                         "required": []},
                      on_invoke_tool=run_invoke, strict_json_schema=False),
         FunctionTool(name="dreaming_status",
                      description="Dreaming: on or off, its schedule, the last run's report and the next run.",
@@ -71,6 +76,8 @@ def make(hub_dir) -> list[FunctionTool]:
         FunctionTool(name="explain_dreaming",
                      description=("Why Dreaming did or did not propose something on a topic: the incidents, how "
                                   "many people, what was left out and why."),
-                     params_json_schema={**obj, "properties": {"topic": {"type": "string"}}, "required": ["topic"]},
+                     params_json_schema={**obj, "properties": {"topic": {"type": "string", "description":
+                                                                        "The topic, e.g. 'refunds'."}},
+                                         "required": ["topic"]},
                      on_invoke_tool=explain_invoke, strict_json_schema=False),
     ]

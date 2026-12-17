@@ -61,6 +61,8 @@ MCP_SURFACE = "mcp"
 # over MCP they work in the caller's own file space (``mcp_parity.space_id``).
 CHAT_SCOPED_TOOLS = frozenset({
     "record_feedback",   # rates the hub's answer in a chat; over MCP the answer is the assistant's
+    "note_correction",   # checks its quote against the chat's latest message, which MCP has not got
+    "offer_to_keep",     # a one-tap card in the chat; over MCP nobody sees it (save_memory, save_learning do)
 })
 
 
@@ -391,13 +393,33 @@ async def call_registry_tool(hub_dir: Path, name: str, arguments: dict, identity
         return {"text": text, "card": _request_ctx.take_card(text, tool=name)}
 
 
+def tool_annotations(ft) -> dict:
+    """MCP tool hints from the tool's class (``tool_classes``): a ``read`` is
+    read-only; a tool that stores something for the person, works in its own
+    sandbox, hands a task to another agent or changes the hub's own files is
+    not destructive. Anything else, an unclassified hub tool included, is left
+    to the MCP defaults (may write, may be destructive). Hints help the
+    assistant ask the person at the right time; they grant nothing."""
+    from . import tool_classes
+
+    cls = tool_classes.classify(ft)
+    if cls == "read":
+        return {"readOnlyHint": True}
+    if cls in ("personal_store", "sandbox_local", "handoff", "shared_knowledge"):
+        return {"readOnlyHint": False, "destructiveHint": False}
+    return {"readOnlyHint": False}
+
+
 def _make_tool(ft, hub_dir: Path):
     """Wrap a FunctionTool as a FastMCP Tool, preserving its exact schema."""
+    from mcp.types import ToolAnnotations
+
     cls = _registry_tool_class()
     t = cls(
         name=ft.name,
         description=ft.description or f"Tool: {ft.name}",
         parameters=ft.params_json_schema or {"type": "object", "properties": {}},
+        annotations=ToolAnnotations(**tool_annotations(ft)),
     )
     t._ft = ft
     t._hub_dir = Path(hub_dir)

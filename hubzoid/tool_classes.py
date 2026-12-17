@@ -32,10 +32,17 @@ BUILTIN: dict[str, str] = {
         "list_files", "list_knowledge", "list_skills", "list_workflows", "load_skill",
         "my_management_scope", "my_reports", "my_schedules", "read_file", "read_knowledge",
         "read_upload", "read_upload_full", "render_jinja", "web_search", "who_has_access",
-        "workflow_runs")},
+        "workflow_runs",
+        # Read only, under their own grants (served over MCP, where the class is its readOnlyHint).
+        "agent_health", "eval_status", "recent_denials", "my_requests", "read_hub_file",
+        "hub_change_status", "search_learnings", "search_memories", "search_chats", "search_sources",
+        "list_signals", "list_conversations", "read_conversation", "dreaming_status",
+        "explain_dreaming")},
     **{name: "personal_store" for name in (
         "write_artifact", "make_excel", "make_pdf", "make_word", "publish_artifact", "schedule_workflow", "change_schedule",
-        "propose_access_change", "propose_new_account")},
+        "propose_access_change", "propose_new_account", "save_memory", "update_memory", "upload_file")},
+    **{name: "shared_knowledge" for name in (
+        "save_learning", "change_learning", "propose_hub_change")},  # suggestions a person reviews
     "remember": "shared_knowledge",
     "write_hub_file": "shared_knowledge",
     "run_git": "source_push",

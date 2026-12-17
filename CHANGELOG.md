@@ -5,6 +5,22 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+### Changed
+- **Hosted MCP tools are easier for an assistant to use.** Every tool now
+  carries MCP hints from its class in `hubzoid/tool_classes.py`: a read is
+  `readOnlyHint: true`, and a tool that stores something for the person or
+  suggests a change for review is `destructiveHint: false`. Hints grant nothing;
+  access is still checked on every call. Every built-in tool's arguments are
+  described, and the shortest descriptions (`write_artifact`, `read_file`,
+  `grep_data`, `web_search`, `list_knowledge`, `load_skill`, `eval_status` and
+  others) now say when to use them. A hub's own tool can declare itself
+  read-only with `declare(tool, "read")`. See docs/mcp-server.md, which now
+  lists every tool.
+- **`note_correction` and `offer_to_keep` are no longer offered over MCP.**
+  They need the chat's last message and its one-tap cards, so over MCP one
+  always refused and the other made an offer nobody saw. Assistants use
+  `save_memory` and `save_learning` when the person asks.
+
 ## [2.2.4]
 
 Bug and first-run fixes since 2.2.3. The eval judge works on Claude, the

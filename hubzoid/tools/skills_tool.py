@@ -22,6 +22,9 @@ def make(ctx) -> list:
     def list_skills() -> str:
         """List every skill (playbook) available in this hub.
 
+        Call it when a task may have a set way of being done here, then load
+        the matching skill with load_skill and follow it.
+
         Returns:
             Markdown bullet list of `name: description`.
         """
@@ -30,6 +33,9 @@ def make(ctx) -> list:
     @tool
     def load_skill(name: str) -> str:
         """Load the full body of a skill by name.
+
+        Find names with list_skills. Load a skill before doing the task it
+        covers, and follow its steps.
 
         Args:
             name: The `name` from the skill's SKILL.md frontmatter.
