@@ -72,7 +72,7 @@ class Collector:
 def home(tmp_path, monkeypatch):
     """An empty config folder, no off switch set, and a fresh process state."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    for key in ("HUBZOID_TELEMETRY", "DO_NOT_TRACK", "CI", "HUBZOID_TELEMETRY_URL",
+    for key in ("HUBZOID_TELEMETRY", "DO_NOT_TRACK", "CI", "GITHUB_ACTIONS", "HUBZOID_TELEMETRY_URL",
                 "HUBZOID_TELEMETRY_KEY", "HUBZOID_TELEMETRY_TAG", "HUBZOID_DATA_DIR", "HUBZOID_AUTH"):
         monkeypatch.delenv(key, raising=False)
     sender.reset()
@@ -467,7 +467,7 @@ def _cli(args, env, cwd=None):
 @pytest.fixture
 def cli_env(home):
     env = {k: v for k, v in os.environ.items()
-           if k not in ("HUBZOID_TELEMETRY", "CI", "DO_NOT_TRACK", "PYTEST_CURRENT_TEST")}
+           if k not in ("HUBZOID_TELEMETRY", "CI", "GITHUB_ACTIONS", "DO_NOT_TRACK", "PYTEST_CURRENT_TEST")}
     env["XDG_CONFIG_HOME"] = str(home / "config")
     env["HUBZOID_TELEMETRY_URL"] = "http://127.0.0.1:9"  # on, but nothing listens: never the real one
     return env
