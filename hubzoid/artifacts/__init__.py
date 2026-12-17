@@ -225,6 +225,20 @@ def get(hub_dir, artifact_id: str, *, include_deleted: bool = False) -> Artifact
     return art
 
 
+def get_many(hub_dir, artifact_ids) -> dict[str, Artifact]:
+    """`get` for many ids in one read: {id: artifact} for those that exist
+    and are not deleted."""
+    from sqlalchemy import bindparam
+
+    wanted = sorted({i for i in artifact_ids if isinstance(i, str) and ID_RE.match(i)})
+    if not wanted:
+        return {}
+    with _engine(hub_dir).connect() as c:
+        rows = c.execute(text(f"SELECT {_COLS} FROM hz_artifacts WHERE id IN :ids").bindparams(
+            bindparam("ids", expanding=True)), {"ids": wanted}).fetchall()
+    return {art.id: art for art in map(_row, rows) if not art.deleted}
+
+
 def for_run(hub_dir, hub: str, run_id: str) -> list[Artifact]:
     """Published copies for a run. Callers must establish the run's owner."""
     with _engine(hub_dir).connect() as c:

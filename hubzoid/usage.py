@@ -191,6 +191,31 @@ def run_cost(hub_dir, hub: str, prefix: str, since: float) -> float:
     return float(value or 0.0)
 
 
+def run_costs(hub_dir, hub: str, prefixes, since: float) -> dict[str, float]:
+    """`run_cost` for many prefixes in one read: {prefix: cost}."""
+    from os.path import commonprefix
+
+    from sqlalchemy import text as _text
+
+    from . import db, migrations
+
+    out = {p: 0.0 for p in prefixes}
+    if not out:
+        return out
+    common = commonprefix(list(out))
+    engine = db.operational_engine(Path(hub_dir))
+    migrations.upgrade(engine, "operational")
+    with engine.connect() as conn:
+        rows = conn.execute(_text("SELECT chat_id, SUM(cost_usd) FROM hz_usage WHERE hub=:h AND chat_id LIKE :p "
+                                  "AND ts >= :t GROUP BY chat_id"), {"h": hub, "p": common + "%", "t": since})
+        lengths = sorted({len(p) for p in out})
+        for chat_id, cost in rows:
+            for n in lengths:
+                if chat_id[:n] in out:
+                    out[chat_id[:n]] += float(cost or 0.0)
+    return out
+
+
 def _cost_from_cli(model: str | None) -> bool:
     """A Claude call on Bedrock: the Claude CLI's own figure is the cost, and a
     missing one stays unknown instead of a price-table estimate."""
