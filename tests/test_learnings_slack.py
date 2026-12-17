@@ -95,7 +95,8 @@ def test_digest_approve_from_slack_and_outcome(slack_web, slack_hub, monkeypatch
         webhook(client, hub, raw, headers)
         done = wait_for(lambda: ls.get(hub, ch["id"])["status"] == "approved" and ls.get(hub, ch["id"]))
         assert done["decided_by"] == "ben@example.org"
-        assert any("Approved #" in u["text"] for u in web.updates)
+        # The status is saved before the Slack message is updated: wait for the update too.
+        wait_for(lambda: any("Approved #" in u["text"] for u in web.updates))
         told = wait_for(lambda: [p for p in web.posts if p["channel"] == "D0ANA"])
         assert "was approved by ben@example.org" in told[0]["text"]
     from hubzoid.learnings import log as activity
