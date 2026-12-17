@@ -140,6 +140,7 @@ def test_permissions_yaml_labels_restricted_but_cannot_change_builtins(dep, capl
 
 # ---- an ordinary registered capability ----------------------------------------------
 
+@pytest.mark.signup_open
 def test_registered_capability_appears_is_granted_and_enforced_without_bespoke_code(api, register):
     probe = register(Capability(permission="zz_probe", label="Probe tool", group="tools",
                                 description="A throwaway capability.", surfaces=("chat",)))
@@ -177,6 +178,7 @@ def test_registered_capability_appears_is_granted_and_enforced_without_bespoke_c
 
 # ---- configuration status -----------------------------------------------------------
 
+@pytest.mark.signup_open
 def test_configuration_status_is_by_name_and_never_exposes_values(api, register, monkeypatch, caplog):
     register(Capability(permission="zz_keyed", label="Keyed tool", group="tools",
                         requires=("HZ_PROBE_KEY",), missing="Probe key missing"))
@@ -238,6 +240,7 @@ def test_defaults_never_include_a_sensitive_capability(register):
         register(Capability(permission="zz_once", label="Other", group="tools", sensitive=True))
 
 
+@pytest.mark.signup_open
 def test_delegate_cannot_grant_admin_only_or_included_capabilities(api, register):
     register(Capability(permission="zz_admin_only", label="Admin only", group="tools",
                         sensitive=True, delegate_grantable=False))
@@ -365,6 +368,7 @@ def test_any_named_switch_turns_a_capability_off(api, register):
     assert not capabilities.switched_off(cap, {})
 
 
+@pytest.mark.signup_open
 def test_guard_tool_can_carry_its_own_surface_rule(api, register):
     cap = register(Capability(permission="zz_surf", label="Surf", group="tools"))
     assert _apply(api.as_(ROOT), "ann@x.org", ("grant", "zz_surf")).status_code == 200
@@ -385,6 +389,7 @@ def test_guard_tool_can_carry_its_own_surface_rule(api, register):
         assert default.is_enabled() is True
 
 
+@pytest.mark.signup_open
 def test_visible_map_decides_each_distinct_check_once(api, register, monkeypatch):
     from hubzoid.access import guard
 

@@ -168,7 +168,7 @@ addopts = "-m 'not (slow or heavy or e2e or e2e_llm or e2e_ui or e2e_browser)'"
 timeout = 120
 timeout_method = "signal"
 markers = [
-  "invite_only: keeps the invite-only check (tests/conftest.py turns it off for other tests)",
+  "signup_open: access given before a sign-up; turns off the invite-only check (tests/conftest.py)",
   "heavy: took 5 s or more (.test_durations); CI leaves these out, run with -m heavy",
   "slow: starts DBOS, Postgres, the gateway or another process (seconds per test)",
   "e2e: end-to-end test that calls a real LLM (uses claude-local subscription credit or OpenRouter)",

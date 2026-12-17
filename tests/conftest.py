@@ -210,10 +210,11 @@ def _mcp_without_sessions(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _access_before_sign_up(request, monkeypatch):
-    """Many tests give access to a made-up email that has no account. Invite-only
-    (sign-up off, the default) refuses that in a real hub; tests of that rule
-    are marked ``invite_only`` and keep it."""
-    if request.node.get_closest_marker("invite_only"):
+    """Invite-only (sign-up off, the default) refuses access for an email with
+    no account, in tests as in a real hub. A test whose subject is access
+    given before a sign-up (the "awaiting sign-up" state, a made-up email
+    standing for someone who will sign up) is marked ``signup_open``."""
+    if not request.node.get_closest_marker("signup_open"):
         return
     from hubzoid.access.service import AccessService
 
