@@ -760,19 +760,14 @@ class FeedbackService:
         return out
 
     def _authors(self, ids: set[str]) -> dict[str, str]:
-        out: dict[str, str] = {}
-        if not ids:
-            return out
-        from ..auth import users
+        from .common import accounts
 
-        for uid in ids:
-            try:
-                u = users.get(self.hub_dir, uid)
-            except Exception:  # noqa: BLE001
-                u = None
-            if u:
-                out[uid] = u.get("name") or u.get("email") or ""
-        return out
+        try:
+            found = accounts(self.hub_dir, ids)
+        except Exception:  # noqa: BLE001 - the ratings show without their authors' names
+            log.warning("feedback: could not read the authors' names", exc_info=True)
+            return {}
+        return {uid: u.get("name") or u.get("email") or "" for uid, u in found.items()}
 
     def export_feedback(self, fmt: str, **filters) -> tuple[bytes, str]:
         items: list[dict] = []
@@ -1074,6 +1069,8 @@ class FeedbackService:
                 deliveries.c.state == "pending")).scalar()
 
     def notifications(self, actor_id: str, *, limit: int = 30, readable=None) -> dict:
+        """The person's notices, newest first. ``readable(ids)`` returns the
+        conversations among ``ids`` they may still read (one call for the page)."""
         with self.engine.connect() as conn:
             rows = conn.execute(sa.select(inbox, notification_events).join(
                 notification_events, notification_events.c.id == inbox.c.event_id).where(
@@ -1081,9 +1078,10 @@ class FeedbackService:
                 .order_by(inbox.c.created_at.desc()).limit(max(1, min(limit, 100)))).all()
             titles = {r.id: r.title for r in conn.execute(sa.select(conversations.c.id, conversations.c.title).where(
                 conversations.c.id.in_([r.conversation_id for r in rows]), conversations.c.deleted_at.is_(None)))}
+        allowed = readable(list(titles)) if readable is not None else titles
         items = []
         for r in rows:
-            if r.conversation_id not in titles or (readable is not None and not readable(r.conversation_id)):
+            if r.conversation_id not in titles or r.conversation_id not in allowed:
                 continue  # gone or no longer readable: no preview, no link
             items.append({"id": r[0], "state": r.state, "kind": r.event_kind, "conversation_id": r.conversation_id,
                           "hub": r.hub_id,

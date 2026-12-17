@@ -393,3 +393,33 @@ def test_rows_from_before_the_migration_read_as_web_ratings(client):
     edited = client.put(fb_url(cid, out["assistant_message_id"]), headers=ORIGIN,
                         json={"expected_revision": 1, "rating": "negative"})
     assert edited.status_code == 200 and edited.json()["revision"] == 2
+
+
+def test_notices_and_ratings_cost_the_same_for_3_or_30_conversations(client, hub):
+    """One query for whether every noticed conversation is still readable, and
+    one for every rating's author (not one each)."""
+    from hubzoid import auth
+    from hubzoid.auth import users
+    from tests.chat_helpers import costs_the_same
+
+    chat = client.app.state.chat
+    owner = auth.local_owner(hub)
+
+    def add(start, stop):
+        for i in range(start, stop):   # someone's conversation, shared with the owner
+            p = users.create(hub, email=f"r{i}@example.org", name=f"Rater {i}")
+            cid, mid = f"c-count-{i:03d}", f"m-count-{i:03d}"
+            conv = chat.store.create_conversation(conv_id=cid, owner_id=p["id"], owner_email=p["email"], hub=chat.hub,
+                                                  agent=chat.model_label)
+            chat.store.insert_message(message_id=mid, conversation_id=cid, parent_id=None, role="assistant",
+                                      content=[{"type": "text", "text": "Answer"}], text="Answer")
+            chat.sharing.set_collaborators(conv, p["id"], [{"principal_id": owner.id, "role": "viewer"}], 0)
+            chat.feedback.put_feedback(conv, p["id"], mid, {"rating": "positive"})
+            chat.feedback.on_run_terminal(run_id=f"r-{i}", conversation_id=cid, branch_id="b", message_id=mid,
+                                          actor_id=owner.id, status="complete", stopped_by_self=False)
+
+    add(0, 3)
+    costs_the_same(client, ["/api/chat/notifications", "/api/chat/feedback"], lambda: add(3, 30))
+    assert len(client.get("/api/chat/notifications").json()["items"]) == 30
+    assert {i["author"] for i in client.get("/api/chat/feedback").json()["items"]} == {
+        f"Rater {i}" for i in range(30)}

@@ -438,11 +438,26 @@ class RetrievalService:
                                                          collections.c.id == cid)).first()
 
     def _collection_json(self, conn, row, actor) -> dict:
+        return self._collections_json(conn, [row], actor)[0]
+
+    def _collections_json(self, conn, rows, actor) -> list[dict]:
+        """Each collection with its sources and its last job, in two queries
+        whatever the number of collections."""
+        ids = [r.id for r in rows]
+        if not ids:
+            return []
+        by_collection: dict[str, list] = {}
+        for s in conn.execute(sa.select(sources).where(sources.c.hub_id == self.hub, sources.c.collection_id.in_(ids),
+                                                       sources.c.deleted_at.is_(None))):
+            by_collection.setdefault(s.collection_id, []).append(s)
+        newest = sa.func.row_number().over(partition_by=jobs.c.collection_id,
+                                           order_by=jobs.c.created_at.desc()).label("newest")
+        ranked = sa.select(jobs, newest).where(jobs.c.hub_id == self.hub, jobs.c.collection_id.in_(ids)).subquery()
+        last = {j.collection_id: j for j in conn.execute(sa.select(ranked).where(ranked.c.newest == 1))}
+        return [self._one_json(r, by_collection.get(r.id, []), last.get(r.id), actor) for r in rows]
+
+    def _one_json(self, row, srcs, job, actor) -> dict:
         m = json.loads(row.manifest_json)
-        srcs = conn.execute(sa.select(sources).where(sources.c.hub_id == self.hub, sources.c.collection_id == row.id,
-                                                     sources.c.deleted_at.is_(None))).all()
-        job = conn.execute(sa.select(jobs).where(jobs.c.hub_id == self.hub, jobs.c.collection_id == row.id)
-                           .order_by(jobs.c.created_at.desc()).limit(1)).first()
         return {"id": row.id, "title": row.title, "description": m.get("description", ""), "revision": row.revision,
                 "manifest": m, "owned": row.owner_principal_id == actor.id, "can_write": self._may(row, actor, True),
                 "ready": row.active_generation_id is not None, "updated_at": row.updated_at,
@@ -456,7 +471,7 @@ class RetrievalService:
             rows = conn.execute(sa.select(collections).where(collections.c.hub_id == self.hub,
                                                              collections.c.deleted_at.is_(None))
                                 .order_by(collections.c.updated_at.desc())).all()
-            return [self._collection_json(conn, r, actor) for r in rows if self._may(r, actor)]
+            return self._collections_json(conn, [r for r in rows if self._may(r, actor)], actor)
 
     def get(self, actor, cid: str) -> dict:
         with self.engine.connect() as conn:

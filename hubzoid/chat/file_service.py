@@ -413,10 +413,15 @@ class FileService:
         return conn.execute(sa.select(files).where(files.c.file_id == file_id, files.c.hub_id == self.hub)).first()
 
     def _readable_conversation(self, conn, conversation_id: str, actor) -> bool:
-        if self.chat is None:
-            return False
-        conv = conn.execute(sa.select(conversations).where(conversations.c.id == conversation_id)).first()
-        return conv is not None and self.chat.role(conn, dict(conv._mapping), actor) is not None
+        return conversation_id in self._readable_conversations(conn, [conversation_id], actor)
+
+    def _readable_conversations(self, conn, conversation_ids, actor) -> set[str]:
+        """The ones of these conversations the person may read (two queries for any number)."""
+        ids = list(dict.fromkeys(i for i in conversation_ids if i))
+        if self.chat is None or not ids:
+            return set()
+        convs = [dict(r._mapping) for r in conn.execute(sa.select(conversations).where(conversations.c.id.in_(ids)))]
+        return {cid for cid, role in self.chat.roles(conn, convs, actor).items() if role is not None}
 
     def _may_read(self, conn, row, actor) -> bool:
         if row is None or row.deleted_at is not None:
@@ -426,7 +431,7 @@ class FileService:
         refs = conn.execute(sa.select(references.c.conversation_id, references.c.resource_type,
                                       references.c.resource_id).where(
             references.c.file_id == row.file_id, references.c.deleted_at.is_(None))).all()
-        if any(r.conversation_id and self._readable_conversation(conn, r.conversation_id, actor) for r in refs):
+        if self._readable_conversations(conn, [r.conversation_id for r in refs], actor):
             return True
         # A file in a collection of sources is readable by that collection's readers.
         return self.collection_readable is not None and any(
@@ -622,9 +627,10 @@ class FileService:
             owner = row.owner_principal_id == actor.id
             rows = conn.execute(sa.select(references).where(references.c.file_id == file_id,
                                                             references.c.deleted_at.is_(None))).all()
+            readable = self._readable_conversations(conn, [r.conversation_id for r in rows], actor)
             out = []
             for r in rows:
-                if r.conversation_id is None or self._readable_conversation(conn, r.conversation_id, actor):
+                if r.conversation_id is None or r.conversation_id in readable:
                     out.append({"reference_id": r.reference_id, "resource_type": r.resource_type,
                                 "resource_id": r.resource_id, "conversation_id": r.conversation_id,
                                 "created_at": r.created_at})
@@ -662,8 +668,8 @@ class FileService:
             # The owner's own uses ask them to remove it there first. Someone
             # else's reuse never keeps the owner from deleting their file: those
             # references end with it.
-            mine = [r for r in refs if r.conversation_id is None
-                    or self._readable_conversation(conn, r.conversation_id, actor)]
+            readable = self._readable_conversations(conn, [r.conversation_id for r in refs], actor)
+            mine = [r for r in refs if r.conversation_id is None or r.conversation_id in readable]
             in_use = len(mine)
             used_by_artifact = conn.execute(sa.select(artifact_versions.c.version_id).where(
                 artifact_versions.c.file_id == file_id).limit(1)).first()
@@ -800,10 +806,23 @@ class FileService:
 
     def _artifact_json(self, conn, artifact_id: str) -> dict:
         a = conn.execute(sa.select(artifacts).where(artifacts.c.artifact_id == artifact_id)).first()
-        vers = conn.execute(sa.select(artifact_versions, files.c.size_bytes, files.c.mime_type,
-                                      files.c.content_sha256).select_from(
-            artifact_versions.join(files, files.c.file_id == artifact_versions.c.file_id)).where(
-            artifact_versions.c.artifact_id == artifact_id).order_by(artifact_versions.c.ordinal)).all()
+        return self._artifacts_json(conn, [a])[0]
+
+    def _artifacts_json(self, conn, arts: list) -> list[dict]:
+        """Each artifact with its versions, in one query for all of them."""
+        if not arts:
+            return []
+        vers: dict[str, list] = {}
+        for v in conn.execute(sa.select(artifact_versions, files.c.size_bytes, files.c.mime_type,
+                                        files.c.content_sha256).select_from(
+                artifact_versions.join(files, files.c.file_id == artifact_versions.c.file_id)).where(
+                artifact_versions.c.artifact_id.in_([a.artifact_id for a in arts]))
+                .order_by(artifact_versions.c.ordinal)):
+            vers.setdefault(v.artifact_id, []).append(v)
+        return [self._one_artifact_json(a, vers.get(a.artifact_id, [])) for a in arts]
+
+    @staticmethod
+    def _one_artifact_json(a, vers: list) -> dict:
         return {"artifact_id": a.artifact_id, "conversation_id": a.conversation_id, "branch_id": a.branch_id,
                 "title": a.title, "kind": a.kind, "preview": preview_kind(a.kind, a.title),
                 "current_version_id": a.current_version_id, "revision": a.revision,
@@ -825,9 +844,8 @@ class FileService:
         with self.engine.connect() as conn:
             if not self._readable_conversation(conn, conversation_id, actor):
                 raise Err(404, "not_found", "That conversation was not found.")
-            ids = [r.artifact_id for r in conn.execute(sa.select(artifacts.c.artifact_id).where(
-                artifacts.c.conversation_id == conversation_id).order_by(artifacts.c.updated_at.desc()))]
-            return [self._artifact_json(conn, i) for i in ids]
+            return self._artifacts_json(conn, conn.execute(sa.select(artifacts).where(
+                artifacts.c.conversation_id == conversation_id).order_by(artifacts.c.updated_at.desc())).all())
 
     def get_artifact(self, actor, artifact_id: str) -> dict:
         with self.engine.connect() as conn:
@@ -843,8 +861,8 @@ class FileService:
             if v is None:
                 raise Err(404, "not_found", "That version was not found.")
             row = self._row(conn, v.file_id)
+            art = self._artifacts_json(conn, [a])[0]
         _, store = self._store(row.storage_config_id)
-        art = self.get_artifact(actor, artifact_id)
         return art, {"version_id": v.version_id, "ordinal": v.ordinal, "mime_type": row.mime_type,
                      "name": row.original_name}, store.read(row.object_key)
 
