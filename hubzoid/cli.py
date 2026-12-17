@@ -3020,7 +3020,7 @@ def test_hub(
                             for call in out["tool_calls"]:
                                 if call["id"] == getattr(item, "id", None):
                                     call["ok"] = getattr(item, "ok", None)
-                        elif isinstance(item, run_events.Notice) and item.kind == "error":
+                        elif _run_error(item):
                             out["errors"].append(item.text)
                 finally:
                     await run_events.aclose(stream)
@@ -3038,15 +3038,48 @@ def test_hub(
         if result["reply"].strip():
             _count_answer(hub)
         return
+    failed: list = []
+    _watch_errors(rt, failed)
     with scope:
         text = asyncio.run(_go())
     from .tool_events import answer_text
 
-    if (text or "").strip() and "[agent error:" not in text:
+    if (text or "").strip() and not failed and "[agent error:" not in text:
         _count_answer(hub)
 
     # The answer, without the chat app's tool markup. --json lists the calls.
     console.print(f"[green]←[/green] {escape(answer_text(text))}")
+
+
+def _run_error(item) -> bool:
+    """A runtime's error notice: ``[agent error: ...]``, or a plain sentence
+    for a refused login, a usage limit or an overload (``agent_errors``)."""
+    from . import run_events
+
+    return isinstance(item, run_events.Notice) and item.kind == "error"
+
+
+def _watch_errors(rt, seen: list) -> None:
+    """Note in ``seen`` each error notice of ``rt``'s typed stream, so plain
+    `hubzoid test` judges a reply as ``--json`` does. What ``rt.run`` returns
+    is unchanged. A runtime with no typed stream is left as it is."""
+    events = getattr(rt, "stream_events", None)
+    if events is None:
+        return
+
+    async def watched(prompt):
+        from . import run_events
+
+        stream = events(prompt)
+        try:
+            async for item in stream:
+                if _run_error(item):
+                    seen.append(item)
+                yield item
+        finally:
+            await run_events.aclose(stream)
+
+    rt.stream_events = watched
 
 
 def _count_answer(hub: Path) -> None:

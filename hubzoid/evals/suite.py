@@ -113,13 +113,16 @@ def _why(suite, ok: bool) -> dict:
     short. Counts only: never a case name, answer or reason."""
     cases = list(getattr(suite, "cases", None) or [])
     errored = sum(1 for c in cases if getattr(c, "error", None))
+    # A judge that timed out still had an answer to grade.
+    answered = sum(1 for c in cases if not getattr(c, "error", None)
+                   or getattr(c, "error_type", None) == "judge_timeout")
     judge_errors = sum(1 for c in cases if getattr(getattr(c, "judge", None), "error", None))
     failed = sum(1 for c in cases if not c.passed)
     kind = None
     if not ok:
         kind = "case_error" if errored else ("judge_error" if judge_errors else "cases_failed")
     return {"error_type": kind, "cases": len(cases), "cases_failed": failed,
-            "cases_errored": errored, "judge_errors": judge_errors, "case_errors": _case_errors(cases)}
+            "cases_errored": errored, "cases_answered": answered, "judge_errors": judge_errors, "case_errors": _case_errors(cases)}
 
 
 def _case_errors(cases: list) -> list[dict] | None:

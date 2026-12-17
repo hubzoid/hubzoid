@@ -123,6 +123,7 @@ EVENTS: dict[str, dict[str, object]] = {
         "cases": "count",
         "cases_failed": "count",
         "cases_errored": "count",
+        "cases_answered": "count",
         "judge_errors": "count",
         "case_errors": ("list", {"stage": ("enum", CASE_STAGES), "error_type": "error_type",
                                  "error_where": "code_location", "count": "count"}),

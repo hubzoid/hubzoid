@@ -1235,7 +1235,7 @@ export const en = {
     runNow: "Run now",
     dryRun: "Preview",
     running: "Running…",
-    runningSince: (when: string) => `Running since ${when}. A run that stops without finishing is marked Stopped within 30 minutes.`,
+    runningSince: (when: string) => `Running since ${when}. A run that stops without finishing is marked Stopped at the hub's next check once it is over 30 minutes old.`,
     dryResult: (calls: number) => `A run would use about ${calls} model ${calls === 1 ? "call" : "calls"}. Nothing was suggested.`,
     runs: "Past runs",
     noRuns: "No runs yet.",

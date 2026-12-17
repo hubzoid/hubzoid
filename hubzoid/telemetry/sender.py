@@ -122,7 +122,9 @@ class Sender:
             self.client = httpx.Client(timeout=TIMEOUT, follow_redirects=False,
                                        headers={"User-Agent": f"hubzoid/{__version__}"})
         response = self.client.post(f"{url}/batch/", json={"api_key": key, "batch": batch})
-        if response.status_code >= 400:
+        # Only a 2xx is acceptance: redirects are not followed, so a 3xx
+        # never reached the collector.
+        if not 200 <= response.status_code < 300:
             log.debug("telemetry: destination answered %s", response.status_code)
             return False
         return True
