@@ -47,6 +47,7 @@ from pathlib import Path
 
 import yaml
 
+from ..read_once import per_file
 from ..work_items.errors import WorkItemError
 
 DEPLOYMENT_FILE = "sandbox.yaml"
@@ -290,6 +291,14 @@ def load_profile(hub_dir, profile_id: str) -> Profile:
     source = f"{PROFILE_DIR}/{profile_id}.yaml"
     if not path.is_file():
         raise WorkItemError("profile_missing", f"No sandbox profile {source} in this hub.", status=404)
+    return _parse_profile(path, profile_id)
+
+
+@per_file
+def _parse_profile(path: Path, profile_id: str) -> Profile:
+    """One profile file, parsed again only when it changes. Shared: callers
+    must not change the answer."""
+    source = f"{PROFILE_DIR}/{profile_id}.yaml"
     data, root, _ = _load_yaml(path, source)
     top = _Reader(source, root, data)
     top.only("version", "description", "provider", "image", "resources", "lifecycle", "network", "setup",
