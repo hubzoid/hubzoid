@@ -4,10 +4,8 @@ connections with deliveries and threads, intake items, ratings and the Get
 started cards. N of each, so a page that reads one thing per record shows it.
 
 ``cid`` is the conversation id ``seed_core`` returns (review reads it). Hub
-changes, parity candidates and channels name their own records under
-``hub_change_cid``, ``parity_cid`` and ``channel_cid``: their routes share the
-``{cid}`` name, so they answer 422/404 unless the harness fills ``{cid}`` per
-route.
+changes, parity candidates and channels share the ``{cid}`` name, so they get
+their own ids through the per-route ``routes`` params.
 """
 from __future__ import annotations
 
@@ -222,8 +220,12 @@ def seed(hub, n, ctx) -> dict:
     tid = _channel(hub, n, ctx)
     item, attachment = _intake(hub, n)
     _get_started(hub)
-    return {"lid": lid, "rid": rid, "hub_change_cid": hub_change, "parity_cid": parity, "channel_cid": CHANNEL,
-            "tid": tid, "item_id": item, "attachment_id": attachment}
+    return {"lid": lid, "rid": rid, "tid": tid, "item_id": item, "attachment_id": attachment,
+            "routes": {"/api/hub-changes/": {"cid": hub_change},
+                       "/api/parity/candidates/": {"cid": parity},
+                       "/api/parity/candidates/{cid}/diff": {"cid": parity, "?": "base=1"},
+                       "/api/hubs/{hub_id}/channels/": {"cid": CHANNEL},
+                       "/api/dreaming/explain": {"?": "topic=topic0"}}}
 
 
 def seed_with_client(client, hub, n, ctx) -> dict:

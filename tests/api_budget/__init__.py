@@ -133,7 +133,18 @@ def seeders():
 
 
 def fill(path: str, params: dict) -> str:
-    return re.sub(r"{([^}]+)}", lambda m: str(params.get(m.group(1).split(":")[0], "x")), path)
+    """The route with its path parameters filled. A seed can give one route
+    prefix its own values where routes share a name (``{cid}`` is a
+    conversation, a hub change, a parity candidate or a channel), and a query
+    string: ``params["routes"] = {"/api/parity/": {"cid": 7, "?": "base=1"}}``.
+    The longest matching prefix wins."""
+    own: dict = {}
+    for prefix in sorted((params.get("routes") or {}), key=len):
+        if path.startswith(prefix):
+            own = {**own, **params["routes"][prefix]}
+    values = {**params, **own}
+    url = re.sub(r"{([^}]+)}", lambda m: str(values.get(m.group(1).split(":")[0], "x")), path)
+    return url + ("?" + own["?"] if own.get("?") else "")
 
 
 def measure(n: int, *, only: str = "", runs: int = 1, monkeypatch=None, tmp: Path | None = None,
@@ -161,9 +172,15 @@ def measure(n: int, *, only: str = "", runs: int = 1, monkeypatch=None, tmp: Pat
         ctx = {"admin": admin, "token": token, "monkeypatch": mp}
         params = seed_core(hub, n, ctx)
         mods = list(seeders())
+        params["routes"] = {}
+
+        def merge(more: dict) -> None:
+            params["routes"].update(more.pop("routes", None) or {})
+            params.update(more)
+
         for name, mod in mods:
             try:
-                params.update(mod.seed(hub, n, ctx) or {})
+                merge(mod.seed(hub, n, ctx) or {})
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"{name}.seed: {exc!r}")
         from hubzoid.server import build_app
@@ -177,7 +194,7 @@ def measure(n: int, *, only: str = "", runs: int = 1, monkeypatch=None, tmp: Pat
             for name, mod in mods:
                 if hasattr(mod, "seed_with_client"):
                     try:
-                        params.update(mod.seed_with_client(client, hub, n, ctx) or {})
+                        merge(mod.seed_with_client(client, hub, n, ctx) or {})
                     except Exception as exc:  # noqa: BLE001
                         errors.append(f"{name}.seed_with_client: {exc!r}")
             for route in app.routes:

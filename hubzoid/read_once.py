@@ -89,6 +89,7 @@ def scope() -> Iterator[Scope]:
     if outer is not None and outer.open:
         yield outer
         return
+    install_sql_hook()
     s = Scope()
     token = _scope.set(s)
     try:
