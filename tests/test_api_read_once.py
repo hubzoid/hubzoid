@@ -138,11 +138,13 @@ def test_a_file_is_parsed_again_only_when_it_changes(tmp_path):
 
 # ---- the guard: every GET endpoint -------------------------------------------------
 
-SQL_SLACK = 3     # a background thread's statement can land in a measurement
-FILE_SLACK = 2
+SQL_SLACK = 2
+FILE_SLACK = 2    # a background thread's file read can land in a measurement
 
 # Endpoints whose work grows with the hub on purpose, and why. Keep it short.
 GROWS = {
+    "/api/chat/feedback/export": "reads every rating, 100 to a query",
+    "/api/hubs/{hub_id}/feedback/export": "reads every rating, 100 to a query",
 }
 
 

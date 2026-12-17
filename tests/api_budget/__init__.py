@@ -59,8 +59,12 @@ class Meter:
     def __enter__(self):
         import sqlalchemy as sa
 
+        from hubzoid import read_once
+
         def count(*a, **kw):
-            if self.on:
+            # Only the request's own statements: a background thread (the
+            # scheduler, telemetry, a lifespan task) has no request scope.
+            if self.on and read_once.current() is not None:
                 self.sql += 1
 
         sa.event.listen(sa.engine.Engine, "before_cursor_execute", count)
@@ -186,6 +190,12 @@ def measure(n: int, *, only: str = "", runs: int = 1, monkeypatch=None, tmp: Pat
         from hubzoid.server import build_app
 
         app = build_app()
+        # A seed that read the chat settings before the app registered its
+        # features' sections (search, sharing, feedback) kept a document
+        # without them: start from a fresh read.
+        from hubzoid.chat import config as chat_config
+
+        chat_config._services.clear()
         out: dict = {}
         pattern = re.compile(only) if only else None
         headers = {"Origin": "http://testserver"}
