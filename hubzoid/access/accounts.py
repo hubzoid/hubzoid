@@ -302,7 +302,7 @@ class HubzoidAccounts:
             except Exception:
                 # No link, so no way to set the password: put it back, and a
                 # retry starts again (never "already signs in with a password").
-                self._run(st.set_password_enabled, account_id, False)
+                self._run(st.set_password_enabled, account_id, False, end_sessions=False)
                 raise
         return {"google_linked": any(i.get("provider") == "google" for i in linked),
                 "used": account.get("last_login_at") is not None}

@@ -155,10 +155,13 @@ def facts(hub_dir: Path) -> dict:
 def model_ready(hub_dir: Path, model: str) -> bool | None:
     """Whether the hub's model has its sign-in or key, as ``hubzoid doctor``'s
     ``model.credentials`` finds it: a signed-in Claude Code or Codex, or the
-    provider's key. None when it could not be checked. No model call."""
+    provider's key. None when it could not be checked. No model call, and
+    nothing leaves the machine: Bedrock's check asks AWS, so it is None there."""
     try:
-        from .. import doctor, runtime as runtime_lib
+        from .. import bedrock, doctor, runtime as runtime_lib
 
+        if bedrock.is_bedrock(model):
+            return None
         if runtime_lib.classify(model).engine == "codex":
             return doctor._codex_model(model).status == "ok"
         check = doctor._model(hub_dir, model)
@@ -315,11 +318,11 @@ class HubLoop:
             from . import hub_stopped
 
             self._send_start()
-            with self._start_lock:
+            with self._start_lock:  # queued under it, so a second stop() flushes after it
                 if self._stop_sent:
                     return  # queued already, when the stop signal arrived
+                hub_stopped(self.hub_dir, time.monotonic() - self.started)
                 self._stop_sent = True
-            hub_stopped(self.hub_dir, time.monotonic() - self.started)
         except Exception:  # noqa: BLE001
             pass
 

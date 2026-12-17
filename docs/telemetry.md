@@ -168,7 +168,7 @@ names are never sent.
 | `provider` | The model provider, such as `anthropic` or `openrouter`, from a fixed list |
 | `sign_in`, `mcp_server`, `postgres`, `sandbox`, `slack`, `whatsapp`, `telegram`, `email`, `gateway` | Whether each is turned on |
 | `own_material` | Whether the hub holds knowledge files beyond the starter sample |
-| `model_ready` | Whether the hub's model has its sign-in or key, as `hubzoid doctor`'s `model.credentials` finds it: a signed-in Claude Code or Codex, or the provider's key. No model call is made for it. Absent when it could not be checked. Whether the model then answered is the `check-model` command (see `cli_command`) |
+| `model_ready` | Whether the hub's model has its sign-in or key, as `hubzoid doctor`'s `model.credentials` finds it: a signed-in Claude Code or Codex, or the provider's key. No model call is made for it, and nothing leaves the machine. Absent for a Bedrock model (its check asks AWS) and when it could not be checked. Whether the model then answered is the `check-model` command (see `cli_command`) |
 | `count` | Folded restarts with the same setup only (see above) |
 
 ### `page_opened`

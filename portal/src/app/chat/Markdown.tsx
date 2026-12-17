@@ -305,7 +305,13 @@ const components = memoizeComponents({
   SyntaxHighlighter,
 });
 
-const remarkPlugins = [remarkGfm, remarkMath, remarkCitations];
+// Math needs $$…$$: a single $ is money far more often ("$500 … $650"), and
+// reading it as a formula drew prices as italic math with the spaces dropped.
+const remarkPlugins: NonNullable<ComponentPropsWithoutRef<typeof MarkdownTextPrimitive>["remarkPlugins"]> = [
+  remarkGfm,
+  [remarkMath, { singleDollarTextMath: false }],
+  remarkCitations,
+];
 // KaTeX never runs commands that fetch or link (trust off), and shows a bad
 // formula as its source instead of failing the message.
 const rehypePlugins: NonNullable<ComponentPropsWithoutRef<typeof MarkdownTextPrimitive>["rehypePlugins"]> = [

@@ -570,7 +570,7 @@ def test_a_google_only_account_never_signs_in_or_links_with_another_provider(hub
     from hubzoid.access.service import SIGN_IN_PREFIX
 
     monkeypatch.setenv("OAUTH_MERGE_ACCOUNTS_BY_EMAIL", "true")
-    user = existing(hub)
+    user = existing(hub, password_enabled=False)
     store_for(hub).set_metadata(SIGN_IN_PREFIX + "ana@example.com", "google")
     assert error_of(sign_in(client(hub))) == "google_only"          # no attach by email
     assert users.store(hub).find_identity(idp.issuer, "user-1") is None
@@ -584,3 +584,34 @@ def test_a_google_only_account_never_signs_in_or_links_with_another_provider(hub
     assert exc.value.code == "google_only"
     store_for(hub).set_metadata(SIGN_IN_PREFIX + "ana@example.com", "password")  # switched back
     assert sign_in(client(hub)).headers["location"] == "/c/abc"
+
+
+def test_google_only_fails_closed_and_belongs_to_the_account_not_the_email(hub, idp, monkeypatch):
+    """A Google-only setting that can't be read refuses the other provider
+    instead of letting it in. A marker left by a deleted account doesn't bind
+    a new account with the email: deleting clears it, and a password account
+    never counts as Google only."""
+    from hubzoid.access import store_for
+    from hubzoid.access.service import SIGN_IN_PREFIX
+
+    monkeypatch.setenv("OAUTH_MERGE_ACCOUNTS_BY_EMAIL", "true")
+    user = existing(hub, password_enabled=False)
+    gs = store_for(hub)
+    gs.set_metadata(SIGN_IN_PREFIX + "ana@example.com", "google")
+
+    def broken(self, key, default=None):
+        raise RuntimeError("store down")
+
+    with monkeypatch.context() as m:
+        m.setattr(type(gs), "metadata", broken)
+        with pytest.raises(oidc.SignInRefused) as exc:
+            oidc.google_only(hub, user)
+        assert exc.value.code == "unavailable"
+        assert error_of(sign_in(client(hub))) == "unavailable"
+    assert users.store(hub).find_identity(idp.issuer, "user-1") is None
+
+    assert users.delete(hub, user["id"])
+    assert gs.metadata(SIGN_IN_PREFIX + "ana@example.com") is None  # forgotten with the account
+    gs.set_metadata(SIGN_IN_PREFIX + "ana@example.com", "google")   # a marker left behind anyway
+    again = existing(hub)                                            # a password account
+    assert oidc.google_only(hub, again) is False

@@ -398,11 +398,44 @@ def test_google_only_is_refused_with_another_sign_in_linked_or_passwords_off(hub
     monkeypatch.delenv("ENABLE_PASSWORD_AUTH")
     from hubzoid.access import accounts as accountlib
 
+    di = users.find_by_email(hub, "di@example.com")
+    sessions.create_session(hub, di, method="oidc")  # signed in with Google meanwhile
     monkeypatch.setattr(accountlib.HubzoidAccounts, "issue_link",
                         lambda self, *a, **k: (_ for _ in ()).throw(RuntimeError("store down")))
     with pytest.raises(Exception):
         service.set_sign_in(actor(), "di@example.com", "password")
     assert not users.find_by_email(hub, "di@example.com")["password_enabled"]  # put back: a retry starts again
+    assert live_sessions(hub, di["id"]) == 1  # nothing they sign in with changed, so they stay signed in
+
+
+def test_google_only_is_never_set_without_its_enforcement(hub, owner, monkeypatch):
+    """Google sign-in only is recorded before the switch (and when creating),
+    and a failed record changes nothing: the switch never stands unenforced."""
+    from hubzoid.access import store as storelib
+    from hubzoid.access.service import SIGN_IN_PREFIX
+
+    service = AccessService(hub)
+    _google(monkeypatch)
+    service.create_account(actor(), email="ed@example.com", name="Ed", grants=[])
+    real = storelib.GrantStore.set_metadata
+
+    def refuse_sign_in(self, key, value):
+        if key.startswith(SIGN_IN_PREFIX):
+            raise RuntimeError("store down")
+        return real(self, key, value)
+
+    with monkeypatch.context() as m:
+        m.setattr(storelib.GrantStore, "set_metadata", refuse_sign_in)
+        with pytest.raises(Denied) as exc:
+            service.set_sign_in(actor(), "ed@example.com", "google")
+        assert exc.value.status == 503 and exc.value.code == "unavailable"
+        assert users.find_by_email(hub, "ed@example.com")["password_enabled"]  # still a password account
+        with pytest.raises(Denied) as exc:
+            service.create_account(actor(), email="fi@example.com", name="Fi", grants=[], sign_in="google")
+        assert exc.value.code == "unavailable"
+        assert users.find_by_email(hub, "fi@example.com") is None  # removed, so a retry creates it
+    assert service.set_sign_in(actor(), "ed@example.com", "google")["changed"]
+    assert store_for(hub).metadata(SIGN_IN_PREFIX + "ed@example.com") == "google"
 
 
 def test_approve_role_and_delete(hub, owner):

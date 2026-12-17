@@ -371,11 +371,15 @@ class UserStore:
                 self._revoke(conn, user_id, now, credentials=True)
         return True
 
-    def set_password_enabled(self, user_id: str, enabled: bool) -> None:
+    def set_password_enabled(self, user_id: str, enabled: bool, *, end_sessions: bool = True) -> None:
         """Turn password sign-in on or off. Off also clears the password, ends
         every session, moves the credential counter (API keys and MCP grants
         stop working) and cancels unused one-time links, as a reset does. On
-        sets no password: a one-time link does (``links``)."""
+        sets no password: a one-time link does (``links``).
+
+        ``end_sessions=False`` only undoes an "on" that set no password yet
+        (``AccountDirectory.set_sign_in`` when its link fails): the person's
+        sessions and keys stay, since nothing they sign in with changed."""
         if self._managed(user_id):
             raise InvalidAccount("This account signs in through the company directory, so "
                                  "the directory decides how it signs in.")
@@ -385,8 +389,9 @@ class UserStore:
                 values["password_hash"] = None
             if not self._update(conn, user_id, **values):
                 raise KeyError(user_id)
-            if not enabled:
+            if not enabled and end_sessions:
                 self._revoke(conn, user_id, time.time(), credentials=True)
+            if not enabled:
                 conn.execute(links.delete().where(links.c.user_id == str(user_id),
                                                   links.c.used_at.is_(None)))
 
@@ -618,10 +623,26 @@ def delete(hub_dir: Path, user_id: str) -> bool:
     conversations) and its personal connection tokens when the connections
     part is installed."""
     st = store(hub_dir)
+    email = (st.get(user_id) or {}).get("email")
     done = st.delete(user_id)
     if done:
         _drop_connector_tokens(Path(hub_dir), str(user_id))
+        if email:
+            _forget_sign_in(Path(hub_dir), email)
     return done
+
+
+def _forget_sign_in(hub_dir: Path, email: str) -> None:
+    """Drop how a deleted account signed in (``sign_in:<email>``), so a new
+    account with the email doesn't inherit Google sign-in only."""
+    try:
+        from ..access import store_for
+        from ..access.service import SIGN_IN_PREFIX
+        from ..access.store import normalize
+
+        store_for(hub_dir).clear_metadata(SIGN_IN_PREFIX + normalize(email))
+    except Exception:  # noqa: BLE001 - a password account ignores it (auth.oidc.google_only)
+        log.warning("account delete: how the account signed in could not be cleared")
 
 
 def revoke_credentials(hub_dir: Path, user_id: str, *, except_token: str | None = None) -> int:

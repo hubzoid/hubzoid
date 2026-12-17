@@ -45,6 +45,11 @@ log = logging.getLogger("hubzoid.supervisor")
 
 ENV_PID = "HUBZOID_SUPERVISOR_PID"
 GRACE_SECONDS = 120.0
+#: When the whole deployment stops (Ctrl+C, SIGTERM), the running work a hub
+#: is given before its bridge is asked to stop. The bridge then closes what
+#: is still open (an idle web app stream) after its own graceful-shutdown
+#: timeout (`hubzoid.cli.BRIDGE_SHUTDOWN_SECONDS`).
+SHUTDOWN_GRACE_SECONDS = 15.0
 BACKOFF_MAX = 60.0
 FAIL_LIMIT = 5
 FAIL_WINDOW = 600.0
@@ -465,6 +470,16 @@ class Supervisor:
         stop_procs(unit.procs[:1])
         unit.procs = []
 
+    def _shut_unit(self, unit: Unit) -> None:
+        """A hub's part of `shutdown`: running work is drained as for a stop
+        (at most ``SHUTDOWN_GRACE_SECONDS``), then every process stops."""
+        try:
+            if unit.procs and any(p is not None and p.poll() is None for p in unit.procs):
+                self._drain(unit, SHUTDOWN_GRACE_SECONDS)
+        except Exception:  # noqa: BLE001 - the stop goes ahead either way
+            log.warning("%s: could not drain before stopping", unit.name)
+        stop_procs(unit.procs)
+
     @staticmethod
     def _external(unit: Unit) -> dict:
         return {"ok": False, "hub": unit.name, "state": unit.state,
@@ -759,7 +774,7 @@ class Supervisor:
                 pass
         hubs = [u for u in self.units.values() if u.kind != "edge"]
         edges = [u for u in self.units.values() if u.kind == "edge"]
-        threads = [threading.Thread(target=stop_procs, args=(u.procs,), daemon=True) for u in hubs]
+        threads = [threading.Thread(target=self._shut_unit, args=(u,), daemon=True) for u in hubs]
         for t in threads:
             t.start()
         for t in threads:

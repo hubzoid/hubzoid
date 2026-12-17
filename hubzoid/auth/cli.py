@@ -174,6 +174,7 @@ def create(
 ) -> None:
     """Create an account, optionally an Administrator or the deployment's owner."""
     from ..access import store_for
+    from ..access.service import SIGN_IN_PREFIX
     from ..access.store import MANAGE_ACCESS, ORG, USE_HUB
     from . import links, oidc, users
 
@@ -206,6 +207,15 @@ def create(
     except users.InvalidAccount as exc:
         _fail(exc.message, 2)
     secret = None  # noqa: F841 — not kept past the hash
+    # How it signs in, as the Console records it: Google sign-in only is then
+    # enforced against other providers (auth.oidc.google_only).
+    try:
+        gs.set_metadata(SIGN_IN_PREFIX + email, "google" if google_only else "password")
+    except Exception:  # noqa: BLE001
+        if google_only:
+            st.purge(user["id"])
+            _fail("Google sign-in only could not be saved, so the account was not created. "
+                  "Try again.")
     operator = _operator()
     recorded = (gs.identity(email) or {}).get("owui_id")
     replaced = bool(recorded and recorded != user["id"])

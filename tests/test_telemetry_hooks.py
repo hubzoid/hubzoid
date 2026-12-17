@@ -74,6 +74,9 @@ def test_hub_facts_say_whether_the_model_has_its_sign_in(hub, monkeypatch):
     telemetry._cache.clear()  # the hub's model is kept a minute
     monkeypatch.setattr(doctor, "_codex_model", lambda model: doctor.Check("model.credentials", "ok", "x"))
     assert hub_lib.facts(hub)["model_ready"] is True
+    # Bedrock's check asks AWS: `telemetry show` and hub_started never do.
+    monkeypatch.setattr(doctor, "_model", lambda hub, model: (_ for _ in ()).throw(AssertionError("asked AWS")))
+    assert hub_lib.model_ready(hub, "bedrock/anthropic.claude-sonnet-4-5") is None
 
 
 def test_daily_summary_counts_in_sql(hub):

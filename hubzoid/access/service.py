@@ -882,7 +882,15 @@ class AccessService:
                          "The chat app created an unexpected account and it could not be removed. "
                          f"Check the account for {email} in the chat app.")
         account = dict(subject=email, name=name, sign_in=sign_in)
-        self._record_sign_in(email, sign_in)
+        try:
+            self._record_sign_in(email, sign_in, strict=sign_in == "google")
+        except Denied:
+            if self._remove_new(directory, created):
+                raise
+            raise Denied(502, "partial",
+                         f"The account for {email} was created without access, but Google sign-in "
+                         "only could not be saved and the account could not be removed. Delete it "
+                         "in Settings > People and try again.", extra=dict(subject=email))
         try:
             revision = self._bind_with_grants(actor, email, created, name, by_hub,
                                               replace=replace, request_id=request_id)
@@ -1041,15 +1049,22 @@ class AccessService:
         except (AccountError, Denied):
             return False  # unknown: treat the binding as current (the safer refusal)
 
-    def _record_sign_in(self, email: str, sign_in: str) -> None:
-        """Remember how the Console created this account, so a Google-only
-        account's password is shown as managed through Google. Best effort: the
-        account exists either way, and a missing marker only means the Console
-        offers a password reset it would otherwise explain away."""
+    def _record_sign_in(self, email: str, sign_in: str, *, strict: bool = False) -> None:
+        """Remember how this account signs in, so a Google-only account's
+        password is shown as managed through Google and no other provider signs
+        it in (`auth.oidc.google_only`). Best effort for "password": a missing
+        marker only means the Console offers a reset it would otherwise explain
+        away. ``strict`` (Google only) refuses with 503 instead, since without
+        the marker the restriction isn't enforced."""
         try:
             self.store.set_metadata(SIGN_IN_PREFIX + normalize(email), sign_in)
         except Exception:  # noqa: BLE001
-            log.warning("account create: how the account signs in could not be recorded")
+            if strict:
+                log.error("account sign-in: Google sign-in only could not be recorded")
+                raise Denied(503, "unavailable",
+                             "How this account signs in could not be saved, so nothing was "
+                             "changed. Try again.")
+            log.warning("account sign-in: how the account signs in could not be recorded")
 
     def _remove_new(self, directory, created: dict) -> bool:
         try:
@@ -1207,7 +1222,8 @@ class AccessService:
             self._refuse_other_sign_in(identity["owui_id"])
         if current == sign_in:
             if sign_in == "google":
-                self._record_sign_in(email, sign_in)  # enforced from now on (auth.oidc.google_only)
+                # Enforced from now on (auth.oidc.google_only).
+                self._record_sign_in(email, sign_in, strict=True)
             return dict(subject=email, sign_in=sign_in, changed=False)
         if sign_in == "google":
             self._check_google(email)
@@ -1216,9 +1232,21 @@ class AccessService:
                          "Password sign-in is turned off on this deployment (ENABLE_LOGIN_FORM or "
                          "ENABLE_PASSWORD_AUTH), so a password link would not work. Turn it on first.")
         who = actor.subject if isinstance(actor, Actor) else actor
-        result = self._directory_call(directory.set_sign_in, identity["owui_id"], sign_in,
-                                      created_by=who)
-        self._record_sign_in(email, sign_in)
+        if sign_in == "google":
+            # Recorded first, so the switch never stands without its
+            # enforcement. While the password is still on the marker restricts
+            # nothing (auth.oidc.google_only), and a failed switch puts it back.
+            self._record_sign_in(email, sign_in, strict=True)
+            try:
+                result = self._directory_call(directory.set_sign_in, identity["owui_id"], sign_in,
+                                              created_by=who)
+            except Exception:
+                self._record_sign_in(email, "password")
+                raise
+        else:
+            result = self._directory_call(directory.set_sign_in, identity["owui_id"], sign_in,
+                                          created_by=who)
+            self._record_sign_in(email, sign_in)
         self._audit(actor, "account_sign_in_changed", subject=email, hub=ORG)
         out = dict(subject=email, sign_in=sign_in, changed=True)
         if sign_in == "google":
