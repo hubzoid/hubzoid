@@ -5,6 +5,35 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+### Fixed
+- **Learning limits in a multi-hub deployment** (hubzoid#201): the `learning:`
+  block is read from the deployment's `hubzoid.yaml`, and `learning.hubs.<hub>`
+  overrides it for one hub. A single hub is unchanged. See docs/learnings.md.
+- **A Dreaming run no longer stays "Running" forever** when it was cut off by
+  a restart (HUB-216): a run older than 30 minutes is marked as interrupted,
+  also when Dreaming's schedule is off.
+- **The Learnings page** tags Retire and Edit rows instead of starting their
+  titles with "Retire:" and "Edit:", cuts long titles at a word with the full
+  title on hover, and Dreaming says "Schedule off · a run is in progress"
+  instead of "Off" and "Running".
+- **`hubzoid telemetry status`** answers when the home folder, the config
+  folder, the install id or the current folder can't be read.
+
+### Changed
+- **Telemetry** (docs/telemetry.md):
+  - A failed command carries `error_type` and `error_where` also when it only
+    exits with a code. A failed eval run counts its cases' errors by class and
+    Hubzoid location (`case_errors`), never their messages.
+  - `installed` and the other milestones are kept as sent only once the
+    destination accepts them.
+  - `first_answer` also counts an eval case that answered, an MCP tool answer
+    and `hubzoid test`.
+  - A hub stopped in its first seconds sends `hub_started` before
+    `hub_stopped`.
+  - `model` is a coarse family (`claude-sonnet-4`, `gpt-5-mini`, …) with the
+    provider taken from the LiteLLM prefix, and `hosting` is always set.
+  - `GITHUB_ACTIONS` turns telemetry off, as `CI` does.
+
 ## [2.2.4]
 
 Bug and first-run fixes since 2.2.3. The eval judge works on Claude, the
