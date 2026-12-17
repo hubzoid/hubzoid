@@ -147,6 +147,17 @@ def load(path: Path) -> DeployFile:
         if not (folder / "AGENTS.md").is_file():
             raise _fail(loaded, f"/hubs/{i}", f"{out.hubs[i]} is not a hub folder (no AGENTS.md). Hub folders "
                                               f"are relative to {FILE}, for example hubs/{Path(out.hubs[i]).name}.")
+    per_hub = (data.get("learning") or {}).get("hubs")
+    if per_hub is not None:
+        if not isinstance(per_hub, dict):
+            raise _fail(loaded, "/learning/hubs", "learning.hubs maps a hub folder from hubs to its own "
+                                                  "learning settings.")
+        listed = set(out.hub_dirs()) or {path.parent}
+        for name, block in per_hub.items():
+            if not isinstance(name, str) or (path.parent / name.strip()).resolve() not in listed:
+                raise _fail(loaded, f"/learning/hubs/{name}", f"{name} is not one of the hubs listed in hubs.")
+            if block is not None and not isinstance(block, dict):
+                raise _fail(loaded, f"/learning/hubs/{name}", f"learning.hubs.{name} is a block of settings.")
     for key in ("brand", "chat", "diagnostics", "apps"):
         value = data.get(key)
         if value is not None and not isinstance(value, dict):

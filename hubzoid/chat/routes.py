@@ -54,16 +54,6 @@ def _max_files() -> int:
         return 10
 
 
-async def _body(request: Request) -> dict:
-    try:
-        body = await request.json()
-    except Exception as exc:  # noqa: BLE001
-        raise error(400, "invalid_json", "The request body is not valid JSON.") from exc
-    if not isinstance(body, dict):
-        raise error(400, "invalid_json", "The request body must be a JSON object.")
-    return body
-
-
 def _store_error(exc: StoreError):
     return error(409 if isinstance(exc, IdConflict) else 400, exc.code, exc.message)
 

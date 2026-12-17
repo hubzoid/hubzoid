@@ -187,6 +187,37 @@ def test_only_someone_who_can_still_use_the_agent_lets_work_go_on(hub):
     assert blocked.value.code == "no_access"
 
 
+def test_the_list_checks_the_persons_access_once_per_request(hub):
+    """Whether the person can still use the agent is the same for every request
+    in the list: read once, so the list costs the same for 3 or 30 requests.
+    A change in the same request is seen."""
+    from hubzoid import read_once
+    from hubzoid.access import store_for
+    from tests.api_budget import Meter
+
+    read_once.install_sql_hook()   # as the app does: a write empties the request's answers
+    (hub / "hitl.yaml").write_text(RULES + "approvers: [ben@example.org]\n")
+
+    def cost(n):
+        while len(service.list_for(hub, hub.name, "u_ben", "ben@example.org", limit=100)) < n:
+            service.check(hub, hub.name, caller(conversation_id=str(uuid.uuid4())), tool="reserve_stock",
+                          arguments={"n": 1})
+        with read_once.scope(), Meter() as m:
+            m.start()
+            items = service.list_for(hub, hub.name, "u_ben", "ben@example.org", limit=100)
+            return items, m.stop()[0]
+
+    _items, few = cost(3)
+    items, many = cost(30)
+    assert few == many and len(items) == 30
+    assert all("approve" in r["allowed_actions"] for r in items)
+    with read_once.scope():
+        service.list_for(hub, hub.name, "u_ben", "ben@example.org")
+        store_for(hub).revoke("ben@example.org", hub.name, "use_hub", actor="test")
+        assert {tuple(r["allowed_actions"]) for r in service.list_for(hub, hub.name, "u_ben", "ben@example.org")} \
+            == {("reject",)}
+
+
 from hypothesis import HealthCheck, example, given, settings  # noqa: E402
 from hypothesis import strategies as hs  # noqa: E402
 

@@ -34,9 +34,12 @@ DISTROS = ("ubuntu", "debian", "alpine", "fedora", "rhel", "centos", "amzn", "ar
            "opensuse", "opensuse-leap", "nixos", "wolfi", "chainguard")
 INSTALL_METHODS = ("pip", "uv", "pipx", "uv_tool", "poetry", "conda", "editable")
 HOSTINGS = ("railway", "render", "fly", "heroku", "cloud_run", "ecs", "lambda", "azure_app_service",
-            "kubernetes", "github_codespaces", "gitpod", "github_actions")
+            "kubernetes", "github_codespaces", "gitpod", "github_actions",
+            # No provider marker: another CI service, a container, a laptop or desktop
+            "ci", "docker", "local")
 CALLERS = ("claude_code", "codex", "cursor", "vscode", "terminal")
 STOP_REASONS = ("stopped",)
+CASE_STAGES = ("case", "judge")
 
 # Field kinds: ("enum", values) · "bool" · "count" · "seconds" · "uuid" · "version"
 # · "day" · "code_location" · "check_ids" (doctor check ids such as ``hub.agents_md``:
@@ -120,7 +123,10 @@ EVENTS: dict[str, dict[str, object]] = {
         "cases": "count",
         "cases_failed": "count",
         "cases_errored": "count",
+        "cases_answered": "count",
         "judge_errors": "count",
+        "case_errors": ("list", {"stage": ("enum", CASE_STAGES), "error_type": "error_type",
+                                 "error_where": "code_location", "count": "count"}),
         **FOLD,
     },
     "hub_stopped": {
@@ -159,7 +165,6 @@ _NAME = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 _ERROR = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _WHERE = re.compile(r"^hubzoid(\.[a-z_][a-z0-9_]*){0,8}:[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _MAX_SECONDS = 366 * 24 * 3600  # a day's folded total can pass a week
-_MODEL = re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,79}$")  # only ids from the public table pass
 _MAX_COUNT = 10_000_000
 _MAX_LIST = 50
 # Every doctor check id Hubzoid's code defines (hubzoid/doctor.py; a test keeps
@@ -248,11 +253,7 @@ def _value(kind, value):
         text = str(value)
         return text if _ERROR.match(text) else "other"
     if kind == "model":
-        text = str(value).strip().lower()
-        if text in ("claude-local", "codex-local", "other"):
-            return text
-        known = _known_model(text) if _MODEL.match(text.replace("/", "-")) else None
-        return known if known and _MODEL.match(known) else "other"
+        return model_family(value)
     return None
 
 
@@ -339,74 +340,65 @@ def runtime_of(model_setting: str | None) -> str | None:
 
 
 def resolve_model(raw: str | None) -> tuple[str | None, str | None]:
-    """(provider, model) for a model id. The model is kept only when it is a
-    known public id (LiteLLM's price table, or claude-local and codex-local).
-    A model a person named by hand (a custom deployment, say) becomes
-    "other". Reads LiteLLM's table, so call it off the hot path."""
+    """(provider, model family) for a model id, such as ("openrouter",
+    "claude-sonnet-4") for openrouter/anthropic/claude-sonnet-4.5. The
+    provider is LiteLLM's prefix when it is one we list; a bare Claude or GPT
+    id is anthropic or openai, as LiteLLM routes it. The family comes from
+    fixed words and version digits only (``model_family``), so a custom
+    deployment or fine-tune name never leaves."""
     if not raw:
         return None, None
     low = str(raw).strip().lower()
     if low in ("claude-local", "codex-local"):
         return ("anthropic" if low == "claude-local" else "openai"), low
+    if low.startswith("litellm/"):  # the Agents SDK's own prefix
+        low = low[len("litellm/"):]
+    family = model_family(low)
     prefix = low.split("/", 1)[0] if "/" in low else None
-    known = _known_model(low)
-    provider = prefix if prefix in PROVIDERS else (_provider_of(known) if known else None)
-    if provider is None and known and known.startswith("claude"):
-        provider = "anthropic"
-    return provider, (known or "other")
+    if prefix in PROVIDERS:
+        return prefix, family
+    if family.startswith("claude"):
+        return "anthropic", family
+    if family.startswith(("gpt-", "o1", "o3", "o4")):
+        return "openai", family
+    return None, family
 
 
-def _known_model(raw: str) -> str | None:
-    raw = raw.lower()
-    candidates = [raw]
-    if "/" in raw:
-        candidates += [raw.split("/", 1)[1], raw.rsplit("/", 1)[1]]
-    table = _model_table()
-    for name in candidates:
-        # OpenRouter dots a version the table dashes (claude-haiku-4.5 is
-        # claude-haiku-4-5); keep the spelling the person used.
-        if name in table or _dashed(name) in table:
-            return name
-    return None
+# Coarse model families: a fixed word, plus version digits where the name has
+# them. Checked in order against the id's last part (and a Bedrock id's dotted
+# name), never echoing anything else of it.
+_CLAUDE = re.compile(r"claude-(?:(\d)(?:[.-]\d)?-)?(opus|sonnet|haiku)(?:-(\d)(?=[.-]|$))?")
+_GPT = re.compile(r"(?<![a-z0-9])gpt-?(\d(?:\.\d)?)(o)?(?:-(mini|nano|pro|turbo))?(?![a-z0-9.])")
+_O_SERIES = re.compile(r"(?<![a-z0-9])(o[1-9])(?:-(mini|pro))?(?![a-z0-9])")
+_GEMINI = re.compile(r"gemini-(\d(?:\.\d)?)-(flash-lite|flash|pro)")
+_WORDS = ("gpt-oss", "claude", "gemini", "gemma", "llama", "mixtral", "codestral", "devstral", "magistral",
+          "ministral", "mistral", "qwen", "deepseek", "grok", "kimi", "glm", "minimax", "command", "nova",
+          "titan", "jamba", "sonar", "phi")
+_WORD = re.compile(r"(?<![a-z])(" + "|".join(re.escape(w) for w in _WORDS) + r")")
 
 
-def _dashed(model: str) -> str:
-    return re.sub(r"(?<=\d)\.(?=\d)", "-", model)
-
-
-def _provider_of(model: str) -> str | None:
-    table = _model_table()
-    entry = table.get(model) or table.get(_dashed(model)) or {}
-    provider = str(entry.get("litellm_provider") or "").lower()
-    return provider if provider in PROVIDERS else None
-
-
-_TABLE: dict | None = None
-
-
-def _model_table() -> dict:
-    """The public model list LiteLLM ships as a file
-    (model_prices_and_context_window_backup.json), lower-cased. Read from the
-    file, never from LiteLLM's live registry, which also holds models a
-    person registered by hand. Not importing LiteLLM keeps the CLI light.
-    Empty when the file is missing."""
-    global _TABLE
-    if _TABLE is None:
-        table: dict = {}
-        try:
-            import importlib.util
-            import json
-            from pathlib import Path
-
-            spec = importlib.util.find_spec("litellm")
-            for folder in (spec.submodule_search_locations or []) if spec else []:
-                path = Path(folder) / "model_prices_and_context_window_backup.json"
-                if path.is_file():
-                    data = json.loads(path.read_text())
-                    table = {str(k).lower(): v for k, v in data.items()
-                             if isinstance(v, dict) and k != "sample_spec"}
-                    break
-        except Exception:  # noqa: BLE001
-            table = {}
-        _TABLE = table
-    return _TABLE
+def model_family(raw) -> str:
+    """The coarse family of a model id: ``claude-sonnet-4``, ``gpt-5-mini``,
+    ``o3``, ``gemini-2.5-flash``, ``llama``, ``claude-local``... Anything
+    else is ``other``. Built only from the words and digits above, so the
+    result never holds a custom name."""
+    text = str(raw or "").strip().lower()
+    if text in ("claude-local", "codex-local"):
+        return text
+    name = text.rsplit("/", 1)[-1][:120]
+    found = _CLAUDE.search(name)
+    if found:
+        major = found.group(3) or found.group(1)
+        return f"claude-{found.group(2)}" + (f"-{major}" if major else "")
+    if "gpt-oss" not in name:
+        found = _GPT.search(name)
+        if found:
+            return f"gpt-{found.group(1)}{found.group(2) or ''}" + (f"-{found.group(3)}" if found.group(3) else "")
+    found = _O_SERIES.search(name)
+    if found:
+        return found.group(1) + (f"-{found.group(2)}" if found.group(2) else "")
+    found = _GEMINI.search(name)
+    if found:
+        return f"gemini-{found.group(1)}-{found.group(2)}"
+    found = _WORD.search(name)
+    return found.group(1) if found else "other"

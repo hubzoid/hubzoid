@@ -34,6 +34,7 @@ from ..chat.common import db
 from ..chat.engine_routes import read_json
 from ..control.http import error
 from . import log as activity, publisher, service, settings as switches
+from .checks import clip
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ def _first_line(text) -> str:
     for line in str(text or "").splitlines():
         line = line.strip().lstrip("#-*0123456789. ").strip()
         if line:
-            return line[:80]
+            return clip(line, 80)
     return ""
 
 
@@ -212,7 +213,7 @@ def mount(app: FastAPI, ctx) -> None:
         try:
             ch = await db(service.suggest, hub_dir, actor=email, via="api" if not _human(request, user) else "app",
                           path=path, kind=str(body.get("kind") or ("correct" if body.get("replace") else "add")),
-                          title=str(body.get("title") or body.get("topic") or _first_line(body.get("text")))[:300],
+                          title=clip(str(body.get("title") or body.get("topic") or _first_line(body.get("text")))),
                           find_text=body.get("replace"), new_text=body.get("text"), why=body.get("why"),
                           present=_human(request, user), origin="own_words" if _human(request, user) else "unknown",
                           credential=_cred(user))

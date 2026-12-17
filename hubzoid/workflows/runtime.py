@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .. import db
+from ..read_once import per_file
 from . import context
 
 log = logging.getLogger("hubzoid.workflows")
@@ -586,6 +587,23 @@ def _run_inputs(chat: dict, env: dict):
     return inputs_lib.validate(model, data, max_bytes=chat["max_input_bytes"])
 
 
+def _missing_package(exc: ModuleNotFoundError, fn: Callable) -> ModuleNotFoundError:
+    """A step's own import of a package that isn't installed where the hub
+    runs (a hosted pip install has only Hubzoid's): the same error, naming the
+    workflow, the package and the fix. A missing Hubzoid module is left as is."""
+    package = (exc.name or "").split(".")[0]
+    if not package or package == "hubzoid" or getattr(exc, "_hubzoid_named", False):
+        return exc
+    ctx = context._run.get()
+    where = f"Workflow {ctx.workflow!r}" if ctx and ctx.workflow else "This workflow"
+    named = ModuleNotFoundError(
+        f"{where} needs the Python package {package!r} (step {fn.__name__}), and it is not installed "
+        f"where this hub runs. Add it to the hub's requirements.txt and install it, then run the workflow "
+        f"again. ({exc})", name=exc.name)
+    named._hubzoid_named = True
+    return named
+
+
 def step(fn: Callable | None = None, *, max_attempts: int = 1):
     """A durable step for the author's own side effects (posting, emailing).
     At-least-once — make it idempotent. Opt into retries with
@@ -610,12 +628,18 @@ def step(fn: Callable | None = None, *, max_attempts: int = 1):
             @wraps(f)
             async def checked(*args, **kwargs):
                 check()
-                return await f(*args, **kwargs)
+                try:
+                    return await f(*args, **kwargs)
+                except ModuleNotFoundError as exc:
+                    raise _missing_package(exc, f) from exc
         else:
             @wraps(f)
             def checked(*args, **kwargs):
                 check()
-                return f(*args, **kwargs)
+                try:
+                    return f(*args, **kwargs)
+                except ModuleNotFoundError as exc:
+                    raise _missing_package(exc, f) from exc
         if max_attempts and max_attempts > 1:
             # Out of attempts, the workflow sees the step's own last error
             # (a TimeoutError stays a TimeoutError), not DBOS's wrapper.
@@ -1086,6 +1110,14 @@ def start_run(name: str, envelope: dict, *, workflow_id: str | None = None):
     return _DBOS.enqueue_workflow_with_options(options, _HUB_NAME, None, dict(envelope))
 
 
+@per_file
+def _file_digest(path: Path) -> bytes:
+    """A workflow file's content digest, read again only when the file changes."""
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).digest()
+
+
 def load_definitions(hub_dir) -> list[WorkflowDef]:
     """The hub's workflow declarations with their input models, without the
     engine: each workflow file is imported in a mode where `@workflow` only
@@ -1106,7 +1138,7 @@ def load_definitions(hub_dir) -> list[WorkflowDef]:
 
     digest = hashlib.sha256()
     for py in files:
-        digest.update(str(py).encode() + b"\0" + py.read_bytes() + b"\0")
+        digest.update(str(py).encode() + b"\0" + _file_digest(py) + b"\0")
     cache_key = str(Path(hub_dir).resolve())
     with _def_lock:
         cached = _DEF_CACHE.get(cache_key)
@@ -1488,10 +1520,31 @@ def load_workflows(hub_dir) -> int:
                 sys.modules[mod_name] = module
                 try:
                     spec.loader.exec_module(module)
+                except ModuleNotFoundError as exc:
+                    named = _missing_package_at_load(exc, wf_dir.name, py.name)
+                    log.error("workflows: failed to load %s: %s", py, named)
+                    if named is exc:
+                        raise
+                    raise named from exc
                 except Exception:
                     log.exception("workflows: failed to load %s", py)
                     raise
     return len(_REGISTRY) - before
+
+
+def _missing_package_at_load(exc: ModuleNotFoundError, workflow: str, file: str) -> ModuleNotFoundError:
+    """A workflow file's own top-level import of a package that isn't
+    installed where the hub runs: the same error, naming the workflow, the
+    package and the fix. A missing Hubzoid module is left as is."""
+    package = (exc.name or "").split(".")[0]
+    if not package or package == "hubzoid" or getattr(exc, "_hubzoid_named", False):
+        return exc
+    named = ModuleNotFoundError(
+        f"Workflow {workflow!r} needs the Python package {package!r} (imported by workflows/{workflow}/{file}), "
+        f"and it is not installed where this hub runs. Add it to the hub's requirements.txt and install it, "
+        f"then start the hub again. ({exc})", name=exc.name)
+    named._hubzoid_named = True
+    return named
 
 
 def enqueue_options(wf, event=None, partition: str | None = None):

@@ -72,11 +72,13 @@ class Collector:
 def home(tmp_path, monkeypatch):
     """An empty config folder, no off switch set, and a fresh process state."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    for key in ("HUBZOID_TELEMETRY", "DO_NOT_TRACK", "CI", "HUBZOID_TELEMETRY_URL",
+    for key in ("HUBZOID_TELEMETRY", "DO_NOT_TRACK", "CI", "GITHUB_ACTIONS", "HUBZOID_TELEMETRY_URL",
                 "HUBZOID_TELEMETRY_KEY", "HUBZOID_TELEMETRY_TAG", "HUBZOID_DATA_DIR", "HUBZOID_AUTH"):
         monkeypatch.delenv(key, raising=False)
     sender.reset()
     telemetry._claimed.clear()
+    telemetry._answered.clear()
+    telemetry._pending.clear()
     telemetry._cache.clear()
     fold.reset()
     yield tmp_path
@@ -105,6 +107,9 @@ def collector(home, monkeypatch):
     ({"HUBZOID_TELEMETRY": "nonsense"}, "on"),
     ({"CI": "true"}, "off"),
     ({"CI": "true", "HUBZOID_TELEMETRY_URL": "http://127.0.0.1:9"}, "on"),
+    ({"GITHUB_ACTIONS": "true"}, "off"),
+    ({"GITHUB_ACTIONS": "true", "HUBZOID_TELEMETRY_URL": "http://127.0.0.1:9"}, "on"),
+    ({"CI": "false"}, "on"),
 ])
 def test_switch_order(values, mode, monkeypatch):
     monkeypatch.setattr(switch, "_under_pytest", lambda: False)
@@ -153,16 +158,26 @@ def test_clean_turns_odd_values_into_other():
     assert out == {"agents": 0, "connectors": 10_000_000}
 
 
-def test_models_from_the_public_list_only():
+def test_models_as_coarse_families():
+    """LiteLLM ids become a provider and a family built from fixed words and
+    version digits, with no table lookup. A custom name never leaves."""
     assert schema.resolve_model("claude-local") == ("anthropic", "claude-local")
-    provider, model = schema.resolve_model("openrouter/anthropic/claude-haiku-4.5")
-    assert provider == "openrouter" and model != "other"
-    assert schema.resolve_model("openai/" + SECRETS[4])[1] == "other"
-    assert schema.resolve_model("my-company/llama-finetune-v3")[1] == "other"
+    for raw, want in (("openai/gpt-5-mini", ("openai", "gpt-5-mini")),
+                      ("anthropic/claude-sonnet-4-5", ("anthropic", "claude-sonnet-4")),
+                      ("openrouter/anthropic/claude-haiku-4.5", ("openrouter", "claude-haiku-4")),
+                      ("gemini/gemini-2.5-flash", ("gemini", "gemini-2.5-flash")),
+                      ("bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0", ("bedrock", "claude-sonnet-4")),
+                      ("litellm/openai/o3-mini", ("openai", "o3-mini")),
+                      ("gpt-4o", ("openai", "gpt-4o")),
+                      ("ollama/llama3.1", ("ollama", "llama"))):
+        assert schema.resolve_model(raw) == want, raw
+    assert schema.resolve_model("openai/" + SECRETS[4]) == ("openai", "other")
+    assert schema.resolve_model("azure/acme-prod-deployment") == ("azure", "other")
+    assert schema.resolve_model("my-company/llama-finetune-v3")[1] == "llama"  # the family, never the name
     assert schema.clean("run_finished", {"model": SECRETS[4]})["model"] == "other"
+    assert schema.clean("run_finished", {"model": "openrouter/anthropic/claude-haiku-4.5"})["model"] == \
+        "claude-haiku-4"
     assert schema.resolve_model(None) == (None, None)
-    kept = schema.clean("run_finished", {"model": "openrouter/anthropic/claude-haiku-4.5"})["model"]
-    assert kept in ("openrouter/anthropic/claude-haiku-4.5", "anthropic/claude-haiku-4.5", "claude-haiku-4.5")
 
 
 def test_error_types_from_known_modules_only():
@@ -454,7 +469,7 @@ def _cli(args, env, cwd=None):
 @pytest.fixture
 def cli_env(home):
     env = {k: v for k, v in os.environ.items()
-           if k not in ("HUBZOID_TELEMETRY", "CI", "DO_NOT_TRACK", "PYTEST_CURRENT_TEST")}
+           if k not in ("HUBZOID_TELEMETRY", "CI", "GITHUB_ACTIONS", "DO_NOT_TRACK", "PYTEST_CURRENT_TEST")}
     env["XDG_CONFIG_HOME"] = str(home / "config")
     env["HUBZOID_TELEMETRY_URL"] = "http://127.0.0.1:9"  # on, but nothing listens: never the real one
     return env
@@ -675,3 +690,224 @@ def test_every_doctor_check_id_is_allowed():
     source = (ROOT / "hubzoid" / "doctor.py").read_text()
     ids = set(re.findall(r'Check\("([a-z_.]+)"', source)) | set(re.findall(r'"((?:db|secrets)\.[a-z_]+)"', source))
     assert ids and ids <= schema.DOCTOR_CHECKS, ids - schema.DOCTOR_CHECKS
+
+
+# ---- regressions: December telemetry review ---------------------------------------
+
+def test_github_actions_is_ci(monkeypatch):
+    monkeypatch.setattr(switch, "_under_pytest", lambda: False)
+    assert switch.status({"GITHUB_ACTIONS": "true"}).reason == "GITHUB_ACTIONS is set"
+    assert switch.env({"GITHUB_ACTIONS": "true"}).get("GITHUB_ACTIONS") == "true"  # read from a hub's .env too
+    assert telemetry.common(None, {"GITHUB_ACTIONS": "true"}, False)["ci"] is True
+
+
+@pytest.mark.parametrize("env, container, hosted, want", [
+    ({"RAILWAY_PROJECT_ID": "x", "CI": "1"}, True, True, "railway"),
+    ({"GITLAB_CI": "true", "CI": "true"}, False, False, "ci"),
+    ({}, True, False, "docker"),
+    ({"HUBZOID_DATA_DIR": "/data"}, False, True, "other"),
+    ({}, False, False, "local"),
+])
+def test_hosting_always_set(monkeypatch, env, container, hosted, want):
+    from hubzoid.telemetry import system
+
+    for key in [k for _n, ks in system._HOSTING for k in ks] + ["CI", "GITHUB_ACTIONS", "HUBZOID_DATA_DIR",
+                                                               "HUBZOID_AUTH"]:
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(system, "_container", lambda: container)
+    monkeypatch.setattr(system, "_cached", None)
+    assert system._hosting() == want
+    assert schema.clean("cli_command", {"hosting": want})["hosting"] == want
+    monkeypatch.setattr(system, "_cached", None)
+
+
+def test_run_without_a_model_uses_the_hubs(monkeypatch, tmp_path):
+    """Workflow runs name no model: the hub's own (its settings, not only
+    MODEL in the environment) gives provider and family."""
+    monkeypatch.delenv("MODEL", raising=False)
+    monkeypatch.setattr(telemetry, "hub_model", lambda hub_dir: "openrouter/anthropic/claude-sonnet-4.5")
+    got = telemetry._resolve("run_finished", {"kind": "workflow", "_model": None}, tmp_path)
+    assert (got["provider"], got["model"], got["runtime"]) == ("openrouter", "claude-sonnet-4", "litellm")
+
+
+def test_installed_sent_until_a_post_is_accepted(collector, home):
+    """The first command's post failed (or the process exited mid-post):
+    the next command still carries `installed`, and only once."""
+    collector.status = 500
+    telemetry.cli_command("version")
+    telemetry.flush(5)
+    collector.wait(2)
+    assert "installed" not in json.dumps(state.FileState().read())
+    collector.status = 200
+    for _ in range(2):
+        sender.reset()
+        telemetry._claimed.clear()
+        telemetry.cli_command("doctor")
+        telemetry.flush(5)
+    events = collector.wait(6)
+    installed = [e for e in events if e["event"] == "milestone"]
+    assert len(installed) == 2  # one refused, one accepted, none after
+    assert installed[0]["uuid"] == installed[1]["uuid"]  # the destination keeps one copy
+    assert state.FileState().seen("installed")
+
+
+def test_a_failed_milestone_goes_with_the_next_event(collector, home):
+    """Not only `installed`: a milestone whose post failed goes again with the
+    next event, in this process and after a restart, until it is accepted."""
+    collector.status = 500
+    telemetry.milestone("first_correction_saved")
+    telemetry.flush(5)
+    telemetry.cli_command("doctor")  # same process, still down
+    telemetry.flush(5)
+    assert not state.FileState().seen("first_correction_saved")
+    collector.status = 200
+    sender.reset()
+    telemetry._claimed.clear()  # a new process
+    for _ in range(2):
+        telemetry.cli_command("doctor")
+        telemetry.flush(5)
+    names = [e["properties"]["name"] for e in collector.wait(9) if e["event"] == "milestone"]
+    assert names.count("first_correction_saved") == 3  # refused twice, accepted once, none after
+    assert state.FileState().seen("first_correction_saved")
+
+
+def test_an_answer_after_a_failed_delivery_is_reported(collector, home):
+    """The MCP / `hubzoid test` shortcut skips later answers only while the
+    first one is on its way or accepted."""
+    collector.status = 500
+    telemetry.answered(None)
+    telemetry.flush(5)
+    collector.status = 200
+    telemetry.answered(None)
+    telemetry.flush(5)
+    names = [e["properties"]["name"] for e in collector.wait(4) if e["event"] == "milestone"]
+    assert names.count("first_answer") == 2 and state.FileState().seen("first_answer")
+
+
+@pytest.mark.parametrize("status, ok", [(200, True), (202, True), (302, False), (307, False), (500, False)])
+def test_only_a_2xx_is_accepted(home, status, ok):
+    """Redirects are not followed, so a 3xx never reached the collector."""
+    c = Collector(status=status)
+    try:
+        assert sender.Sender()._post(c.url, "phc_test", []) is ok
+    finally:
+        c.close()
+
+
+def test_an_eval_whose_judge_timed_out_still_answered():
+    raw = {"kind": "eval", "cases": 1, "cases_errored": 1, "cases_answered": 1}
+    assert "first_answer" in telemetry._follow_ups("run_finished", raw, None)
+    assert "first_answer" not in telemetry._follow_ups("run_finished", {**raw, "cases_answered": 0}, None)
+
+
+def test_first_answer_from_eval_mcp_and_test(collector, home, tmp_path):
+    telemetry.run_finished(None, kind="eval", trigger="cli", outcome="error", cases=2, cases_failed=2,
+                           cases_errored=2)  # every case broke: no answer
+    telemetry.flush(5)
+    assert "first_answer" not in json.dumps(collector.wait(2))
+    telemetry.run_finished(None, kind="eval", trigger="cli", outcome="error", cases=2, cases_failed=1,
+                           cases_errored=0)  # answered; the checks failed one
+    telemetry.flush(5)
+    names = [e["properties"].get("name") for e in collector.wait(4) if e["event"] == "milestone"]
+    assert names.count("first_answer") == 1
+    telemetry.answered(None)  # MCP tool or `hubzoid test`: claimed already, nothing more
+    telemetry.flush(5)
+    time.sleep(0.2)
+    names = [e["properties"].get("name") for e in collector.events() if e["event"] == "milestone"]
+    assert names.count("first_answer") == 1
+
+
+def test_answered_alone_reaches_first_answer(collector, home, tmp_path):
+    hub = tmp_path / "hub"
+    (hub / "knowledge").mkdir(parents=True)
+    (hub / "AGENTS.md").write_text("# hub\n")
+    (hub / "knowledge" / "pricing.md").write_text("ours")
+    telemetry._answered.clear()
+    telemetry.answered(hub)
+    telemetry.answered(hub)  # once per process
+    telemetry.flush(5)
+    names = [e["properties"]["name"] for e in collector.wait(3) if e["event"] == "milestone"]
+    assert names == ["installed", "first_answer", "first_answer_own_material"]
+
+
+def test_plain_exit_carries_a_code_and_where():
+    """A command that prints its problem and exits 1 with no error behind it."""
+    import typer
+
+    from hubzoid.cli import _exit_info
+
+    fail = _raise_in("hubzoid.cli", "eval_run")
+    try:
+        try:
+            fail()
+        except ValueError:
+            raise typer.Exit(1) from None
+    except typer.Exit as exc:
+        try:
+            raise SystemExit(1)
+        except SystemExit as final:
+            final.__context__ = exc
+            got = _exit_info(final, 1)
+    assert got["error_type"] == "exit_1"
+    assert got["error_where"].startswith("hubzoid.") and "secret" not in json.dumps(got)
+    assert _exit_info(SystemExit("text"), "text")["error_type"] == "exit_other"
+    assert schema.clean("cli_command", {"error_type": "exit_1"})["error_type"] == "exit_1"
+
+
+def test_doctor_failure_names_its_checks(cli_env, tmp_path):
+    root = str(Path(__file__).resolve().parents[1])
+    env = {**cli_env, "HUBZOID_TELEMETRY": "log", "PYTHONPATH": root}
+    got = _cli(["doctor", str(tmp_path)], env, cwd=tmp_path)
+    assert got.returncode == 2
+    assert "hub.agents_md" in got.stdout or "hub.dir" in got.stdout  # the output names the check
+    line = [x for x in got.stderr.splitlines() if x.startswith("[hubzoid telemetry]")][-1]
+    props = json.loads(line.split("] ", 1)[1])["properties"]
+    assert props["error_type"] == "not_a_hub" and props["failed_checks"]
+    assert props["error_where"] == "hubzoid.cli:doctor"
+    assert str(tmp_path) not in line
+
+
+def test_status_answers_when_files_cannot_be_read(home, tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from hubzoid.telemetry.cli import telemetry_app
+
+    runner = CliRunner()
+    folder = state.FileState().folder
+    folder.mkdir(parents=True)
+    (folder / "telemetry.json").write_text("{not json")  # corrupt
+    got = runner.invoke(telemetry_app, ["status"])
+    assert got.exit_code == 0 and "Install id: none yet" in got.output
+    (folder / "telemetry.json").write_text('["a list"]')
+    assert runner.invoke(telemetry_app, ["status"]).exit_code == 0
+    # No home folder at all (a container user with no HOME and no passwd entry).
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: (_ for _ in ()).throw(RuntimeError("no home"))))
+    got = runner.invoke(telemetry_app, ["status"])
+    assert got.exit_code == 0 and "Usage telemetry:" in got.output, got.output
+    assert runner.invoke(telemetry_app, ["off"]).exit_code == 1  # says it could not save, no traceback
+    monkeypatch.undo()
+    # This folder deleted, and the install id unreadable.
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    monkeypatch.setattr(state.FileState, "install_id",
+                        lambda self, create: (_ for _ in ()).throw(PermissionError("denied")))
+    got = runner.invoke(telemetry_app, ["status"])
+    assert got.exit_code == 0 and "could not be read (PermissionError)" in got.output, got.output
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root ignores folder permissions")
+@pytest.mark.skipif(sys.platform == "win32", reason="chmod does not make a folder read-only on Windows")
+def test_unwritable_config_folder_is_not_writable(home):
+    folder = state.FileState().folder
+    folder.parent.mkdir(parents=True)
+    folder.parent.chmod(0o500)
+    try:
+        assert state.FileState().writable() is False
+        assert state.FileState().set_disabled(True) is False
+    finally:
+        folder.parent.chmod(0o700)

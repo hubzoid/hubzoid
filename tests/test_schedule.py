@@ -286,6 +286,34 @@ def test_state_survives_corrupt_file(tmp_path):
     assert state.get("x").get("first_seen_at")
 
 
+def test_a_listing_reads_each_task_and_the_state_once(tmp_path, monkeypatch):
+    """#207: a page listing many tasks parsed every task file, and read the
+    state file once per task. A task file is parsed again only when it
+    changes; the state once per request, again after a write."""
+    from hubzoid import frontmatter, read_once
+
+    for i in range(5):
+        _write_task(tmp_path, f"t{i}", 'schedule: "0 3 * * *"')
+    parses, reads = [], []
+    real_parse, real_load = frontmatter.read, sch._load_state
+    monkeypatch.setattr(frontmatter, "read", lambda p: parses.append(p) or real_parse(p))
+    monkeypatch.setattr(sch, "_load_state", lambda p: reads.append(p) or real_load(p))
+    sch.load_tasks(tmp_path)
+    tasks, _ = sch.load_tasks(tmp_path)
+    assert len(parses) == 5 and len(tasks) == 5
+    tasks[0].run_id = "mine"  # a run's own field stays on its own copy
+    assert sch.load_tasks(tmp_path)[0][0].run_id is None
+    _write_task(tmp_path, "t1", 'schedule: "0 4 * * *"')
+    assert {t.name: t.schedule for t in sch.load_tasks(tmp_path)[0]}["t1"] == "0 4 * * *"
+    assert len(parses) == 6
+    state = sch.ScheduleState(tmp_path)
+    with read_once.scope():
+        assert [state.get(t.name) for t in tasks] == [{}] * 5
+        state.record_fired("t0", datetime(2026, 6, 10, 3, 1), result="done")
+        assert state.get("t0")["last_result"] == "done" and state.get("t1") == {}
+    assert len(reads) == 3  # the listing, the write's own fresh read, the read after it
+
+
 @pytest.mark.slow
 def test_state_writes_are_safe_across_threads_and_processes(tmp_path):
     """The scheduler and the run executor write the state file from different

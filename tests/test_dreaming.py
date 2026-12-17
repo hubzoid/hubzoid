@@ -180,6 +180,26 @@ def test_two_copies_of_a_hub_start_one_run(hub):
     assert sorted(out, key=str) == [1, "busy"] and len(dream.list_runs(hub)) == 1
 
 
+def test_a_run_cut_off_is_closed_even_with_the_schedule_off(hub):
+    """HUB-216: a run left "running" by a restart stayed the last run forever when
+    nothing scheduled a newer one. Past the bound it is marked interrupted."""
+    from hubzoid.learnings.store import dream_runs, ensure
+
+    assert not switches.on(hub, "dreaming")
+    rid = dream.start(hub, requested_by="owner@example.org")
+    with ensure(hub).begin() as c:
+        c.execute(dream_runs.update().where(dream_runs.c.id == rid).values(state="running", started_at=time.time()))
+    st = dream.status(hub)
+    assert st["on"] is False and st["running"]["id"] == rid      # a live run: off, and a run in progress
+    old = time.time() - dream.STALE_AFTER - 60
+    with ensure(hub).begin() as c:
+        c.execute(dream_runs.update().where(dream_runs.c.id == rid).values(created_at=old, started_at=old))
+    assert scheduler.tick(hub) is None                            # the hourly check closes it, switch off
+    last = dream.status(hub)["last_run"]
+    assert last["state"] == "failed" and "Interrupted" in last["problem"] and dream.status(hub)["running"] is None
+    assert dream.start(hub, requested_by="owner@example.org") > rid   # and a new run may start
+
+
 def test_nudge_when_off(hub):
     assert dream.nudge(hub) is None
     _corrections(hub, 10, ["ana", "ben", "cy"])

@@ -62,6 +62,18 @@ freezes = sa.Table(
 )
 
 
+def _public(row, frozen, revs) -> dict:
+    """A candidate with its reviews and freeze, as the API shows it."""
+    report = json.loads(row.report_json)
+    return {"id": row.id, "digest": row.digest, "status": "frozen" if frozen else row.status,
+            "revision": row.revision, "base_id": row.base_id, "created_by": row.created_by,
+            "created_at": row.created_at, "counts": report["counts"], "blockers": report["blockers"],
+            "reviews": [{"id": r.id, "digest": r.digest, "decision": r.decision, "actor": r.actor,
+                         "signed": bool(r.signed), "created_at": r.created_at} for r in revs],
+            "freeze": None if frozen is None else {"freeze_id": frozen.id, "created_at": frozen.created_at},
+            "note": report["note"]}
+
+
 def _bundle_from(data: dict) -> Bundle:
     return Bundle(data["manifest"], data["ledger"], data["sources"], data["providers"], data["deployments"])
 
@@ -119,20 +131,21 @@ class ParityService:
             frozen = conn.execute(sa.select(freezes).where(freezes.c.candidate_id == candidate_id)).first()
             revs = conn.execute(sa.select(reviews).where(reviews.c.candidate_id == candidate_id)
                                 .order_by(reviews.c.created_at)).all()
-        report = json.loads(row.report_json)
-        return {"id": row.id, "digest": row.digest, "status": "frozen" if frozen else row.status,
-                "revision": row.revision, "base_id": row.base_id, "created_by": row.created_by,
-                "created_at": row.created_at, "counts": report["counts"], "blockers": report["blockers"],
-                "reviews": [{"id": r.id, "digest": r.digest, "decision": r.decision, "actor": r.actor,
-                             "signed": bool(r.signed), "created_at": r.created_at} for r in revs],
-                "freeze": None if frozen is None else {"freeze_id": frozen.id, "created_at": frozen.created_at},
-                "note": report["note"]}
+        return _public(row, frozen, revs)
 
     def list(self) -> list[dict]:
+        """The newest 100 candidates, each as ``get`` shows it, in three statements."""
         with self.engine.connect() as conn:
-            rows = conn.execute(sa.select(candidates.c.id).where(candidates.c.deployment_id == self.deployment_id)
+            rows = conn.execute(sa.select(candidates).where(candidates.c.deployment_id == self.deployment_id)
                                 .order_by(candidates.c.created_at.desc()).limit(100)).all()
-        return [self.get(r.id) for r in rows]
+            ids = [r.id for r in rows]
+            frozen = {f.candidate_id: f for f in conn.execute(
+                sa.select(freezes).where(freezes.c.candidate_id.in_(ids)))} if ids else {}
+            revs: dict[str, list] = {}
+            for r in (conn.execute(sa.select(reviews).where(reviews.c.candidate_id.in_(ids))
+                                   .order_by(reviews.c.created_at)) if ids else ()):
+                revs.setdefault(r.candidate_id, []).append(r)
+        return [_public(r, frozen.get(r.id), revs.get(r.id, [])) for r in rows]
 
     def bundle(self, candidate_id: str) -> Bundle:
         with self.engine.connect() as conn:

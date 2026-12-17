@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
 
+from ..read_once import per_file
+
 #: provider -> (process, surface)
 PROVIDERS = {
     "slack_assistant": ("slack", "slack"),
@@ -50,8 +52,10 @@ class Plan:
     problems: list[str] = field(default_factory=list)
 
 
+@per_file
 def provider_of(path: Path) -> str | None:
-    """A channel file's provider, read cheaply; None when unreadable."""
+    """A channel file's provider, read cheaply (again only when the file
+    changes); None when unreadable."""
     import yaml
 
     try:

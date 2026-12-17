@@ -374,6 +374,19 @@ async def _claude_with_usage(model_id: str, prompt: str, *, hub_dir: Path | None
     return await claude_complete(prompt, system=_SYSTEM, model_setting=model_id, hub_dir=hub_dir)
 
 
+# Models that refuse temperature=0. LiteLLM's drop_params does not drop it for
+# Claude, because it believes Claude takes the setting (#200). Reasoning models
+# (gpt-5, o-series) refuse it too.
+_NO_TEMPERATURE_PREFIXES = ("claude", "gpt-5", "o1", "o3", "o4")
+
+
+def _takes_temperature(model_id: str) -> bool:
+    name = (model_id or "").lower()
+    if "claude" in name or "anthropic" in name:
+        return False
+    return not name.rsplit("/", 1)[-1].startswith(_NO_TEMPERATURE_PREFIXES)
+
+
 async def _ask_litellm(model_id: str, prompt: str) -> tuple[str, dict]:
     """Single-turn call for any OpenAI/LiteLLM-routed model."""
     import litellm
@@ -387,16 +400,21 @@ async def _ask_litellm(model_id: str, prompt: str) -> tuple[str, dict]:
     from ..runtime import litellm_region
 
     kwargs.update(litellm_region(model_id))
-    resp = await litellm.acompletion(
-        model=model_id,
-        messages=[{"role": "system", "content": _SYSTEM},
-                  {"role": "user", "content": prompt}],
-        temperature=0,          # a ruler should not wobble between runs
-        # ...where the model allows it: reasoning models (gpt-5, o-series)
-        # refuse temperature=0, and the verdict matters more than the setting.
-        drop_params=True,
-        **kwargs,
-    )
+    if _takes_temperature(model_id):
+        kwargs["temperature"] = 0  # a ruler should not wobble between runs
+    call = dict(model=model_id,
+                messages=[{"role": "system", "content": _SYSTEM},
+                          {"role": "user", "content": prompt}],
+                drop_params=True, **kwargs)
+    try:
+        resp = await litellm.acompletion(**call)
+    except Exception as exc:  # noqa: BLE001 - retried once, then raised as is
+        # A provider that refuses the setting fails every case, and the
+        # verdict matters more than the setting: ask once more without it.
+        if "temperature" not in call or "temperature" not in str(exc).lower():
+            raise
+        call.pop("temperature")
+        resp = await litellm.acompletion(**call)
     u = getattr(resp, "usage", None)
     try:
         cost = litellm.completion_cost(completion_response=resp)
@@ -465,14 +483,16 @@ def make_judge(hub_dir: Path, *, model: str | None = None, ask=None):
             reply = await ask(model_id, prompt)
         except Exception as exc:  # noqa: BLE001 — a broken judge is not a failed hub
             log.warning("judge call failed for %s: %s", case.name, exc)
+            from ..telemetry import schema as _usage
+
             return JudgeResult(score=0, threshold=case.threshold, model=model_id,
-                               error=f"{type(exc).__name__}: {exc}")
+                               error=f"{type(exc).__name__}: {exc}", error_type=_usage.error_type(exc))
 
         score, reasoning = parse_verdict(reply)
         if score is None:
             return JudgeResult(score=0, threshold=case.threshold, model=model_id,
                                error="could not parse a score from the judge reply",
-                               reasoning=reasoning)
+                               reasoning=reasoning, error_type="unparsed_verdict")
         return JudgeResult(score=score, threshold=case.threshold,
                            reasoning=reasoning, model=model_id)
 

@@ -217,11 +217,14 @@ async def _post(body, key, timeout):
 
 
 def call(hub_dir, spec: dict, *, subject: str | None = None, surface: str = "workflow",
-         chat_id: str | None = None) -> dict:
+         chat_id: str | None = None, kind: str = "jev") -> dict:
     """One decision request. `spec` holds `state`, `questions` and optionally
     `model` (default typesafe/jev-1.13). Returns the API's reply with its
-    `answers` validated. Records one usage row (kind `jev`) per call, retries
-    included, attributed to `subject` on `surface`."""
+    `answers` validated. Records one usage row (`kind`, default `jev`; the
+    guardrail pre-check passes `guardrail`) per call, retries included,
+    attributed to `subject` on `surface`. With kind `guardrail` a retry's
+    log line leaves out the provider's error text, which may quote the
+    message."""
     import asyncio
     import httpx
 
@@ -288,7 +291,11 @@ def call(hub_dir, spec: dict, *, subject: str | None = None, surface: str = "wor
                 if err.retryable:
                     err.args = (f"{err.args[0]}; gave up after {attempt} attempts",)
                 raise err
-            log.warning("jev: %s; retrying in %.1fs", err, wait)
+            # A guardrail check sends a person's message: the provider's error
+            # text may quote it, so that log line names the status only.
+            shown = (f"{type(err).__name__}" + (f" (HTTP {err.status})" if err.status else "")
+                     if kind == "guardrail" else err)
+            log.warning("jev: %s; retrying in %.1fs", shown, wait)
             if wait >= budget - (time.monotonic() - started):
                 raise JevError("Jev overall deadline would be exceeded by retry")
             _sleep(wait)
@@ -296,7 +303,7 @@ def call(hub_dir, spec: dict, *, subject: str | None = None, surface: str = "wor
     finally:
         u = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         usage_lib.record(
-            hub_dir, hub=Path(hub_dir).name, surface=surface, kind="jev",
+            hub_dir, hub=Path(hub_dir).name, surface=surface, kind=kind,
             subject=subject, chat_id=chat_id, model=data.get("model") or model,
             input_tokens=u.get("input_tokens"), output_tokens=u.get("output_tokens"),
             cost_usd=u.get("cost"), status=status,

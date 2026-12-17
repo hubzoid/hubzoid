@@ -61,6 +61,12 @@ export function toggle(selected: string[], permission: string, on: boolean) {
   return selected.filter((p) => p !== permission);
 }
 
+/** A sign-up waiting for an administrator to approve the account. The server's
+ *  `status` decides: such an account always carries `account_unavailable`. */
+export function awaitingApproval(row: Pick<AccessRow, "status" | "suspended">) {
+  return row.status === "pending-approval" && !row.suspended;
+}
+
 export type Lock = {
   reason: string;
   label?: "Inherited" | "Required" | "Outside your access" | "Admins only" | "Included" | "No longer available";
@@ -85,7 +91,16 @@ export function lockFor(
   // EXISTING grants removed — offboarding — but must not receive NEW ones. So lock
   // only a permission they do not already hold; leave held ones unlockable so they
   // can be unchecked (revoked).
-  if ((row.suspended || row.account_unavailable) && !row.perms.includes(permission))
+  // A sign-up awaiting approval (#208): an organization administrator stages
+  // access and approves it on save ("Approve and give access"); anyone else
+  // asks one to approve it first.
+  const pending = awaitingApproval(row);
+  if (pending && !access.can_manage_admins && !row.perms.includes(permission))
+    return {
+      reason:
+        "They signed up and are awaiting approval. Ask an organization administrator to approve them under People, then give access.",
+    };
+  if ((row.suspended || (row.account_unavailable && !pending)) && !row.perms.includes(permission))
     return {
       reason: row.suspended
         ? "Blocked by an administrator, so they can't be given new access. Existing access can still be removed."
@@ -194,6 +209,8 @@ export type Draft = {
   /** A failed save whose outcome we couldn't confirm (network/5xx), as opposed
    *  to a definite client rejection (4xx) that committed nothing. */
   uncertain?: boolean;
+  /** The sign-up was approved before the access change failed. */
+  approved?: boolean;
   notice?: string;
 };
 

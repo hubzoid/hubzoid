@@ -64,6 +64,19 @@ def test_the_guardrail_model_is_checked_when_it_needs_its_own_key(hub, monkeypat
     assert doctor._guardrail_model(hub) is None
 
 
+def test_a_jev_checking_model_has_its_own_key_checked(hub, monkeypatch):
+    monkeypatch.setenv("MODEL", "claude-local")
+    monkeypatch.delenv("JEV_OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-chat")          # gitleaks:allow - never used for Jev
+    _guard(hub, "jev")
+    c = doctor._guardrail_model(hub)                                # refused at load, yet this row says why
+    assert c.id == "guardrails.model" and c.status == "fail" and "JEV_OPENROUTER_API_KEY is missing" in c.summary
+    assert "typesafe/jev-1.13" in c.summary and "OPENROUTER_API_KEY is never used" in c.fix
+    (hub / ".env").write_text("JEV_OPENROUTER_API_KEY=sk-or-jev\n")  # gitleaks:allow
+    c = doctor._guardrail_model(hub)
+    assert c.status == "ok" and c.summary == "Guardrail checks run on Jev (typesafe/jev-1.13): JEV_OPENROUTER_API_KEY set"
+
+
 def test_a_codex_checking_model_has_its_login_checked(hub, monkeypatch):
     from hubzoid import factory_codex
     from hubzoid.logins import Login

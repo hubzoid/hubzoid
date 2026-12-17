@@ -3,7 +3,11 @@ one to prefer. Runtime-neutral: detection lives in factory_claude / factory_code
 and returns the `Login` record defined here. Never holds a token."""
 from __future__ import annotations
 
+import importlib.util
+from pathlib import Path
+import platform
 import re
+import shutil
 from dataclasses import dataclass
 
 
@@ -46,6 +50,27 @@ _PLAN_NAMES = {
 
 # What Diagnostics and init say about a login that is there but can't be used.
 _PROBLEMS = {"not_file_backed": "{name} is signed in, but not in a file the runtime can use."}
+
+
+def bundled_claude() -> str | None:
+    """The Claude Code CLI that ships inside claude-agent-sdk, found without
+    importing the SDK, or None. The SDK runs this one before any `claude` on
+    PATH, so a hub can answer with no Claude Code installed."""
+    try:
+        spec = importlib.util.find_spec("claude_agent_sdk")
+    except (ImportError, ValueError):
+        return None
+    if spec is None or not spec.origin:
+        return None
+    name = "claude.exe" if platform.system() == "Windows" else "claude"
+    path = Path(spec.origin).parent / "_bundled" / name
+    return str(path) if path.is_file() else None
+
+
+def claude_binary() -> str | None:
+    """The `claude` to ask about the login: the one on PATH, else the SDK's
+    bundled one. Both read the same sign-in."""
+    return shutil.which("claude") or bundled_claude()
 
 
 def tier(runtime: str, method: str | None, plan: str | None) -> int:

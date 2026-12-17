@@ -12,6 +12,7 @@ Covers:
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
 
 import pytest
 from typer.testing import CliRunner
@@ -488,3 +489,207 @@ def test_a_key_only_claude_setup_is_offered_by_init(monkeypatch):
         assert cli._available_local_models() == ["claude-local"]
     finally:
         factory_claude.clear_login_cache()
+
+
+def _no_claude_keys(monkeypatch):
+    for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+                "AWS_SECRET_NAME", "HUBZOID_HUB_SECRET_NAME", "MODEL"):
+        monkeypatch.delenv(key, raising=False)
+
+
+def _claude_hub(tmp_path, env="MODEL=claude-local\n"):
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    (hub / ".env").write_text(env)
+    return hub
+
+
+@pytest.mark.real_logins
+def test_a_claude_hub_without_claude_code_names_the_install(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+    from hubzoid import factory_claude
+
+    _no_claude_keys(monkeypatch)
+    monkeypatch.setattr(factory_claude, "claude_login", lambda: None)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    problem = cli._claude_code_problem(_claude_hub(tmp_path))
+    assert "Claude Code is not installed" in problem and "claude auth login" in problem
+
+
+@pytest.mark.real_logins
+def test_a_claude_hub_signed_out_names_the_login(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+    from hubzoid import factory_claude
+    from hubzoid.logins import Login
+
+    _no_claude_keys(monkeypatch)
+    monkeypatch.setattr(factory_claude, "claude_login", lambda: Login("claude-local", False))
+    problem = cli._claude_code_problem(_claude_hub(tmp_path))
+    assert "not signed in" in problem and "`claude auth login`" in problem
+
+
+@pytest.mark.real_logins
+@pytest.mark.parametrize("env", ["MODEL=claude-local\nANTHROPIC_API_KEY=sk-ant-x\n",  # gitleaks:allow
+                                 "MODEL=openai/gpt-4o-mini\n"])
+def test_a_key_or_another_model_needs_no_claude_code(tmp_path, monkeypatch, env):
+    import hubzoid.cli as cli
+    from hubzoid import factory_claude
+
+    _no_claude_keys(monkeypatch)
+    monkeypatch.setattr(factory_claude, "claude_login", lambda: None)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    assert cli._claude_code_problem(_claude_hub(tmp_path, env)) is None
+
+
+@pytest.mark.real_logins
+def test_run_stops_with_the_fix_when_claude_code_is_not_installed(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+
+    _no_claude_keys(monkeypatch)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    hub = _claude_hub(tmp_path)
+    res = runner.invoke(app, ["run", str(hub), "--no-open"])
+    out = " ".join(res.output.split())
+    assert res.exit_code == 2 and "Claude Code isn't ready" in out and "claude auth login" in out
+
+
+@pytest.mark.real_logins
+def test_init_says_claude_code_is_missing_before_run(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+    from hubzoid import factory_claude
+
+    _no_claude_keys(monkeypatch)
+    monkeypatch.setattr(factory_claude, "claude_login", lambda: None)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    res = _run_init(tmp_path, "hub")
+    out = " ".join(res.output.split())
+    assert res.exit_code == 0, res.output
+    assert "Claude Code isn't ready" in out and "Claude Code is not installed" in out
+
+
+@pytest.mark.real_logins
+def test_the_sdks_own_claude_counts_as_installed_for_run(tmp_path, monkeypatch):
+    """claude-agent-sdk runs its bundled `claude` before any on PATH, so `run`
+    must not stop for a missing PATH `claude` when the SDK has its own."""
+    import hubzoid.cli as cli
+    from hubzoid import logins
+
+    _no_claude_keys(monkeypatch)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    monkeypatch.setattr(logins, "bundled_claude", lambda: "/sdk/_bundled/claude")
+    assert cli._claude_code_problem(_claude_hub(tmp_path), probe_login=False) is None
+
+
+@pytest.mark.real_logins
+def test_signed_out_with_only_the_sdks_claude_says_to_install_and_sign_in(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+    from hubzoid import factory_claude
+    from hubzoid.logins import Login
+
+    _no_claude_keys(monkeypatch)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    monkeypatch.setattr(factory_claude, "claude_login", lambda: Login("claude-local", False))
+    problem = " ".join(cli._claude_code_problem(_claude_hub(tmp_path)).split())
+    assert "not signed in" in problem and "Install Claude Code" in problem and "claude auth login" in problem
+
+
+@pytest.mark.real_logins
+def test_the_login_probe_uses_the_sdks_claude(monkeypatch):
+    from hubzoid import factory_claude, logins
+
+    seen = []
+    monkeypatch.setattr(factory_claude.shutil, "which", lambda name: None)
+    monkeypatch.setattr(logins, "bundled_claude", lambda: "/sdk/_bundled/claude")
+
+    def fake_run(cmd, **kw):
+        seen.append(cmd[0])
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"loggedIn": true, "authMethod": "claude.ai", '
+                                                          '"subscriptionType": "max"}', stderr="")
+
+    monkeypatch.setattr(factory_claude.subprocess, "run", fake_run)
+    factory_claude.clear_login_cache()
+    try:
+        assert factory_claude.claude_login().signed_in and seen == ["/sdk/_bundled/claude"]
+    finally:
+        factory_claude.clear_login_cache()
+
+
+def test_bundled_claude_is_found_without_importing_the_sdk():
+    import sys
+
+    code = ("import sys, hubzoid.logins as l; p = l.bundled_claude(); "
+            "print(p is None or p.endswith(('claude', 'claude.exe')), 'claude_agent_sdk' in sys.modules)")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert out.stdout.split() == ["True", "False"], out.stdout + out.stderr
+
+
+@pytest.mark.real_logins
+@pytest.mark.parametrize("problem, code", [("Claude Code is not signed in.", 2), (None, 0)])
+def test_check_model_stops_or_prints_the_reply(tmp_path, monkeypatch, problem, code):
+    import hubzoid.cli as cli
+    from hubzoid import runtime
+
+    from hubzoid import factory_claude
+
+    monkeypatch.setattr(cli, "_claude_code_problem", lambda hub, **kw: problem)
+    monkeypatch.setattr(factory_claude, "login_known", lambda: True)
+    monkeypatch.setattr(runtime, "complete_once", lambda hub, spec, **kw: {"text": " ready \n"})
+    res = runner.invoke(app, ["check-model", str(_claude_hub(tmp_path))])
+    assert res.exit_code == code
+    assert ("not signed in" in res.output) if code else ("answered a test question: ready" in res.output)
+
+
+@pytest.mark.real_logins
+def test_check_model_does_not_stop_when_the_login_probe_times_out(tmp_path, monkeypatch):
+    """`claude auth status` timing out is no proof of a sign-out: the test
+    question runs, and its answer is what `run` prints."""
+    import hubzoid.cli as cli
+    from hubzoid import factory_claude, logins, runtime
+
+    def slow(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, 10)
+
+    monkeypatch.setattr(logins, "claude_binary", lambda: "/usr/local/bin/claude")
+    monkeypatch.setattr(factory_claude.subprocess, "run", slow)
+    for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "AWS_SECRET_NAME",
+              "HUBZOID_HUB_SECRET_NAME"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(runtime, "complete_once", lambda hub, spec, **kw: {"text": "ready"})
+    hub = _claude_hub(tmp_path)
+    factory_claude.clear_login_cache()
+    try:
+        assert cli._claude_code_problem(hub)     # the probe alone says "not signed in"
+        res = runner.invoke(app, ["check-model", str(hub)])
+    finally:
+        factory_claude.clear_login_cache()
+    assert res.exit_code == 0 and "answered a test question: ready" in res.output
+
+
+@pytest.mark.real_logins
+def test_check_model_says_why_the_model_did_not_answer(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+    from hubzoid import runtime
+
+    monkeypatch.setattr(cli, "_claude_code_problem", lambda hub, **kw: None)
+
+    def boom(*a, **k):
+        raise RuntimeError("the provider refused the key")
+
+    monkeypatch.setattr(runtime, "complete_once", boom)
+    res = runner.invoke(app, ["check-model", str(_claude_hub(tmp_path, "MODEL=openai/gpt-4o-mini\n"))])
+    assert res.exit_code == 1 and "did not answer a test question" in res.output and "Traceback" not in res.output
+
+
+def test_the_supervisor_reads_no_hub_secret_for_its_claude_check(tmp_path, monkeypatch):
+    """The start check in `run` and the gateway reads the hub's .env only:
+    a supervisor must not fetch a hub's named secret."""
+    import hubzoid.cli as cli
+    from hubzoid import config_secrets
+
+    asked = []
+    real = config_secrets.resolve_key
+    monkeypatch.setattr(config_secrets, "resolve_key",
+                        lambda hub, key, **kw: asked.append(kw.get("secrets", True)) or real(hub, key, secrets=False))
+    cli._hub_model(_claude_hub(tmp_path), secrets=False)
+    assert asked and not any(asked)

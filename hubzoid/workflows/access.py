@@ -41,6 +41,8 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
+from ..read_once import per_request
+
 ACTIONS = ("run", "schedule", "edit", "create", "approve", "view_definition", "view_runs", "view_outputs",
            "control", "manage_access")
 FILE = "workflows/access.yaml"
@@ -110,8 +112,10 @@ def _norm(value: str | None) -> str:
 
 
 # -- the workflows of a hub ---------------------------------------------------------
+@per_request(copy=True)
 def resources(hub_dir: Path) -> list[dict]:
-    """Every workflow this hub declares: code workflows and markdown tasks."""
+    """Every workflow this hub declares: code workflows and markdown tasks.
+    Read once per request (checking or validating many rows asks again)."""
     from .. import scheduling
     from . import observe
 
@@ -160,23 +164,26 @@ def revision(hub_dir: Path) -> int:
         return int(conn.execute(sa.select(sa.func.max(r.revision)).where(r.hub_id == _hub(hub_dir))).scalar() or 0)
 
 
-def _legacy(hub_dir: Path, email: str) -> list[tuple[str, str, str]]:
+def _legacy(hub_dir: Path, email: str, res: list[dict] | None = None,
+            snap=None) -> list[tuple[str, str, str]]:
     """(workflow, action, source) the person holds through grants made before
-    workflow access existed."""
+    workflow access existed. ``res`` is this hub's resources() when the caller
+    already read them; ``snap`` an ``access.service.PeopleSnapshot`` (every
+    grant and block marker, read once) when the caller reads many people."""
     from .. import access
 
     out: list[tuple[str, str, str]] = []
     hub = Path(hub_dir).name
     try:
-        gs = access.store_for(Path(hub_dir))
-        if gs.is_suspended(email):
+        gs = snap if snap is not None else access.store_for(Path(hub_dir))
+        if (snap.blocked(email) if snap is not None else gs.is_suspended(email)):
             return []
         can = lambda perm: gs.can(email, hub, perm)  # noqa: E731
         from .runtime import tool_permission
 
-        for res in resources(hub_dir):  # "Run for me" grants on each report
-            if res["kind"] == "code" and can(tool_permission(res["key"])):
-                out.append((res["key"], "run", tool_permission(res["key"])))
+        for r in (resources(hub_dir) if res is None else res):  # "Run for me" grants on each report
+            if r["kind"] == "code" and can(tool_permission(r["key"])):
+                out.append((r["key"], "run", tool_permission(r["key"])))
         # Repeated requests ("repeat this every Monday") are each person's own,
         # run as them with their own access: everyone who uses the agent may
         # run and schedule them, unless the hub turns them off
@@ -203,13 +210,21 @@ def _legacy(hub_dir: Path, email: str) -> list[tuple[str, str, str]]:
     return out
 
 
-def authorize(hub_dir: Path, email: str | None, workflow: str, action: str) -> Decision:
-    """The one check for an action on a workflow. Fails closed."""
-    if action not in ACTIONS:
-        return Decision(False, f"unknown action {action}")
-    email = _norm(email)
+@dataclass(frozen=True)
+class _Holdings:
+    """What one person holds in one hub, read once: the base access refusal
+    (or None), their explicit grants and their earlier grants. Checking many
+    workflows and actions against it reads the store and the workflow files
+    once, not once per check (#207)."""
+    denied: Decision | None
+    explicit: tuple = ()
+    legacy: tuple = ()
+
+
+@per_request
+def _holdings(hub_dir: Path, email: str, res: list[dict] | None = None) -> _Holdings:
     if not email:
-        return Decision(False, "not signed in")
+        return _Holdings(Decision(False, "not signed in"))
     from ..access import evaluator
 
     try:
@@ -217,42 +232,81 @@ def authorize(hub_dir: Path, email: str | None, workflow: str, action: str) -> D
         # comes first; workflow grants only narrow it.
         base = evaluator.authorize(Path(hub_dir), email, "use_hub", hub=Path(hub_dir).name)
         if not base.allowed:
-            return Decision(False, "account suspended" if base.reason in ("account_inactive", "blocked",
-                                                                          "credentials_revoked")
-                            else "no access to this hub")
+            return _Holdings(Decision(False, "account suspended" if base.reason in ("account_inactive", "blocked",
+                                                                                    "credentials_revoked")
+                                      else "no access to this hub"))
     except Exception:  # noqa: BLE001 - fail closed
-        return Decision(False, "access check unavailable")
+        return _Holdings(Decision(False, "access check unavailable"))
+    mine = tuple(gr for gr in explicit(hub_dir) if gr.subject in (email, EVERYONE))
+    # One snapshot of the grants and markers for every workflow's check: the
+    # enforcer's match per workflow costs as much as the whole policy each time.
+    try:
+        from ..access import store_for
+        from ..access.service import PeopleSnapshot
+
+        snap = PeopleSnapshot(store_for(Path(hub_dir)))
+    except Exception:  # noqa: BLE001 - unreadable store: nothing earlier (fail closed)
+        return _Holdings(None, mine, ())
+    return _Holdings(None, mine, tuple(_legacy(hub_dir, email, res, snap)))
+
+
+def _decide(held: _Holdings, workflow: str, action: str) -> Decision:
+    if action not in ACTIONS:
+        return Decision(False, f"unknown action {action}")
+    if held.denied is not None:
+        return held.denied
     sources = []
-    for gr in explicit(hub_dir):
-        if gr.action == action and gr.workflow in (workflow, "*") and gr.subject in (email, EVERYONE):
+    for gr in held.explicit:
+        if gr.action == action and gr.workflow in (workflow, "*"):
             sources.append(f"grant: {gr.subject} {gr.workflow} {gr.action}")
-    for wf, act, src in _legacy(hub_dir, email):
+    for wf, act, src in held.legacy:
         if act == action and wf in (workflow, "*"):
             sources.append(f"earlier grant: {src}")
-    if action == "schedule" and sources and not authorize(hub_dir, email, workflow, "run").allowed:
+    if action == "schedule" and sources and not _decide(held, workflow, "run").allowed:
         return Decision(False, "schedule needs run too")
     if sources:
         return Decision(True, "granted", tuple(sources))
     return Decision(False, "missing_grant")
 
 
+def authorize(hub_dir: Path, email: str | None, workflow: str, action: str) -> Decision:
+    """The one check for an action on a workflow. Fails closed."""
+    if action not in ACTIONS:
+        return Decision(False, f"unknown action {action}")
+    return _decide(_holdings(hub_dir, _norm(email)), workflow, action)
+
+
 def allowed_actions(hub_dir: Path, email: str | None, workflow: str) -> list[str]:
-    return [a for a in ACTIONS if authorize(hub_dir, email, workflow, a).allowed]
+    held = _holdings(hub_dir, _norm(email))
+    return [a for a in ACTIONS if _decide(held, workflow, a).allowed]
+
+
+def resources_with_actions(hub_dir: Path, email: str | None) -> list[dict]:
+    """resources(), each with the person's allowed_actions: the workflow files
+    and the person's grants are read once for the whole list."""
+    res = resources(hub_dir)
+    held = _holdings(hub_dir, _norm(email), res)
+    return [dict(r, allowed_actions=[a for a in ACTIONS if _decide(held, r["key"], a).allowed]) for r in res]
 
 
 def effective(hub_dir: Path) -> list[dict]:
     """Every explicit grant and every grant read through from earlier
-    permissions, for the Console's table."""
+    permissions, for the Console's table. The workflow files, the grants and
+    the block markers are each read once for everybody (#207), not once per
+    person and workflow."""
     out = [dict(g.as_dict(), source="workflow access") for g in explicit(hub_dir)]
     from .. import access
+    from ..access.service import PeopleSnapshot
 
+    hub = Path(hub_dir).name.strip().lower()
     try:
-        people = sorted({s for s, _h, _p in access.store_for(Path(hub_dir)).list_grants(Path(hub_dir).name)
-                         if "@" in (s or "")})
+        snap = PeopleSnapshot(access.store_for(Path(hub_dir)))
+        people = sorted({s for s, h, _p in snap.grants if h == hub and "@" in (s or "")})
     except Exception:  # noqa: BLE001
-        people = []
+        snap, people = None, []
+    res = resources(hub_dir) if people else []
     for email in people:
-        for wf, act, src in _legacy(hub_dir, email):
+        for wf, act, src in _legacy(hub_dir, email, res, snap):
             out.append({"subject": email, "workflow": wf, "action": act, "source": src})
     return out
 

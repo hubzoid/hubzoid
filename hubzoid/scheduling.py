@@ -28,6 +28,7 @@ fires once on the next tick — never N times for N missed matches.
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -42,6 +43,7 @@ from typing import Any
 
 from . import frontmatter
 from ._fs import resolve_bucket
+from .read_once import forget, per_file, per_request
 
 log = logging.getLogger("hubzoid.schedule")
 
@@ -274,6 +276,13 @@ def _validate_rel_path(raw: Any) -> str:
 
 
 def _parse_task(path: Path) -> ScheduledTask:
+    # A copy each time: a run sets its own fields (run_id, state_rel...) on its task.
+    return copy.copy(_parsed_task(path))
+
+
+@per_file
+def _parsed_task(path: Path) -> ScheduledTask:
+    """One task file, parsed again only when it changes."""
     fm, body = frontmatter.read(path)
     name = path.stem
     if not _NAME_RE.match(name):
@@ -466,6 +475,24 @@ def load_tasks(hub_dir: Path) -> tuple[list[ScheduledTask], list[str]]:
 # ---------------------------------------------------------------------------
 # Fire-state: <hub>/.hubzoid/schedule-state.json
 # ---------------------------------------------------------------------------
+def _load_state(path: Path) -> dict[str, dict[str, Any]]:
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text())
+            if isinstance(data, dict):
+                return data
+        except (json.JSONDecodeError, OSError) as exc:
+            log.warning("schedule-state unreadable (%s); starting fresh", exc)
+    return {}
+
+
+@per_request
+def _saved_state(path: Path) -> dict[str, dict[str, Any]]:
+    """The fire-state file, read once per request: a page listing many tasks
+    reads it once, not once per task. ``ScheduleState._write`` empties it."""
+    return _load_state(path)
+
+
 class ScheduleState:
     """Per-task anchors. Shape:
 
@@ -491,14 +518,7 @@ class ScheduleState:
         self.path = state(self.hub_dir) / STATE_FILENAME
 
     def _read(self) -> dict[str, dict[str, Any]]:
-        if self.path.is_file():
-            try:
-                data = json.loads(self.path.read_text())
-                if isinstance(data, dict):
-                    return data
-            except (json.JSONDecodeError, OSError) as exc:
-                log.warning("schedule-state unreadable (%s); starting fresh", exc)
-        return {}
+        return _load_state(self.path)
 
     @contextmanager
     def _locked(self):
@@ -523,9 +543,10 @@ class ScheduleState:
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+        forget()  # a later read in this request sees the change
 
     def get(self, task_name: str) -> dict[str, Any]:
-        return self._read().get(task_name, {})
+        return copy.deepcopy(_saved_state(self.path).get(task_name, {}))
 
     def record_seen(self, task_name: str, now: datetime) -> None:
         """Stamp first_seen_at once. A task discovered now anchors *now* — it

@@ -1639,9 +1639,9 @@ function step(name) {
     await drawer().getByRole("checkbox", { name: /Use this agent/ }).check();
     await drawer().getByRole("button", { name: "Review" }).click();
     await drawer().getByRole("button", { name: "Create account" }).click();
-    await drawer().getByText("meilin.chen@example.org already has an account").waitFor();
-    // Awaiting approval: the server's reason, not a fixed text.
-    await drawer().getByText("This person already signed up and is awaiting approval. Approve the account instead.").waitFor();
+    await drawer().getByText("meilin.chen@example.org is awaiting approval").waitFor();
+    // Awaiting approval (409 pending): the server's reason, not a fixed text.
+    await drawer().getByText("This person already signed up and is awaiting approval. Approve the account (here, or under People), then give access.").waitFor();
     assert.equal(
       await drawer().getByRole("link", { name: "Give access in Support Assistant" }).getAttribute("href"),
       "#/agents/support/access?edit=meilin.chen%40example.org",

@@ -72,6 +72,7 @@ from typing import Iterable
 from sqlalchemy import text
 
 from .. import capabilities, deployment
+from ..read_once import per_request
 from .identity import normalize
 from .store import (
     EVERYONE,
@@ -108,6 +109,19 @@ _EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 UNAVAILABLE_MSG = (
     "This account is unavailable in the chat app (awaiting approval or removed). "
     "Approve or restore it in People, then refresh accounts."
+)
+PENDING_MSG = (
+    "This person already signed up and is awaiting approval. An organization "
+    "administrator approves the account under People, then access can be given."
+)
+PENDING_ADMIN_MSG = (
+    "This person already signed up and is awaiting approval. Approve the account "
+    "(here, or under People), then give access."
+)
+NO_ACCOUNT_MSG = (
+    "This person has no account yet, and sign-up is off here, so they could never use "
+    "this access. Nothing was changed. Use Add user to invite them: it creates their "
+    "account and a sign-in link."
 )
 EXISTS_MSG = (
     "A user with this email already exists. Nothing was changed: edit that user's "
@@ -261,6 +275,7 @@ class AccessService:
                 return Path(h["path"])
         raise Denied(404, "unknown_hub", "Hub is not registered in this deployment")
 
+    @per_request(copy=True)
     def catalog(self, hub: str) -> list[dict]:
         """Every capability this hub offers (`capabilities.catalog`): built-ins,
         connectors and restricted tools, plus granted ids that no longer exist,
@@ -404,11 +419,16 @@ class AccessService:
                 if (s == subject or s == EVERYONE) and (h == hub or h == ORG)
             })
 
+        # Every person's attribute, identity and account state in a few reads
+        # over the same grants, not a few per row (hubzoid#207).
+        snap = PeopleSnapshot(gs, all_grants)
+        centers = gs.attr_values(hub, "center")
+        identities = {i["subject"]: i for i in gs.identities()}
         for subject, row in rows.items():
-            row["center"] = gs.get_attr(hub, subject, "center")
-            identity = gs.identity(subject) or {}
+            row["center"] = centers.get(normalize(subject))
+            identity = identities.get(normalize(subject)) or {}
             row["display"] = identity.get("display") or subject
-            state = _account_state(gs, subject, identity)
+            state = snap.state(subject, identity)
             row.update(state)
             # Effective access must match the enforcer: a blocked account (admin
             # suspension OR an unavailable chat account) holds nothing, though its
@@ -424,11 +444,11 @@ class AccessService:
         public_reliant = 0
         if public:
             direct = {s for (s, h, p) in all_grants if h == hub and p == USE_HUB}
-            for ident in gs.identities():
+            for ident in identities.values():
                 subject = ident["subject"]
                 if (ident.get("owui_id") and not ident.get("pending") and subject != EVERYONE
                         and not subject.startswith("workflow:") and subject not in direct
-                        and not gs.is_suspended(subject)):
+                        and not snap.blocked(subject)):
                     public_reliant += 1
         return dict(hub=hub, revision=revision,
                     public=public, public_reliant=public_reliant,
@@ -518,6 +538,11 @@ class AccessService:
             ):
                 raise Denied(403, "forbidden",
                              "Only organization admins can manage organization administrators")
+            # Invite-only covers organization administrators too: an email
+            # with no account could never use the grant.
+            if (any(a == "grant" for a, _ in ops) and not new_account
+                    and self._needs_invite(subject)):
+                raise Denied(409, "no_account", NO_ACCOUNT_MSG, extra=dict(subject=subject))
             return ops
         if not scope.org_admin and hub not in scope.hubs:
             raise Denied(403, "forbidden", f"Cannot manage {hub}")
@@ -550,8 +575,37 @@ class AccessService:
             if flags["suspended"]:
                 raise Denied(409, "blocked", "This person is blocked, so they can't be given access.")
             if flags["account_unavailable"] and not new_account:
-                raise Denied(409, "unavailable", UNAVAILABLE_MSG)
+                _refuse_unavailable(gs, subject, scope.org_admin)
+            if not new_account and self._needs_invite(subject):
+                raise Denied(409, "no_account", NO_ACCOUNT_MSG, extra=dict(subject=subject))
         return ops
+
+    def _needs_invite(self, subject: str) -> bool:
+        """Invite-only: whether giving access to this email would be a dead end.
+
+        In the default mode with self sign-up off (``ENABLE_SIGNUP`` and
+        ``ENABLE_OAUTH_SIGNUP`` both unset), only an administrator creates
+        accounts, so access given to an email with no account could never be
+        used: the person can't create one. Such a grant is refused and points
+        to Add user, which creates the account and its sign-in link. Service
+        identities have no account and are never refused; neither is a
+        deployment where people can still sign up (they claim the access then),
+        nor one whose accounts live in another app (``links_mode`` false)."""
+        if subject == EVERYONE or subject.startswith("workflow:") or "@" not in subject:
+            return False
+        if not self.links_mode():
+            return False
+        from ..auth import oidc
+        from ..auth.routes import signup_enabled
+
+        if signup_enabled() or oidc.signup_enabled():
+            return False
+        from .accounts import AccountError
+
+        try:
+            return self.accounts().find(subject) is None
+        except (AccountError, Denied):
+            return False  # unknown: the grant is harmless, refuse nothing
 
     def _check_delegate(self, actor: Actor, scope: Scope, subject: str, hub: str,
                         ops: list[tuple[str, str]]) -> None:
@@ -948,9 +1002,8 @@ class AccessService:
             # same case as an unavailable one.
             gone = self.links_mode() and self._account_gone(identity["owui_id"])
             if identity.get("pending") and not gone:
-                raise Denied(409, "account_exists",
-                             "This person already signed up and is awaiting approval. "
-                             "Approve the account instead.")
+                raise Denied(409, "pending", PENDING_ADMIN_MSG if scope.org_admin else PENDING_MSG,
+                             extra=dict(subject=email))
             if not flags["account_unavailable"] and not gone:
                 raise Denied(409, "account_exists", EXISTS_MSG, extra=dict(subject=email))
             if not scope.org_admin:
@@ -1216,7 +1269,7 @@ class AccessService:
                 raise Denied(409, "blocked", "This user is blocked, so they can't be made an "
                                              "administrator. Nothing was changed.")
             if flags["account_unavailable"]:
-                raise Denied(409, "unavailable", UNAVAILABLE_MSG)
+                _refuse_unavailable(self.store, subject, True)
         if not want:
             self._check_last_admin(directory, subject, console=console, chat=chat)
         if chat != want:
@@ -1708,6 +1761,16 @@ def directory_disabled(engine, subject: str) -> bool:
     return bool(row) and row[0] == "disabled"
 
 
+def _refuse_unavailable(gs, subject: str, org_admin: bool) -> None:
+    """Refuse a change for an account the chat app can't use: `pending` (with
+    who approves it) for a sign-up awaiting approval, else `unavailable`."""
+    identity = gs.identity(subject) or {}
+    if identity.get("owui_id") and identity.get("pending"):
+        raise Denied(409, "pending", PENDING_ADMIN_MSG if org_admin else PENDING_MSG,
+                     extra=dict(subject=normalize(subject)))
+    raise Denied(409, "unavailable", UNAVAILABLE_MSG)
+
+
 def _account_status(subject: str, identity: dict, flags: dict) -> str:
     """One display status per subject. Precedence: an admin block beats
     everything; then the structural kinds; then signup/approval progress; an
@@ -1752,8 +1815,8 @@ class PeopleSnapshot:
 
     _PREFIXES = ("suspended:", "account_unavailable:", "reader_only:", DELETED_PREFIX)
 
-    def __init__(self, gs):
-        self.grants = gs.list_grants()
+    def __init__(self, gs, grants=None):
+        self.grants = gs.list_grants() if grants is None else list(grants)
         self.suspended: set[str] = set()
         self.unavailable: set[str] = set()
         self.readers: set[str] = set()

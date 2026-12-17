@@ -121,3 +121,47 @@ def test_replay_is_provider_scoped_and_retained_at_least_five_minutes(hub, monke
     assert store.first_use(hub, "other", "a", 900)
     monkeypatch.setattr(store.time, "time", lambda: 1301)
     assert store.first_use(hub, "okta", "a", 2000)
+
+
+def test_directory_list_costs_the_same_for_one_or_five_providers(hub):
+    """#207: the set-up page reads every provider's tokens and people in one
+    query each, and still shows each provider only its own."""
+    from fastapi.testclient import TestClient
+
+    from tests.test_auth_directory import app_for
+    from tests.test_auth_routes import person, sign_in
+
+    queries = []
+
+    def count(*a, **kw):
+        queries.append(1)
+
+    def add(pid):
+        store.save_provider(hub, provider_id=pid, name=pid.title(), config={}, actor="a", enabled=True)
+        store.create_token(hub, pid, name=f"{pid} token", actor="a")
+        store.provision(hub, pid, user_name=f"{pid}@example.com", email=f"{pid}@example.com", name=pid,
+                        external_id=None, active=True, resource={})
+
+    def listed() -> tuple[int, dict]:
+        queries.clear()
+        sa.event.listen(sa.engine.Engine, "before_cursor_execute", count)
+        try:
+            r = c.get("/api/auth/directories")
+        finally:
+            sa.event.remove(sa.engine.Engine, "before_cursor_execute", count)
+        assert r.status_code == 200
+        return len(queries), {p["id"]: p for p in r.json()["providers"]}
+
+    person(hub, email="boss@example.com", role="admin")
+    c = TestClient(app_for(hub))
+    sign_in(c, email="boss@example.com")
+    add("okta")
+    c.get("/api/auth/directories")   # warm caches
+    one, _ = listed()
+    for pid in ("entra", "google", "jumpcloud", "onelogin"):
+        add(pid)
+    five, providers = listed()
+    assert five == one, (one, five)
+    for pid, p in providers.items():
+        assert [t["name"] for t in p["scim_tokens"]] == [f"{pid} token"]
+        assert [a["user_name"] for a in p["people"]] == [f"{pid}@example.com"]

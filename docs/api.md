@@ -135,6 +135,10 @@ curl -s -H "Authorization: Bearer $KEY" https://hub.example.com/v1/chat/completi
        {"type":"file","file":{"file_id":"'"$id"'"}}]}]}'
 ```
 
+A deployment can set storage allowances per person and per conversation
+([Chat configuration](chat-config.md#file-size-and-storage-allowances)). Going
+over one answers 403 `quota_exceeded` with `remaining_bytes`.
+
 Images go to the model directly (`HUBZOID_VISION`, on by default). Other files
 get a short note and the agent reads them with `read_upload`. Base64 data URLs
 in a message are refused with a message saying how to upload. A key can name

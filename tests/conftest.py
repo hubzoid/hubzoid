@@ -208,6 +208,19 @@ def _mcp_without_sessions(monkeypatch):
     monkeypatch.setenv("MCP_STATELESS", "true")
 
 
+@pytest.fixture(autouse=True)
+def _access_before_sign_up(request, monkeypatch):
+    """Invite-only (sign-up off, the default) refuses access for an email with
+    no account, in tests as in a real hub. A test whose subject is access
+    given before a sign-up (the "awaiting sign-up" state, a made-up email
+    standing for someone who will sign up) is marked ``signup_open``."""
+    if not request.node.get_closest_marker("signup_open"):
+        return
+    from hubzoid.access.service import AccessService
+
+    monkeypatch.setattr(AccessService, "_needs_invite", lambda self, subject: False)
+
+
 _REAL_MODEL_MARKERS = ("e2e", "e2e_llm", "e2e_ui", "e2e_browser", "real_logins")
 
 
@@ -215,7 +228,8 @@ _REAL_MODEL_MARKERS = ("e2e", "e2e_llm", "e2e_ui", "e2e_browser", "real_logins")
 def _no_real_logins_or_model_calls(request, monkeypatch):
     """Unit tests never start `claude` or `codex` to read a login and never make
     the one real check call (init, the model.reply diagnostic). The probes say
-    neither CLI is installed and the check says the model answered. Tests of
+    neither CLI is installed and the check says the model answered, and init
+    and run do not stop for a missing Claude Code. Tests of
     those functions are marked ``real_logins`` and fake the CLIs themselves;
     e2e tests use the real ones."""
     if any(request.node.get_closest_marker(m) for m in _REAL_MODEL_MARKERS):
@@ -226,3 +240,18 @@ def _no_real_logins_or_model_calls(request, monkeypatch):
     monkeypatch.setattr(factory_claude, "claude_login", lambda: None)
     monkeypatch.setattr(factory_codex, "codex_login", lambda: None)
     monkeypatch.setattr(runtime, "reply_check", lambda hub_dir, **kw: (True, ""))
+    from hubzoid import cli
+
+    monkeypatch.setattr(cli, "_claude_code_problem", lambda hub_dir, **kw: None)
+    monkeypatch.setattr(cli, "_start_model_check", lambda hub, env: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_bundled_claude(request, monkeypatch):
+    """claude-agent-sdk ships its own `claude`, which would make every "not
+    installed" test find one. Only e2e tests use it."""
+    if any(request.node.get_closest_marker(m) for m in _REAL_MODEL_MARKERS if m != "real_logins"):
+        return
+    from hubzoid import logins
+
+    monkeypatch.setattr(logins, "bundled_claude", lambda: None)

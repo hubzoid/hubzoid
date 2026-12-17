@@ -7,6 +7,10 @@ export type Learning = {
   path: string;
   kind: "add" | "correct" | "remove";
   title: string;
+  /** A change to another learning: "retire" or "edit". Its title starts "Retire: " / "Edit: ". */
+  change?: "retire" | "edit" | null;
+  /** The title without that prefix, for showing. */
+  label?: string;
   find_text?: string | null;
   new_text?: string | null;
   why?: string | null;
@@ -141,6 +145,8 @@ export type DreamStatus = {
   paused_until: number | null;
   nudge: Nudge;
   waiting_proposals: number;
+  /** The run in progress, if any. It can run while the schedule is off (Run now). */
+  running?: DreamRun | null;
   questions?: { topic: string; question: string }[];
   limits: { max_chats: number; max_model_calls: number; min_incidents: number; min_people: number; evidence_days: number };
 };
@@ -197,6 +203,16 @@ function toDate(v: number | string | null | undefined): Date | null {
   if (v === null || v === undefined || v === "") return null;
   const d = typeof v === "number" ? new Date(v * 1000) : new Date(v);
   return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** Text cut to `max` characters at a word boundary, with an ellipsis. Show the full text as a tooltip. */
+export function clip(text: string, max = 90): string {
+  const s = text.replace(/\s+/g, " ").trim();
+  if (s.length <= max) return s;
+  let cut = s.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  if (space > max / 2) cut = cut.slice(0, space);
+  return `${cut.replace(/[\s,.;:-]+$/, "")}…`;
 }
 
 /** "ana@example.org" reads as "ana". A name stays a name. */

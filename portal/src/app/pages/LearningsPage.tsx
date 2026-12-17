@@ -13,7 +13,7 @@ import { ChangeView, LearningDecide, errText, learningStatus, useLearning, useLe
 import { MarkdownBlock } from "../chat/Markdown";
 import { useAgentChoice } from "./MemoryPage";
 import { DreamingPanel } from "./DreamingPanel";
-import { flagText, shortName, when, whenAt, whenFull, type HistoryRow, type InboxItem, type Learning, type LearningSettings, type Publish, type TryResult } from "../lib/learning";
+import { clip, flagText, shortName, when, whenAt, whenFull, type HistoryRow, type InboxItem, type Learning, type LearningSettings, type Publish, type TryResult } from "../lib/learning";
 
 const L = t.learning;
 const TABS = ["inbox", "all", "dreamingRuns"] as const;
@@ -173,10 +173,27 @@ function rowMeta(c: Learning): string {
   return `${c.status === "pending" ? L.status.pending : learningStatus(c)} · ${who(c)} · ${when(c.created_at)}`;
 }
 
+/** The title to show: without a "Retire: " / "Edit: " prefix, which becomes a tag. */
+const labelOf = (c: Learning) => c.label || c.title || L.cardTitle(c.id);
+
+/** A small tag for a change to another learning (stop using it, edit it). */
+function ChangeTag({ c }: { c: Learning }) {
+  if (!c.change) return null;
+  return (
+    <span className="hz-tag is-quiet" data-testid="learning-change-tag">
+      {L.change[c.change]}
+    </span>
+  );
+}
+
 function LearningRow({ c, onOpen }: { c: Learning; onOpen: () => void }) {
+  const label = labelOf(c);
   return (
     <button type="button" className="hz-learn-row" onClick={onOpen} data-testid="learning-row">
-      <span className="text-[13.5px] text-ink">{c.title || L.cardTitle(c.id)}</span>
+      <span className="flex items-center gap-1.5 text-[13.5px] text-ink">
+        <ChangeTag c={c} />
+        <span title={label}>{clip(label)}</span>
+      </span>
       <span className="hz-learn-meta" title={whenFull(c.created_at)}>
         {rowMeta(c)}
         {c.flags.length > 0 && c.status === "pending" ? <span className="text-danger"> · {L.flags}</span> : null}
@@ -402,7 +419,10 @@ function LearningDetail({ base, id, onBack }: { base: string; id: number; onBack
       {item && (
         <>
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <h3 className="m-0 text-[15px] font-medium text-ink">{item.title || L.cardTitle(item.id)}</h3>
+            <h3 className="m-0 flex items-center gap-1.5 text-[15px] font-medium text-ink">
+              <ChangeTag c={item} />
+              <span>{labelOf(item)}</span>
+            </h3>
             <span className="text-[13px] text-secondary" data-testid="learning-status">
               {pending ? L.status.pending : learningStatus(item)}
             </span>
@@ -506,7 +526,10 @@ function HistoryList({ base, items, onBack, onOpen }: { base: string; items: Lea
   useEffect(() => {
     get<{ items: HistoryRow[] }>(hubUrl(base, "/api/learnings/history")).then((r) => setRows(r.items), (e) => setError(errText(e, L.loadFailed)));
   }, [base]);
-  const title = (id: string | null) => (id ? items.find((c) => String(c.id) === id)?.title : undefined);
+  const title = (id: string | null) => {
+    const c = id ? items.find((x) => String(x.id) === id) : undefined;
+    return c ? labelOf(c) : undefined;
+  };
   return (
     <div className="flex flex-col gap-2" data-testid="learning-history">
       <button type="button" className="self-start text-[13px] text-secondary hover:text-ink" onClick={onBack}>
@@ -531,8 +554,8 @@ function HistoryList({ base, items, onBack, onOpen }: { base: string; items: Lea
                   {r.refused ? ` (${L.refused})` : ""}
                 </span>
                 {name && r.target && (
-                  <button type="button" className="hz-link-btn !p-0" onClick={() => onOpen(Number(r.target))}>
-                    {name}
+                  <button type="button" className="hz-link-btn !p-0" title={name} onClick={() => onOpen(Number(r.target))}>
+                    {clip(name, 70)}
                   </button>
                 )}
                 {r.kind === "hub_change" && r.title && <span className="text-ink" data-testid="history-change">{L.agentChange(r.title)}</span>}

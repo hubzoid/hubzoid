@@ -142,6 +142,36 @@ def test_link_to_another_file_is_refused(hub):
     assert exc.value.code in ("linked_path", "invalid_path")
 
 
+def test_a_note_is_read_once_until_it_changes_however_many_learnings_name_it(hub):
+    """Listing learnings shows each one's state from its file: the file is
+    read again only when it changes, and a change shows at once."""
+    from tests.api_budget import Meter
+
+    for i in range(6):
+        ch = _suggest(hub, kind="add", find_text=None, new_text=f"Rule {i} applies.", title=f"Rule {i}")
+        ls.decide(hub, ch["id"], actor=REV, decision="approve", revision=1, digest=ch["digest"])
+    items = ls.list_(hub)
+    path = str(hub / "knowledge" / "pricing.md")
+    with Meter() as m:
+        m.start()
+        first = [ls.public(hub, c, viewer=REV, full=False)["files"] for c in items]
+        assert m.stop()[1] <= 2          # the read wall's look at the file, and the file
+        m.start()
+        assert [ls.public(hub, c, viewer=REV, full=False)["files"] for c in items] == first
+        assert m.stop()[1] == 0
+    assert set(first) != {"in_files"}
+    text = open(path).read()
+    with open(path, "w") as fh:
+        fh.write(text + "".join(f"\nRule {i} applies.\n" for i in range(6)))
+    assert {ls.public(hub, c, viewer=REV, full=False)["files"] for c in items} == {"in_files"}
+    # A note that becomes a link into restricted/ is refused, never served from before.
+    (hub / "restricted").mkdir(exist_ok=True)
+    (hub / "restricted" / "secret.md").write_text(text)
+    (hub / "knowledge" / "pricing.md").unlink()
+    (hub / "knowledge" / "pricing.md").symlink_to(hub / "restricted" / "secret.md")
+    assert ls.file_body(hub, "knowledge/pricing.md") is None
+
+
 def test_personal_data_is_flagged_and_off_switch_refuses(hub):
     ch = _suggest(hub, kind="add", find_text=None, new_text="Call the desk on +44 20 7946 0958.", title="Desk")
     assert any(f["kind"] == "personal_data" for f in ch["flags"])
@@ -172,16 +202,29 @@ def test_edit_and_retire_of_an_approved_learning(hub):
     ls.decide(hub, ch["id"], actor=REV, decision="approve")
     ed = ls.change(hub, ch["id"], actor=ANA, action="edit", new_text="Orders over 5,000 need two checks.")
     assert ed["status"] == "pending" and ed["undoes"] == ch["id"]
+    # HUB-216: rows show a tag for the kind of change, not a "Edit: " text prefix
+    shown = ls.public(hub, ed, full=False)
+    assert (shown["title"], shown["change"], shown["label"]) == ("Edit: Second check", "edit", "Second check")
     ls.decide(hub, ed["id"], actor=REV, decision="approve")
     cur = ls.get(hub, ch["id"])
     assert cur["revision"] == 2 and "two checks" in cur["new_text"]
     assert [r["revision"] for r in ls.revisions(hub, ch["id"])] == [1, 2]
     rt = ls.change(hub, ch["id"], actor=ANA, action="retire")
+    assert ls.public(hub, rt, full=False)["change"] == "retire"
     ls.decide(hub, rt["id"], actor=REV, decision="approve")
     assert ls.get(hub, ch["id"])["status"] == "retired"
     from hubzoid.loaders import knowledge as kl
 
     assert PRICE in {d.name: d for d in kl.load_all(hub)}["pricing"].body
+
+
+def test_long_titles_are_cut_at_a_word():
+    from hubzoid.learnings import checks
+
+    cut = checks.clip("Orders over five thousand need a second check by finance", 30)
+    assert cut == "Orders over five thousand…" and len(cut) <= 30
+    assert checks.clip("short", 30) == "short"
+    assert checks.change_of("Retire: Edit: Prices") == ("retire", "Prices")
 
 
 def test_expiry_after_the_limit(hub, monkeypatch):
@@ -202,6 +245,26 @@ def test_switch_defaults_and_log(hub):
     assert ev["target"] == "dreaming" and ev["detail"] == {"before": False, "after": True}
     with pytest.raises(sw.SettingsError):
         sw.set_(hub, "nope", True, actor=OWNER, via="api")
+
+
+def test_limits_come_from_the_deployment_file_with_a_per_hub_override(tmp_path):
+    """GitHub #201: in a deployment of several hubs the learning block lives in the
+    deployment folder's hubzoid.yaml, and learning.hubs changes it for one hub."""
+    for name in ("hub-a", "hub-b"):
+        (tmp_path / "team" / name).mkdir(parents=True)
+        (tmp_path / "team" / name / "AGENTS.md").write_text(f"---\nname: {name}\n---\nbody")
+    (tmp_path / "hubzoid.yaml").write_text(
+        "version: 1\nhubs: [team/hub-a, team/hub-b]\nlearning:\n  dreaming: {schedule: daily, max_chats: 50}\n"
+        "  hubs:\n    team/hub-a:\n      locked: [knowledge/legal]\n      dreaming: {min_people: 3}\n")
+    a, b = sw.limits(tmp_path / "team" / "hub-a"), sw.limits(tmp_path / "team" / "hub-b")
+    assert (a.dreaming_schedule, a.max_chats, a.min_people, a.locked) == ("daily", 50, 3, ["knowledge/legal"])
+    assert (b.dreaming_schedule, b.max_chats, b.min_people, b.locked) == ("daily", 50, 2, [])
+    from hubzoid import deployfile
+
+    deployfile.load(tmp_path / "hubzoid.yaml")   # the new shape is a valid deployment file
+    (tmp_path / "hubzoid.yaml").write_text("version: 1\nhubs: [team/hub-a]\nlearning:\n  hubs:\n    team/nope: {}\n")
+    with pytest.raises(deployfile.DeployFileError, match="not one of the hubs"):
+        deployfile.load(tmp_path / "hubzoid.yaml")
 
 
 def test_log_export_keeps_spreadsheet_formulas_inert(hub):

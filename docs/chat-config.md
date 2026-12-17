@@ -65,6 +65,36 @@ fall back to its open default. `PUT /api/chat/config` answers 409 `file_owned`.
 `GET /api/chat/config`, `GET /api/chat/config/schema` and
 `GET /api/chat/bootstrap` (public defaults before sign-in) are unchanged.
 
+## File size and storage allowances
+
+The `files.limits` keys cap uploads. Sizes are in bytes.
+
+```yaml
+chat:
+  files:
+    limits:
+      max_file_bytes: 26214400            # one file (25 MiB); HUBZOID_MAX_UPLOAD_BYTES caps it too
+      quota_bytes_per_person: 1073741824   # all of one person's files in this hub (1 GiB)
+      quota_bytes_per_conversation: 104857600  # the files attached to one conversation (100 MiB)
+```
+
+| Key | Default | What it does |
+|---|---|---|
+| `max_file_bytes` | 25 MiB | The largest single file. A bigger one gets 413 `upload_too_large`. |
+| `quota_bytes_per_person` | off | The total size of one person's files in this hub that are not deleted. |
+| `quota_bytes_per_conversation` | off | The total size of the files attached to one conversation. A file attached twice counts once. |
+
+Leave an allowance out, or set it to `0`, to turn it off. An upload or an
+attachment that would go over one is refused with 403 `quota_exceeded`, a
+message saying which allowance, and `remaining_bytes`. Nothing is stored. Two
+uploads at the same moment can't both slip under an allowance: the check and
+the write hold a lock for that person or conversation.
+
+A chat JSON request is capped as well: 8 MiB for a message
+(`/api/chat`, `/v1/chat/completions`) and 256 KiB for other chat requests, and
+1 MiB for settings documents. A bigger body gets 413 `request_too_large` before
+it is read in full.
+
 ## Models people may pick
 
 By default there is no model picker: every reply uses the agent's own model

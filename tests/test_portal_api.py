@@ -341,7 +341,7 @@ def test_webhook_view_shows_counts_and_failures_never_payloads(client, tmp_path,
     monkeypatch.setenv("HUBZOID_PUBLIC_URL", "https://hub.example.org")
     (tmp_path / "workflows" / "tickets").mkdir(parents=True)
     (tmp_path / "workflows" / "settings.yaml").write_text(
-        "webhooks:\n  ticket-created:\n    verify: hmac\n    timestamp_header: X-Ts\n")
+        "webhooks:\n  ticket-created:\n    verify: hmac\n    timestamp_header: X-Ts\n  deploys: {}\n")
     (tmp_path / "workflows" / "tickets" / "main.py").write_text(
         "from hubzoid import workflow\n\n@workflow(on_webhook='ticket-created')\n"
         "def triage():\n    return 'ok'\n")
@@ -356,9 +356,17 @@ def test_webhook_view_shows_counts_and_failures_never_payloads(client, tmp_path,
                 {"i": f"ev{i}", "h": client.hub, "s": state, "c": created,
                  "p": json.dumps({"body": {"token": "PAYLOAD-SECRET"},
                                   "headers": {"authorization": "HEADER-SECRET"}})})
+        for i in range(7):   # another webhook's failures: its own five newest, read in the same query
+            conn.execute(text(
+                "INSERT INTO hz_workflow_events (id, hub, webhook, workflow, digest, payload, state, created, "
+                "updated, attempt, redrive) VALUES (:i, :h, 'deploys', 'ship', 'd', '{}', 'failed', :c, :c, 1, 0)"),
+                {"i": f"dep{i}", "h": client.hub, "c": now - 100 + i})
     r = client.get("/portal/api/webhooks", params={"hub": client.hub})
     assert r.status_code == 200, r.text
-    (hook,) = r.json()["webhooks"]
+    deploys, hook = r.json()["webhooks"]
+    assert deploys["name"] == "deploys" and deploys["workflows"] == []
+    assert deploys["last_24h"] == {"accepted": 0, "running": 0, "succeeded": 0, "failed": 7}
+    assert [f["id"] for f in deploys["failures"]] == ["dep6", "dep5", "dep4", "dep3", "dep2"]
     from hubzoid.inbound.routing import hub_slug
     assert hook["url"] == f"https://hub.example.org/webhooks/{hub_slug(client.hub)}/ticket-created"
     assert hook["verify"] == "hmac" and hook["workflows"] == ["triage"]

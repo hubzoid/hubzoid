@@ -153,3 +153,76 @@ def test_unreadable_input_schema_falls_back_to_empty(isolated, monkeypatch):
 
     monkeypatch.setattr(runtime.db, 'operational_engine', broken)
     assert runtime.input_schemas(isolated, 'desk') == {}
+
+
+def _plain_steps(monkeypatch):
+    monkeypatch.setattr(runtime, '_INITED', True)
+    monkeypatch.setattr(runtime, '_DBOS', SimpleNamespace(step=lambda **kw: (lambda f: f)))
+
+
+def test_a_step_missing_a_package_names_the_package_and_the_fix(isolated, monkeypatch):
+    """A hosted pip install has only Hubzoid's packages: a step's own import
+    failed with a bare ModuleNotFoundError, reported at the step wrapper."""
+    _plain_steps(monkeypatch)
+
+    @runtime.step
+    def fetch_rows():
+        import not_a_real_pkg_hz  # noqa: F401
+
+    token = context._run.set(SimpleNamespace(workflow='weekly_report', owner=None))
+    try:
+        with pytest.raises(ModuleNotFoundError) as caught:
+            fetch_rows()
+    finally:
+        context._run.reset(token)
+    msg = str(caught.value)
+    assert "Workflow 'weekly_report' needs the Python package 'not_a_real_pkg_hz'" in msg
+    assert "requirements.txt" in msg and caught.value.name == 'not_a_real_pkg_hz'
+
+
+def test_an_async_step_missing_a_package_is_named_too(isolated, monkeypatch):
+    import asyncio
+
+    _plain_steps(monkeypatch)
+
+    @runtime.step
+    async def fetch_rows():
+        import not_a_real_pkg_hz.sub  # noqa: F401
+
+    with pytest.raises(ModuleNotFoundError, match="This workflow needs the Python package 'not_a_real_pkg_hz'"):
+        asyncio.run(fetch_rows())
+
+
+def test_a_missing_hubzoid_module_is_left_as_is(isolated, monkeypatch):
+    _plain_steps(monkeypatch)
+
+    @runtime.step
+    def broken():
+        raise ModuleNotFoundError("No module named 'hubzoid.gone'", name='hubzoid.gone')
+
+    with pytest.raises(ModuleNotFoundError, match="^No module named 'hubzoid.gone'$"):
+        broken()
+
+
+def test_a_workflow_file_importing_a_missing_package_names_it_at_load(tmp_path, monkeypatch):
+    """The same package, imported at the top of the workflow file, failed the
+    load with a bare ModuleNotFoundError (schedule run: "no task or workflow")."""
+    from hubzoid.workflows import builtin, observe
+
+    folder = tmp_path / "workflows" / "fetch_orders"
+    folder.mkdir(parents=True)
+    (folder / "flow.py").write_text("import not_a_real_pkg_hz\n")
+    monkeypatch.setattr(runtime, "_require_init", lambda: None)
+    monkeypatch.setattr(builtin, "files", lambda: [])
+    monkeypatch.setattr(observe, "definitions", lambda hub_dir: [])
+    with pytest.raises(ModuleNotFoundError) as caught:
+        runtime.load_workflows(tmp_path)
+    msg = str(caught.value)
+    assert "Workflow 'fetch_orders' needs the Python package 'not_a_real_pkg_hz'" in msg
+    assert "workflows/fetch_orders/flow.py" in msg and "requirements.txt" in msg
+    assert getattr(caught.value, "_hubzoid_named", False)
+
+
+def test_a_missing_hubzoid_module_at_load_is_left_as_is():
+    exc = ModuleNotFoundError("No module named 'hubzoid.gone'", name="hubzoid.gone")
+    assert runtime._missing_package_at_load(exc, "w", "f.py") is exc

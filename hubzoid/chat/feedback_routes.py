@@ -179,15 +179,7 @@ def mount(app: FastAPI, ctx) -> FeedbackService:
     @app.get("/api/chat/notifications")
     async def notifications(request: Request):
         _, actor = await actor_of(request)
-
-        def readable(cid: str) -> bool:
-            try:
-                engine.readable(cid, actor)
-                return True
-            except Exception:  # noqa: BLE001
-                return False
-
-        return await call(svc.notifications, actor.id, readable=readable)
+        return await call(svc.notifications, actor.id, readable=lambda ids: engine.readable_ids(ids, actor))
 
     @app.patch("/api/chat/notifications/{item_id}")
     async def mark(item_id: str, request: Request):

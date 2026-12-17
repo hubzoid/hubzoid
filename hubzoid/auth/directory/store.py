@@ -148,12 +148,24 @@ def create_token(hub_dir: Path, provider_id: str, *, name: str, actor: str) -> t
     return {k: row[k] for k in ("id", "name", "prefix", "created_at")}, token
 
 
+_TOKEN_FIELDS = ("id", "name", "prefix", "created_at", "last_used_at", "revoked_at")
+
+
 def list_tokens(hub_dir: Path, provider_id: str) -> list[dict]:
+    return tokens_by_provider(hub_dir, provider_id).get(provider_id, [])
+
+
+def tokens_by_provider(hub_dir: Path, provider_id: str | None = None) -> dict[str, list[dict]]:
+    """{provider id: its SCIM tokens, newest first}: every provider's in one
+    read, or one provider's."""
+    q = sa.select(scim_tokens).order_by(scim_tokens.c.created_at.desc())
+    if provider_id is not None:
+        q = q.where(scim_tokens.c.provider_id == provider_id)
+    out: dict[str, list[dict]] = {}
     with _engine(hub_dir).connect() as conn:
-        rows = conn.execute(sa.select(scim_tokens).where(scim_tokens.c.provider_id == provider_id)
-                            .order_by(scim_tokens.c.created_at.desc())).fetchall()
-    return [{k: r._mapping[k] for k in ("id", "name", "prefix", "created_at", "last_used_at",
-                                        "revoked_at")} for r in rows]
+        for r in conn.execute(q):
+            out.setdefault(r.provider_id, []).append({k: r._mapping[k] for k in _TOKEN_FIELDS})
+    return out
 
 
 def revoke_token(hub_dir: Path, provider_id: str, token_id: str) -> bool:
@@ -190,11 +202,20 @@ def _account(row) -> dict:
 
 
 def accounts_for(hub_dir: Path, provider_id: str) -> list[dict]:
+    return accounts_by_provider(hub_dir, provider_id).get(provider_id, [])
+
+
+def accounts_by_provider(hub_dir: Path, provider_id: str | None = None) -> dict[str, list[dict]]:
+    """{provider id: its live provisioned accounts by userName}: every
+    provider's in one read, or one provider's."""
+    q = sa.select(accounts).where(accounts.c.deleted_at.is_(None)).order_by(accounts.c.user_name)
+    if provider_id is not None:
+        q = q.where(accounts.c.provider_id == provider_id)
+    out: dict[str, list[dict]] = {}
     with _engine(hub_dir).connect() as conn:
-        rows = conn.execute(sa.select(accounts).where(
-            accounts.c.provider_id == provider_id, accounts.c.deleted_at.is_(None))
-            .order_by(accounts.c.user_name)).fetchall()
-    return [_account(r) for r in rows]
+        for r in conn.execute(q):
+            out.setdefault(r.provider_id, []).append(_account(r))
+    return out
 
 
 def get_account(hub_dir: Path, provider_id: str, scim_id: str) -> dict | None:

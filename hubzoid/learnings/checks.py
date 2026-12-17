@@ -73,6 +73,32 @@ def check_path(path: str, *, locked: list[str] | tuple[str, ...] = ()) -> str:
     return norm
 
 
+def clip(text: str, limit: int = MAX_TITLE) -> str:
+    """``text`` cut to ``limit`` characters at a word boundary, with an ellipsis."""
+    text = " ".join(str(text or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 1]
+    if " " in cut[limit // 2:]:
+        cut = cut[:cut.rindex(" ")]
+    return cut.rstrip(" ,.;:-") + "…"
+
+
+#: a change to another learning is filed with its kind before the title (``service.change``)
+CHANGE_PREFIXES = {"Retire: ": "retire", "Edit: ": "edit"}
+
+
+def change_of(title: str) -> tuple[str | None, str]:
+    """(``retire`` | ``edit`` | None, the title without the prefixes) for showing a row."""
+    kind, t = None, str(title or "")
+    while True:
+        hit = next((p for p in CHANGE_PREFIXES if t.startswith(p)), None)
+        if hit is None:
+            return kind, t
+        kind = kind or CHANGE_PREFIXES[hit]
+        t = t[len(hit):]
+
+
 def clean_text(text: str | None, *, field: str, max_len: int) -> str:
     """Normalize line breaks, refuse invisible characters and secrets, limit length."""
     t = unicodedata.normalize("NFC", str(text or "")).replace("\r\n", "\n").replace("\r", "\n")

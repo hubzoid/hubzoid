@@ -307,6 +307,27 @@ learning:
     model: ""                # empty means the agent's own model
 ```
 
+The block lives in the deployment's `hubzoid.yaml`: the hub folder's own for a
+deployment of one hub, the deployment folder's when it lists several. In a
+deployment of several hubs, the block applies to every hub, and `learning.hubs`
+changes it for one hub, named as in `hubs:`. Inside `dreaming:` and `signals:`
+only the keys given change:
+
+```yaml
+hubs:
+  - team/hub-a
+  - team/hub-b
+learning:
+  dreaming: {schedule: weekly}
+  hubs:
+    team/hub-a:
+      locked: [knowledge/legal]
+      dreaming: {min_people: 3}   # hub-a keeps the weekly schedule
+```
+
+Don't add a `hubzoid.yaml` to a hub folder of a multi-hub deployment for this:
+that file then counts as the hub's deployment file and hides the real one.
+
 ## Permissions
 
 | Permission | Who grants it | What it allows |

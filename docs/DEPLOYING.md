@@ -64,6 +64,8 @@ environment, or a hub's `.env` for that hub only.
 | `HUBZOID_DB_POOL_RECYCLE` | no recycling | Seconds before a connection is replaced. Set it below the idle timeout of the database or a proxy. |
 | `HUBZOID_DB_POOL_TIMEOUT` | 30 | Seconds to wait for a free connection. |
 | `HUBZOID_DB_CONNECT_TIMEOUT` | driver default | Seconds to open a connection. |
+| `HUBZOID_SLOW_REQUEST_MS`, `HUBZOID_CHATTY_REQUEST_SQL` | 1000, 100 | A request that takes longer, or runs this many SQL statements or more, is logged as a warning with its path, time and statement count. |
+| `HUBZOID_SERVER_TIMING` | off | `1` adds each request's time and SQL statement count to a `Server-Timing` response header, for measuring. |
 | `HUBZOID_LOG_FORMAT` | `text` | `json` writes one JSON object per log line, for CloudWatch Logs Insights or a SIEM. Under `hubzoid run` a JSON line from a hub or the edge is printed as it is. Text lines keep the `[name]` in front. |
 | `HUBZOID_AUDIT` | `off` | `log`, `db` or `both` records every tool call, sign-in and admin change. See [the audit log](AUDIT.md). |
 | `HUBZOID_BACKUPS` | `weekly` | `daily`, `weekly` or `off`. See [scheduled backups](BACKUP.md#scheduled-backups). |

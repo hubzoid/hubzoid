@@ -147,8 +147,11 @@ def attach(hub_dir: Path, file_id: str, chat_key: str, *, actor=None, owner: str
         existing = conn.execute(sa.select(fs.references.c.local_name).where(
             fs.references.c.file_id == file_id, fs.references.c.resource_type == rtype,
             fs.references.c.resource_id == resource, fs.references.c.deleted_at.is_(None))).scalar()
+        if not existing:
+            _conversation_quota(svc, conn, rtype, resource, file_id, row.size_bytes)
     folder = memlib.chat_upload_dir(Path(hub_dir), chat_key)
     local = existing if existing and (folder / existing).is_file() else None
+    made = local is None
     if local is None:
         try:
             _, store = svc._store(row.storage_config_id)
@@ -174,12 +177,31 @@ def attach(hub_dir: Path, file_id: str, chat_key: str, *, actor=None, owner: str
 
         (folder / f"{local}{uploads_lib.SIDECAR_SUFFIX}").write_text(json.dumps(meta), encoding="utf-8")
     created_by = getattr(actor, "id", None) or owner or row.owner_principal_id
-    with svc.engine.begin() as conn:
+    with svc.quota_lock(f"conv:{resource}"), svc.engine.begin() as conn:
+        if not existing:   # a file attached again adds nothing to the conversation's allowance
+            svc.lock_quota(conn, f"conv:{resource}")
+            try:
+                _conversation_quota(svc, conn, rtype, resource, file_id, row.size_bytes)
+            except AttachmentError:
+                if made:   # another upload took the room meanwhile: leave no copy behind
+                    for leftover in (folder / local, folder / f"{local}{uploads_lib.SIDECAR_SUFFIX}"):
+                        leftover.unlink(missing_ok=True)
+                raise
         svc._add_ref(conn, file_id, rtype, resource, conversation_id, created_by, local)
     if conversation_id:
         svc.notify(conversation_id)
     return {"type": kind_of(row.mime_type), "file_id": file_id, "name": local,
             "mime": row.mime_type, "size": row.size_bytes}
+
+
+def _conversation_quota(svc, conn, rtype: str, resource: str, file_id: str, size: int) -> None:
+    """The conversation's storage allowance, refused as an attachment error."""
+    try:
+        svc.check_conversation_quota(conn, rtype, resource, file_id, size)
+    except Exception as exc:  # noqa: BLE001 - only the allowance refusal is translated
+        if getattr(exc, "code", None) != "quota_exceeded":
+            raise
+        raise AttachmentError(exc.status, exc.code, exc.message) from None
 
 
 def vision_on() -> bool:

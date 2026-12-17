@@ -135,8 +135,17 @@ def _container() -> bool:
         or Path("/run/.containerenv").exists()
 
 
-def _hosting() -> str | None:
+def _hosting() -> str:
+    """A provider's own marker first. Without one: ``ci`` on another CI
+    service, ``docker`` in a container, ``other`` for a hosted hub on a
+    server of its own (a data folder or sign-in on), else ``local``."""
     for name, markers in _HOSTING:
         if any(os.environ.get(m) for m in markers):
             return name
-    return None
+    from . import state, switch
+
+    if switch.ci(dict(os.environ)):
+        return "ci"
+    if _container():
+        return "docker"
+    return "other" if state.hosted() else "local"

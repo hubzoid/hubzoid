@@ -6,6 +6,7 @@ switch and no account sync. A deployment that still needs Open WebUI stays on
 the 1.x line (`pip install "hubzoid<2"`). The sections for 1.x releases below
 describe those releases as they were.
 
+- [Upgrading to 2.2.4](#upgrading-to-224)
 - [Upgrading to 2.2.3](#upgrading-to-223)
 - [Upgrading to 2.2.1](#upgrading-to-221)
 - [Upgrading to 2.2.0](#upgrading-to-220)
@@ -18,6 +19,19 @@ describe those releases as they were.
 - [Upgrading to 1.2: MCP connectors in the Console](#upgrading-to-12-mcp-connectors-in-the-console)
 - [Upgrading to 1.1 from 1.0.x](#upgrading-to-11-from-10x)
 - [Upgrading to 1.0.1 from 0.9.x](#upgrading-to-101-from-09x)
+
+## Upgrading to 2.2.4
+
+No database change. Upgrade the package and restart.
+
+| What changes | What to do |
+|---|---|
+| **A full storage allowance answers 403 `quota_exceeded`**, not 429. The body carries `remaining_bytes` and `quota_bytes`. A new `files.limits.quota_bytes_per_conversation` sits beside `quota_bytes_per_person`, and `0` now turns either one off. `quota_bytes_per_person` counts the person's files in this hub only. | A client that retried a 429 on upload should show the 403's message instead. See [Chat configuration](chat-config.md#file-size-and-storage-allowances). |
+| **A sign-up awaiting approval is refused with 409 `pending`**, not `account_exists` or `unavailable`, when it is added or given access. The body carries `subject`. | A client that creates accounts or grants access should approve the account (`POST /portal/api/accounts/{subject}/approve`), then grant. |
+| **Request bodies are capped before they are read**: `/v1/chat/completions` at 8 MiB, as `/api/chat` already was, and settings documents (chat settings, branding, Diagnostics) at 1 MiB. Above it they answer 413 `request_too_large`. | Nothing, unless a script sends larger bodies. |
+| **With self sign-up off (the default), access can't be given to an email that has no account.** The portal, the API and the agent's access tools answer 409 `no_account`. A hub with `ENABLE_SIGNUP` or `ENABLE_OAUTH_SIGNUP` on is unchanged. | Create the person with Add user (`POST /portal/api/accounts`), which gives the account, its access and a sign-in link together. See [auth](auth.md). |
+| **A slow or chatty request is logged as a warning** with its path, time and SQL statement count: over 1 second, or 100 statements or more. | Nothing. To change the limits, set `HUBZOID_SLOW_REQUEST_MS` and `HUBZOID_CHATTY_REQUEST_SQL`. See [Deploying](DEPLOYING.md). |
+| **`hubzoid run` asks the hub's model one test question as it starts**, and stops (exit 2) when a claude-local hub has no Claude Code, or Claude Code is signed out with no Anthropic key. A deployment run stops the same way for any claude-local hub without a `claude`. | Install Claude Code and run `claude auth login`, or set a model API key. `hubzoid run --no-check` skips the test question. |
 
 ## Upgrading to 2.2.3
 

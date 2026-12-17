@@ -415,7 +415,9 @@ export function AccountDrawer({
     } catch (e) {
       const err = asApiError(e);
       setFailure(err);
-      if (err.code === "account_exists") setStep("exists");
+      // A sign-up awaiting approval (409 pending, #208) is the same dead end:
+      // the account exists, so the way on is that person's page.
+      if (err.code === "account_exists" || err.code === "pending") setStep("exists");
       else if (err.code === "partial") setStep("partial");
       else if (!err.certain) {
         setAfterUncertain(true);
@@ -824,9 +826,9 @@ export function AccountDrawer({
             <Alert
               type="info"
               showIcon
-              title={`${subject} already has an account`}
+              title={failure?.code === "pending" ? `${subject} is awaiting approval` : `${subject} already has an account`}
               // The server's reason only when it adds something (awaiting approval).
-              description={failure?.data.subject ? "Nothing was changed." : failure?.message}
+              description={failure?.code !== "pending" && failure?.data.subject ? "Nothing was changed." : failure?.message}
             />
             {/* Their details only for those who see everyone; Give access in each agent chosen. */}
             <Space wrap>

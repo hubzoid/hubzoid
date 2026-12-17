@@ -28,6 +28,7 @@ import hashlib
 import json
 import logging
 import re
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -57,6 +58,11 @@ _REF = re.compile(r"^(env:[A-Z_][A-Z0-9_]{0,63}|secret:(deployment|hub/[^/]+|cha
 
 
 # -- settings ------------------------------------------------------------------------------
+
+# One lock per (hub, allowance) in this process: see FileService.quota_lock.
+_QUOTA_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_QUOTA_GUARD = threading.Lock()
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -102,7 +108,11 @@ class LimitSettings(_Strict):
     max_file_bytes: int = Field(26_214_400, ge=1, le=2_147_483_648)
     max_files_per_message: int = Field(10, ge=1, le=100)
     allowed_mime_types: list[str] = Field(default_factory=lambda: list(DEFAULT_TYPES))
-    quota_bytes_per_person: int | None = Field(None, ge=1)
+    # Storage allowances (#6): the bytes one person's files may hold in this
+    # hub, and the bytes of the files attached to one conversation. Unset or 0
+    # turns one off.
+    quota_bytes_per_person: int | None = Field(None, ge=0)
+    quota_bytes_per_conversation: int | None = Field(None, ge=0)
 
     @field_validator("allowed_mime_types")
     @classmethod
@@ -350,25 +360,68 @@ class FileService:
                       allowed=lim["allowed_mime_types"])
         return mime
 
+    def quota_lock(self, scope: str) -> threading.Lock:
+        """This process's lock for one allowance (an owner, or ``conv:<id>``) in
+        this hub: two uploads at once can't both pass the check."""
+        with _QUOTA_GUARD:
+            return _QUOTA_LOCKS.setdefault((self.hub, scope), threading.Lock())
+
+    def lock_quota(self, conn, scope: str) -> None:
+        """Hold the same allowance across processes until ``conn``'s
+        transaction ends: a Postgres advisory lock. SQLite writers already
+        take the database in turn, and the process lock covers one bridge."""
+        if conn.engine.dialect.name == "postgresql":
+            digest = hashlib.sha256(f"hubzoid-quota:{self.hub}:{scope}".encode()).digest()
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(:k)"),
+                         {"k": int.from_bytes(digest[:8], "big", signed=True)})
+
     def _check_quota(self, conn, owner_id: str, size: int) -> None:
-        quota = self.settings()["limits"]["quota_bytes_per_person"]
-        if quota is None:
+        """403 ``quota_exceeded`` (not 413: the upload UI reads every 413 as
+        "file too large") when the owner's files would go over their allowance."""
+        quota = self.settings()["limits"].get("quota_bytes_per_person")
+        if not quota:
             return
         used = conn.execute(sa.select(sa.func.coalesce(sa.func.sum(files.c.size_bytes), 0)).where(
-            files.c.owner_principal_id == owner_id, files.c.deleted_at.is_(None))).scalar() or 0
+            files.c.hub_id == self.hub, files.c.owner_principal_id == owner_id,
+            files.c.deleted_at.is_(None))).scalar() or 0
         if used + size > quota:
-            raise Err(429, "quota_exceeded", "This would go over your storage allowance. Delete files you no longer "
-                                             "need.", remaining_bytes=max(0, quota - used))
+            raise Err(403, "quota_exceeded", "This would go over your storage allowance. Delete files you no longer "
+                                             "need.", remaining_bytes=max(0, quota - used), quota_bytes=quota)
+
+    def check_conversation_quota(self, conn, resource_type: str, resource_id: str, file_id: str | None,
+                                 size: int) -> None:
+        """403 ``quota_exceeded`` when the files attached to one conversation
+        (each file counted once) would go over its allowance."""
+        quota = self.settings()["limits"].get("quota_bytes_per_conversation")
+        if not quota:
+            return
+        attached = sa.select(references.c.file_id).where(
+            references.c.resource_type == resource_type, references.c.resource_id == resource_id,
+            references.c.deleted_at.is_(None))
+        query = sa.select(sa.func.coalesce(sa.func.sum(files.c.size_bytes), 0)).where(
+            files.c.file_id.in_(attached), files.c.deleted_at.is_(None))
+        if file_id:
+            query = query.where(files.c.file_id != file_id)
+        used = conn.execute(query).scalar() or 0
+        if used + size > quota:
+            raise Err(403, "quota_exceeded", "This conversation's files would go over its storage allowance. Remove "
+                                             "files it no longer needs, or start a new conversation.",
+                      remaining_bytes=max(0, quota - used), quota_bytes=quota)
 
     # -- access ----------------------------------------------------------------------------------
     def _row(self, conn, file_id: str):
         return conn.execute(sa.select(files).where(files.c.file_id == file_id, files.c.hub_id == self.hub)).first()
 
     def _readable_conversation(self, conn, conversation_id: str, actor) -> bool:
-        if self.chat is None:
-            return False
-        conv = conn.execute(sa.select(conversations).where(conversations.c.id == conversation_id)).first()
-        return conv is not None and self.chat.role(conn, dict(conv._mapping), actor) is not None
+        return conversation_id in self._readable_conversations(conn, [conversation_id], actor)
+
+    def _readable_conversations(self, conn, conversation_ids, actor) -> set[str]:
+        """The ones of these conversations the person may read (two queries for any number)."""
+        ids = list(dict.fromkeys(i for i in conversation_ids if i))
+        if self.chat is None or not ids:
+            return set()
+        convs = [dict(r._mapping) for r in conn.execute(sa.select(conversations).where(conversations.c.id.in_(ids)))]
+        return {cid for cid, role in self.chat.roles(conn, convs, actor).items() if role is not None}
 
     def _may_read(self, conn, row, actor) -> bool:
         if row is None or row.deleted_at is not None:
@@ -378,7 +431,7 @@ class FileService:
         refs = conn.execute(sa.select(references.c.conversation_id, references.c.resource_type,
                                       references.c.resource_id).where(
             references.c.file_id == row.file_id, references.c.deleted_at.is_(None))).all()
-        if any(r.conversation_id and self._readable_conversation(conn, r.conversation_id, actor) for r in refs):
+        if self._readable_conversations(conn, [r.conversation_id for r in refs], actor):
             return True
         # A file in a collection of sources is readable by that collection's readers.
         return self.collection_readable is not None and any(
@@ -408,15 +461,27 @@ class FileService:
         is not."""
         if check_type:
             mime = self._check_type(name, mime, len(data))
+        with self.quota_lock(actor_id):
+            return self._register_locked(actor_id, name, mime, data, origin=origin,
+                                         conversation_id=conversation_id, local_name=local_name)
+
+    def _register_locked(self, actor_id: str, name: str, mime: str, data: bytes, *, origin: str,
+                         conversation_id: str | None, local_name: str | None) -> dict:
         with self.engine.connect() as conn:
             self._check_quota(conn, actor_id, len(data))
+            if conversation_id:
+                self.check_conversation_quota(conn, "conversation", conversation_id, None, len(data))
         config_id, store = self._store()
         key = st.new_key()
         store.put(key, data)
         fid = str(uuid.uuid4())
         try:
             with self.engine.begin() as conn:
+                self.lock_quota(conn, actor_id)
                 self._check_quota(conn, actor_id, len(data))
+                if conversation_id:
+                    self.lock_quota(conn, f"conv:{conversation_id}")
+                    self.check_conversation_quota(conn, "conversation", conversation_id, None, len(data))
                 conn.execute(files.insert().values(
                     file_id=fid, hub_id=self.hub, owner_principal_id=actor_id, storage_config_id=config_id,
                     object_key=key, content_sha256=sha256(data), size_bytes=len(data), mime_type=mime,
@@ -562,9 +627,10 @@ class FileService:
             owner = row.owner_principal_id == actor.id
             rows = conn.execute(sa.select(references).where(references.c.file_id == file_id,
                                                             references.c.deleted_at.is_(None))).all()
+            readable = self._readable_conversations(conn, [r.conversation_id for r in rows], actor)
             out = []
             for r in rows:
-                if r.conversation_id is None or self._readable_conversation(conn, r.conversation_id, actor):
+                if r.conversation_id is None or r.conversation_id in readable:
                     out.append({"reference_id": r.reference_id, "resource_type": r.resource_type,
                                 "resource_id": r.resource_id, "conversation_id": r.conversation_id,
                                 "created_at": r.created_at})
@@ -602,8 +668,8 @@ class FileService:
             # The owner's own uses ask them to remove it there first. Someone
             # else's reuse never keeps the owner from deleting their file: those
             # references end with it.
-            mine = [r for r in refs if r.conversation_id is None
-                    or self._readable_conversation(conn, r.conversation_id, actor)]
+            readable = self._readable_conversations(conn, [r.conversation_id for r in refs], actor)
+            mine = [r for r in refs if r.conversation_id is None or r.conversation_id in readable]
             in_use = len(mine)
             used_by_artifact = conn.execute(sa.select(artifact_versions.c.version_id).where(
                 artifact_versions.c.file_id == file_id).limit(1)).first()
@@ -740,10 +806,23 @@ class FileService:
 
     def _artifact_json(self, conn, artifact_id: str) -> dict:
         a = conn.execute(sa.select(artifacts).where(artifacts.c.artifact_id == artifact_id)).first()
-        vers = conn.execute(sa.select(artifact_versions, files.c.size_bytes, files.c.mime_type,
-                                      files.c.content_sha256).select_from(
-            artifact_versions.join(files, files.c.file_id == artifact_versions.c.file_id)).where(
-            artifact_versions.c.artifact_id == artifact_id).order_by(artifact_versions.c.ordinal)).all()
+        return self._artifacts_json(conn, [a])[0]
+
+    def _artifacts_json(self, conn, arts: list) -> list[dict]:
+        """Each artifact with its versions, in one query for all of them."""
+        if not arts:
+            return []
+        vers: dict[str, list] = {}
+        for v in conn.execute(sa.select(artifact_versions, files.c.size_bytes, files.c.mime_type,
+                                        files.c.content_sha256).select_from(
+                artifact_versions.join(files, files.c.file_id == artifact_versions.c.file_id)).where(
+                artifact_versions.c.artifact_id.in_([a.artifact_id for a in arts]))
+                .order_by(artifact_versions.c.ordinal)):
+            vers.setdefault(v.artifact_id, []).append(v)
+        return [self._one_artifact_json(a, vers.get(a.artifact_id, [])) for a in arts]
+
+    @staticmethod
+    def _one_artifact_json(a, vers: list) -> dict:
         return {"artifact_id": a.artifact_id, "conversation_id": a.conversation_id, "branch_id": a.branch_id,
                 "title": a.title, "kind": a.kind, "preview": preview_kind(a.kind, a.title),
                 "current_version_id": a.current_version_id, "revision": a.revision,
@@ -765,9 +844,8 @@ class FileService:
         with self.engine.connect() as conn:
             if not self._readable_conversation(conn, conversation_id, actor):
                 raise Err(404, "not_found", "That conversation was not found.")
-            ids = [r.artifact_id for r in conn.execute(sa.select(artifacts.c.artifact_id).where(
-                artifacts.c.conversation_id == conversation_id).order_by(artifacts.c.updated_at.desc()))]
-            return [self._artifact_json(conn, i) for i in ids]
+            return self._artifacts_json(conn, conn.execute(sa.select(artifacts).where(
+                artifacts.c.conversation_id == conversation_id).order_by(artifacts.c.updated_at.desc())).all())
 
     def get_artifact(self, actor, artifact_id: str) -> dict:
         with self.engine.connect() as conn:
@@ -783,8 +861,8 @@ class FileService:
             if v is None:
                 raise Err(404, "not_found", "That version was not found.")
             row = self._row(conn, v.file_id)
+            art = self._artifacts_json(conn, [a])[0]
         _, store = self._store(row.storage_config_id)
-        art = self.get_artifact(actor, artifact_id)
         return art, {"version_id": v.version_id, "ordinal": v.ordinal, "mime_type": row.mime_type,
                      "name": row.original_name}, store.read(row.object_key)
 

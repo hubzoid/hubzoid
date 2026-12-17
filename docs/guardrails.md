@@ -24,7 +24,7 @@ guardrails:
 | `personal_data_types` | `[email, phone, card]` | any of `email`, `phone`, `card` | Which built-in patterns `personal_data` uses |
 | `personal_data_patterns` | none | `name: regex` | The hub's own extra patterns, such as an internal ID |
 | `threshold` | `0.8` | above 0, at most 1 | A model check flags a message that scores at or above this |
-| `model` | Haiku on a Claude hub, else the hub's model | a model name | The model that runs `prompt_injection` and `moderation`. See [Choose the checking model](#choose-the-checking-model) |
+| `model` | Haiku on a Claude hub, else the hub's model | a model name, or `jev` | The model that runs `prompt_injection` and `moderation`. See [Choose the checking model](#choose-the-checking-model) |
 | `on_error` | `allow` | `allow`, `block` | What happens when a check cannot decide |
 
 Only `prompt_injection`, `moderation` and `personal_data` turn a check on. The
@@ -114,6 +114,15 @@ guardrails:
 | `claude-local` | Haiku, on the hub's Claude sign-in | `opus`, `sonnet`, `haiku` or a `claude-*` id on the same sign-in, or any full id below |
 | A Claude model on Bedrock (`bedrock/sonnet`, a Bedrock Claude id) | Haiku, on Bedrock | `opus`, `sonnet`, `haiku` or a Bedrock Claude id on Bedrock, or any full id below |
 | Another Bedrock model (`bedrock/amazon.nova-pro-v1:0`, a `bedrock/converse/...` route), a LiteLLM model (`openai/...`, `openrouter/...` and others) or `codex-local` | The hub's own model | A full LiteLLM id, such as `openai/gpt-5-mini`, `anthropic/claude-haiku-4-5` or `openrouter/anthropic/claude-haiku-4.5`, with its key in the hub's `.env`. Also `claude-local/haiku` or `bedrock/haiku` |
+| Any hub | | Also `jev` (Jev's default model, `typesafe/jev-1.13`) or `jev/<model>`, with `JEV_OPENROUTER_API_KEY` in the hub's `.env`. See [Check on Jev](#check-on-jev) |
+
+A Gemini checker on a `claude-local` hub, with `GEMINI_API_KEY` in the hub's `.env`:
+
+```yaml
+guardrails:
+  prompt_injection: block
+  model: gemini/gemini-2.5-flash
+```
 
 On a hub whose own model is not Claude, the checks use the hub's own model
 unless you set one. Set a small model there: a large or reasoning model
@@ -126,6 +135,29 @@ a key the hub's own model does not, and fails it when that key is missing.
 On a Bedrock hub, doctor checks a checking tier (`haiku`) with the hub's other tiers, and any other Bedrock id on its own row.
 Each check is a usage row of kind `guardrail` with its duration, so you can
 compare models on your own messages.
+
+### Check on Jev
+
+Jev, TypeSafe's decision model, answers typed questions with a probability
+instead of writing text, which is all a check needs:
+
+```yaml
+guardrails:
+  prompt_injection: block
+  moderation: warn
+  model: jev
+```
+
+Each check is one Jev `noul` question ("does this message hold?") about the
+message, and its probability compares to `threshold` like any other score. A
+long message is checked in pieces and the highest score wins, as with a chat
+model. As with `hub.call_jev`, Jev runs on `JEV_OPENROUTER_API_KEY` only, never
+on `OPENROUTER_API_KEY` or the hub's own model. A hub with `model: jev` and no
+such key does not start, and `hubzoid doctor` fails its `guardrails.model`
+row. The check runs before the agent, so it needs no `jev` permission. Each
+call is a usage row of kind `guardrail`, with its duration, so you can compare
+Jev's speed with Haiku's on your own messages. Jev's API is in alpha, so its
+answers' shape may change.
 
 ## Mask personal data
 

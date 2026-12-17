@@ -37,10 +37,10 @@ export function DreamingPanel({ base, onOpenLearning, onOpenInbox }: { base: str
   }, [load]);
   // While a run is going, keep the list current.
   useEffect(() => {
-    if (!runs?.some((r) => r.state === "queued" || r.state === "running")) return;
+    if (!status?.running && !runs?.some((r) => r.state === "queued" || r.state === "running")) return;
     const timer = window.setInterval(() => void load(), 3000);
     return () => window.clearInterval(timer);
-  }, [runs, load]);
+  }, [status, runs, load]);
 
   const run = async (dryRun: boolean) => {
     setBusy(dryRun ? "dry" : "run");
@@ -67,10 +67,16 @@ export function DreamingPanel({ base, onOpenLearning, onOpenInbox }: { base: str
   if (!status || !runs) return <p className="text-mute">{t.learning.loading}</p>;
   // Only questions still waiting: an answered one has become a learning.
   const questions = new Map<string, string>((status.questions ?? []).map((q) => [q.topic, q.question]));
-  const state = [status.on ? D.on : D.off, status.on ? D.schedule(status.schedule) : null, status.on && status.next_due ? D.next(when(status.next_due)) : null]
+  // A run can be in progress while the schedule is off (Run now): say both, so "Off" and "Running" agree.
+  const going = status.running ?? runs.find((r) => r.state === "queued" || r.state === "running");
+  const state = [
+    status.on ? D.on : D.off,
+    status.on ? D.schedule(status.schedule) : null,
+    status.on && status.next_due && !going ? D.next(when(status.next_due)) : null,
+    going ? D.inProgress : null,
+  ]
     .filter(Boolean)
     .join(" · ");
-  const going = runs.find((r) => r.state === "queued" || r.state === "running");
   return (
     <div className="flex flex-col gap-4" data-testid="dreaming">
       <section className="flex flex-col gap-1 text-[13px]">
@@ -79,7 +85,7 @@ export function DreamingPanel({ base, onOpenLearning, onOpenInbox }: { base: str
         {status.paused_until && <p className="m-0 text-danger">{D.paused(when(status.paused_until))}</p>}
         {going && (
           <p className="hz-quiet-row m-0">
-            <span>{D.running}</span>
+            <span title={whenFull(going.started_at ?? going.created_at)}>{D.runningSince(when(going.started_at ?? going.created_at))}</span>
             <button type="button" className="hz-link-btn" onClick={() => cancel(going.id)} data-testid="dreaming-cancel">
               {D.cancel}
             </button>

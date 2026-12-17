@@ -88,6 +88,7 @@ def test_closed_days_sent_once(hub, monkeypatch):
     monkeypatch.setattr(switch, "_under_pytest", lambda: False)
     monkeypatch.delenv("HUBZOID_TELEMETRY", raising=False)
     monkeypatch.delenv("CI", raising=False)  # telemetry is off in CI
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)  # and on GitHub Actions
     monkeypatch.setattr(telemetry, "capture", lambda event, props, hub_dir=None, store=False: sent.append(props))
     usage_lib.record(hub, hub=hub.name, surface="web", kind="chat", subject="a@x.com", status="ok")
     tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
@@ -184,6 +185,9 @@ def test_failed_eval_run_says_why(runs, hub, monkeypatch):
     assert (judge["error_type"], judge["judge_errors"]) == ("judge_error", 1)
     broke = run_with(CaseResult("a", error="TimeoutError"), CaseResult("b", judge=judged(0, "x")))
     assert (broke["error_type"], broke["cases_errored"], broke["cases_failed"]) == ("case_error", 1, 2)
+    timed = run_with(CaseResult("a", error="timed out after 60s while judging", error_type="judge_timeout"),
+                     CaseResult("b", error="TimeoutError"))
+    assert (timed["cases_errored"], timed["cases_answered"]) == (2, 1)  # the judged case had an answer
     built = SuiteResult(hub="h", cases=[CaseResult("a", judge=judged(9))], model_id="gemini/gemini-2.5-flash")
     assert run_with(*built.cases)["model"] == "openai/gpt-5-mini"
     monkeypatch.setattr(suite, "_arun_cases", lambda *a, **kw: _done(built))
@@ -207,6 +211,7 @@ def test_claude_child_gets_off_switch(monkeypatch, tmp_path):
     monkeypatch.setattr(switch, "_under_pytest", lambda: False)
     monkeypatch.delenv("HUBZOID_TELEMETRY")
     monkeypatch.delenv("CI", raising=False)  # telemetry is off in CI
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)  # and on GitHub Actions
     telemetry._cache.clear()
     assert "DISABLE_TELEMETRY" not in factory_claude._child_env("anthropic/claude-sonnet-4-5")
 
@@ -228,10 +233,142 @@ def test_hub_stopped_on_clean_stop(hub, monkeypatch):
     loop = hub_lib.HubLoop(hub)
     loop.started -= 90
     loop.stop()
-    event, props, store = sent[0]
+    # Stopped before its delayed start report: the start goes first, so no stop is unmatched.
+    assert [e for e, _p, _s in sent] == ["hub_started", "hub_stopped"]
+    event, props, store = sent[1]
     assert event == "hub_stopped" and store is True
     assert props["runs"] == 7 and props["reason"] == "stopped" and 89 < props["uptime"] < 120
     waited: list = []
     monkeypatch.setattr(telemetry, "flush", lambda wait=None: waited.append(wait))
     loop.drain()  # the bridge's last shutdown step: the event goes out before the process ends
     assert waited == [2.0]
+
+
+def test_hub_started_sent_once_and_before_its_stop(hub, monkeypatch):
+    sent: list[str] = []
+    monkeypatch.setattr(telemetry, "capture", lambda event, props, hub_dir=None, store=False: sent.append(event))
+    loop = hub_lib.HubLoop(hub)
+    loop._send_start()  # the loop's own delayed report went out
+    loop.stop()
+    assert sent == ["hub_started", "hub_stopped"]
+
+
+def test_concurrent_stop_never_sends_its_stop_before_the_start(hub, monkeypatch):
+    """The loop's delayed start is being queued when the bridge stops."""
+    import threading
+
+    sent: list[str] = []
+    queuing = threading.Event()
+
+    def capture(event, props, hub_dir=None, store=False):
+        if event == "hub_started":
+            queuing.set()
+            time.sleep(0.2)  # the window a concurrent stop() used to slip into
+        sent.append(event)
+
+    monkeypatch.setattr(telemetry, "capture", capture)
+    loop = hub_lib.HubLoop(hub)
+    starter = threading.Thread(target=loop._send_start)
+    starter.start()
+    assert queuing.wait(5)
+    loop.stop()
+    starter.join(5)
+    assert sent == ["hub_started", "hub_stopped"]
+
+
+@pytest.mark.parametrize("notice, counted", [(None, True), ("auth", False), ("usage_limit", False)])
+def test_plain_hubzoid_test_counts_no_answer_on_an_error_notice(hub, monkeypatch, notice, counted):
+    """A refused login or usage limit is a plain sentence with no
+    '[agent error:' marker; plain `hubzoid test` must not count it."""
+    from typer.testing import CliRunner
+
+    from hubzoid import cli, run_events
+    from hubzoid import runtime as runtime_lib
+
+    class Runtime:
+        async def aopen(self):
+            return None
+
+        async def aclose(self):
+            return None
+
+        async def stream_events(self, prompt):
+            if notice is None:
+                yield "The refund window is 30 days."
+            else:
+                text = "Claude is not signed in. Run `claude login`." if notice == "auth" else \
+                    "The usage limit was reached. Try again later."
+                yield run_events.Notice(kind="error", text=text, legacy=f"\n\n{text}", error_kind=notice)
+
+        async def run(self, prompt):
+            return "".join([run_events.text_of(i) async for i in self.stream_events(prompt)])
+
+    answered: list = []
+    monkeypatch.setattr(runtime_lib, "build", lambda *a, **kw: Runtime())
+    monkeypatch.setattr(telemetry, "answered", lambda hub_dir, **kw: answered.append(hub_dir))
+    result = CliRunner().invoke(cli.app, ["test", str(hub), "--prompt", "refunds?"])
+    assert result.exit_code == 0, result.output
+    assert bool(answered) is counted
+
+
+def test_hub_started_survives_facts_that_fail(hub, monkeypatch):
+    sent: list = []
+    monkeypatch.setattr(telemetry, "capture", lambda event, props, hub_dir=None, store=False:
+                        sent.append(props() if callable(props) else props))
+    monkeypatch.setattr(hub_lib, "facts", lambda hub_dir: (_ for _ in ()).throw(PermissionError("x")))
+    monkeypatch.setenv("MODEL", "openai/gpt-5-mini")
+    telemetry.hub_started(hub)
+    assert sent == [{"runtime": "litellm"}]
+
+
+def test_eval_case_errors_counted_by_cause(runs, hub, monkeypatch):
+    """A failed eval run says which errors its cases broke with: class names
+    or fixed kinds and Hubzoid code locations, never messages."""
+    from hubzoid.evals import runner, suite
+    from hubzoid.evals.results import CaseResult, JudgeResult, SuiteResult
+
+    class APIConnectionError(Exception):
+        pass
+
+    APIConnectionError.__module__ = "litellm.exceptions"
+    a, b, c = CaseResult("a", error="APIConnectionError: secret host"), CaseResult("b", error="x"), \
+        CaseResult("c", error="timed out after 60s")
+    runner._cause(a, APIConnectionError("secret host"))
+    runner._cause(b, APIConnectionError("secret host"))
+    c.error_type = "timeout"
+    d = CaseResult("d", judge=JudgeResult(score=0, threshold=7, error="Boom: no", error_type="unparsed_verdict"))
+
+    async def fake(*a_, **kw):
+        return Path("r.json"), SuiteResult(hub="h", cases=[a, b, c, d])
+
+    monkeypatch.setattr(suite, "_arun_cases", fake)
+    asyncio.run(suite.arun_cases(hub, [], trigger="cli"))
+    got = runs[-1]
+    assert got["error_type"] == "case_error" and got["cases_errored"] == 3
+    assert got["case_errors"][0] == {"stage": "case", "error_type": "APIConnectionError", "error_where": None,
+                                     "count": 2}
+    assert {"stage": "judge", "error_type": "unparsed_verdict", "error_where": None, "count": 1} \
+        in got["case_errors"]
+    from hubzoid.telemetry import schema
+
+    clean = schema.clean("run_finished", {"case_errors": got["case_errors"]})
+    assert "secret" not in repr(clean) and clean["case_errors"][0]["count"] == 2
+    assert "error_type" not in a.to_dict()  # never written to the results file
+
+
+def test_eval_marker_takes_the_runtimes_error_class(hub, monkeypatch):
+    """LiteLLM runtimes catch the provider error and print a marker; the
+    error they kept is the case's cause."""
+    from hubzoid.evals import runner
+    from hubzoid.evals.cases import EvalCase
+
+    class Rt:
+        last_error = TimeoutError("secret")
+
+    async def consume(rt, prompt, turn_no, turn):
+        turn.raw = "[agent error: TimeoutError: secret]"
+
+    monkeypatch.setattr(runner, "_consume", consume)
+    case = EvalCase(name="c", prompt="hi")
+    got = asyncio.run(runner._run_one(Rt(), case, hub_dir=hub))
+    assert got.error and got.error_type == "TimeoutError"

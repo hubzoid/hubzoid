@@ -5,6 +5,124 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+## [2.2.4]
+
+Bug and first-run fixes since 2.2.3. The eval judge works on Claude, the
+Workflow permissions page and every other page load quickly on a large hub,
+the Runs page loads on Postgres before anything has run, a sign-up awaiting
+approval is named as one, Windows consoles no longer crash on ✓ and ✗, `init` and `run`
+stop with the fix when Claude Code is missing, and chat requests and uploads
+have size caps and storage allowances. Learning limits can be set per hub in a
+multi-hub deployment, a cut-off Dreaming run no longer shows "Running"
+forever, and usage telemetry says why commands and evals failed. No database
+change.
+**Upgrading:** an API client that reads a full storage allowance as 429, or a
+pending sign-up as 409 `account_exists`, should read 403 `quota_exceeded` and
+409 `pending` (see docs/UPGRADING.md).
+
+### Added
+- **Storage allowances for uploads** (hubzoid#6): a new
+  `files.limits.quota_bytes_per_conversation` beside the existing
+  `files.limits.quota_bytes_per_person`, both now documented in the `chat:`
+  settings. Unset or `0` is off. Going over one answers 403 `quota_exceeded` with
+  `remaining_bytes`, and nothing is stored. The check and the write hold a
+  lock per person or conversation (a Postgres advisory lock across processes).
+  See docs/chat-config.md.
+- **The prompt-injection and moderation pre-check can run on Jev**
+  (`guardrails.model: jev`, or `jev/<model>`): one `noul` question per check,
+  on `JEV_OPENROUTER_API_KEY` only. A hub without that key does not start, and
+  `hubzoid doctor` fails its `guardrails.model` row. A retried check logs the
+  HTTP status only, never the provider's error text. See docs/guardrails.md,
+  which also shows a Gemini checker on a Claude hub.
+- **`hubzoid run` asks the hub's model one test question as it starts** and
+  prints the reply, while the bridge starts. The question is one real model
+  call, so a hub on an API key pays for a few tokens each start. `--no-check`
+  skips it.
+
+### Changed
+- **A personal storage allowance that is full now answers 403
+  `quota_exceeded`**, not 429. The upload screen reads every 413 as "file too
+  large".
+- **Invite-only access.** With self sign-up off (`ENABLE_SIGNUP` and
+  `ENABLE_OAUTH_SIGNUP` unset, the default), access can no longer be given to
+  an email that has no account, because that person could never sign up to use
+  it. The portal, the API and the agent's access tools refuse it with
+  `409 no_account` and point to Add user, which creates the account, its access
+  and a sign-in link. Accounts, service identities and removing access are
+  unchanged, and so is a hub with sign-up on. See docs/auth.md.
+- **Telemetry** (docs/telemetry.md):
+  - A failed command carries `error_type` and `error_where` also when it only
+    exits with a code. A failed eval run counts its cases' errors by class and
+    Hubzoid location (`case_errors`), never their messages.
+  - `installed` and the other milestones are kept as sent only once the
+    destination accepts them.
+  - `first_answer` also counts an eval case that answered, an MCP tool answer
+    and `hubzoid test`.
+  - A hub stopped in its first seconds sends `hub_started` before
+    `hub_stopped`.
+  - `model` is a coarse family (`claude-sonnet-4`, `gpt-5-mini`, …) with the
+    provider taken from the LiteLLM prefix, and `hosting` is always set.
+  - `GITHUB_ACTIONS` turns telemetry off, as `CI` does.
+
+### Fixed
+- **The eval judge works on Claude.** It no longer sends `temperature=0` to
+  Claude or to reasoning models (gpt-5, o-series), which refuse it, and asks
+  once more without it when another provider refuses the setting
+  (hubzoid#200).
+- **Windows: `eval run`, `doctor` and other commands no longer crash** with
+  `UnicodeEncodeError` on a console that can't print ✓ or ✗; it prints `?`.
+- **`init` and `run` stop with the fix when Claude Code is missing or signed
+  out**, with the install and `claude auth login` steps. Claude Code counts as
+  installed when claude-agent-sdk carries its own copy, which is the one the
+  SDK runs. The supervisor's check reads a hub's `.env` only, never its named
+  secret. A `claude auth status` that times out or gives no readable answer
+  does not stop `run`: the test question decides.
+- **Chat requests are capped before they are read in full** (hubzoid#6):
+  `/v1/chat/completions` at 8 MiB, as `/api/chat` is, and settings documents
+  (chat settings, branding, Diagnostics) at 1 MiB. Above it they answer 413.
+- **The Workflow permissions page loads quickly on a large hub.** Both of its
+  requests read the workflow files, the grants and the account markers once,
+  not once per workflow, action and person (hubzoid#207).
+- **Every API reads each thing once per request.** What #207 did for one page
+  is now the default for every endpoint, new ones included: grants, accounts,
+  settings and files are read once per request, and a workflow or definition
+  file is parsed again only when it changes. On Postgres with 300 people the
+  Access page went from 3,981 SQL statements to 39, Summary from 301 to 138,
+  Workflows from 267 to 107 and Runs from 109 to 41, and no page's statements
+  grow with the number of people any more (a test now fails if one does).
+  A write, or an answer more than 2 seconds old, is read again, so a long
+  request still sees a block or a grant made meanwhile. A request slower than
+  `HUBZOID_SLOW_REQUEST_MS` (1000) or running `HUBZOID_CHATTY_REQUEST_SQL`
+  (100) statements or more is logged as a warning; `HUBZOID_SERVER_TIMING=1`
+  adds a `Server-Timing` header (docs/DEPLOYING.md).
+- **The Runs page loads on Postgres before anything has run.** Until the
+  workflow engine first starts there, DBOS has no tables yet, and Runs,
+  personal runs and run counts answered 503 "Run history unavailable". They
+  now show no runs, as on SQLite.
+- **A sign-up awaiting approval is named as one** (hubzoid#208). Add user,
+  Save and the server say the person signed up and is awaiting approval, with
+  a new `pending` code, instead of "already has an account" or "removed". An
+  organization administrator gets **Approve and give access**; anyone else is
+  told to ask one. People and the agent's Access tab show "Awaiting approval"
+  instead of "unavailable (removed or not found)". **Approve** keeps the
+  access the administrator unchecked unchecked, and an approval followed by a
+  refused access change says the account was approved.
+- **A workflow that imports a package the hub doesn't have** fails with the
+  workflow, the package and "add it to the hub's requirements.txt", whether
+  the import is in a step or at the top of the file.
+- **Learning limits in a multi-hub deployment** (hubzoid#201): the `learning:`
+  block is read from the deployment's `hubzoid.yaml`, and `learning.hubs.<hub>`
+  overrides it for one hub. A single hub is unchanged. See docs/learnings.md.
+- **A Dreaming run no longer stays "Running" forever** when it was cut off by
+  a restart (HUB-216): a run older than 30 minutes is marked as interrupted,
+  also when Dreaming's schedule is off.
+- **The Learnings page** tags Retire and Edit rows instead of starting their
+  titles with "Retire:" and "Edit:", cuts long titles at a word with the full
+  title on hover, and Dreaming says "Schedule off · a run is in progress"
+  instead of "Off" and "Running".
+- **`hubzoid telemetry status`** answers when the home folder, the config
+  folder, the install id or the current folder can't be read.
+
 ## [2.2.3]
 
 Security and first-run fixes since 2.2.1. `http_get` reaches public addresses

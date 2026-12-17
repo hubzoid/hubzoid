@@ -273,3 +273,13 @@ def test_profile_disabled_and_empty_probe_refuse_without_resources(box):
         config.check_profile(box.hub, profile)
     assert err.value.code == "sandbox_disabled"
     assert service.list_rows(box.hub) == []
+
+
+def test_rows_by_owner_reads_many_owners_as_list_rows_does_one(box):
+    for owner, n in (("owner1", 3), ("owner2", 1)):
+        for _ in range(n):
+            service.release(box.hub, _allocate(box, owner)["id"], "done")
+    got = service.rows_by_owner(box.hub, "probe", ["owner1", "owner2", "nobody"], limit=2)
+    for owner in ("owner1", "owner2"):
+        assert got[owner] == service.list_rows(box.hub, owner_kind="probe", owner_id=owner, limit=2)
+    assert len(got["owner1"]) == 2 and got["nobody"] == []

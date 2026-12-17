@@ -40,8 +40,8 @@ says whether it is on and what decided it.
 
 It is also off, with nothing to set, when:
 
-- the `CI` variable is set (GitHub Actions, GitLab CI and most CI services set it),
-  unless you point `HUBZOID_TELEMETRY_URL` at your own destination,
+- the `CI` or `GITHUB_ACTIONS` variable is set (GitHub Actions, GitLab CI and most
+  CI services set one), unless you point `HUBZOID_TELEMETRY_URL` at your own destination,
 - Hubzoid runs inside a test run (pytest), unless the destination is on the same
   computer (a local test collector).
 
@@ -90,11 +90,11 @@ Every event has these fields:
 | `arch` | `arm64`, `x86_64` | Processor type |
 | `install_method` | `pip`, `uv`, `pipx`, `uv_tool`, `editable` | How Hubzoid was installed |
 | `container` | `false` | Whether it runs in a container (Docker, Kubernetes) |
-| `hosting` | `railway`, `render`, `fly`, `cloud_run` | Hosting provider, from a fixed list of environment markers |
+| `hosting` | `railway`, `render`, `fly`, `cloud_run`, `ci`, `docker`, `local`, `other` | Hosting provider, from a fixed list of environment markers. Without one: `ci` on another CI service, `docker` in a container, `other` for a hosted hub on its own server, else `local` |
 | `mode` | `local` or `hosted` | Laptop or a deployment with sign-in or a data folder |
 | `project_id` | a random id | Random id for one hub on one deployment (hub events only) |
 | `internal` | `false` | True only on Hubzoid's own test machines |
-| `ci` | `false` | True when the `CI` variable is set |
+| `ci` | `false` | True when the `CI` or `GITHUB_ACTIONS` variable is set |
 
 PostHog also works out a rough location (country, region, city and time zone)
 from the connection the event arrives on, then throws the IP address away.
@@ -143,9 +143,9 @@ the hub itself instead.
 | `duration` | `under_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `over_10m` |
 | `seconds` | How long it took, to a tenth of a second |
 | `outcome` | `ok`, `error`, `cancelled` |
-| `error_type` | The error's class name, such as `TimeoutError`, when it comes from Python or a known library. Otherwise `other` |
-| `error_where`, `error_line` | Where in Hubzoid's own code the error surfaced, such as `hubzoid.workflows.runtime:start` and `212`. With the version, this points at one line of Hubzoid's public source. Never the error message |
-| `failed_checks` | `doctor` only: the ids of the checks that failed, such as `hub.agents_md` or `model.credentials`. Only ids from Hubzoid's own list of checks are sent; anything else is sent as `other`. A check the hub names itself is sent by its kind only: `eval.case` for an eval case, `probe.check` for a `hub.manifest.yaml` probe. With it, `error_type` is `not_a_hub` (the folder has no AGENTS.md), `checks_failed` or `evals_pending` |
+| `error_type` | The error's class name, such as `TimeoutError`, when it comes from Python or a known library. Otherwise `other`. A command that printed its problem and exited with no error behind it sends `exit_1` (its exit code), or a fixed kind the command names, such as `invalid_case` |
+| `error_where`, `error_line` | Where in Hubzoid's own code the error surfaced, such as `hubzoid.workflows.runtime:start` and `212`, or for a plain exit the command's function, such as `hubzoid.cli:doctor`. With the version, this points at one line of Hubzoid's public source. Never the error message |
+| `failed_checks` | `doctor` only: the ids of the checks that failed, such as `hub.agents_md` or `model.credentials`. Only ids from Hubzoid's own list of checks are sent; anything else is sent as `other`. A check the hub names itself is sent by its kind only: `eval.case` for an eval case, `probe.check` for a `hub.manifest.yaml` probe. With it, `error_type` is `not_a_hub` (the folder has no AGENTS.md), `checks_failed` or `evals_pending`. A failed `eval run` sends `case_error`, `judge_error` or `cases_failed` |
 | `caller` | What started the command: `claude_code`, `codex`, `cursor`, `vscode`, `terminal` or `other` |
 | `model_kind` | `init` only: `claude-local`, `codex-local`, `openrouter`, `anthropic`, `openai`, `bedrock` or `other` |
 | `key_saved` | `init` only: whether a provider key was saved. Never the key |
@@ -180,19 +180,22 @@ for a person is counted when it finishes.
 | `trigger` | `chat`, `schedule`, `manual`, `event`, `mcp`, `eval`, `api`, `tool`, `cli`, `console`, `ci` |
 | `surface` | `web`, `api`, `slack`, `whatsapp`, `telegram`, `email`, `mcp`, `workflow`, `github` |
 | `runtime`, `provider` | As in `hub_started` |
-| `model` | A public model id from LiteLLM's published model list, `claude-local` or `codex-local`. A custom or private model name becomes `other` |
+| `model` | The model's family, built from fixed words and version digits: `claude-sonnet-4`, `gpt-5-mini`, `o3`, `gemini-2.5-flash`, `llama`, `claude-local`, `codex-local`. Anything else, such as a custom deployment name, becomes `other`; the name itself is never sent. A run that names no model (a workflow) reports the hub's own |
 | `outcome` | `ok`, `error`, `cancelled`, `stopped` (a workflow that stopped itself cleanly, or a markdown task that ended without finishing its work). An eval run with a failed case is `error` |
 | `duration`, `seconds` | As in `cli_command` |
 | `error_type` | As in `cli_command`, or a fixed failure kind such as `rate_limit` |
 | `error_where`, `error_line` | As in `cli_command` |
 | `tool_calls` | Chat only: how many tool calls the answer made. Never which tools |
-| `cases`, `cases_failed`, `cases_errored`, `judge_errors` | Eval runs only: how many cases ran, did not pass, broke while running, or had a judge that could not grade them. A failed eval run's `error_type` is then `case_error`, `judge_error` or `cases_failed`. Never a case's name, answer or reason |
+| `cases`, `cases_failed`, `cases_errored`, `cases_answered`, `judge_errors` | Eval runs only: how many cases ran, did not pass, broke while running, ran to an answer (a judge timeout included), or had a judge that could not grade them. A failed eval run's `error_type` is then `case_error`, `judge_error` or `cases_failed`. Never a case's name, answer or reason |
+| `case_errors` | Eval runs only: how many cases (`stage` `case`) and judges (`stage` `judge`) broke with each cause: `error_type` (the error's class, or a fixed kind such as `timeout`, `judge_timeout`, `unfaked_mcp`, `unparsed_verdict` or an agent failure kind such as `usage_limit`), `error_where` and `count`. The ten most common. Never a message |
 | `count`, `seconds_max` | Folded repeats only (see above) |
 
 ### `hub_stopped`
 
 One when a hub process stops cleanly. A crash sends nothing. A deployment
-with several hub processes sends one per process.
+with several hub processes sends one per process. A hub that stops within
+seconds of starting, before its `hub_started` went out, sends `hub_started`
+first, so every stop has its start.
 
 | Field | Values |
 |---|---|
@@ -203,13 +206,16 @@ with several hub processes sends one per process.
 
 ### `milestone`
 
-Sent once per install, the first time each of these happens:
+Sent once per install, the first time each of these happens. A milestone
+counts as sent only when the destination accepted it, so one lost to a
+command that ended mid-send, or to a destination that was down, goes with
+the next event. Its id is fixed per install, so a repeat is kept once.
 
 | `name` | When |
 |---|---|
-| `installed` | The first event from a new install |
+| `installed` | The first event from a new install, whichever command sends it |
 | `first_run` | A hub started |
-| `first_answer` | A chat, workflow or task finished well |
+| `first_answer` | A chat, workflow or task finished well, an eval case ran to an answer, a hub tool answered over MCP, or `hubzoid test` got a reply |
 | `first_answer_own_material` | The same, on a hub with your own knowledge files |
 | `first_correction_saved` | A proposed hub change was applied |
 | `first_schedule_ran` | A scheduled task or workflow ran |

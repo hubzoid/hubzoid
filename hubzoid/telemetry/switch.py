@@ -7,7 +7,8 @@ Any one off wins (docs/telemetry.md):
    sends nothing.
 3. ``hubzoid telemetry off`` saved it (user config file, or the operational
    store of a hosted hub).
-4. ``CI`` is set, unless ``HUBZOID_TELEMETRY_URL`` points somewhere else.
+4. ``CI`` or ``GITHUB_ACTIONS`` is set, unless ``HUBZOID_TELEMETRY_URL``
+   points somewhere else.
 
 Checked again right before every send, so an off takes effect at once. A bad
 value never raises: it falls back to the default.
@@ -30,7 +31,8 @@ KEY_ENV = "HUBZOID_TELEMETRY_KEY"
 TAG_ENV = "HUBZOID_TELEMETRY_TAG"
 OFF_VALUES = frozenset({"0", "false", "off", "no", "disabled", "disable"})
 TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
-_KEYS = ("DO_NOT_TRACK", ENV, URL_ENV, KEY_ENV, TAG_ENV, "CI")
+CI_KEYS = ("CI", "GITHUB_ACTIONS")
+_KEYS = ("DO_NOT_TRACK", ENV, URL_ENV, KEY_ENV, TAG_ENV, *CI_KEYS)
 
 
 @dataclass(frozen=True)
@@ -112,12 +114,22 @@ def status(values: dict | None = None, *, saved_off: str | None = None) -> Statu
         return Status("log", f"{ENV}=log (printed, never sent)")
     if saved_off:
         return Status("off", f"turned off with `hubzoid telemetry off` on {saved_off}")
-    if (values.get("CI") or "").strip() and _clean(values.get("CI")) not in OFF_VALUES:
-        if destination(values)[2]:
-            return Status("off", "CI is set")
+    found = ci(values)
+    if found and destination(values)[2]:
+        return Status("off", f"{found} is set")
     if _under_pytest() and not _local(destination(values)[0]):
         return Status("off", "running under Hubzoid's tests")
     return Status("on", "on by default")
+
+
+def ci(values: dict | None = None) -> str | None:
+    """The CI variable that is set (``CI``, else ``GITHUB_ACTIONS``), or None.
+    ``CI=false`` counts as not set."""
+    values = env() if values is None else values
+    for key in CI_KEYS:
+        if (values.get(key) or "").strip() and _clean(values.get(key)) not in OFF_VALUES:
+            return key
+    return None
 
 
 def _local(url: str) -> bool:

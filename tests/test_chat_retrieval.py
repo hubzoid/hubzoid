@@ -232,3 +232,19 @@ def test_web_search_turn_needs_policy_and_grant(client, hub, monkeypatch):
     b2 = client.get(f"/api/conversations/{cid}/branches", headers=ORIGIN).json()["items"][0]
     ask(b2, first["assistant_message_id"])
     assert seen[-1] is True  # the local owner holds every grant
+
+
+def test_collections_list_costs_the_same_for_3_or_30(client):
+    """Sources and the last job of every collection are read together."""
+    from tests.chat_helpers import costs_the_same
+
+    def add(start, stop):
+        for i in range(start, stop):
+            assert put(client, f"c-{i:02d}", {"sources": [{"id": "rules", "kind": "text", "text": POLICY}]},
+                       "absent").status_code == 200
+            sync(client, f"c-{i:02d}")
+
+    add(0, 3)
+    costs_the_same(client, ["/api/chat/retrieval/collections"], lambda: add(3, 30))
+    items = client.get("/api/chat/retrieval/collections").json()["items"]
+    assert len(items) == 30 and all(c["last_job"]["state"] == "ready" and len(c["sources"]) == 1 for c in items)
