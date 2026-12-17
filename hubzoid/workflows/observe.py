@@ -428,6 +428,15 @@ def _iso(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).isoformat()
 
 
+def _no_history_yet(exc: BaseException) -> bool:
+    """A Postgres database where DBOS has not made its tables yet: nothing has
+    run there (the engine is off on this box, or has never started). Like a
+    missing SQLite file, that is "no runs", not an error."""
+    orig = getattr(exc, "orig", None)
+    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    return code in ("42P01", "3F000")  # undefined table, undefined schema
+
+
 def _missing_sqlite(url: str) -> bool:
     # Observation never creates a DBOS schema, so an absent SQLite file means the
     # bridge has not run yet — treat it as "no runs" rather than an error.
@@ -500,6 +509,10 @@ def runs(
                 row["steps"] = [_step_row(x, visible) for x in steps]
             rows.append(row)
         return rows
+    except Exception as exc:
+        if _no_history_yet(exc):
+            return []
+        raise
     finally:
         client.destroy()
 
@@ -572,6 +585,10 @@ def personal_runs(hub_dir, viewer: str, account: str | None, *, run_id: str | No
                 recovery="Try again. If it fails again, give this run reference to the builder."
                     if w.status in ("ERROR", "MAX_RECOVERY_ATTEMPTS_EXCEEDED", "CANCELLED") else None))
         return rows
+    except Exception as exc:
+        if _no_history_yet(exc):
+            return []
+        raise
     finally:
         client.destroy()
 
@@ -632,6 +649,10 @@ def schedule_runs(hub_dir, schedule_id: str, *, limit: int = 10) -> list[dict]:
             out.append(dict(id=w.workflow_id, status=w.status, started=started, completed=done,
                             duration_ms=done - started if done and started else None))
         return out
+    except Exception as exc:
+        if _no_history_yet(exc):
+            return []
+        raise
     finally:
         client.destroy()
 
@@ -702,6 +723,10 @@ def _query_source(url, members, *, name, run_id, statuses, start, end, limit,
                     owner, viewer, account=(accounts or {}).get(hub_name)),
                                      owner=owner))
         return rows
+    except Exception as exc:
+        if _no_history_yet(exc):
+            return []
+        raise
     finally:
         client.destroy()
 
@@ -828,6 +853,10 @@ def run_counts(hubs, since: str) -> dict[str, dict]:
         try:
             rows = client.list_workflows(start_time=since, application_name=apps,
                                          load_input=False, load_output=False)
+        except Exception as exc:
+            if not _no_history_yet(exc):
+                raise
+            rows = []
         finally:
             client.destroy()
         for _, key in members:

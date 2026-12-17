@@ -82,6 +82,10 @@ pending sign-up as 409 `account_exists`, should read 403 `quota_exceeded` and
 - **The Workflow permissions page loads quickly on a large hub.** Both of its
   requests read the workflow files, the grants and the account markers once,
   not once per workflow, action and person (hubzoid#207).
+- **The Runs page loads on Postgres before anything has run.** Until the
+  workflow engine first starts there, DBOS has no tables yet, and Runs,
+  personal runs and run counts answered 503 "Run history unavailable". They
+  now show no runs, as on SQLite.
 - **A sign-up awaiting approval is named as one** (hubzoid#208). Add user,
   Save and the server say the person signed up and is awaiting approval, with
   a new `pending` code, instead of "already has an account" or "removed". An
