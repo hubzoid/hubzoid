@@ -244,7 +244,7 @@ def test_review_bound_to_exact_digest(hub, refs):
 def test_the_list_reads_the_same_for_3_or_30_candidates(hub, refs):
     """Candidates, their reviews and freezes are read in three statements,
     each candidate shown as get shows it."""
-    from tests.api_budget import Meter
+    from tests.chat_helpers import count_sql
 
     svc = store.ParityService(hub)
     c = svc.create(bundle(), actor="o")
@@ -255,10 +255,9 @@ def test_the_list_reads_the_same_for_3_or_30_candidates(hub, refs):
     def cost(n):
         while len(svc.list()) < n:
             svc.create(bundle(ledger=[ob(1), ob(2), ob(3 + len(svc.list()))]), actor="o")
-        with Meter() as m:
-            m.start()
+        with count_sql() as m:
             out = svc.list()
-            return out, m.stop()[0]
+        return out, m.queries
 
     _few, few = cost(3)
     many, statements = cost(30)

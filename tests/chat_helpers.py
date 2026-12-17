@@ -144,14 +144,20 @@ def write_chat_config(hub, doc: dict) -> None:
 
 
 class count_sql:
-    """Counts SQL statements (every engine, every thread) while open:
-    ``with count_sql() as n: ...; n.queries``."""
+    """Counts SQL statements (every engine) while open:
+    ``with count_sql() as n: ...; n.queries``. With ``requests_only``, only
+    the statements of HTTP requests, not of a background thread (the search
+    index, telemetry) that happens to run meanwhile."""
 
-    def __init__(self):
+    def __init__(self, requests_only: bool = False):
         self.queries = 0
+        self.requests_only = requests_only
 
     def _count(self, *a, **kw):
-        self.queries += 1
+        from hubzoid import read_once
+
+        if not self.requests_only or read_once.current() is not None:
+            self.queries += 1
 
     def __enter__(self):
         import sqlalchemy as sa
@@ -173,7 +179,7 @@ def costs_the_same(client, urls, grow, *, slack: int = 2) -> dict:
         out = {}
         for url in urls:
             assert client.get(url, headers=ORIGIN).status_code == 200, url   # warm
-            with count_sql() as n:
+            with count_sql(requests_only=True) as n:
                 assert client.get(url, headers=ORIGIN).status_code == 200, url
             out[url] = n.queries
         return out
