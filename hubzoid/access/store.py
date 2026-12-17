@@ -39,6 +39,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
+from ..read_once import per_request
 from . import db_tables
 from .identity import normalize
 
@@ -182,6 +183,7 @@ class GrantStore:
 
     # ---- reads ---------------------------------------------------------------
 
+    @per_request
     def _read_revision(self) -> int:
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -375,6 +377,7 @@ class GrantStore:
                      "AND permission=:p LIMIT 1"), {"s": subject, "h": hub, "p": action}
             ).fetchone() is not None
 
+    @per_request
     def is_reader(self, subject: str) -> bool:
         """Whether `subject` is a reader-only account: created when they first
         opened a report through its company link."""
@@ -388,6 +391,7 @@ class GrantStore:
         with self._engine.begin() as conn:
             self._flag(conn, "reader_only:" + subject, reader)
 
+    @per_request
     def everyone_can_use(self, hub: str) -> bool:
         """Whether an "everyone signed in" grant (from before 1.1) opens `hub`."""
         with self._engine.connect() as conn:
@@ -412,6 +416,7 @@ class GrantStore:
         self.set_reader(subject)
         return True
 
+    @per_request(copy=True)
     def permissions_for(self, subject: str, hub: str) -> set[str]:
         """Every permission `subject` effectively holds in `hub` (direct +
         org-wide + wildcard-subject). Used by the portal and
@@ -436,6 +441,7 @@ class GrantStore:
             out.add(perm)
         return out
 
+    @per_request(copy=True)
     def hubs_for(self, subject: str) -> set[str]:
         """The hubs `subject` may open (`use_hub`), for the visibility mirror.
         Excludes the org domain; a wildcard `use_hub` grant means "all hubs" and
@@ -454,6 +460,7 @@ class GrantStore:
             ).fetchall()
         return {h for (h,) in rows}
 
+    @per_request(copy=True)
     def list_grants(self, hub: str | None = None) -> list[tuple[str, str, str]]:
         """All (subject, hub, permission) rows, optionally for one hub."""
         self._refresh_if_stale()
@@ -965,6 +972,7 @@ class GrantStore:
                                 {"p": digits}).fetchmany(2)
         return rows[0][0] if len(rows) == 1 else None
 
+    @per_request(copy=True)
     def identity(self, subject: str) -> dict | None:
         with self._engine.connect() as conn:
             row = conn.execute(
@@ -1132,6 +1140,7 @@ class GrantStore:
                 },
             )
 
+    @per_request
     def is_suspended(self, subject: str) -> bool:
         with self._engine.connect() as conn:
             return any(
