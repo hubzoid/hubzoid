@@ -151,8 +151,8 @@ def test_both_permission_endpoints_cost_the_same_for_3_or_30_people(client, hub,
     client.get(path, headers=headers)
     with _Counter() as many:
         body = client.get(path, headers=headers).json()
-    # The manager check reads them once, the list once.
-    assert few.parses == many.parses == (2 if path == "/api/workflow-access" else 1)
+    # The manager check and the list share one read per request.
+    assert few.parses == many.parses == 1
     assert many.queries <= few.queries + 2, (few.queries, many.queries)
     if path == "/api/workflow-access":
         assert {g["subject"] for g in body["effective"]} >= {f"p{i}@example.org" for i in range(30)}
@@ -173,3 +173,31 @@ def test_effective_lists_what_the_one_by_one_check_finds(client, hub):  # noqa: 
     people = sorted({s for s, _h, _p in gs.list_grants(hub.name) if "@" in s})
     one_by_one = sorted((p, w, a, s) for p in people for w, a, s in wf._legacy(hub, p))
     assert read_through == one_by_one and read_through
+
+
+def test_workflow_files_are_parsed_again_only_when_they_change(tmp_path, monkeypatch):
+    """A listing (catalog, capabilities, access) parses each workflow file once,
+    until it changes; names repeated across files are still refused, and each
+    caller gets rows it may change."""
+    import ast
+
+    from hubzoid.workflows import observe
+
+    hub = tmp_path / "hub"
+    for name, body in (("a", "report"), ("b", "report"), ("c", "other")):
+        (hub / "workflows" / name).mkdir(parents=True)
+        (hub / "workflows" / name / "main.py").write_text(
+            f"from hubzoid import workflow\n\n\n@workflow(as_tool=True, surfaces=['web'])\ndef {body}():\n"
+            f"    '''{name}.'''\n")
+    parses = []
+    real = ast.parse
+    monkeypatch.setattr(observe.ast, "parse", lambda src, *a, **k: parses.append(1) or real(src, *a, **k))
+    first = observe.definitions(hub)
+    first[0]["surfaces"].append("chat")
+    first[0]["state"] = "changed by a caller"
+    again = observe.definitions(hub)
+    assert len(parses) == 3 and again == observe.definitions(hub) and len(parses) == 3
+    assert [r["error"] for r in again] == [None, "ValueError: duplicate workflow name within hub", None]
+    assert again[0]["surfaces"] == ["web"] and "state" not in again[0]
+    (hub / "workflows" / "c" / "main.py").write_text("def broken(:\n")
+    assert observe.definitions(hub)[2]["error"].startswith("SyntaxError") and len(parses) == 4

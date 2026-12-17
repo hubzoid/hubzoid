@@ -364,6 +364,45 @@ def test_hub_access_rows(dep):
     assert {r["subject"]: r for r in view["rows"]}["*"]["status"] == "everyone"
 
 
+def test_hub_access_costs_the_same_for_3_or_30_people(dep):
+    """#207: the Access tab read each person's attribute, identity and two
+    block markers one by one (about 13 statements a person on Postgres). One
+    snapshot now serves every row, so the count does not grow with people."""
+    import sqlalchemy as sa
+
+    gs, svc = dep.gs, dep.svc
+    gs.grant("*", "finance", "use_hub", actor="test", carry_over_public=True)
+    count = {"n": 0}
+
+    def counted(*_a, **_k):
+        count["n"] += 1
+
+    def statements(n):
+        for i in range(n):
+            email = f"p{i}@x.org"
+            gs.grant(email, "finance", "ledger", actor="test")
+            gs.upsert_identity(email=email, owui_id=f"u-{i}", display=f"P {i}")
+            gs.set_attr("finance", email, "center", "Chennai")
+            gs.upsert_identity(email=f"r{i}@x.org", owui_id=f"u-r{i}", display=f"R {i}")
+        _unavailable(gs, "p1@x.org")
+        count["n"] = 0
+        sa.event.listen(sa.engine.Engine, "before_cursor_execute", counted)
+        try:
+            view = svc.hub_access(actor(ROOT), "finance")
+        finally:
+            sa.event.remove(sa.engine.Engine, "before_cursor_execute", counted)
+        return count["n"], view
+
+    few, _ = statements(3)
+    many, view = statements(30)
+    assert many == few, (few, many)
+    by = {r["subject"]: r for r in view["rows"]}
+    assert (by["p7@x.org"]["center"], by["p7@x.org"]["display"], by["p7@x.org"]["status"]) == (
+        "Chennai", "P 7", "active")
+    assert by["p1@x.org"]["blocked"] and by["p1@x.org"]["effective"] == []
+    assert view["public"] and view["public_reliant"] == 30  # the r… accounts, no grant of their own
+
+
 @pytest.mark.parametrize("who,hub,status", [
     (DELEGATE, "ops", 403),
     (DELEGATE, "nope", 403),  # scope first: no hint whether it exists

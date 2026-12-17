@@ -21,6 +21,7 @@ from pathlib import Path
 
 from .schedule_grammar import next_after
 from .. import db
+from ..read_once import per_file
 
 log = logging.getLogger("hubzoid.workflows")
 
@@ -57,6 +58,37 @@ def _run_owner(client, workflow_id: str) -> dict | None:
     except Exception:  # noqa: BLE001 — unknown owner: treated as private
         log.exception("workflows: could not read the identity of run %s", workflow_id)
         return None
+
+
+def _run_owners(client, workflow_ids) -> dict[str, dict | None]:
+    """{run id: who it acted as} for many runs, in one read of their identity
+    steps (`_run_owner` asks once per run). Reads DBOS's step table the way
+    ``list_workflow_steps`` does; if that read fails, falls back to one
+    ``_run_owner`` per run."""
+    ids = list(dict.fromkeys(workflow_ids))
+    if not ids:
+        return {}
+    try:
+        import sqlalchemy as sa
+        from dbos._schemas.system_database import SystemSchema
+        from dbos._serialization import safe_deserialize
+
+        sys_db = client._sys_db  # noqa: SLF001 - no public read of many runs' steps
+        t = SystemSchema.operation_outputs
+        query = (sa.select(t.c.workflow_uuid, t.c.function_name, t.c.output, t.c.error, t.c.serialization)
+                 .where(t.c.workflow_uuid.in_(ids), t.c.function_name.in_(sorted(_IDENTITY_STEPS)))
+                 .order_by(t.c.workflow_uuid, t.c.function_id))
+        with sys_db.engine.begin() as c:
+            rows = c.execute(query).fetchall()
+        steps: dict[str, list] = {}
+        for wid, fname, output, error, serialization in rows:
+            _, value, _ = safe_deserialize(sys_db.serializer, serialization, wid, serialized_input=None,
+                                           serialized_output=output, serialized_exception=error)
+            steps.setdefault(wid, []).append({"function_name": fname, "output": value})
+    except Exception:  # noqa: BLE001 — read each run's steps the public way
+        log.debug("workflows: one read of run identities failed; reading each run", exc_info=True)
+        return {wid: _run_owner(client, wid) for wid in ids}
+    return {wid: _identity_of(steps.get(wid)) for wid in ids}
 
 
 def may_see_results(owner: dict | None, viewer: str | None, *,
@@ -104,82 +136,100 @@ def definitions(hub_dir) -> list[dict]:
     for file in sorted(root.glob("*/*.py")):
         if file.name.startswith("_"):
             continue
-        try:
-            tree = ast.parse(file.read_text())
-            for node in tree.body:
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        for parsed, ok in _declared(file, Path(hub_dir)):
+            row = dict(parsed)
+            if "surfaces" in row:
+                row["surfaces"] = list(row["surfaces"])
+            if ok:
+                # Checks across files (and the clock) stay outside the per-file parse.
+                try:
+                    if row["name"] in seen:
+                        raise ValueError("duplicate workflow name within hub")
+                    seen.add(row["name"])
+                    if row["schedule"]:
+                        next_after(row["schedule"], row["timezone"], datetime.now(timezone.utc))
+                except Exception as exc:
+                    row["error"] = f"{type(exc).__name__}: {exc}"
+            rows.append(row)
+    return rows
+
+
+@per_file
+def _declared(file: Path, hub_dir: Path) -> tuple:
+    """The workflows one file declares, read without importing it: (row, ok)
+    pairs, ``ok`` when the decorator's arguments were read. Parsed again only
+    when the file changes; callers copy the rows."""
+    rows = []
+    try:
+        tree = ast.parse(file.read_text())
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for dec in node.decorator_list:
+                if not isinstance(dec, ast.Call):
                     continue
-                for dec in node.decorator_list:
-                    if not isinstance(dec, ast.Call):
-                        continue
-                    name = (
-                        dec.func.id
-                        if isinstance(dec.func, ast.Name)
-                        else getattr(dec.func, "attr", "")
-                    )
-                    if name != "workflow":
-                        continue
-                    row = dict(
-                        hub=Path(hub_dir).name.lower(),
-                        name=node.name,
-                        source=str(file.relative_to(hub_dir)),
-                        schedule=None,
-                        timezone="UTC",
-                        error=None,
-                        run_as=None,
-                        webhook=None,
-                        as_tool=False,
-                        schedulable=False,
-                        sensitive=False,
-                        has_inputs=False,
-                        title=node.name.replace("_", " ").strip().capitalize(),
-                        purpose=first_sentence(ast.get_docstring(node) or ""),
-                    )
-                    try:
-                        args = {
-                            k.arg: ast.literal_eval(k.value)
-                            for k in dec.keywords
-                            if k.arg in ("schedule", "timezone", "run_as", "on_webhook", "as_tool",
-                                         "schedulable", "sensitive", "surfaces")
-                        }
-                        row["run_as"] = args.get("run_as")
-                        row["webhook"] = args.get("on_webhook")
-                        # Workflows from chat, read without importing the file.
-                        row["as_tool"] = bool(args.get("as_tool"))
-                        row["schedulable"] = bool(args.get("schedulable")) and row["as_tool"]
-                        row["sensitive"] = bool(args.get("sensitive"))
-                        row["surfaces"] = list(args.get("surfaces") or ())
-                        row["has_inputs"] = any(k.arg == "inputs" for k in dec.keywords)
-                        row["schedule"] = (
-                            ast.literal_eval(dec.args[0])
-                            if dec.args
-                            else args.get("schedule")
-                        )
-                        row["timezone"] = args.get("timezone") or "UTC"
-                        if node.name in seen:
-                            raise ValueError("duplicate workflow name within hub")
-                        seen.add(node.name)
-                        if row["schedule"]:
-                            next_after(
-                                row["schedule"],
-                                row["timezone"],
-                                datetime.now(timezone.utc),
-                            )
-                    except Exception as exc:
-                        row["error"] = f"{type(exc).__name__}: {exc}"
-                    rows.append(row)
-        except Exception as exc:
-            rows.append(
-                dict(
-                    hub=Path(hub_dir).name.lower(),
-                    name=file.parent.name,
+                name = (
+                    dec.func.id
+                    if isinstance(dec.func, ast.Name)
+                    else getattr(dec.func, "attr", "")
+                )
+                if name != "workflow":
+                    continue
+                row = dict(
+                    hub=hub_dir.name.lower(),
+                    name=node.name,
                     source=str(file.relative_to(hub_dir)),
                     schedule=None,
                     timezone="UTC",
-                    error=f"{type(exc).__name__}: {exc}",
+                    error=None,
+                    run_as=None,
+                    webhook=None,
+                    as_tool=False,
+                    schedulable=False,
+                    sensitive=False,
+                    has_inputs=False,
+                    title=node.name.replace("_", " ").strip().capitalize(),
+                    purpose=first_sentence(ast.get_docstring(node) or ""),
                 )
-            )
-    return rows
+                ok = False
+                try:
+                    args = {
+                        k.arg: ast.literal_eval(k.value)
+                        for k in dec.keywords
+                        if k.arg in ("schedule", "timezone", "run_as", "on_webhook", "as_tool",
+                                     "schedulable", "sensitive", "surfaces")
+                    }
+                    row["run_as"] = args.get("run_as")
+                    row["webhook"] = args.get("on_webhook")
+                    # Workflows from chat, read without importing the file.
+                    row["as_tool"] = bool(args.get("as_tool"))
+                    row["schedulable"] = bool(args.get("schedulable")) and row["as_tool"]
+                    row["sensitive"] = bool(args.get("sensitive"))
+                    row["surfaces"] = tuple(args.get("surfaces") or ())
+                    row["has_inputs"] = any(k.arg == "inputs" for k in dec.keywords)
+                    row["schedule"] = (
+                        ast.literal_eval(dec.args[0])
+                        if dec.args
+                        else args.get("schedule")
+                    )
+                    row["timezone"] = args.get("timezone") or "UTC"
+                    ok = True
+                except Exception as exc:
+                    row["error"] = f"{type(exc).__name__}: {exc}"
+                rows.append((row, ok))
+    except Exception as exc:
+        rows.append((
+            dict(
+                hub=hub_dir.name.lower(),
+                name=file.parent.name,
+                source=str(file.relative_to(hub_dir)),
+                schedule=None,
+                timezone="UTC",
+                error=f"{type(exc).__name__}: {exc}",
+            ),
+            False,
+        ))
+    return tuple(rows)
 
 
 def catalog(hub_dir) -> list[dict]:
@@ -491,9 +541,10 @@ def runs(
             load_output=True,
         )
         rows = []
+        owners = {} if run_id else _run_owners(client, [w.workflow_id for w in result])
         for w in result:
             steps = client.list_workflow_steps(w.workflow_id) if run_id else None
-            owner = _identity_of(steps) if run_id else _run_owner(client, w.workflow_id)
+            owner = _identity_of(steps) if run_id else owners.get(w.workflow_id)
             visible = trusted or may_see_results(owner, viewer, legacy_visible=legacy_visible, account=account)
             row = _run_row(hub_name, w, visible=visible, owner=owner)
             if run_id:
@@ -537,7 +588,7 @@ def personal_runs(hub_dir, viewer: str, account: str | None, *, run_id: str | No
             workflow_id_prefix="tool-" if run_id else prefixes,
             workflow_ids=[run_id] if run_id else None, limit=50, sort_desc=True,
             load_input=True, load_output=True)
-        rows = []
+        mine = []
         for w in found:
             # DBOS stores positional args as a tuple and keyword args separately.
             raw = w.input if isinstance(w.input, dict) else {}
@@ -546,7 +597,17 @@ def personal_runs(hub_dir, viewer: str, account: str | None, *, run_id: str | No
             if (env.get("trigger") not in ("tool", "api") or env.get("scope") != "personal"
                     or env.get("acts_as") != viewer or env.get("acts_as_account") != account):
                 continue
-            owner = _run_owner(client, w.workflow_id)
+            mine.append(w)
+        # Who each ran as, its series and its copies: one read each for the page.
+        ids = [w.workflow_id for w in mine]
+        owners = _run_owners(client, ids)
+        touched = series.touched_by_runs(hub_dir, hub, ids)
+        owned = {s.id for s in series.owned_only(hub_dir, [s for found_ in touched.values() for s in found_],
+                                                  viewer, account)}
+        copies = artifacts.for_runs(hub_dir, hub, ids)
+        rows = []
+        for w in mine:
+            owner = owners.get(w.workflow_id)
             if owner and (owner.get("subject") != viewer or owner.get("account_id") != account
                           or owner.get("source") == "legacy-service"):
                 continue
@@ -557,12 +618,12 @@ def personal_runs(hub_dir, viewer: str, account: str | None, *, run_id: str | No
             else:
                 output = w.output if owner and isinstance(w.output, dict) else {}
             links, represented = [], set()
-            for item in series.touched_by(hub_dir, hub, w.workflow_id):
-                if not series.owned(hub_dir, item, viewer, account):
+            for item in touched.get(w.workflow_id, ()):
+                if item.id not in owned:
                     continue
                 links.append(dict(title=item.title or item.key, url=series.latest_url(hub_dir, item)))
                 represented.add(item.id)
-            for art in artifacts.for_run(hub_dir, hub, w.workflow_id):
+            for art in copies.get(w.workflow_id, ()):
                 if art.series_id not in represented and art.owner == viewer and art.owner_account == account:
                     links.append(dict(title=art.title or art.filename, url=artifacts.viewer_url(art.id, hub_dir)))
             answer = chat_answer(output)
@@ -694,10 +755,12 @@ def _query_source(url, members, *, name, run_id, statuses, start, end, limit,
             load_output=True,
         )
         rows = []
+        owners = _run_owners(client, [w.workflow_id for w in result
+                                      if (app_to_hub.get(w.application_name) or single) is not None])
         for w in result:
             hub_name = app_to_hub.get(w.application_name) or single
             if hub_name is not None:
-                owner = _run_owner(client, w.workflow_id)
+                owner = owners.get(w.workflow_id)
                 rows.append(_run_row(hub_name, w, visible=may_see_results(
                     owner, viewer, account=(accounts or {}).get(hub_name)),
                                      owner=owner))

@@ -396,3 +396,38 @@ def test_portal_runs_endpoint_rejects_invalid_status(agents, monkeypatch):
     # A valid filter still works and returns the SUCCESS run.
     ok = c.get("/portal/api/runs", params={"status": "succeeded"})
     assert ok.status_code == 200 and [r["id"] for r in ok.json()["runs"]] == ["f1"]
+
+
+def test_run_owners_read_in_one_query_match_one_run_at_a_time(tmp_path):
+    """A runs page read each run's identity step separately; `_run_owners`
+    reads every listed run's in one query and finds the same owner."""
+    from dbos._serialization import DefaultSerializer
+
+    url, app = f"sqlite:///{tmp_path / 'dbos.db'}", _app_name("finance")
+    created = _ms(2026, 6, 1)
+    _seed(url, app, [{"id": f"r{i}", "name": "report", "status": "SUCCESS", "created_ms": created + i}
+                     for i in range(4)])
+    ser = DefaultSerializer()
+    steps = [  # (run, function_id, step, output)
+        ("r0", 1, "hz_run_identity", {"subject": "ana@x.org", "account_id": "a1"}),
+        ("r0", 2, "hz_md_identity", {"subject": "late@x.org"}),     # the first one counts
+        ("r1", 1, "other_step", {"subject": "not-identity@x.org"}),
+        ("r1", 2, "hz_md_identity", {"subject": "ben@x.org"}),
+        ("r2", 1, "hz_run_identity", "not a mapping"),
+    ]
+    client = DBOSClient(system_database_url=url, application_name=app, retry_connection_errors=False)
+    try:
+        with client._sys_db.engine.begin() as conn:  # noqa: SLF001 — seeding
+            for wid, fid, name, out in steps:
+                conn.execute(sa.text(
+                    "INSERT INTO operation_outputs (workflow_uuid, function_id, function_name, output, "
+                    "serialization, retention_timestamp) VALUES (:w, :f, :n, :o, :s, 0)"),
+                    {"w": wid, "f": fid, "n": name, "o": ser.serialize(out), "s": ser.name()})
+        ids = ["r0", "r1", "r2", "r3"]
+        one_by_one = {wid: observe._run_owner(client, wid) for wid in ids}
+        client.list_workflow_steps = None  # the batch read, not a per-run fallback
+        owners = observe._run_owners(client, ids)
+        assert owners == one_by_one
+        assert [(owners[w] or {}).get("subject") for w in ids] == ["ana@x.org", "ben@x.org", None, None]
+    finally:
+        client.destroy()
