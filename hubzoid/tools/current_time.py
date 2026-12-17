@@ -19,6 +19,10 @@ def make(ctx) -> list:  # noqa: ARG001
     def current_time(zone: str = "UTC") -> str:
         """Return the current date and time as an ISO 8601 string.
 
+        Call it before an answer that depends on today's date, such as a
+        deadline, an age or "this week". Pass the person's time zone when
+        known.
+
         Args:
             zone: IANA timezone name, e.g. "UTC", "Asia/Kolkata",
                 "America/New_York", "Europe/London". Defaults to UTC.

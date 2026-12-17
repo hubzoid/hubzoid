@@ -175,7 +175,8 @@ def make(hub_dir) -> list[FunctionTool]:
         "file": {"type": "string", "description": "Optional: the file it belongs in, e.g. knowledge/pricing.md or "
                                                   "skills/refunds/SKILL.md."},
         "replace": {"type": "string", "description": "Optional: exact existing text this corrects."},
-        "kind": {"type": "string", "enum": ["add", "correct", "remove"]},
+        "kind": {"type": "string", "enum": ["add", "correct", "remove"],
+                 "description": "Optional: add new text (the default), correct the `replace` text, or remove it."},
         "why": {"type": "string", "description": "Optional: why, for the reviewer. Only what the person said."},
     }
     save_tool = FunctionTool(name="save_learning", description=save_desc,
@@ -193,16 +194,22 @@ def make(hub_dir) -> list[FunctionTool]:
         name="search_learnings",
         description="Search what this agent already knows: approved and waiting learnings, and its notes and skills "
                     "as they read now. Use it before save_learning.",
-        params_json_schema={**obj, "properties": {"query": {"type": "string"}}, "required": ["query"]},
+        params_json_schema={**obj, "properties": {"query": {"type": "string", "description":
+                                                                     "A few words on the subject."}},
+                            "required": ["query"]},
         on_invoke_tool=search_invoke, strict_json_schema=False)
     change_tool = FunctionTool(
         name="change_learning",
         description="Edit or retire an approved learning by its id, when a person asks ('that rule is wrong now'), "
                     "or withdraw your own waiting suggestion. An edit or retire is reviewed like a new suggestion.",
-        params_json_schema={**obj, "properties": {"id": {"type": "integer"},
-                                                  "action": {"type": "string", "enum": ["edit", "retire", "withdraw"]},
+        params_json_schema={**obj, "properties": {"id": {"type": "integer", "description":
+                                                         "The learning's id from search_learnings."},
+                                                  "action": {"type": "string", "enum": ["edit", "retire", "withdraw"],
+                                                             "description": "edit or retire an approved learning, "
+                                                                            "or withdraw your own waiting one."},
                                                   "text": {"type": "string", "description": "The new text, for edit."},
-                                                  "why": {"type": "string"}},
+                                                  "why": {"type": "string", "description": "Optional: why, for "
+                                                          "the reviewer. Only what the person said."}},
                             "required": ["id", "action"]},
         on_invoke_tool=change_invoke, strict_json_schema=False)
     return [save_tool, search_tool, change_tool, remember_tool]

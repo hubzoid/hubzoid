@@ -107,6 +107,7 @@ def _person_timezone(hub_dir, email: str) -> str | None:
     return _request_ctx.browser_zone(account) or _request_ctx.browser_zone((email or "").lower())
 
 def make(ctx) -> list:
+    from .. import tool_classes
     from ..workflows import runtime
     from ..workflows.boot import schedules_enabled
 
@@ -133,7 +134,9 @@ def make(ctx) -> list:
             log.warning("report_tools: workflow %r has the name of another tool; not offered in chat", wf.name)
             continue
         try:
-            tools.append(_run_tool(hub_dir, wf))
+            # A workflow's tool runs the workflow, whatever its name: never a
+            # built-in read it might be named like (tool_classes.classify).
+            tools.append(tool_classes.declare(_run_tool(hub_dir, wf), "external_write"))
             taken.add(wf.name.lower())
         except Exception:  # noqa: BLE001 — one broken workflow never breaks chat
             log.exception("report_tools: %s can't be offered in chat", wf.name)
@@ -604,7 +607,7 @@ def _schedule_tools(hub_dir: Path) -> list:
         on_invoke_tool=schedule_invoke, strict_json_schema=False)
     my_tool = FunctionTool(
         name="my_schedules",
-        description="List the person's own report schedules and recover pending confirmation codes from earlier turns of this chat.",
+        description="List the person's own report schedules and recover pending confirmation codes from earlier turns of this conversation.",
         params_json_schema={"type": "object", "properties": {}, "additionalProperties": False},
         on_invoke_tool=my_schedules_invoke, strict_json_schema=False)
     change_tool = FunctionTool(
@@ -614,7 +617,8 @@ def _schedule_tools(hub_dir: Path) -> list:
                      "they say yes). Recover missing confirmation codes with my_schedules. Only their own schedules."),
         params_json_schema={"type": "object", "properties": {
             "schedule": {"type": "string", "description": "The schedule's name from my_schedules."},
-            "action": {"type": "string", "enum": ["pause", "resume", "run_now", "change", "stop"]},
+            "action": {"type": "string", "enum": ["pause", "resume", "run_now", "change", "stop"],
+                       "description": "pause, resume and run_now act at once; change and stop need the person's yes."},
             "inputs": {"type": "object", "description": "For change: all replacement report inputs. Omit to keep them."},
             "cadence": {"type": "string", "description": "For change: the new cadence."},
             "timezone": {"type": "string", "description": "For change: a new time zone. Optional."},

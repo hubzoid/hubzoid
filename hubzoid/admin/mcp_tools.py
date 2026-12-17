@@ -110,8 +110,11 @@ def make(hub_dir: Path) -> list:
     return [
         tool("agent_health", "Read-only health of this agent: storage, model sign-in, schedules, "
              "connectors and configuration, each with a status and the next step.", health, empty),
-        tool("eval_status", "The latest eval run of this agent.", evals, empty),
+        tool("eval_status", "Read-only summary of this agent's three most recent eval runs: when they ran and "
+             "which cases passed and failed. Use it to see whether a change broke the agent's evals.",
+             evals, empty),
         tool("recent_denials", "Recent refused tool calls on this agent (who, which tool, when).", denials,
-             {"type": "object", "properties": {"hours": {"type": "integer", "minimum": 1, "maximum": 720}},
+             {"type": "object", "properties": {"hours": {"type": "integer", "minimum": 1, "maximum": 720,
+                                                 "description": "How many hours back to look. Default 24."}},
               "additionalProperties": False}),
     ]

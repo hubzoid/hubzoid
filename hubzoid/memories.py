@@ -654,23 +654,30 @@ def make(hub_dir) -> list:
         FunctionTool(
             name="search_memories",
             description="Search this person's own memory on this agent ('what do you know about me?').",
-            params_json_schema={**obj, "properties": {"query": {"type": "string"}}, "required": []},
+            params_json_schema={**obj, "properties": {"query": {"type": "string", "description": (
+                "Optional: words to look for. Left out, it lists their entries.")}}, "required": []},
             on_invoke_tool=search_invoke, strict_json_schema=False),
         FunctionTool(
             name="update_memory",
             description="Change one entry of this person's memory when they correct it. The old one is kept as "
                         "replaced.",
-            params_json_schema={**obj, "properties": {"id": {"type": "integer"}, "text": {"type": "string"}},
-                                "required": ["id", "text"]},
+            params_json_schema={**obj, "properties": {
+                "id": {"type": "integer", "description": "The entry's id from search_memories."},
+                "text": {"type": "string", "description": "The corrected entry, one short sentence."}},
+                "required": ["id", "text"]},
             on_invoke_tool=update_invoke, strict_json_schema=False),
         FunctionTool(
             name="delete_memory",
             description="Delete one entry of this person's memory when they ask you to forget it.",
-            params_json_schema={**obj, "properties": {"id": {"type": "integer"}}, "required": ["id"]},
+            params_json_schema={**obj, "properties": {"id": {"type": "integer", "description":
+                                                               "The entry's id from search_memories."}},
+                                "required": ["id"]},
             on_invoke_tool=delete_invoke, strict_json_schema=False),
         FunctionTool(
             name="remove_memory",
             description="Old name: forget the entries of this person's memory that contain these words.",
-            params_json_schema={**obj, "properties": {"note": {"type": "string"}}, "required": ["note"]},
+            params_json_schema={**obj, "properties": {"note": {"type": "string", "description":
+                                                               "Words from the entries to forget."}},
+                                "required": ["note"]},
             on_invoke_tool=remove_invoke, strict_json_schema=False),
     ]

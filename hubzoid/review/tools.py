@@ -58,13 +58,19 @@ def make(hub_dir) -> list[FunctionTool]:
                                   "Read only and logged. Suggest learnings from what you find; you cannot approve "
                                   "them."),
                      params_json_schema={**obj, "properties": {
-                         "filter": {"type": "string", "enum": ["correction", "rating_down", "failed", "finding"]},
-                         "query": {"type": "string"}, "before": {"type": "number"}, "limit": {"type": "integer"}},
+                         "filter": {"type": "string", "enum": ["correction", "rating_down", "failed", "finding"],
+                                    "description": "Optional: only chats with a correction, a thumbs down, a "
+                                                   "failed reply or a Dreaming finding."},
+                         "query": {"type": "string", "description": "Optional: words that appear in the chat."},
+                         "before": {"type": "number", "description": "For the next page: next_before from the "
+                                                                     "previous result."},
+                         "limit": {"type": "integer", "description": "Chats per page, 1 to 100. Default 25."}},
                          "required": []},
                      on_invoke_tool=list_invoke, strict_json_schema=False),
         FunctionTool(name="read_conversation",
                      description="Read one chat with this agent, read only and logged. Never quote people by name.",
-                     params_json_schema={**obj, "properties": {"conversation_id": {"type": "string"}},
+                     params_json_schema={**obj, "properties": {"conversation_id": {"type": "string", "description":
+                                                                         "The chat's id from list_conversations."}},
                                          "required": ["conversation_id"]},
                      on_invoke_tool=read_invoke, strict_json_schema=False),
     ]

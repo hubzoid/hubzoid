@@ -61,6 +61,8 @@ MCP_SURFACE = "mcp"
 # over MCP they work in the caller's own file space (``mcp_parity.space_id``).
 CHAT_SCOPED_TOOLS = frozenset({
     "record_feedback",   # rates the hub's answer in a chat; over MCP the answer is the assistant's
+    "note_correction",   # checks its quote against the chat's latest message, which MCP has not got
+    "offer_to_keep",     # a one-tap card in the chat; over MCP nobody sees it (save_memory, save_learning do)
 })
 
 
@@ -134,7 +136,9 @@ def build_registry(
         # The adapter replaces the call itself, so the account check and audit go back on top.
         registry["ask_question"] = _run_checked(mcp_parity.ask_question_tool(registry["ask_question"]), hub_dir)
     for name in CHAT_SCOPED_TOOLS:
-        registry.pop(name, None)
+        # Only the built-in: a hub's own tool of that name is still served.
+        if name in registry and getattr(registry[name], "_hz_source", None) is None:
+            registry.pop(name)
     # Read-only admin tools, for agent administrators only (MCP surface only).
     from .admin import mcp_tools as admin_tools
 
@@ -391,13 +395,43 @@ async def call_registry_tool(hub_dir: Path, name: str, arguments: dict, identity
         return {"text": text, "card": _request_ctx.take_card(text, tool=name)}
 
 
+#: Built-in tools whose only effect is to add something: a proposal or
+#: suggestion a person reviews, or a memory entry that keeps the one it
+#: replaces. Only these are served as not destructive. A tool that can
+#: overwrite, withdraw or stop something (write_artifact, change_learning,
+#: schedule_workflow, whose confirm also takes a stop code, delete_memory, the
+#: sandbox) keeps the MCP default.
+ADD_ONLY_TOOLS = frozenset({
+    "save_memory", "update_memory", "save_learning", "remember",
+    "propose_hub_change", "propose_access_change", "propose_new_account",
+})
+
+
+def tool_annotations(ft) -> dict:
+    """MCP tool hints. A ``read`` (``tool_classes``) is read-only; a hub's own
+    tool is a read only when it declared that class. A built-in in
+    ``ADD_ONLY_TOOLS`` is not destructive. Everything else keeps the MCP
+    defaults (may write, may be destructive). Hints help the assistant ask the
+    person at the right time; they grant nothing."""
+    from . import tool_classes
+
+    if tool_classes.classify(ft) == "read":
+        return {"readOnlyHint": True}
+    if ft.name in ADD_ONLY_TOOLS and getattr(ft, "_hz_source", None) is None:
+        return {"readOnlyHint": False, "destructiveHint": False}
+    return {"readOnlyHint": False}
+
+
 def _make_tool(ft, hub_dir: Path):
     """Wrap a FunctionTool as a FastMCP Tool, preserving its exact schema."""
+    from mcp.types import ToolAnnotations
+
     cls = _registry_tool_class()
     t = cls(
         name=ft.name,
         description=ft.description or f"Tool: {ft.name}",
         parameters=ft.params_json_schema or {"type": "object", "properties": {}},
+        annotations=ToolAnnotations(**tool_annotations(ft)),
     )
     t._ft = ft
     t._hub_dir = Path(hub_dir)

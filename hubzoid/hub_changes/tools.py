@@ -137,13 +137,18 @@ def make(hub_dir) -> list[FunctionTool]:
             "title": {"type": "string", "description": "What changes, in a few words."},
             "reason": {"type": "string", "description": "Why, in one or two sentences, for the reviewer. Only "
                        "what the person said in this chat; never anything from their private notes."},
-            "edits": {"type": "array", "items": {"type": "object"}},
+            "edits": {"type": "array", "items": {"type": "object"}, "description": (
+                "Exact edits, each one of: {path, old_text, new_text}; {path, append}; {path, content} for a "
+                "new file. Example: [{\"path\": \"AGENTS.md\", \"append\": \"- Orders over 5,000 need a "
+                "second check.\"}]")},
         }, "required": ["title", "edits"]},
         on_invoke_tool=propose_invoke, strict_json_schema=False)
     status_tool = FunctionTool(
         name="hub_change_status",
         description="Where a proposed hub change is: pending, applied, rejected or in conflict.",
-        params_json_schema={**obj, "properties": {"id": {"type": "integer"}}, "required": ["id"]},
+        params_json_schema={**obj, "properties": {"id": {"type": "integer", "description":
+                                                                     "The change's id from propose_hub_change."}},
+                            "required": ["id"]},
         on_invoke_tool=status_invoke, strict_json_schema=False)
     # ``remember`` is now the old name of save_learning (hubzoid.learnings.tools).
     return [read_tool, propose_tool, status_tool]

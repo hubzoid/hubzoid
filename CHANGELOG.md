@@ -5,6 +5,16 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+## [2.2.5]
+
+Getting-started and sign-in fixes since 2.2.4. Commands run on a folder that
+isn't a hub say so with the fix, the builder skill and the website's setup
+prompt get one answer before asking about the person's own agent, an
+administrator can switch an existing account to Google sign-in only, hosted
+MCP tools carry read-only and destructive hints with every argument
+described, and usage telemetry follows a new install from start to first
+message. No database change.
+
 ### Added
 
 - **Switch an existing account to Google sign-in only** ([#213](https://github.com/hubzoid/hubzoid/issues/213)).
@@ -46,6 +56,22 @@ All notable changes to Hubzoid. Versions follow the package version in
   message reached the hub, before any answer, never the message), with the
   milestones `first_page_opened` and `first_message_sent`. Repeats fold as the
   other events do. `daily_summary` is documented as one row per hub.
+- **Hosted MCP tools are easier for an assistant to use.** Every tool now
+  carries MCP hints: a read (`hubzoid/tool_classes.py`) is
+  `readOnlyHint: true`, and a built-in tool that only adds something (a
+  suggestion for review, a memory entry) is `destructiveHint: false`. A hub's
+  own tool gets only the class it declares, even when it has a built-in
+  tool's name. Hints grant nothing;
+  access is still checked on every call. Every built-in tool's arguments are
+  described, and the shortest descriptions (`write_artifact`, `read_file`,
+  `grep_data`, `web_search`, `list_knowledge`, `load_skill`, `eval_status` and
+  others) now say when to use them. A hub's own tool can declare itself
+  read-only with `declare(tool, "read")`. See docs/mcp-server.md, which now
+  lists every tool.
+- **`note_correction` and `offer_to_keep` are no longer offered over MCP.**
+  They need the chat's last message and its one-tap cards, so over MCP one
+  always refused and the other made an offer nobody saw. Assistants use
+  `save_memory` and `save_learning` when the person asks.
 
 ## [2.2.4]
 
