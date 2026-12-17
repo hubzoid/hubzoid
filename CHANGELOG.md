@@ -13,7 +13,9 @@ prompt get one answer before asking about the person's own agent, an
 administrator can switch an existing account to Google sign-in only, hosted
 MCP tools carry read-only and destructive hints with every argument
 described, and usage telemetry follows a new install from start to first
-message. No database change.
+message. An AI agent or a script with an API key can check, reload, read the
+log of and evaluate a hub, and the routes behind Settings are in the API
+reference. No database change.
 
 ### Added
 
@@ -26,6 +28,30 @@ message. No database change.
   Refused for an account that also signs in with Microsoft or another single
   sign-on, and switching back is refused while password sign-in is off. Once
   set, another provider can't sign the account in or be linked to it.
+- **Run a hub over the API.** Four routes for a program or an AI agent with no
+  shell on the server, for the hub's administrators:
+  `GET /api/hubs/{hub_id}/status` (state, pid, restarts, files that need a
+  reload), `POST .../reload` (checks the folder first, answers `422
+  hub_has_problems` with the problems, otherwise `202` and a drained restart),
+  `GET .../logs?lines=` (organization administrators only, redacted) and
+  `POST .../evals/runs` with `GET .../evals/runs/{run_id}` (one run at a time,
+  recorded with the new eval trigger `api`). Reloads, log reads and eval runs
+  are recorded in the access audit as `hub_reload`, `hub_logs_read` and
+  `eval_run`. Writes need an API key with `manage`.
+- **The routes behind Settings are in the API reference**, as beta: hub
+  status, settings, secrets, doctor and Get started, evals, connectors,
+  approval policy, workflow access, people and access, budgets, schedules,
+  usage, audit, knowledge collections and the administration config. The
+  reference now lists 224 operations. Key creation, two-step sign-in,
+  diagnostics, domains and confirming access change requests stay out.
+- **`hubzoid api list [AREA]` and `hubzoid api METHOD PATH --schema`** list
+  the published routes as JSON, with stability and the key operations that
+  may call them, and print one route's shapes, both from the deployment's own
+  reference.
+- **The API for AI agents** (docs/api-for-agents.md): set up a key, find the
+  routes, the shared conventions, recipes for checking, reloading, changing
+  and evaluating a hub, and what stays with a person. Linked from `llms.txt`
+  and the builder skill.
 
 ### Fixed
 

@@ -173,6 +173,91 @@ PUBLISHED: tuple[tuple[str, str, str], ...] = (
     ("DELETE", "/api/chat/notification-targets/{target_id}", BETA),
     ("POST", "/api/chat/notification-targets/{target_id}/verify", BETA),
     ("GET", "/api/chat/notification-deliveries", BETA),
+    # Manage a hub: what the caller may do, settings, checks, state, reload, log
+    ("GET", "/api/agents", BETA),
+    ("GET", "/portal/api/hubs", BETA),
+    ("GET", "/api/admin/capabilities", BETA),
+    ("GET", "/api/hubs/{hub_id}/settings", BETA),
+    ("PUT", "/api/hubs/{hub_id}/settings", BETA),
+    ("GET", "/api/hubs/{hub_id}/settings/schema", BETA),
+    ("POST", "/api/hubs/{hub_id}/settings/validate", BETA),
+    ("POST", "/api/hubs/{hub_id}/doctor", BETA),
+    ("GET", "/api/hubs/{hub_id}/get-started", BETA),
+    ("GET", "/api/hubs/{hub_id}/status", BETA),
+    ("POST", "/api/hubs/{hub_id}/reload", BETA),
+    ("GET", "/api/hubs/{hub_id}/logs", BETA),
+    # Evals: start a run, follow it, read results
+    ("POST", "/api/hubs/{hub_id}/evals/runs", BETA),
+    ("GET", "/api/hubs/{hub_id}/evals/runs/{run_id}", BETA),
+    ("GET", "/portal/api/evals", BETA),
+    ("GET", "/portal/api/evals/summary", BETA),
+    ("GET", "/portal/api/evals/runs", BETA),
+    ("GET", "/portal/api/evals/runs/{stamp}", BETA),
+    # Hub files (read), approval rules and who may run workflows
+    ("GET", "/api/chat/authoring/files", BETA),
+    ("GET", "/api/chat/authoring/files/content", BETA),
+    ("GET", "/api/chat/authoring/files/versions", BETA),
+    ("GET", "/api/hitl/config", BETA),
+    ("PUT", "/api/hitl/config", BETA),
+    ("POST", "/api/hitl/config/validate", BETA),
+    ("GET", "/api/workflow-access", BETA),
+    ("PUT", "/api/workflow-access", BETA),
+    ("POST", "/api/workflow-access/validate", BETA),
+    ("POST", "/api/workflow-access/diff", BETA),
+    ("POST", "/api/workflow-access/explain", BETA),
+    ("GET", "/api/workflow-access/resources", BETA),
+    ("GET", "/api/workflow-access/subjects", BETA),
+    # Secrets: names and status only, values are write-only
+    ("GET", "/api/hubs/{hub_id}/secrets", BETA),
+    ("PUT", "/api/hubs/{hub_id}/secrets/{name}", BETA),
+    ("DELETE", "/api/hubs/{hub_id}/secrets/{name}", BETA),
+    ("GET", "/api/secrets", BETA),
+    ("PUT", "/api/secrets/{name}", BETA),
+    ("DELETE", "/api/secrets/{name}", BETA),
+    # Connectors (remote MCP servers) and which agents use them
+    ("GET", "/portal/api/connectors", BETA),
+    ("POST", "/portal/api/connectors", BETA),
+    ("PATCH", "/portal/api/connectors/{connector_id}", BETA),
+    ("DELETE", "/portal/api/connectors/{connector_id}", BETA),
+    ("POST", "/portal/api/connectors/{connector_id}/test", BETA),
+    ("PUT", "/portal/api/connectors/{connector_id}/agents/{hub}", BETA),
+    ("DELETE", "/portal/api/connectors/{connector_id}/agents/{hub}", BETA),
+    ("GET", "/api/connections", BETA),
+    # Access: grants, people, change requests (a person confirms them)
+    ("GET", "/portal/api/access", BETA),
+    ("POST", "/portal/api/access/grant", BETA),
+    ("POST", "/portal/api/access/revoke", BETA),
+    ("POST", "/portal/api/access/apply", BETA),
+    ("GET", "/portal/api/access-changes", BETA),
+    ("GET", "/portal/api/change-requests/{request_id}", BETA),
+    ("GET", "/portal/api/people", BETA),
+    # Usage limits, schedules, usage and the access log
+    ("GET", "/portal/api/hubs/{hub}/budgets", BETA),
+    ("PUT", "/portal/api/hubs/{hub}/budgets", BETA),
+    ("POST", "/portal/api/hubs/{hub}/budgets/validate", BETA),
+    ("GET", "/portal/api/schedules", BETA),
+    ("GET", "/portal/api/schedules/{schedule_id}/runs", BETA),
+    ("POST", "/portal/api/schedules/{schedule_id}/{action}", BETA),
+    ("GET", "/portal/api/usage", BETA),
+    ("GET", "/portal/api/usage/people", BETA),
+    ("GET", "/portal/api/audit", BETA),
+    # Knowledge: collections, sync jobs, queries
+    ("GET", "/api/chat/retrieval/collections", BETA),
+    ("GET", "/api/chat/retrieval/collections/{cid}", BETA),
+    ("PUT", "/api/chat/retrieval/collections/{cid}", BETA),
+    ("DELETE", "/api/chat/retrieval/collections/{cid}", BETA),
+    ("POST", "/api/chat/retrieval/collections/{cid}/jobs", BETA),
+    ("GET", "/api/chat/retrieval/jobs/{jid}", BETA),
+    ("POST", "/api/chat/retrieval/queries", BETA),
+    ("GET", "/api/chat/retrieval/citations/{cit}", BETA),
+    ("GET", "/api/chat/retrieval/health", BETA),
+    # Deployment settings (admin.yaml): validate, plan, apply
+    ("GET", "/api/admin/config", BETA),
+    ("POST", "/api/admin/config/validate", BETA),
+    ("GET", "/api/admin/config/plans", BETA),
+    ("POST", "/api/admin/config/plans", BETA),
+    ("POST", "/api/admin/config/plans/{plan_id}/apply", BETA),
+    ("GET", "/api/admin/config/export", BETA),
     # Chat inside your app (AG-UI)
     ("POST", "/api/agui", STABLE),
     ("GET", "/api/agui/threads", STABLE),
@@ -201,6 +286,13 @@ by a person, or by a key its owner made with the `approve` operation. A
 machine (a CI job, a cloud workload) can send a JWT from its own issuer when
 an administrator registered it as an API app. An embedded app (AG-UI) uses
 the short-lived pass its server gets with `hubzoid embed`.
+
+**Managing a hub.** The routes under `/api/hubs/{hub_id}`, `/portal/api`,
+`/api/admin`, `/api/hitl`, `/api/workflow-access` and `/api/secrets` run the
+Settings screens: a key with `manage` reaches them, within what its owner
+may manage. A person still decides approvals, hub changes and access change
+requests. A guide for agents is in
+[docs/api-for-agents.md](https://github.com/hubzoid/hubzoid/blob/main/docs/api-for-agents.md).
 
 **Stability.** `x-hubzoid-stability: stable` routes keep their paths, methods,
 required fields and response fields for at least one minor release after a

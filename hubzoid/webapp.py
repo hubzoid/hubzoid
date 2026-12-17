@@ -45,6 +45,7 @@ _MOUNTS = (
     "hubzoid.connectors.routes",
     "hubzoid.secretstore.routes",
     "hubzoid.hubs.routes",
+    "hubzoid.hubs.ops_routes",
     "hubzoid.channels.routes",
     "hubzoid.intake.routes",
     "hubzoid.access.access_routes",

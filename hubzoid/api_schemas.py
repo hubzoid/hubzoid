@@ -218,6 +218,61 @@ class MyRunStarted(_Doc):
     result: str = Field(description="GET this to read the run's status and report links.")
 
 
+# ---- run a hub -------------------------------------------------------------------------
+
+class HubStatus(_Doc):
+    hub: str = Field(description="The hub key, the ID in /api/hubs/{hub_id}.")
+    supervised: bool = Field(description="False when the hub runs without `hubzoid run` or `hubzoid gateway`: "
+                                         "then only state and pid are known, and reload and the log answer 409.")
+    state: str = Field(description="starting, ready, draining, restarting, stopped or failed.")
+    pid: int | None = None
+    since: float | None = Field(None, description="Unix time the hub became ready, or started.")
+    restarts: int | None = None
+    last_exit: Any = None
+    error: str | None = None
+    retry_in: float | None = Field(None, description="Seconds until the next start, while restarting.")
+    reload_needed: list[str] | None = Field(
+        None, description="Files changed since the hub started that it reads only at start. "
+                          "POST reload to apply them.")
+
+
+class HubReload(_Doc):
+    grace: float | None = Field(None, description="Seconds running work may take to finish, 0 to 600. "
+                                                  "Default 120.")
+
+
+class HubReloading(_Doc):
+    hub: str
+    state: Literal["reloading"]
+    status: str = Field(description="Poll this until state is ready again.")
+
+
+class HubLog(_Doc):
+    hub: str
+    lines: list[str] = Field(description="The newest lines, oldest first, with secrets removed.")
+
+
+class EvalRunStart(_Doc):
+    cases: list[str] | None = Field(None, description="Eval case names. Left out: every enabled case.")
+    judge: bool = Field(True, description="Grade criteria with the judge model. False skips judged checks.")
+
+
+class EvalRun(_Doc):
+    run_id: str
+    status: Literal["running", "passed", "failed", "error", "cancelled"]
+    started: float
+    finished: float | None = None
+    cases: list[str]
+    judge: bool
+    run_as: str = Field(description="The account cases without their own run_as ran as: the caller.")
+    stamp: str | None = Field(None, description="The results file, once the run ends.")
+    passed: int | None = None
+    total: int | None = None
+    failed: list[str] | None = Field(None, description="Names of the cases that did not pass.")
+    error: str | None = None
+    result: str | None = Field(None, description="GET this for every case's checks and answers.")
+
+
 #: (method, path) -> what the reference shows. "request" is a model (JSON) or
 #: ("multipart", model); "response" is a model, ("sse", model) or None.
 SHAPES: dict[tuple[str, str], dict] = {
@@ -239,6 +294,11 @@ SHAPES: dict[tuple[str, str], dict] = {
     ("POST", "/api/agui"): {"request": AguiRunInput, "response": ("sse", None)},
     ("GET", "/api/agui/threads/{thread_id}/run"): {"response": ("sse", None)},
     ("POST", "/portal/api/my/runs"): {"response": MyRunStarted, "status": "202"},
+    ("GET", "/api/hubs/{hub_id}/status"): {"response": HubStatus},
+    ("POST", "/api/hubs/{hub_id}/reload"): {"request": HubReload, "response": HubReloading, "status": "202"},
+    ("GET", "/api/hubs/{hub_id}/logs"): {"response": HubLog},
+    ("POST", "/api/hubs/{hub_id}/evals/runs"): {"request": EvalRunStart, "response": EvalRun, "status": "202"},
+    ("GET", "/api/hubs/{hub_id}/evals/runs/{run_id}"): {"response": EvalRun},
 }
 
 #: Shapes shown in the reference that no route returns directly.

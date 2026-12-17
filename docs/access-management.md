@@ -239,8 +239,10 @@ administrators keep their full scope.
 ## Management API (implemented)
 
 The API behind the team sections, under `/portal/api`, is also the management
-API. It accepts the web app's session cookie; every write needs a same-site
-Origin header. The Open WebUI API keys that 1.x accepted here are no longer
+API. It accepts the web app's session cookie, where every write needs a
+same-site Origin header, and a personal API key: reads need `read` and writes
+need `manage` ([The API for AI agents](api-for-agents.md)). A key never
+confirms or rejects a change request. The Open WebUI API keys that 1.x accepted here are no longer
 read. Endpoints and response fields are listed in
 [PORTAL-ACCOUNT-CONTRACT.md](PORTAL-ACCOUNT-CONTRACT.md).
 

@@ -9,6 +9,8 @@
     hubzoid auth sessions revoke-others
     hubzoid auth mfa status
     hubzoid api GET /api/agents
+    hubzoid api list hubs
+    hubzoid api POST /api/hubs/my-hub/evals/runs --schema
     HUBZOID_API_KEY=hzp_... hubzoid api POST /api/chat/... --data @body.json
 
 ``--server`` or ``HUBZOID_SERVER`` names the deployment; ``HUBZOID_API_KEY``
@@ -261,11 +263,105 @@ def mfa_policy(policy: str = typer.Argument(None, help="none, admins or all. Omi
     console.print(_run(server, "PUT", "/api/auth/mfa/policy", {"policy": policy})["policy"])
 
 
-def api(method: str = typer.Argument(..., help="GET, POST, PUT, PATCH or DELETE."),
-        path: str = typer.Argument(..., help="The route, for example /api/agents."),
+_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+
+
+def _reference(server) -> dict:
+    """The published API reference of that deployment (its installed version)."""
+    return _run(server, "GET", "/api/openapi.json", as_json=True) or {}
+
+
+def _route_rows(schema: dict, area: str | None) -> list[dict]:
+    rows = []
+    for path, ops in (schema.get("paths") or {}).items():
+        for method, op in ops.items():
+            if method.upper() not in _METHODS:
+                continue
+            if area and area.strip("/").lower() not in path.lower():
+                continue
+            rows.append({"method": method.upper(), "path": path, "stability": op.get("x-hubzoid-stability"),
+                         "key_operations": op.get("x-hubzoid-key-operations") or [],
+                         "summary": op.get("summary") or ""})
+    rows.sort(key=lambda r: (r["path"], _METHODS.index(r["method"])))
+    return rows
+
+
+def _resolve_refs(node, components: dict, depth: int = 0):
+    """Inline ``$ref`` so one route's shapes read on their own."""
+    if depth > 12:
+        return node
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+            target = components.get(ref.rsplit("/", 1)[-1], {})
+            return _resolve_refs(target, components, depth + 1)
+        return {k: _resolve_refs(v, components, depth + 1) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_resolve_refs(v, components, depth + 1) for v in node]
+    return node
+
+
+def _route_schema(schema: dict, method: str, path: str) -> dict | None:
+    import re
+
+    paths = schema.get("paths") or {}
+    bare = path.split("?", 1)[0]
+    for template, ops in paths.items():
+        pattern = "^" + re.sub(r"\\{[^/]+?\\}", "[^/]+", re.escape(template)) + "/?$"
+        if template == bare or re.match(pattern, bare):
+            op = ops.get(method.lower())
+            if op is None:
+                continue
+            components = (schema.get("components") or {}).get("schemas") or {}
+            body = (((op.get("requestBody") or {}).get("content") or {}))
+            return {"method": method.upper(), "path": template,
+                    "stability": op.get("x-hubzoid-stability"),
+                    "key_operations": op.get("x-hubzoid-key-operations") or [],
+                    "summary": op.get("summary"), "description": op.get("description"),
+                    "parameters": [{k: p.get(k) for k in ("name", "in", "required", "schema")}
+                                   for p in op.get("parameters") or []],
+                    "request": _resolve_refs({k: v.get("schema") for k, v in body.items()}, components) or None,
+                    "responses": _resolve_refs({code: {k: v.get("schema") for k, v in (r.get("content") or {}).items()}
+                                                or r.get("description")
+                                                for code, r in (op.get("responses") or {}).items()}, components)}
+    return None
+
+
+def api(method: str = typer.Argument(..., help="GET, POST, PUT, PATCH or DELETE, or `list` to list the "
+                                                "published routes."),
+        path: str = typer.Argument(None, help="The route, for example /api/agents. With `list`: only "
+                                              "routes whose path contains this, for example hubs."),
         data: str = typer.Option(None, "--data", help="A JSON body, or @file.json."),
+        schema: bool = typer.Option(False, "--schema", help="Print the route's parameters, request and "
+                                                            "responses from the deployment's reference, "
+                                                            "and call nothing."),
         server: str = _SERVER):
-    """Call any Hubzoid API route as you (session or HUBZOID_API_KEY) and print its answer."""
+    """Call any Hubzoid API route as you (session or HUBZOID_API_KEY) and print its answer.
+
+    `hubzoid api list [AREA]` lists the published routes as JSON, with their
+    stability and the key operations that may call them. `hubzoid api METHOD
+    PATH --schema` prints one route's shapes. Both read the deployment's own
+    reference, so they match the version it runs."""
+    if method.lower() == "list":
+        if data or schema:
+            err.print("[red]`hubzoid api list` takes only an optional area.[/red]")
+            raise typer.Exit(2)
+        print(json.dumps(_route_rows(_reference(server), path), indent=2))
+        return
+    if method.upper() not in _METHODS:
+        err.print(f"[red]Method is one of {', '.join(_METHODS)}, or `list`.[/red]")
+        raise typer.Exit(2)
+    if not path or not path.startswith("/"):
+        err.print("[red]Give the route as a path, for example /api/agents.[/red]")
+        raise typer.Exit(2)
+    if schema:
+        found = _route_schema(_reference(server), method, path)
+        if found is None:
+            err.print(f"[red]{method.upper()} {path} is not in this deployment's published API. "
+                      "`hubzoid api list` shows what is.[/red]")
+            raise typer.Exit(2)
+        print(json.dumps(found, indent=2))
+        return
     body = None
     if data:
         raw = Path(data[1:]).read_text() if data.startswith("@") else data
@@ -274,8 +370,5 @@ def api(method: str = typer.Argument(..., help="GET, POST, PUT, PATCH or DELETE.
         except ValueError:
             err.print("[red]--data must be JSON.[/red]")
             raise typer.Exit(2)
-    if not path.startswith("/"):
-        err.print("[red]Give the route as a path, for example /api/agents.[/red]")
-        raise typer.Exit(2)
     result = _run(server, method, path, body, as_json=True)
     print(json.dumps(result, indent=2, default=str))

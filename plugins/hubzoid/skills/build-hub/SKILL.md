@@ -263,6 +263,11 @@ Wait for `Hubzoid is ready` in the log. Each hub on one machine needs its own
 `--bridge-port`. Restart after every change to `.env`, `hitl.yaml`,
 `budgets.yaml` or `connectors/`: stop that PID, start again, wait for ready.
 
+A hub that runs on a server you have no shell on is checked and restarted
+over the API instead, with a key the person makes for you:
+`hubzoid api GET /api/hubs/<key>/status`, `POST .../reload`, `GET .../logs`
+and `POST .../evals/runs` (`docs/api-for-agents.md`).
+
 Do this before step 11. If the deployment requires two-step sign-in for
 administrators (`HUBZOID_MFA_REQUIRED`, off by default), an administrator sets it
 up in the browser before `hubzoid auth login` or a new personal key works for them. Then stop and start the hub once more and ask the running hub the real request. The

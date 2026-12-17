@@ -9,7 +9,7 @@ Keep `to_dict` / `from_dict` symmetric. A field that round-trips wrong shows
 up as a phantom regression in `--compare`, which is worse than not recording
 it at all.
 
-Schema 2 (1.1) adds, per suite, `trigger` (cli, schedule, console, ci) and
+Schema 2 (1.1) adds, per suite, `trigger` (cli, schedule, console, ci, api) and
 `run_as`; per case, `tools` (each call with its arguments, outcome, duration,
 an optional result preview and its turn), `turns` (multi-turn cases) and
 `run_as`. `tool_calls` stays the list of tool names, for older readers.
@@ -26,7 +26,7 @@ from .assertions import Check
 
 SCHEMA_VERSION = 2
 
-TRIGGERS = ("cli", "schedule", "console", "ci")
+TRIGGERS = ("cli", "schedule", "console", "ci", "api")
 
 
 @dataclass
@@ -215,7 +215,7 @@ class SuiteResult:
     model: str = ""
     judge_model: str | None = None
     judged: bool = True           # was the judge tier enabled for this run
-    trigger: str | None = "cli"   # cli | schedule | console | ci (None: schema 1 file)
+    trigger: str | None = "cli"   # cli | schedule | console | ci | api (None: schema 1 file)
     run_as: str | None = None     # the suite default account, if one was given
     hub_digest: str | None = None  # what the hub's answers depended on (evals.quality)
     hubzoid_version: str | None = None  # the Hubzoid release that ran it

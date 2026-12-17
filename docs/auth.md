@@ -383,6 +383,8 @@ hubzoid auth keys list
 hubzoid auth sessions revoke-others
 hubzoid api GET /api/agents
 HUBZOID_API_KEY=hzp_... hubzoid api GET /api/me/access
+hubzoid api list hubs                                  # published routes, as JSON
+hubzoid api POST /api/hubs/my-hub/reload --schema      # one route's shapes
 ```
 
 `--server` or `HUBZOID_SERVER` names the deployment. `HUBZOID_API_KEY`, or the

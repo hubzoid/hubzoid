@@ -14,6 +14,12 @@ The published documentation lives at https://hubzoid.com/docs and matches the la
 - [Builder skill](https://github.com/hubzoid/hubzoid/blob/main/skills/builder/SKILL.md): Instructions that let Claude Code or Codex build a working Hub from a person's task, material and rules.
 - [Bring an existing agent](https://hubzoid.com/docs/guides/existing-agents.md): Turn a Claude Code or similar agent project into a Hub your team can use, or connect your assistant to a Hub through MCP.
 
+## For AI agents
+
+- [The API for AI agents](https://github.com/hubzoid/hubzoid/blob/main/docs/api-for-agents.md): Sign in with an API key, find the routes you may call with `hubzoid api list`, and check, reload, change and evaluate a running Hub.
+- [The Hubzoid API](https://github.com/hubzoid/hubzoid/blob/main/docs/api.md): Ask an agent, follow runs, decide approvals, receive webhooks, and the stability of every published route.
+- [MCP server](https://github.com/hubzoid/hubzoid/blob/main/docs/mcp-server.md): Use a running Hub's agents from Claude Code, Codex or any MCP client.
+
 ## Concepts
 
 - [The Hub](https://hubzoid.com/docs/concepts/hub.md): The folder behind every Hubzoid agent, shared by chat, workflows and connected assistants.
