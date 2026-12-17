@@ -164,6 +164,17 @@ def _role_rank(role: str | None) -> int:
     return {"viewer": 1, "editor": 2, "owner": 3}.get(role or "", 0)
 
 
+def _member_role(rows, actor: Actor) -> str | None:
+    """The highest role these member rows of one conversation give ``actor``."""
+    best = None
+    for r in rows:
+        hit = ((r.principal_type == "user" and r.principal_id in (actor.id, actor.email))
+               or (r.principal_type == "group" and r.principal_id in actor.groups))
+        if hit and _role_rank(r.role) > _role_rank(best):
+            best = r.role
+    return best
+
+
 def _text_parts(content: Any) -> list[dict]:
     """Validate plain message content (text parts only)."""
     if isinstance(content, str):
@@ -238,17 +249,24 @@ class ChatEngine:
         return dict(row._mapping) if row else None
 
     def role(self, conn, conv: dict, actor: Actor) -> str | None:
-        if conv.get("deleted_at") is not None:
-            return None
-        if conv["owner_id"] == actor.id:
-            return "owner"
-        best = None
-        for r in conn.execute(sa.select(g.members).where(g.members.c.conversation_id == conv["id"])):
-            hit = ((r.principal_type == "user" and r.principal_id in (actor.id, actor.email))
-                   or (r.principal_type == "group" and r.principal_id in actor.groups))
-            if hit and _role_rank(r.role) > _role_rank(best):
-                best = r.role
-        return best
+        return self.roles(conn, [conv], actor)[conv["id"]]
+
+    def roles(self, conn, convs: list[dict], actor: Actor) -> dict[str, str | None]:
+        """``role`` for many conversations: one query for all their members."""
+        others = [c["id"] for c in convs if c.get("deleted_at") is None and c["owner_id"] != actor.id]
+        rows: dict[str, list] = {}
+        if others:
+            for r in conn.execute(sa.select(g.members).where(g.members.c.conversation_id.in_(others))):
+                rows.setdefault(r.conversation_id, []).append(r)
+        out: dict[str, str | None] = {}
+        for c in convs:
+            if c.get("deleted_at") is not None:
+                out[c["id"]] = None
+            elif c["owner_id"] == actor.id:
+                out[c["id"]] = "owner"
+            else:
+                out[c["id"]] = _member_role(rows.get(c["id"], ()), actor)
+        return out
 
     def _readable(self, conn, conversation_id: str, actor: Actor) -> tuple[dict, str]:
         conv = self._conv(conn, conversation_id)
@@ -272,6 +290,19 @@ class ChatEngine:
     def readable(self, conversation_id: str, actor: Actor) -> tuple[dict, str]:
         with self.engine.connect() as conn:
             return self._readable(conn, conversation_id, actor)
+
+    def readable_ids(self, conversation_ids, actor: Actor) -> set[str]:
+        """The ones of these conversations ``readable`` lets this person read
+        now, in two queries whatever their number (a list of notices)."""
+        ids = list(dict.fromkeys(conversation_ids))
+        if not ids:
+            return set()
+        t = _now()
+        with self.engine.connect() as conn:
+            convs = [dict(r._mapping) for r in conn.execute(sa.select(conversations).where(
+                conversations.c.id.in_(ids)))]
+            convs = [c for c in convs if not (c.get("temporary") and c.get("expires_at") and c["expires_at"] < t)]
+            return {cid for cid, role in self.roles(conn, convs, actor).items() if role is not None}
 
     # -- conversations --------------------------------------------------------------------
     def create_conversation(self, actor: Actor, *, agent: str, temporary: bool = False,
