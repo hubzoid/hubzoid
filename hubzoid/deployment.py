@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 
 from . import datadir
+from .read_once import per_file
 
 
 def _validate_hub_keys(hubs: list[dict]) -> None:
@@ -21,6 +22,14 @@ def _validate_hub_keys(hubs: list[dict]) -> None:
         )
 
 
+@per_file
+def file_text(path: Path) -> str:
+    """A manifest's or pointer's text, read again only when the file changes:
+    every database engine and sign-in check of a request reads the deployment
+    (hubzoid#207). Each caller parses its own copy."""
+    return Path(path).read_text()
+
+
 def read(hub_dir: Path, env=None, *, require_hub: bool = True) -> dict:
     env = os.environ if env is None else env
     manifest = env.get("HUBZOID_DEPLOYMENT")
@@ -29,7 +38,7 @@ def read(hub_dir: Path, env=None, *, require_hub: bool = True) -> dict:
         manifest = _pointed(pointer)
     if not manifest:
         return {}
-    data = json.loads(Path(manifest).read_text())
+    data = json.loads(file_text(Path(manifest)))
     if data.get("version") != 1:
         raise ValueError(f"Unsupported deployment manifest: {manifest}")
     if require_hub and not any(
@@ -58,7 +67,7 @@ def manifest_path(hub_dir: Path, env=None) -> Path | None:
 def _pointed(pointer: Path) -> str | None:
     """The manifest a hub's pointer names. In the deployment's own data folder
     the file is the manifest itself (it has ``hubs``, not ``manifest``)."""
-    data = json.loads(pointer.read_text())
+    data = json.loads(file_text(pointer))
     if "manifest" in data:
         return data["manifest"]
     return str(pointer) if "hubs" in data else None
