@@ -166,3 +166,35 @@ def test_redrive_refusals_and_lost_update(hub_dir, monkeypatch):
     with pytest.raises(ChannelError) as exc:
         routes.redrive(hub_dir, "desk", "fake-main", "d1", "owner")
     assert exc.value.code == "revision_conflict"
+
+
+def test_the_list_reads_the_same_for_3_or_30_connections(hub_dir, fake):
+    """The counts and uncertain replies of every connection are read at once,
+    and each channel file is parsed again only when it changes."""
+    from tests.api_budget import Meter
+    from tests.test_channels_contract import _thread
+
+    first = applied(hub_dir)
+    _thread(hub_dir, first)
+    fake.lose_next = True
+    assert replies.post(first, _thread(hub_dir, first), kind="result", text="Lost.", key="r1")[0]["state"] == \
+        "ambiguous"
+
+    def cost(n):
+        for i in range(len(store.list_connections(hub_dir, "desk")), n):
+            config.apply(hub_dir, config.load_text(hub_dir, yaml_for(id=f"fake-{i}")).data,
+                         expected_revision="absent", actor="test")
+        routes.list_all(hub_dir)
+        with Meter() as m:
+            m.start()
+            out = routes.list_all(hub_dir)
+            return out, m.stop()
+
+    few, (few_sql, few_files) = cost(3)
+    many, (many_sql, many_files) = cost(30)
+    assert len(many["items"]) == 30 and (many_sql, many_files) == (few_sql, few_files)
+    rows = {r["id"]: r for r in many["items"]}
+    one = rows["fake-main"]
+    assert (one["threads"], one["uncertain_replies"]) == (1, 1) and one["last_delivery_at"]
+    assert one == routes.summary(hub_dir, store.get_connection(hub_dir, "desk", "fake-main"))
+    assert (rows["fake-3"]["threads"], rows["fake-3"]["uncertain_replies"], rows["fake-3"]["backlog"]) == (0, 0, 0)

@@ -32,6 +32,7 @@ from typing import Any, Callable
 import sqlalchemy as sa
 
 from ..control import canonical
+from ..read_once import per_request
 from . import config as cfglib
 from . import store as st
 
@@ -331,6 +332,7 @@ def list_for(hub_dir: Path, hub_id: str, account_id: str, email: str, *, status:
 STOPS_ONLY = frozenset({"reject"})
 
 
+@per_request
 def decider_refusal(hub_dir: Path, account_id: str, email: str, decision: str) -> RequestError | None:
     """Why this person may not make this decision now, or None.
 
@@ -340,7 +342,8 @@ def decider_refusal(hub_dir: Path, account_id: str, email: str, decision: str) -
     one access check (``access.evaluator.authorize``: account active, not
     blocked, ``use_hub``). A plain rejection only stops work, so it stays open.
     Every way to decide (the web page, a key, MCP, a channel reply, the CLI)
-    comes through ``decide`` and so through here."""
+    comes through ``decide`` and so through here. Read once per request: a
+    list asks it for every request the person sees."""
     if decision in STOPS_ONLY:
         return None
     from ..embed.caller import is_app_subject

@@ -40,6 +40,7 @@ from pathlib import Path, PurePosixPath
 import sqlalchemy as sa
 
 from ..control import canonical
+from ..read_once import per_file
 
 log = logging.getLogger(__name__)
 
@@ -161,7 +162,7 @@ def check_path(path: str) -> str:
     return str(PurePosixPath(p.parts[0].lower(), *p.parts[1:]))  # the folder by its canonical name
 
 
-def _disk(hub_dir: Path, rel: str) -> Path:
+def _inside(hub_dir: Path, rel: str) -> Path:
     from .._fs import resolve_bucket
 
     parts = PurePosixPath(rel).parts
@@ -173,18 +174,50 @@ def _disk(hub_dir: Path, rel: str) -> Path:
     resolved = target.resolve()
     if not str(resolved).startswith(str(Path(hub_dir).resolve()) + os.sep):
         raise ChangeError(f"{rel} is not inside this hub.")
+    return target
+
+
+def _refused(rel: str) -> ChangeError:
+    return ChangeError(f"{rel} can't be read or changed this way.", code="reserved_path")
+
+
+def _disk(hub_dir: Path, rel: str) -> Path:
+    target = _inside(hub_dir, rel)
     # The same wall as every other reader (knowledge, skills, the file tools):
     # never restricted/, secrets or state, also through a link to them.
     from .._fs import agent_read_refusal
 
     if agent_read_refusal(Path(hub_dir), target):
-        raise ChangeError(f"{rel} can't be read or changed this way.", code="reserved_path")
+        raise _refused(rel)
     return target
 
 
 def read_bytes(hub_dir: Path, rel: str) -> bytes | None:
     target = _disk(hub_dir, rel)
     return target.read_bytes() if target.is_file() else None
+
+
+@per_file
+def _shown(path: str, hub_dir: str) -> bytes | bool | None:
+    """A hub file behind the wall ``_disk`` keeps: its bytes, None when it is
+    not a file, False when the wall refuses it. Read again only when the file
+    changes (or a link in its path now leads to another file)."""
+    from .._fs import agent_read_refusal
+
+    target = Path(path)
+    if agent_read_refusal(Path(hub_dir), target):
+        return False
+    return target.read_bytes() if target.is_file() else None
+
+
+def read_shown(hub_dir: Path, rel: str) -> bytes | None:
+    """``read_bytes`` for showing a file (the learnings pages, their checks):
+    each file is read once until it changes, however many learnings name it.
+    A change's own reads and writes use ``read_bytes``."""
+    data = _shown(str(_inside(hub_dir, rel)), str(hub_dir))
+    if data is False:
+        raise _refused(rel)
+    return data
 
 
 def read_text(hub_dir: Path, path: str) -> str | None:

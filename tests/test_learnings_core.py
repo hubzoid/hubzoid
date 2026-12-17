@@ -142,6 +142,36 @@ def test_link_to_another_file_is_refused(hub):
     assert exc.value.code in ("linked_path", "invalid_path")
 
 
+def test_a_note_is_read_once_until_it_changes_however_many_learnings_name_it(hub):
+    """Listing learnings shows each one's state from its file: the file is
+    read again only when it changes, and a change shows at once."""
+    from tests.api_budget import Meter
+
+    for i in range(6):
+        ch = _suggest(hub, kind="add", find_text=None, new_text=f"Rule {i} applies.", title=f"Rule {i}")
+        ls.decide(hub, ch["id"], actor=REV, decision="approve", revision=1, digest=ch["digest"])
+    items = ls.list_(hub)
+    path = str(hub / "knowledge" / "pricing.md")
+    with Meter() as m:
+        m.start()
+        first = [ls.public(hub, c, viewer=REV, full=False)["files"] for c in items]
+        assert m.stop()[1] <= 2          # the read wall's look at the file, and the file
+        m.start()
+        assert [ls.public(hub, c, viewer=REV, full=False)["files"] for c in items] == first
+        assert m.stop()[1] == 0
+    assert set(first) != {"in_files"}
+    text = open(path).read()
+    with open(path, "w") as fh:
+        fh.write(text + "".join(f"\nRule {i} applies.\n" for i in range(6)))
+    assert {ls.public(hub, c, viewer=REV, full=False)["files"] for c in items} == {"in_files"}
+    # A note that becomes a link into restricted/ is refused, never served from before.
+    (hub / "restricted").mkdir(exist_ok=True)
+    (hub / "restricted" / "secret.md").write_text(text)
+    (hub / "knowledge" / "pricing.md").unlink()
+    (hub / "knowledge" / "pricing.md").symlink_to(hub / "restricted" / "secret.md")
+    assert ls.file_body(hub, "knowledge/pricing.md") is None
+
+
 def test_personal_data_is_flagged_and_off_switch_refuses(hub):
     ch = _suggest(hub, kind="add", find_text=None, new_text="Call the desk on +44 20 7946 0958.", title="Desk")
     assert any(f["kind"] == "personal_data" for f in ch["flags"])

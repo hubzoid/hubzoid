@@ -134,7 +134,7 @@ def _raw(hub_dir: Path, rel: str) -> str | None:
     from ..hub_changes import service as hc
 
     try:
-        data = hc.read_bytes(hub_dir, rel)
+        data = hc.read_shown(hub_dir, rel)
     except hc.ChangeError:
         return None
     return None if data is None else data.decode("utf-8", errors="replace")
