@@ -39,6 +39,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import auth
 from .access.identity import normalize
+from .read_once import per_file
 
 log = logging.getLogger("hubzoid.webapp")
 
@@ -120,7 +121,9 @@ def _stock_marks() -> frozenset[bytes]:
     return frozenset(marks)
 
 
+@per_file
 def _is_stock(path: Path) -> bool:
+    """Read again only when the file changes: every agent card checks its logo."""
     try:
         return path.stat().st_size < 65536 and path.read_bytes() in _stock_marks()
     except OSError:
@@ -249,9 +252,11 @@ def _manifest_with_dir(hub_dir: Path) -> dict:
         if not path:
             from .datadir import state
 
+            from .deployment import file_text
+
             pointer = state(hub_dir) / "deployment.json"
             try:
-                path = json.loads(pointer.read_text()).get("manifest")
+                path = json.loads(file_text(pointer)).get("manifest")
             except (OSError, ValueError):
                 path = None
         if path:
@@ -353,15 +358,17 @@ def mount(app: FastAPI, hub_dir: Path, **ctx) -> None:
         return JSONResponse(await run_in_threadpool(branding_payload, request))
 
     def branding_path(filename: str, request: Request) -> Path | None:
+        # Only the hub's logo and icon names (its agent's avatar), served
+        # sandboxed: everything else under branding/ (drafts, unpublished
+        # files, pages) is reachable only through the reviewed branding service.
+        if filename.lower() not in _LEGACY_SERVED:
+            return None
         try:
             scope = branding_scope(hub_dir, request, model_label=model_label)
         except Exception:  # noqa: BLE001
             log.exception("webapp: branding unavailable")
             return None
-        # Only the hub's logo and icon names (its agent's avatar), served
-        # sandboxed: everything else under branding/ (drafts, unpublished
-        # files, pages) is reachable only through the reviewed branding service.
-        if scope.folder is None or filename.lower() not in _LEGACY_SERVED:
+        if scope.folder is None:
             return None
         base = scope.folder.resolve()
         real = _find(base, (filename.lower(),))

@@ -46,6 +46,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .. import frontmatter
 from .._fs import agent_read_refusal
+from ..read_once import per_file
 
 
 class AgentSpec(BaseModel):
@@ -218,6 +219,15 @@ def split_subagents(hub_dir: Path, hub_model: str | None):
 
 
 def _load_one(path: Path, *, default_name: str) -> LoadedAgent:
+    spec, body = _parse(path, default_name)
+    # Each caller gets its own spec: the parse is shared until the file changes.
+    return LoadedAgent(spec=spec.model_copy(deep=True), instructions=body, source_path=path)
+
+
+@per_file
+def _parse(path: Path, default_name: str) -> tuple[AgentSpec, str]:
+    """(spec, body) of one agent file, parsed again only when it changes:
+    every request that names the hub's agent reads AGENTS.md (hubzoid#207)."""
     fm, body = frontmatter.read(path)
     if not body:
         raise ValueError(f"{path} has no body. Write instructions in the file.")
@@ -234,7 +244,7 @@ def _load_one(path: Path, *, default_name: str) -> LoadedAgent:
             f"{path}: invalid frontmatter. {exc.errors()[0]['msg']} "
             f"(field: {'.'.join(str(p) for p in exc.errors()[0]['loc'])})"
         ) from exc
-    return LoadedAgent(spec=spec, instructions=body, source_path=path)
+    return spec, body
 
 
 def _safe_id(name: str) -> str:

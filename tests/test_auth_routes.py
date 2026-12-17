@@ -92,6 +92,61 @@ def test_signed_in_session_describes_the_person(hub):
     assert "password_hash" not in str(c.get("/api/auth/session").json())
 
 
+class _Opens:
+    """The files opened while it is open, by name."""
+
+    def __init__(self, monkeypatch):
+        import builtins
+        import collections
+        import io
+        from pathlib import Path
+
+        self.names = collections.Counter()
+        real = builtins.open
+
+        def counted(file, *a, **kw):
+            self.names[Path(str(file)).name] += 1
+            return real(file, *a, **kw)
+
+        monkeypatch.setattr(builtins, "open", counted)
+        monkeypatch.setattr(io, "open", counted)
+
+
+def test_session_reads_the_agent_file_and_deployment_once_until_they_change(hub, tmp_path, monkeypatch):
+    """#207: every request names the hub (AGENTS.md) and, in a gateway, reads
+    its manifest from every database and sign-in check. Each is parsed again
+    only when its file changes."""
+    from hubzoid import deployment, frontmatter
+
+    person(hub)
+    c = client(hub)
+    sign_in(c)
+    parses = []
+    real_read = frontmatter.read
+    monkeypatch.setattr(frontmatter, "read", lambda path: parses.append(path) or real_read(path))
+    assert c.get("/api/auth/session").json()["branding_name"] == "Sales Helper"
+    parses.clear()
+    assert c.get("/api/auth/session").json()["branding_name"] == "Sales Helper"
+    assert parses == []
+    (hub / "AGENTS.md").write_text("---\nname: Sales Desk\n---\nHelp people buy.\n")
+    assert c.get("/api/auth/session").json()["branding_name"] == "Sales Desk"
+    assert len(parses) == 1
+
+    def register(name):
+        deployment.save(tmp_path / "gateway" / "deployment.json", name=name, auth=True,
+                        hubs=[dict(key="sales", name="Sales", path=str(hub), model_id="sales")],
+                        operational_url=f"sqlite:///{tmp_path / 'ops.db'}")
+
+    register("Acme")
+    assert c.get("/api/auth/session").json()["branding_name"] == "Acme"
+    opens = _Opens(monkeypatch)
+    body = c.get("/api/auth/session").json()
+    assert body["branding_name"] == "Acme" and body["user"]["email"] == "ana@example.com"
+    assert opens.names["deployment.json"] == 0, opens.names
+    register("Acme Operations")
+    assert c.get("/api/auth/session").json()["branding_name"] == "Acme Operations"
+
+
 def test_session_says_whether_the_console_opens(hub, monkeypatch):
     """The chat app's Admin Console link follows the Console's own entry check
     (organization-wide or one agent's Manage access), and a failed check hides

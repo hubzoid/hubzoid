@@ -212,21 +212,31 @@ def add_routes(router: APIRouter, hub_dir: Path, *, complete, error, same_origin
 
     # ---- set-up ------------------------------------------------------------------
 
-    def _view(request: Request, p: dict) -> dict:
+    def _view(request: Request, p: dict, tokens: dict | None = None, people: dict | None = None) -> dict:
+        """One provider for the set-up page. ``tokens`` and ``people`` (by
+        provider id) when every provider's were read at once."""
+        if tokens is None:
+            tokens = store.tokens_by_provider(hub_dir, p["id"])
+        if people is None:
+            people = store.accounts_by_provider(hub_dir, p["id"])
         return {"id": p["id"], "name": p["name"], "enabled": p["enabled"],
                 "idp": {k: p["config"].get(k) for k in ("idp_entity_id", "idp_sso_url", "metadata_url")},
                 "paste": saml.sp_values(_base_url(request), p["id"]),
-                "scim_tokens": store.list_tokens(hub_dir, p["id"]),
+                "scim_tokens": tokens.get(p["id"], []),
                 "people": [{"user_name": a["user_name"], "active": a["active"],
-                            "updated_at": a["updated_at"]} for a in store.accounts_for(hub_dir, p["id"])],
+                            "updated_at": a["updated_at"]} for a in people.get(p["id"], [])],
                 "updated_at": p["updated_at"]}
 
     @router.get("/api/auth/directories")
     def list_directories(request: Request):
         require_admin(request, hub_dir)
         ok, why = saml.available()
+        providers = store.list_providers(hub_dir)
+        # Every provider's tokens and people in one read each, not one per provider.
+        tokens = store.tokens_by_provider(hub_dir) if providers else {}
+        people = store.accounts_by_provider(hub_dir) if providers else {}
         return JSONResponse({"available": ok, "why": why,
-                             "providers": [_view(request, p) for p in store.list_providers(hub_dir)]},
+                             "providers": [_view(request, p, tokens, people) for p in providers]},
                             headers=_NO_STORE)
 
     @router.post("/api/auth/directories")
