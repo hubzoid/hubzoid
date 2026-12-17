@@ -531,6 +531,11 @@ class AccessService:
             ):
                 raise Denied(403, "forbidden",
                              "Only organization admins can manage organization administrators")
+            # Invite-only covers organization administrators too: an email
+            # with no account could never use the grant.
+            if (any(a == "grant" for a, _ in ops) and not new_account
+                    and self._needs_invite(subject)):
+                raise Denied(409, "no_account", NO_ACCOUNT_MSG, extra=dict(subject=subject))
             return ops
         if not scope.org_admin and hub not in scope.hubs:
             raise Denied(403, "forbidden", f"Cannot manage {hub}")

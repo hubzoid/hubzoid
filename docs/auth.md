@@ -264,11 +264,14 @@ until someone grants it.
 
 ### Invite-only (sign-up off)
 
-With both kinds of self sign-up off, only administrators create accounts: Add
-user (or `hubzoid admin create`) makes the account, gives its access and
-returns a sign-in link to send. Access can't be given to an email that has no
-account: the person could never sign up to use it. The portal, the API and the
-agent's access tools refuse it (`409 no_account`) and point to Add user.
+With both kinds of self sign-up off, only administrators create accounts. Add
+user in the portal makes the account, gives the access chosen with it and
+returns a sign-in link to send. `hubzoid admin create` makes the account and
+its link only (with `--owner`, also access to every agent); give access
+afterwards. Access, including organization administrator, can't be given to an
+email that has no account: the person could never sign up to use it. The
+portal, the API and the agent's access tools refuse it (`409 no_account`) and
+point to Add user.
 Access an email already holds can still be removed. `hubzoid grant` on the
 command line writes the access store directly and is not checked. Turn either
 kind of sign-up on and access can again wait for a sign-up.

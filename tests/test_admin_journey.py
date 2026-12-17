@@ -91,6 +91,7 @@ def test_multi_hub_permissions_and_grantless_catalog(deployment_client):
     }
 
 
+@pytest.mark.signup_open
 @pytest.mark.parametrize("subject", ["curator@example.com", "workflow:md:daily-notes"])
 def test_console_can_grant_and_revoke_builtin_curator(deployment_client, subject):
     c, gs, _, _ = deployment_client
@@ -107,6 +108,7 @@ def test_console_can_grant_and_revoke_builtin_curator(deployment_client, subject
     assert not gs.can(subject, "finance", "curator")
 
 
+@pytest.mark.signup_open
 def test_console_can_grant_and_revoke_builtin_jev(deployment_client):
     c, gs, _, _ = deployment_client
     catalog = c.get("/portal/api/permissions?hub=finance").json()["permissions"]

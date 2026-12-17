@@ -187,7 +187,6 @@ def test_add_user_returns_a_one_time_link(hub, owner):
     assert r.status_code == 200 and r.json()["user"]["email"] == "new@example.com"
 
 
-@pytest.mark.invite_only
 def test_invite_only_refuses_access_for_an_email_with_no_account(hub, owner, monkeypatch):
     """Sign-up off: access for an email with no account could never be used,
     so it is refused and points to Add user. Nothing is written."""
@@ -198,13 +197,17 @@ def test_invite_only_refuses_access_for_an_email_with_no_account(hub, owner, mon
     assert exc.value.status == 409 and exc.value.code == "no_account"
     assert "Add user" in exc.value.message
     assert not store_for(hub).can("nobody@example.com", "sales", "use_hub")
+    # Making them an organization administrator is refused the same way.
+    with pytest.raises(Denied) as exc:
+        service.apply_access_change(actor(), "nobody@example.com", "*", [("grant", "manage_access")])
+    assert exc.value.status == 409 and exc.value.code == "no_account"
+    assert not store_for(hub).can("nobody@example.com", "*", "manage_access")
     # Add user creates the account with the same access: the one way in.
     service.create_account(actor(), email="nobody@example.com", name="N",
                            grants=[("sales", "use_hub")])
     assert store_for(hub).can("nobody@example.com", "sales", "use_hub")
 
 
-@pytest.mark.invite_only
 def test_invite_only_keeps_access_for_accounts_services_and_removal(hub, owner, monkeypatch):
     monkeypatch.delenv("ENABLE_OAUTH_SIGNUP", raising=False)
     service = AccessService(hub)
@@ -220,7 +223,6 @@ def test_invite_only_keeps_access_for_accounts_services_and_removal(hub, owner, 
     assert not store_for(hub).can("old@example.com", "sales", "use_hub")
 
 
-@pytest.mark.invite_only
 @pytest.mark.parametrize("flag", ["ENABLE_SIGNUP", "ENABLE_OAUTH_SIGNUP"])
 def test_access_for_a_future_sign_up_is_kept_when_sign_up_is_on(hub, owner, monkeypatch, flag):
     """With sign-up on, the person can still claim access waiting for their email."""

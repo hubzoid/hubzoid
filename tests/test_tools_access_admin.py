@@ -81,6 +81,7 @@ def test_hidden_until_granted(dep, monkeypatch):
     assert _requests(dep) == []
 
 
+@pytest.mark.signup_open
 def test_visible_to_a_manager_with_the_grant(dep, monkeypatch):
     tools = _granted(dep, monkeypatch, DELEGATE, "ann@x.org")
     monkeypatch.setenv("HUBZOID_PUBLIC_URL", "https://hub.example.com/b/finance")
@@ -150,6 +151,7 @@ def test_no_actor_or_password_parameter(dep, monkeypatch):
     assert set(tools["explain_access"].params_json_schema["properties"]) == {"person", "hub"}
 
 
+@pytest.mark.signup_open
 @pytest.mark.parametrize("surface", ["owui", "whatsapp", "mcp", "telegram", "web", "api"])
 def test_proposes_on_allowed_surfaces(dep, monkeypatch, surface):
     tools = _tools(dep, monkeypatch)
