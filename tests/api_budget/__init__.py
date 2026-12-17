@@ -59,12 +59,16 @@ class Meter:
     def __enter__(self):
         import sqlalchemy as sa
 
-        from hubzoid import read_once
+        try:
+            from hubzoid.read_once import current
+        except ImportError:  # a release before read_once: count every thread
+            def current():
+                return True
 
         def count(*a, **kw):
             # Only the request's own statements: a background thread (the
             # scheduler, telemetry, a lifespan task) has no request scope.
-            if self.on and read_once.current() is not None:
+            if self.on and current() is not None:
                 self.sql += 1
 
         sa.event.listen(sa.engine.Engine, "before_cursor_execute", count)
