@@ -5,42 +5,16 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
-### Fixed
-- **Learning limits in a multi-hub deployment** (hubzoid#201): the `learning:`
-  block is read from the deployment's `hubzoid.yaml`, and `learning.hubs.<hub>`
-  overrides it for one hub. A single hub is unchanged. See docs/learnings.md.
-- **A Dreaming run no longer stays "Running" forever** when it was cut off by
-  a restart (HUB-216): a run older than 30 minutes is marked as interrupted,
-  also when Dreaming's schedule is off.
-- **The Learnings page** tags Retire and Edit rows instead of starting their
-  titles with "Retire:" and "Edit:", cuts long titles at a word with the full
-  title on hover, and Dreaming says "Schedule off · a run is in progress"
-  instead of "Off" and "Running".
-- **`hubzoid telemetry status`** answers when the home folder, the config
-  folder, the install id or the current folder can't be read.
-
-### Changed
-- **Telemetry** (docs/telemetry.md):
-  - A failed command carries `error_type` and `error_where` also when it only
-    exits with a code. A failed eval run counts its cases' errors by class and
-    Hubzoid location (`case_errors`), never their messages.
-  - `installed` and the other milestones are kept as sent only once the
-    destination accepts them.
-  - `first_answer` also counts an eval case that answered, an MCP tool answer
-    and `hubzoid test`.
-  - A hub stopped in its first seconds sends `hub_started` before
-    `hub_stopped`.
-  - `model` is a coarse family (`claude-sonnet-4`, `gpt-5-mini`, …) with the
-    provider taken from the LiteLLM prefix, and `hosting` is always set.
-  - `GITHUB_ACTIONS` turns telemetry off, as `CI` does.
-
 ## [2.2.4]
 
 Bug and first-run fixes since 2.2.3. The eval judge works on Claude, the
 Workflow permissions page loads on a large hub, a sign-up awaiting approval is
 named as one, Windows consoles no longer crash on ✓ and ✗, `init` and `run`
 stop with the fix when Claude Code is missing, and chat requests and uploads
-have size caps and storage allowances. No database change.
+have size caps and storage allowances. Learning limits can be set per hub in a
+multi-hub deployment, a cut-off Dreaming run no longer shows "Running"
+forever, and usage telemetry says why commands and evals failed. No database
+change.
 **Upgrading:** an API client that reads a full storage allowance as 429, or a
 pending sign-up as 409 `account_exists`, should read 403 `quota_exceeded` and
 409 `pending` (see docs/UPGRADING.md).
@@ -68,6 +42,19 @@ pending sign-up as 409 `account_exists`, should read 403 `quota_exceeded` and
 - **A personal storage allowance that is full now answers 403
   `quota_exceeded`**, not 429. The upload screen reads every 413 as "file too
   large".
+- **Telemetry** (docs/telemetry.md):
+  - A failed command carries `error_type` and `error_where` also when it only
+    exits with a code. A failed eval run counts its cases' errors by class and
+    Hubzoid location (`case_errors`), never their messages.
+  - `installed` and the other milestones are kept as sent only once the
+    destination accepts them.
+  - `first_answer` also counts an eval case that answered, an MCP tool answer
+    and `hubzoid test`.
+  - A hub stopped in its first seconds sends `hub_started` before
+    `hub_stopped`.
+  - `model` is a coarse family (`claude-sonnet-4`, `gpt-5-mini`, …) with the
+    provider taken from the LiteLLM prefix, and `hosting` is always set.
+  - `GITHUB_ACTIONS` turns telemetry off, as `CI` does.
 
 ### Fixed
 - **The eval judge works on Claude.** It no longer sends `temperature=0` to
@@ -99,6 +86,18 @@ pending sign-up as 409 `account_exists`, should read 403 `quota_exceeded` and
 - **A workflow that imports a package the hub doesn't have** fails with the
   workflow, the package and "add it to the hub's requirements.txt", whether
   the import is in a step or at the top of the file.
+- **Learning limits in a multi-hub deployment** (hubzoid#201): the `learning:`
+  block is read from the deployment's `hubzoid.yaml`, and `learning.hubs.<hub>`
+  overrides it for one hub. A single hub is unchanged. See docs/learnings.md.
+- **A Dreaming run no longer stays "Running" forever** when it was cut off by
+  a restart (HUB-216): a run older than 30 minutes is marked as interrupted,
+  also when Dreaming's schedule is off.
+- **The Learnings page** tags Retire and Edit rows instead of starting their
+  titles with "Retire:" and "Edit:", cuts long titles at a word with the full
+  title on hover, and Dreaming says "Schedule off · a run is in progress"
+  instead of "Off" and "Running".
+- **`hubzoid telemetry status`** answers when the home folder, the config
+  folder, the install id or the current folder can't be read.
 
 ## [2.2.3]
 
