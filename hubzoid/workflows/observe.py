@@ -21,6 +21,7 @@ from pathlib import Path
 
 from .schedule_grammar import next_after
 from .. import db
+from ..read_once import per_file
 
 log = logging.getLogger("hubzoid.workflows")
 
@@ -104,82 +105,100 @@ def definitions(hub_dir) -> list[dict]:
     for file in sorted(root.glob("*/*.py")):
         if file.name.startswith("_"):
             continue
-        try:
-            tree = ast.parse(file.read_text())
-            for node in tree.body:
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        for parsed, ok in _declared(file, Path(hub_dir)):
+            row = dict(parsed)
+            if "surfaces" in row:
+                row["surfaces"] = list(row["surfaces"])
+            if ok:
+                # Checks across files (and the clock) stay outside the per-file parse.
+                try:
+                    if row["name"] in seen:
+                        raise ValueError("duplicate workflow name within hub")
+                    seen.add(row["name"])
+                    if row["schedule"]:
+                        next_after(row["schedule"], row["timezone"], datetime.now(timezone.utc))
+                except Exception as exc:
+                    row["error"] = f"{type(exc).__name__}: {exc}"
+            rows.append(row)
+    return rows
+
+
+@per_file
+def _declared(file: Path, hub_dir: Path) -> tuple:
+    """The workflows one file declares, read without importing it: (row, ok)
+    pairs, ``ok`` when the decorator's arguments were read. Parsed again only
+    when the file changes; callers copy the rows."""
+    rows = []
+    try:
+        tree = ast.parse(file.read_text())
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for dec in node.decorator_list:
+                if not isinstance(dec, ast.Call):
                     continue
-                for dec in node.decorator_list:
-                    if not isinstance(dec, ast.Call):
-                        continue
-                    name = (
-                        dec.func.id
-                        if isinstance(dec.func, ast.Name)
-                        else getattr(dec.func, "attr", "")
-                    )
-                    if name != "workflow":
-                        continue
-                    row = dict(
-                        hub=Path(hub_dir).name.lower(),
-                        name=node.name,
-                        source=str(file.relative_to(hub_dir)),
-                        schedule=None,
-                        timezone="UTC",
-                        error=None,
-                        run_as=None,
-                        webhook=None,
-                        as_tool=False,
-                        schedulable=False,
-                        sensitive=False,
-                        has_inputs=False,
-                        title=node.name.replace("_", " ").strip().capitalize(),
-                        purpose=first_sentence(ast.get_docstring(node) or ""),
-                    )
-                    try:
-                        args = {
-                            k.arg: ast.literal_eval(k.value)
-                            for k in dec.keywords
-                            if k.arg in ("schedule", "timezone", "run_as", "on_webhook", "as_tool",
-                                         "schedulable", "sensitive", "surfaces")
-                        }
-                        row["run_as"] = args.get("run_as")
-                        row["webhook"] = args.get("on_webhook")
-                        # Workflows from chat, read without importing the file.
-                        row["as_tool"] = bool(args.get("as_tool"))
-                        row["schedulable"] = bool(args.get("schedulable")) and row["as_tool"]
-                        row["sensitive"] = bool(args.get("sensitive"))
-                        row["surfaces"] = list(args.get("surfaces") or ())
-                        row["has_inputs"] = any(k.arg == "inputs" for k in dec.keywords)
-                        row["schedule"] = (
-                            ast.literal_eval(dec.args[0])
-                            if dec.args
-                            else args.get("schedule")
-                        )
-                        row["timezone"] = args.get("timezone") or "UTC"
-                        if node.name in seen:
-                            raise ValueError("duplicate workflow name within hub")
-                        seen.add(node.name)
-                        if row["schedule"]:
-                            next_after(
-                                row["schedule"],
-                                row["timezone"],
-                                datetime.now(timezone.utc),
-                            )
-                    except Exception as exc:
-                        row["error"] = f"{type(exc).__name__}: {exc}"
-                    rows.append(row)
-        except Exception as exc:
-            rows.append(
-                dict(
-                    hub=Path(hub_dir).name.lower(),
-                    name=file.parent.name,
+                name = (
+                    dec.func.id
+                    if isinstance(dec.func, ast.Name)
+                    else getattr(dec.func, "attr", "")
+                )
+                if name != "workflow":
+                    continue
+                row = dict(
+                    hub=hub_dir.name.lower(),
+                    name=node.name,
                     source=str(file.relative_to(hub_dir)),
                     schedule=None,
                     timezone="UTC",
-                    error=f"{type(exc).__name__}: {exc}",
+                    error=None,
+                    run_as=None,
+                    webhook=None,
+                    as_tool=False,
+                    schedulable=False,
+                    sensitive=False,
+                    has_inputs=False,
+                    title=node.name.replace("_", " ").strip().capitalize(),
+                    purpose=first_sentence(ast.get_docstring(node) or ""),
                 )
-            )
-    return rows
+                ok = False
+                try:
+                    args = {
+                        k.arg: ast.literal_eval(k.value)
+                        for k in dec.keywords
+                        if k.arg in ("schedule", "timezone", "run_as", "on_webhook", "as_tool",
+                                     "schedulable", "sensitive", "surfaces")
+                    }
+                    row["run_as"] = args.get("run_as")
+                    row["webhook"] = args.get("on_webhook")
+                    # Workflows from chat, read without importing the file.
+                    row["as_tool"] = bool(args.get("as_tool"))
+                    row["schedulable"] = bool(args.get("schedulable")) and row["as_tool"]
+                    row["sensitive"] = bool(args.get("sensitive"))
+                    row["surfaces"] = tuple(args.get("surfaces") or ())
+                    row["has_inputs"] = any(k.arg == "inputs" for k in dec.keywords)
+                    row["schedule"] = (
+                        ast.literal_eval(dec.args[0])
+                        if dec.args
+                        else args.get("schedule")
+                    )
+                    row["timezone"] = args.get("timezone") or "UTC"
+                    ok = True
+                except Exception as exc:
+                    row["error"] = f"{type(exc).__name__}: {exc}"
+                rows.append((row, ok))
+    except Exception as exc:
+        rows.append((
+            dict(
+                hub=hub_dir.name.lower(),
+                name=file.parent.name,
+                source=str(file.relative_to(hub_dir)),
+                schedule=None,
+                timezone="UTC",
+                error=f"{type(exc).__name__}: {exc}",
+            ),
+            False,
+        ))
+    return tuple(rows)
 
 
 def catalog(hub_dir) -> list[dict]:

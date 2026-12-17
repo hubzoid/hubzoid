@@ -381,8 +381,7 @@ class GrantStore:
     def is_reader(self, subject: str) -> bool:
         """Whether `subject` is a reader-only account: created when they first
         opened a report through its company link."""
-        with self._engine.connect() as conn:
-            return self._meta_get(conn, "reader_only:" + normalize(subject)) == "1"
+        return "reader_only:" in self._markers(subject)
 
     def set_reader(self, subject: str, reader: bool = True) -> None:
         subject = normalize(subject)
@@ -573,6 +572,7 @@ class GrantStore:
             return None
         return float(min(times))
 
+    @per_request
     def workflow_default(self, hub: str | None = None) -> str | None:
         """The setup default for workflow runs (see provision_owner), or None.
         A store provisioned before this key existed falls back to the hub's
@@ -1114,6 +1114,16 @@ class GrantStore:
             ).fetchone()
         return row[0] if row else default
 
+    def attr_values(self, hub: str, key: str) -> dict[str, str]:
+        """{subject: value} of one attribute for everyone in `hub`, in one read
+        (`get_attr` for many people)."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                text("SELECT subject, v FROM hz_identity_attrs WHERE hub=:h AND k=:k"),
+                {"h": normalize(hub), "k": key},
+            ).fetchall()
+        return {s: v for s, v in rows}
+
     def attrs_for(self, hub: str, subject: str) -> dict:
         hub = normalize(hub)
         subject = normalize(subject)
@@ -1142,11 +1152,23 @@ class GrantStore:
 
     @per_request
     def is_suspended(self, subject: str) -> bool:
+        return bool(self._markers(subject) & {"suspended:", "account_unavailable:"})
+
+    @per_request
+    def _markers(self, subject: str) -> frozenset[str]:
+        """Which of the subject's account markers are on ("1"), by prefix:
+        the admin block, the unavailable account and the reader-only account.
+        One statement for is_suspended and is_reader, which every signed-in
+        request asks."""
+        subject = normalize(subject)
+        prefixes = ("suspended:", "account_unavailable:", "reader_only:")
+        keys = {p + subject: p for p in prefixes}
         with self._engine.connect() as conn:
-            return any(
-                self._meta_get(conn, prefix + normalize(subject)) == "1"
-                for prefix in ("suspended:", "account_unavailable:")
-            )
+            rows = conn.execute(
+                text("SELECT k, v FROM hz_meta WHERE k IN (:a, :b, :c)"),
+                dict(zip("abc", keys)),
+            ).fetchall()
+        return frozenset(keys[k] for k, v in rows if v == "1" and k in keys)
 
     def suspend(self, subject: str, *, actor: str, suspended=True,
                 surface: str | None = None, request_id: str | None = None,

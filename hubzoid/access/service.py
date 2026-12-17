@@ -72,6 +72,7 @@ from typing import Iterable
 from sqlalchemy import text
 
 from .. import capabilities, deployment
+from ..read_once import per_request
 from .identity import normalize
 from .store import (
     EVERYONE,
@@ -269,6 +270,7 @@ class AccessService:
                 return Path(h["path"])
         raise Denied(404, "unknown_hub", "Hub is not registered in this deployment")
 
+    @per_request(copy=True)
     def catalog(self, hub: str) -> list[dict]:
         """Every capability this hub offers (`capabilities.catalog`): built-ins,
         connectors and restricted tools, plus granted ids that no longer exist,
@@ -412,11 +414,16 @@ class AccessService:
                 if (s == subject or s == EVERYONE) and (h == hub or h == ORG)
             })
 
+        # Every person's attribute, identity and account state in a few reads
+        # over the same grants, not a few per row (hubzoid#207).
+        snap = PeopleSnapshot(gs, all_grants)
+        centers = gs.attr_values(hub, "center")
+        identities = {i["subject"]: i for i in gs.identities()}
         for subject, row in rows.items():
-            row["center"] = gs.get_attr(hub, subject, "center")
-            identity = gs.identity(subject) or {}
+            row["center"] = centers.get(normalize(subject))
+            identity = identities.get(normalize(subject)) or {}
             row["display"] = identity.get("display") or subject
-            state = _account_state(gs, subject, identity)
+            state = snap.state(subject, identity)
             row.update(state)
             # Effective access must match the enforcer: a blocked account (admin
             # suspension OR an unavailable chat account) holds nothing, though its
@@ -432,11 +439,11 @@ class AccessService:
         public_reliant = 0
         if public:
             direct = {s for (s, h, p) in all_grants if h == hub and p == USE_HUB}
-            for ident in gs.identities():
+            for ident in identities.values():
                 subject = ident["subject"]
                 if (ident.get("owui_id") and not ident.get("pending") and subject != EVERYONE
                         and not subject.startswith("workflow:") and subject not in direct
-                        and not gs.is_suspended(subject)):
+                        and not snap.blocked(subject)):
                     public_reliant += 1
         return dict(hub=hub, revision=revision,
                     public=public, public_reliant=public_reliant,
@@ -1769,8 +1776,8 @@ class PeopleSnapshot:
 
     _PREFIXES = ("suspended:", "account_unavailable:", "reader_only:", DELETED_PREFIX)
 
-    def __init__(self, gs):
-        self.grants = gs.list_grants()
+    def __init__(self, gs, grants=None):
+        self.grants = gs.list_grants() if grants is None else list(grants)
         self.suspended: set[str] = set()
         self.unavailable: set[str] = set()
         self.readers: set[str] = set()

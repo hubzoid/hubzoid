@@ -41,6 +41,8 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
+from ..read_once import per_request
+
 ACTIONS = ("run", "schedule", "edit", "create", "approve", "view_definition", "view_runs", "view_outputs",
            "control", "manage_access")
 FILE = "workflows/access.yaml"
@@ -110,8 +112,10 @@ def _norm(value: str | None) -> str:
 
 
 # -- the workflows of a hub ---------------------------------------------------------
+@per_request(copy=True)
 def resources(hub_dir: Path) -> list[dict]:
-    """Every workflow this hub declares: code workflows and markdown tasks."""
+    """Every workflow this hub declares: code workflows and markdown tasks.
+    Read once per request (checking or validating many rows asks again)."""
     from .. import scheduling
     from . import observe
 
@@ -217,6 +221,7 @@ class _Holdings:
     legacy: tuple = ()
 
 
+@per_request
 def _holdings(hub_dir: Path, email: str, res: list[dict] | None = None) -> _Holdings:
     if not email:
         return _Holdings(Decision(False, "not signed in"))
@@ -233,7 +238,16 @@ def _holdings(hub_dir: Path, email: str, res: list[dict] | None = None) -> _Hold
     except Exception:  # noqa: BLE001 - fail closed
         return _Holdings(Decision(False, "access check unavailable"))
     mine = tuple(gr for gr in explicit(hub_dir) if gr.subject in (email, EVERYONE))
-    return _Holdings(None, mine, tuple(_legacy(hub_dir, email, res)))
+    # One snapshot of the grants and markers for every workflow's check: the
+    # enforcer's match per workflow costs as much as the whole policy each time.
+    try:
+        from ..access import store_for
+        from ..access.service import PeopleSnapshot
+
+        snap = PeopleSnapshot(store_for(Path(hub_dir)))
+    except Exception:  # noqa: BLE001 - unreadable store: nothing earlier (fail closed)
+        return _Holdings(None, mine, ())
+    return _Holdings(None, mine, tuple(_legacy(hub_dir, email, res, snap)))
 
 
 def _decide(held: _Holdings, workflow: str, action: str) -> Decision:
