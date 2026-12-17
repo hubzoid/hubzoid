@@ -312,6 +312,7 @@ async def _run_one(rt, case: EvalCase, *, judge_fn=None,
         if servers and not case.allow_real_mcp:
             result.error = (f"this hub has MCP servers ({', '.join(servers)}), which fake_tools does not cover, so "
                             "their tools would run for real. Add allow_real_mcp: true if they only read.")
+            result.error_type = "unfaked_mcp"
             return result
         from .. import tool_fakes
 
@@ -327,6 +328,7 @@ async def _run_one(rt, case: EvalCase, *, judge_fn=None,
         except Exception as exc:  # noqa: BLE001 — no usable account: the case fails
             result.duration = time.monotonic() - started
             result.error = str(exc) or type(exc).__name__
+            _cause(result, exc)
             return result
         result.run_as = ident.subject
 
@@ -370,11 +372,13 @@ async def _run_one(rt, case: EvalCase, *, judge_fn=None,
         _record(result, case, done, names, started)
         result.guards = list(guards)
         result.error = f"timed out after {case.timeout}s" + _on_turn(case, turn_no)
+        result.error_type = "timeout"
         return result
     except Exception as exc:  # noqa: BLE001 — a crashed case is a failed case
         _record(result, case, done, names, started)
         result.guards = list(guards)
         result.error = f"{type(exc).__name__}: {exc}" + _on_turn(case, turn_no)
+        _cause(result, exc)
         log.exception("eval case %s crashed", case.name)
         return result
 
@@ -390,11 +394,15 @@ async def _run_one(rt, case: EvalCase, *, judge_fn=None,
         result.error = final[start:start + 200].strip()
         if case.is_multi_turn:
             result.error = f"turn {len(done)}: {result.error}"
+        # The runtime caught the error and kept it (a LiteLLM provider error,
+        # say): its class is the cause.
+        _cause(result, getattr(rt, "last_error", None), kind="agent_error")
         return result
     if failure is not None:
         # A usage limit (or refused login, or overload) reads as a plain sentence
         # with no marker; the runtime recorded the failure and its class instead.
         result.error = f"agent error ({failure['kind']}): {result.response.strip()}"[:200]
+        result.error_type = str(failure.get("kind") or "agent_error")
         return result
 
     if fakes is not None:
@@ -423,9 +431,23 @@ async def _run_one(rt, case: EvalCase, *, judge_fn=None,
                 timeout=max(0, deadline-time.monotonic()))
         except asyncio.TimeoutError:
             result.error = f"timed out after {case.timeout}s while judging"
+            result.error_type = "judge_timeout"
 
 
     return result
+
+
+def _cause(result: CaseResult, exc: BaseException | None, *, kind: str | None = None) -> None:
+    """Why the case broke, for the run's usage count (docs/telemetry.md): the
+    error's class name and the Hubzoid function it surfaced in, else ``kind``.
+    Never its message."""
+    if exc is None:
+        result.error_type = kind
+        return
+    from ..telemetry import schema
+
+    result.error_type = schema.error_type(exc)
+    result.error_where = schema.error_location(exc)[0]
 
 
 def _mcp_servers(hub_dir: Path) -> list[str]:

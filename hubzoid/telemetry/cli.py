@@ -7,6 +7,7 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 
 from . import DOCS_URL, _envelope, hub as hub_lib, state, status as status_of, switch
 
@@ -20,8 +21,20 @@ _HUB = typer.Argument(None, help="Hub folder. Default: this folder when it is a 
 
 
 def _hub(path: Path | None) -> Path | None:
-    candidate = Path(path) if path else Path.cwd()
-    return candidate if (candidate / "AGENTS.md").is_file() else None
+    """The hub folder, or None (also when this folder was deleted or cannot be read)."""
+    try:
+        candidate = Path(path) if path else Path.cwd()
+        return candidate if (candidate / "AGENTS.md").is_file() else None
+    except (OSError, ValueError):
+        return None
+
+
+def _install_id(hub: Path | None) -> tuple[str | None, str | None]:
+    """(install id, None), or (None, why it could not be read)."""
+    try:
+        return state.for_install(hub if _store(hub) else None).install_id(create=False)[0], None
+    except Exception as exc:  # noqa: BLE001 - status always answers
+        return None, f"could not be read ({type(exc).__name__})"
 
 
 def _store(hub: Path | None) -> bool:
@@ -30,15 +43,20 @@ def _store(hub: Path | None) -> bool:
 
 @telemetry_app.command("status")
 def status_cmd(path: Path = _HUB) -> None:
-    """Whether usage data is on, and what decided it."""
+    """Whether usage data is on, and what decided it. Always answers: a
+    setting or file that cannot be read is named, never a traceback."""
     hub = _hub(path)
-    current = status_of(hub, store=_store(hub))
-    url, _key, ours = switch.destination(switch.env(switch.hub_env(hub)))
-    install = state.for_install(hub if _store(hub) else None).install_id(create=False)[0]
-    word = {"on": "[green]on[/green]", "off": "[yellow]off[/yellow]", "log": "[cyan]log[/cyan]"}[current.mode]
-    console.print(f"Usage telemetry: {word} ({current.reason})")
-    console.print(f"Sends to: {url}{'' if ours else '  (your own destination)'}")
-    console.print(f"Install id: {install or 'none yet'}")
+    current = status_of(hub, store=_store(hub))  # never raises
+    try:
+        url, _key, ours = switch.destination(switch.env(switch.hub_env(hub)))
+    except Exception:  # noqa: BLE001
+        url, ours = switch.DEFAULT_URL, True
+    install, problem = _install_id(hub)
+    word = {"on": "[green]on[/green]", "off": "[yellow]off[/yellow]", "log": "[cyan]log[/cyan]"}.get(
+        current.mode, escape(current.mode))
+    console.print(f"Usage telemetry: {word} ({escape(current.reason)})")
+    console.print(f"Sends to: {escape(url)}{'' if ours else '  (your own destination)'}")
+    console.print(f"Install id: {install or problem or 'none yet'}")
     if current.mode == "on":
         console.print("Turn off: hubzoid telemetry off  (or HUBZOID_TELEMETRY=0, or DO_NOT_TRACK=1)")
     console.print(f"What is sent: hubzoid telemetry show · {DOCS_URL}")

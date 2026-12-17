@@ -3035,13 +3035,28 @@ def test_hub(
         print(json.dumps(result, indent=2, default=str))
         if result["errors"]:
             raise typer.Exit(1)
+        if result["reply"].strip():
+            _count_answer(hub)
         return
     with scope:
         text = asyncio.run(_go())
     from .tool_events import answer_text
 
+    if (text or "").strip() and "[agent error:" not in text:
+        _count_answer(hub)
+
     # The answer, without the chat app's tool markup. --json lists the calls.
     console.print(f"[green]←[/green] {escape(answer_text(text))}")
+
+
+def _count_answer(hub: Path) -> None:
+    """`hubzoid test` got a reply: the install's first answer (docs/telemetry.md)."""
+    try:
+        from . import telemetry
+
+        telemetry.answered(hub)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -4340,6 +4355,8 @@ class _JsonQuiet:
 
 
 def _eval_fail(message: str, code: int, as_json: bool, error_code: str = "invalid_request") -> None:
+    if sys.exc_info()[0] is None:  # with an error behind it, its class is the usage count's error_type
+        _TELEMETRY_EXTRA.setdefault("error_type", error_code)
     if as_json:
         print(json.dumps({"detail": {"code": error_code, "message": message}}))
     else:
@@ -4469,6 +4486,8 @@ def eval_run(
             on_case=_progress, push=False)
     except EvalCaseError as exc:      # a case file changed under us
         _eval_fail(str(exc), 2, as_json)
+    if not suite.ok:  # the command's usage count says why: case_error, judge_error or cases_failed
+        _TELEMETRY_EXTRA.update(error_type=suite_lib._why(suite, False)["error_type"])
 
     if junit is not None:
         from .evals import junit as junit_lib
@@ -4863,7 +4882,7 @@ def main() -> None:
         except Exception:  # noqa: BLE001 - the notice never breaks a command
             pass
     started = time.monotonic()
-    outcome, error = "ok", None
+    outcome, error, exit_info = "ok", None, None
     interrupted = _watch_ctrl_c() if counted else None
     try:
         app()
@@ -4874,6 +4893,8 @@ def main() -> None:
             outcome = "cancelled" if code in (130, -2) or (interrupted and interrupted.is_set()) else "error"
             if outcome == "error":
                 error = _exit_cause(exc)
+                if error is None:
+                    exit_info = _exit_info(exc, code)
         raise
     except KeyboardInterrupt:
         outcome = "cancelled"
@@ -4883,7 +4904,7 @@ def main() -> None:
         raise
     finally:
         if counted:
-            _count_command(name, sub, hub, started, outcome, error)
+            _count_command(name, sub, hub, started, outcome, error, exit_info)
 
 
 def _exit_cause(exc: BaseException) -> BaseException | None:
@@ -4911,9 +4932,29 @@ def _exit_cause(exc: BaseException) -> BaseException | None:
     return None
 
 
-def _count_command(name, sub, hub, started, outcome, error) -> None:
+def _exit_info(exc: BaseException, code) -> dict:
+    """For a command that failed with a plain exit (``raise typer.Exit(1)``
+    after printing what went wrong, no error behind it): a stable code,
+    ``exit_<code>``, and the Hubzoid function that exited. Never a message."""
+    from .telemetry import schema
+
+    out: dict = {"error_type": f"exit_{code}" if isinstance(code, int) and 0 < code < 256 else "exit_other"}
+    current: BaseException | None = exc
+    for _ in range(6):
+        if current is None:
+            break
+        where, line = schema.error_location(current)
+        if where and where != "hubzoid.cli:main":
+            out.update(error_where=where, error_line=line)
+            break
+        current = current.__cause__ or current.__context__
+    return out
+
+
+def _count_command(name, sub, hub, started, outcome, error, exit_info=None) -> None:
     """Queue the command's count. Never raises (it runs in main's finally,
-    so the command's own exit code always goes through)."""
+    so the command's own exit code always goes through). What a command put
+    in _TELEMETRY_EXTRA wins over ``exit_info``."""
     try:
         from . import telemetry
         from .telemetry import switch as _switch
@@ -4923,7 +4964,7 @@ def _count_command(name, sub, hub, started, outcome, error) -> None:
         command, subcommand = _registered(name, sub)
         telemetry.cli_command(command or "other", subcommand=subcommand,
                               seconds=time.monotonic() - started, outcome=outcome, error=error,
-                              hub_dir=hub, extra=_TELEMETRY_EXTRA or None)
+                              hub_dir=hub, extra={**(exit_info or {}), **_TELEMETRY_EXTRA} or None)
     except Exception:  # noqa: BLE001
         pass
 

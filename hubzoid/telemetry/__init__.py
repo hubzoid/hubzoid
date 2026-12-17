@@ -27,7 +27,12 @@ log = logging.getLogger("hubzoid.telemetry")
 
 DOCS_URL = "https://github.com/hubzoid/hubzoid/blob/main/docs/telemetry.md"
 _process_runs = [0]  # finished runs in this process, for hub_stopped (never capped)
-_claimed: set[str] = set()
+_claimed: set[str] = set()  # milestones sent, or being sent, from this process
+_pending: dict[str, tuple] = {}  # a posted milestone's uuid -> (where, name, key) until the post answers
+_answered: set[str] = set()  # hubs whose answer outside a run was already reported (``answered``)
+# A milestone's uuid is fixed per install and name, so the destination keeps
+# one copy when a lost confirmation makes it go twice.
+_MILESTONE_NS = uuid.UUID("5b0f3f8e-7a51-4c1e-9b8e-6d1f2a4c9e07")
 _cache: dict = {}
 _cache_lock = threading.Lock()
 
@@ -119,7 +124,15 @@ def cli_command(command: str, *, subcommand: str | None = None, seconds: float |
 def hub_started(hub_dir: Path) -> None:
     from . import hub
 
-    capture("hub_started", lambda: hub.facts(Path(hub_dir)), hub_dir, store=True)
+    def facts() -> dict:
+        # A folder that cannot be counted still reports the start, which
+        # hub_stopped is matched against.
+        try:
+            return hub.facts(Path(hub_dir))
+        except Exception:  # noqa: BLE001
+            return {"runtime": schema.runtime_of(hub_model(hub_dir))}
+
+    capture("hub_started", facts, hub_dir, store=True)
 
 
 def run_finished(hub_dir: Path | None, *, kind: str, trigger: str | None = None,
@@ -154,6 +167,50 @@ def hub_stopped(hub_dir: Path, uptime: float) -> None:
 def milestone(name: str, hub_dir: Path | None = None, *, store: bool = False) -> None:
     if name in schema.MILESTONES:
         capture("milestone", {"name": name}, hub_dir, store=store)
+
+
+def answered(hub_dir: Path | None, *, store: bool = False) -> None:
+    """A useful answer that is not a counted run: a hub tool answered over
+    MCP, or ``hubzoid test`` got a reply. Reaches ``first_answer`` (and
+    ``first_answer_own_material``) once per install; free after the first
+    call in a process."""
+    try:
+        key = str(hub_dir)
+        if key in _answered:
+            return
+        _answered.add(key)
+        milestone("first_answer", hub_dir, store=store)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def hub_model(hub_dir: Path | None) -> str | None:
+    """The model id a hub runs on (MODEL, else its settings and AGENTS.md),
+    or None. Kept a minute per hub. For counts whose run did not say."""
+    if hub_dir is None:
+        return os.environ.get("MODEL") or None
+    key = ("model", str(hub_dir))
+    now = time.monotonic()
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit and now - hit[0] < 60:
+            return hit[1]
+    try:
+        from types import SimpleNamespace
+
+        from .. import config_secrets, runtime
+
+        # Read only: the hub's .env, else this shell, else AGENTS.md. Never
+        # `settings.load`, which writes the hub's files into this process's
+        # environment and can fetch named secrets.
+        value, _layer = config_secrets.resolve_key(Path(hub_dir), "MODEL", secrets=False)
+        found = runtime._resolve_model_id(
+            Path(hub_dir), SimpleNamespace(model=value or os.environ.get("MODEL"))) or None
+    except Exception:  # noqa: BLE001
+        found = os.environ.get("MODEL") or None
+    with _cache_lock:
+        _cache[key] = (now, found)
+    return found
 
 
 def send_held(hub_dir: Path | None = None, *, store: bool = False, force: bool = False) -> None:
@@ -192,27 +249,26 @@ def _process(item) -> tuple[tuple[str, str] | None, list[dict]]:
     # One install per deployment: a CLI command on a hosted hub uses the
     # hub's store too, like the hub itself.
     where = state.for_install(hub_dir if reads_store else None)
-    install, created = where.install_id(create=True)
+    install, _created = where.install_id(create=True)
     if not install:
         return None, []
-    out: list[dict] = []
-    if created and _claim(where, "installed"):
-        out.append(_envelope("milestone", {"name": "installed"}, install, hub_dir, ts, values, store))
+    # "installed" goes with this install's first delivered event, whichever
+    # command or process sends it.
+    out = _milestones(where, ["installed"], install, hub_dir, ts, values, store)
     if event is None:
         out += _held(where, dest, install, ts, force)
         return _last_check(dest, out, hub_dir, reads_store)
     raw = props() if callable(props) else dict(props)
     if event == "milestone":
-        if _claim(where, raw.get("name")):
-            out.append(_envelope("milestone", raw, install, hub_dir, ts, values, store))
+        name = raw.get("name")
+        names = _answer_names(hub_dir) if name == "first_answer" else [name]
+        out += _milestones(where, names, install, hub_dir, ts, values, store)
         return _last_check(dest, out, hub_dir, reads_store)
-    resolved = _resolve(event, raw)
+    resolved = _resolve(event, raw, hub_dir)
     if event not in fold.FOLDED or fold.note(where, event, resolved, hub_dir, store, ts):
         out.append(_envelope(event, resolved, install, hub_dir, ts, values, store))
     # A held repeat still reaches its first-time milestones.
-    for name in _follow_ups(event, raw, hub_dir):
-        if _claim(where, name):
-            out.append(_envelope("milestone", {"name": name}, install, hub_dir, ts, values, store))
+    out += _milestones(where, _follow_ups(event, raw, hub_dir), install, hub_dir, ts, values, store)
     out += _held(where, dest, install, ts, False)
     return _last_check(dest, out, hub_dir, reads_store)
 
@@ -256,26 +312,74 @@ def _follow_ups(event: str, raw: dict, hub_dir: Path | None) -> list[str]:
     elif event == "run_finished":
         if raw.get("trigger") == "schedule":
             names.append("first_schedule_ran")
-        if raw.get("outcome") == "ok" and raw.get("kind") in ("chat", "workflow", "task"):
-            names.append("first_answer")
-            if hub_dir is not None and "first_answer_own_material" not in _claimed:
-                from . import hub
-
-                if hub.own_material(hub_dir):
-                    names.append("first_answer_own_material")
+        ok_run = raw.get("outcome") == "ok" and raw.get("kind") in ("chat", "workflow", "task")
+        # An eval run answered when one of its cases ran to an answer, even
+        # one the checks or the judge then failed.
+        eval_answer = raw.get("kind") == "eval" and _int(raw.get("cases")) > _int(raw.get("cases_errored"))
+        if ok_run or eval_answer:
+            names += _answer_names(hub_dir)
     return names
 
 
-def _claim(where, name: str | None) -> bool:
-    if not name:
-        return False
-    key = f"{type(where).__name__}:{name}"
-    if key in _claimed:
-        return False
-    won = where.claim(f"milestone:{name}" if isinstance(where, state.StoreState) else name)
-    _claimed.add(key)
-    _claimed.add(name)
-    return won
+def _int(value) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _answer_names(hub_dir: Path | None) -> list[str]:
+    names = ["first_answer"]
+    if hub_dir is not None and "first_answer_own_material" not in _claimed:
+        from . import hub
+
+        if hub.own_material(Path(hub_dir)):
+            names.append("first_answer_own_material")
+    return names
+
+
+def _claim_key(where, name: str) -> str:
+    return f"milestone:{name}" if isinstance(where, state.StoreState) else name
+
+
+def _milestones(where, names, install: str, hub_dir: Path | None, ts: float, values: dict,
+                store: bool) -> list[dict]:
+    """The milestone events among ``names`` this install has not sent yet.
+    One is saved as sent only when its post is accepted (``_delivered``), so
+    a command that exits mid-post, or a destination that is down, leaves it
+    for the next event to carry."""
+    out: list[dict] = []
+    for name in names:
+        if name not in schema.MILESTONES:
+            continue
+        key = f"{type(where).__name__}:{name}"
+        if key in _claimed:
+            continue
+        _claimed.update((key, name))
+        if where.seen(_claim_key(where, name)):
+            continue
+        body = _envelope("milestone", {"name": name}, install, hub_dir, ts, values, store)
+        body["uuid"] = str(uuid.uuid5(_MILESTONE_NS, f"{install}:{name}"))
+        with _cache_lock:
+            _pending[body["uuid"]] = (where, name, key)
+        out.append(body)
+    return out
+
+
+def _delivered(batch: list[dict], ok: bool) -> None:
+    """After a post: save the milestones it carried as sent, or, when it
+    failed, let the next event carry them again. Never raises."""
+    for event in batch:
+        try:
+            with _cache_lock:
+                held = _pending.pop(str(event.get("uuid")), None)
+            if held is None:
+                continue
+            where, name, key = held
+            if ok:
+                where.claim(_claim_key(where, name))
+            else:
+                _claimed.discard(key)
+                _claimed.discard(name)
+        except Exception:  # noqa: BLE001
+            continue
 
 
 def _saved_off(hub_dir: Path | None, store: bool) -> str | None:
@@ -337,20 +441,23 @@ def common(hub_dir: Path | None, values: dict, store: bool) -> dict:
         "arch": platform.machine().lower(),
         "mode": "hosted" if state.hosted() else "local",
         "internal": switch.internal(values),
-        "ci": bool((values.get("CI") or "").strip()),
+        "ci": switch.ci(values) is not None,
     }
     if hub_dir is not None and store:
         out["project_id"] = _project_id(Path(hub_dir))
     return out
 
 
-def _resolve(event: str, raw: dict) -> dict:
+def _resolve(event: str, raw: dict, hub_dir: Path | None = None) -> dict:
+    """``_model`` (the run's model id) becomes provider, model family and
+    runtime. A run that did not say uses the hub's own model."""
     props = {k: v for k, v in raw.items() if not k.startswith("_")}
     if "_model" in raw:
-        provider, model = schema.resolve_model(raw.get("_model"))
+        setting = os.environ.get("MODEL") or hub_model(hub_dir)
+        provider, model = schema.resolve_model(raw.get("_model") or setting)
         props.setdefault("provider", provider)
         props.setdefault("model", model)
-        props.setdefault("runtime", schema.runtime_of(os.environ.get("MODEL")))
+        props.setdefault("runtime", schema.runtime_of(setting or raw.get("_model")))
     return props
 
 
@@ -358,7 +465,7 @@ def _envelope(event: str, raw: dict, install: str, hub_dir: Path | None, ts: flo
               store: bool) -> dict:
     from .. import __version__
 
-    props = schema.clean(event, {**common(hub_dir, values, store), **_resolve(event, raw)})
+    props = schema.clean(event, {**common(hub_dir, values, store), **_resolve(event, raw, hub_dir)})
     # No person profiles. The destination works out a rough location from the
     # connection and does not store the IP (docs/telemetry.md).
     props.update({"$process_person_profile": False, "$lib": "hubzoid", "$lib_version": __version__})

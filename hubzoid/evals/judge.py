@@ -483,14 +483,16 @@ def make_judge(hub_dir: Path, *, model: str | None = None, ask=None):
             reply = await ask(model_id, prompt)
         except Exception as exc:  # noqa: BLE001 — a broken judge is not a failed hub
             log.warning("judge call failed for %s: %s", case.name, exc)
+            from ..telemetry import schema as _usage
+
             return JudgeResult(score=0, threshold=case.threshold, model=model_id,
-                               error=f"{type(exc).__name__}: {exc}")
+                               error=f"{type(exc).__name__}: {exc}", error_type=_usage.error_type(exc))
 
         score, reasoning = parse_verdict(reply)
         if score is None:
             return JudgeResult(score=0, threshold=case.threshold, model=model_id,
                                error="could not parse a score from the judge reply",
-                               reasoning=reasoning)
+                               reasoning=reasoning, error_type="unparsed_verdict")
         return JudgeResult(score=score, threshold=case.threshold,
                            reasoning=reasoning, model=model_id)
 

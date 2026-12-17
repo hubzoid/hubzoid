@@ -27,7 +27,15 @@ _PREFIX = "telemetry_"
 
 
 def config_dir() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    base = os.environ.get("XDG_CONFIG_HOME")
+    if not base:
+        try:
+            base = str(Path.home() / ".config")
+        except (RuntimeError, KeyError, OSError):
+            # No home folder (a container user with no passwd entry and no
+            # HOME): a folder nothing can be read from or written to, so
+            # every read is "nothing stored" and every write fails quietly.
+            return Path(os.devnull) / "hubzoid"
     return Path(base) / "hubzoid"
 
 
@@ -54,12 +62,15 @@ class FileState:
             return {}
 
     def writable(self) -> bool:
-        if self.path.exists():
-            return os.access(self.path, os.W_OK)
-        probe = self.folder
-        while not probe.exists() and probe != probe.parent:
-            probe = probe.parent
-        return os.access(probe, os.W_OK)
+        try:
+            if self.path.exists():
+                return os.access(self.path, os.W_OK)
+            probe = self.folder
+            while not probe.exists() and probe != probe.parent:
+                probe = probe.parent
+            return probe.is_dir() and os.access(probe, os.W_OK)
+        except (OSError, ValueError):  # a folder on the way that cannot be read
+            return False
 
     def update(self, change, *, blocking: bool = True, path: Path | None = None) -> dict | None:
         """Apply ``change(data) -> data`` under a lock; the new data, or None.
@@ -132,6 +143,10 @@ class FileState:
             return {**data, "milestones": done + [name]}
 
         return self.update(change) is not None and bool(won)
+
+    def seen(self, name: str) -> bool:
+        """Whether ``claim(name)`` was already won."""
+        return name in (self.read().get("milestones") or [])
 
 
 class StoreState:

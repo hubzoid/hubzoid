@@ -319,6 +319,10 @@ def _registry_tool_class():
                         is_error=True,
                     )
                 card = _request_ctx.take_card(text, tool=fn.name)
+            if not text.startswith(_DENIAL_PREFIX):
+                from . import telemetry
+
+                telemetry.answered(self._hub_dir, store=True)  # the install's first answer, once
             if card is not None:
                 # A card: the text for the model, the checked result for the
                 # host's card, and the instance its frame refreshes by.

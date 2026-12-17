@@ -86,6 +86,9 @@ class JudgeResult:
     reasoning: str = ""
     model: str = ""
     error: str | None = None      # judge itself failed (not the case failing)
+    # For the run's usage count only (docs/telemetry.md), never in the results
+    # file: the judge error's class name or a fixed kind, never its message.
+    error_type: str | None = field(default=None, compare=False, repr=False)
 
     @property
     def passed(self) -> bool:
@@ -122,6 +125,11 @@ class CaseResult:
     prompt: str | None = None     # recorded input; never read from a later definition
     case_digest: str | None = None  # sha256 of the case file that ran (freshness for doctor)
     guards: list = field(default_factory=list)  # guardrail decisions in this case (hubzoid.guardrails)
+    # For the run's usage count only (docs/telemetry.md), never in the results
+    # file: the error's class name or a fixed kind, and the Hubzoid function
+    # it surfaced in. Never its message.
+    error_type: str | None = field(default=None, compare=False, repr=False)
+    error_where: str | None = field(default=None, compare=False, repr=False)
 
     @property
     def free_passed(self) -> bool:

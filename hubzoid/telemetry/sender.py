@@ -69,7 +69,7 @@ class Sender:
 
     # -- thread -----------------------------------------------------------------
     def _run(self) -> None:
-        from . import _process
+        from . import _delivered, _process
 
         while True:
             try:
@@ -94,12 +94,14 @@ class Sender:
                         log.debug("telemetry: event skipped (%s)", type(exc).__name__)
                 for (url, key), batch in batches.items():
                     self.posting = True
+                    ok = False
                     try:
-                        self._post(url, key, batch)
+                        ok = self._post(url, key, batch)
                     except Exception as exc:  # noqa: BLE001 - a lost event stays lost
                         log.debug("telemetry: send failed (%s)", type(exc).__name__)
                     finally:
                         self.posting = False
+                        _delivered(batch, ok)
             except Exception as exc:  # noqa: BLE001
                 log.debug("telemetry: batch skipped (%s)", type(exc).__name__)
             finally:
@@ -110,7 +112,8 @@ class Sender:
                         pass
                 self.busy = 0
 
-    def _post(self, url: str, key: str, batch: list[dict]) -> None:
+    def _post(self, url: str, key: str, batch: list[dict]) -> bool:
+        """True when the destination accepted the batch."""
         from .. import __version__
 
         if self.client is None:
@@ -121,6 +124,8 @@ class Sender:
         response = self.client.post(f"{url}/batch/", json={"api_key": key, "batch": batch})
         if response.status_code >= 400:
             log.debug("telemetry: destination answered %s", response.status_code)
+            return False
+        return True
 
 
 _sender: Sender | None = None

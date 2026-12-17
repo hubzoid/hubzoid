@@ -116,9 +116,11 @@ def _workflows(folder: Path | None) -> int:
 
 def facts(hub_dir: Path) -> dict:
     """The hub_started fields. Counts and booleans only."""
+    from . import hub_model
+
     hub_dir = Path(hub_dir)
     env = os.environ
-    model = env.get("MODEL") or "claude-local"
+    model = hub_model(hub_dir) or "claude-local"
     provider, _model = schema.resolve_model(model)
     skills = _bucket(hub_dir, "skills")
     skill_count = 0
@@ -278,6 +280,8 @@ class HubLoop:
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
         self.started = time.monotonic()
+        self._start_lock = threading.Lock()
+        self._start_sent = False
 
     def start(self) -> None:
         self.thread = threading.Thread(target=self._run, name="hubzoid-telemetry-hub", daemon=True)
@@ -285,14 +289,28 @@ class HubLoop:
 
     def stop(self) -> None:
         """Called first in the bridge's shutdown: queue hub_stopped (the send
-        happens in the exit flush), then end the loop."""
+        happens in the exit flush), then end the loop. A hub that stops
+        before its delayed hub_started went out (a restart loop, a deploy
+        replaced within seconds) sends hub_started first, so every
+        hub_stopped has its start."""
+        self.stop_event.set()
         try:
             from . import hub_stopped
 
+            self._send_start()
             hub_stopped(self.hub_dir, time.monotonic() - self.started)
         except Exception:  # noqa: BLE001
             pass
-        self.stop_event.set()
+
+    def _send_start(self) -> None:
+        """Queue hub_started once, from the loop or from stop(), whichever is first."""
+        from . import hub_started
+
+        with self._start_lock:
+            if self._start_sent:
+                return
+            self._start_sent = True
+        hub_started(self.hub_dir)
 
     def drain(self) -> None:
         """Wait at most two seconds for queued events (hub_stopped) to go out."""
@@ -304,7 +322,7 @@ class HubLoop:
             pass
 
     def _run(self) -> None:
-        from . import START_LINE, configure, hub_started, status
+        from . import START_LINE, configure, status
 
         try:
             configure("server")
@@ -314,8 +332,8 @@ class HubLoop:
             elif current.mode == "log":
                 log.warning("Usage telemetry is in log mode: events are printed, never sent.")
             if self.stop_event.wait(START_DELAY):
-                return
-            hub_started(self.hub_dir)
+                return  # stop() sends the start with the stop
+            self._send_start()
         except Exception as exc:  # noqa: BLE001
             log.debug("telemetry: start report skipped (%s)", type(exc).__name__)
         while not self.stop_event.is_set():

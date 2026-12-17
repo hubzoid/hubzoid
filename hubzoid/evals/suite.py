@@ -119,7 +119,24 @@ def _why(suite, ok: bool) -> dict:
     if not ok:
         kind = "case_error" if errored else ("judge_error" if judge_errors else "cases_failed")
     return {"error_type": kind, "cases": len(cases), "cases_failed": failed,
-            "cases_errored": errored, "judge_errors": judge_errors}
+            "cases_errored": errored, "judge_errors": judge_errors, "case_errors": _case_errors(cases)}
+
+
+def _case_errors(cases: list) -> list[dict] | None:
+    """How many cases (and judges) broke with each cause: the error's class
+    or a fixed kind, and where in Hubzoid's code. The most common first."""
+    counts: dict[tuple, int] = {}
+    for c in cases:
+        if getattr(c, "error", None):
+            key = ("case", getattr(c, "error_type", None) or "other", getattr(c, "error_where", None))
+            counts[key] = counts.get(key, 0) + 1
+        judge = getattr(c, "judge", None)
+        if getattr(judge, "error", None):
+            key = ("judge", getattr(judge, "error_type", None) or "other", None)
+            counts[key] = counts.get(key, 0) + 1
+    rows = sorted(counts.items(), key=lambda item: -item[1])[:10]
+    return [{"stage": stage, "error_type": kind, "error_where": where, "count": n}
+            for (stage, kind, where), n in rows] or None
 
 
 async def _arun_cases(hub_dir: Path, cases: Iterable[EvalCase], *, judge: bool, run_as: str | None,
