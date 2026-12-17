@@ -208,6 +208,18 @@ def _mcp_without_sessions(monkeypatch):
     monkeypatch.setenv("MCP_STATELESS", "true")
 
 
+@pytest.fixture(autouse=True)
+def _access_before_sign_up(request, monkeypatch):
+    """Many tests give access to a made-up email that has no account. Invite-only
+    (sign-up off, the default) refuses that in a real hub; tests of that rule
+    are marked ``invite_only`` and keep it."""
+    if request.node.get_closest_marker("invite_only"):
+        return
+    from hubzoid.access.service import AccessService
+
+    monkeypatch.setattr(AccessService, "_needs_invite", lambda self, subject: False)
+
+
 _REAL_MODEL_MARKERS = ("e2e", "e2e_llm", "e2e_ui", "e2e_browser", "real_logins")
 
 

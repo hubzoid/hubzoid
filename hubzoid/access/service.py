@@ -117,6 +117,11 @@ PENDING_ADMIN_MSG = (
     "This person already signed up and is awaiting approval. Approve the account "
     "(here, or under People), then give access."
 )
+NO_ACCOUNT_MSG = (
+    "This person has no account yet, and sign-up is off here, so they could never use "
+    "this access. Nothing was changed. Use Add user to invite them: it creates their "
+    "account and a sign-in link."
+)
 EXISTS_MSG = (
     "A user with this email already exists. Nothing was changed: edit that user's "
     "access instead."
@@ -559,7 +564,36 @@ class AccessService:
                 raise Denied(409, "blocked", "This person is blocked, so they can't be given access.")
             if flags["account_unavailable"] and not new_account:
                 _refuse_unavailable(gs, subject, scope.org_admin)
+            if not new_account and self._needs_invite(subject):
+                raise Denied(409, "no_account", NO_ACCOUNT_MSG, extra=dict(subject=subject))
         return ops
+
+    def _needs_invite(self, subject: str) -> bool:
+        """Invite-only: whether giving access to this email would be a dead end.
+
+        In the default mode with self sign-up off (``ENABLE_SIGNUP`` and
+        ``ENABLE_OAUTH_SIGNUP`` both unset), only an administrator creates
+        accounts, so access given to an email with no account could never be
+        used: the person can't create one. Such a grant is refused and points
+        to Add user, which creates the account and its sign-in link. Service
+        identities have no account and are never refused; neither is a
+        deployment where people can still sign up (they claim the access then),
+        nor one whose accounts live in another app (``links_mode`` false)."""
+        if subject == EVERYONE or subject.startswith("workflow:") or "@" not in subject:
+            return False
+        if not self.links_mode():
+            return False
+        from ..auth import oidc
+        from ..auth.routes import signup_enabled
+
+        if signup_enabled() or oidc.signup_enabled():
+            return False
+        from .accounts import AccountError
+
+        try:
+            return self.accounts().find(subject) is None
+        except (AccountError, Denied):
+            return False  # unknown: the grant is harmless, refuse nothing
 
     def _check_delegate(self, actor: Actor, scope: Scope, subject: str, hub: str,
                         ops: list[tuple[str, str]]) -> None:
