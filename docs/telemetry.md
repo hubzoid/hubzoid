@@ -186,7 +186,7 @@ for a person is counted when it finishes.
 | `error_type` | As in `cli_command`, or a fixed failure kind such as `rate_limit` |
 | `error_where`, `error_line` | As in `cli_command` |
 | `tool_calls` | Chat only: how many tool calls the answer made. Never which tools |
-| `cases`, `cases_failed`, `cases_errored`, `judge_errors` | Eval runs only: how many cases ran, did not pass, broke while running, or had a judge that could not grade them. A failed eval run's `error_type` is then `case_error`, `judge_error` or `cases_failed`. Never a case's name, answer or reason |
+| `cases`, `cases_failed`, `cases_errored`, `cases_answered`, `judge_errors` | Eval runs only: how many cases ran, did not pass, broke while running, ran to an answer (a judge timeout included), or had a judge that could not grade them. A failed eval run's `error_type` is then `case_error`, `judge_error` or `cases_failed`. Never a case's name, answer or reason |
 | `case_errors` | Eval runs only: how many cases (`stage` `case`) and judges (`stage` `judge`) broke with each cause: `error_type` (the error's class, or a fixed kind such as `timeout`, `judge_timeout`, `unfaked_mcp`, `unparsed_verdict` or an agent failure kind such as `usage_limit`), `error_where` and `count`. The ten most common. Never a message |
 | `count`, `seconds_max` | Folded repeats only (see above) |
 

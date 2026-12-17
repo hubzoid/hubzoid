@@ -1,1 +1,0 @@
-export{a as copyText}from"./App-C6tk2wbS.js";

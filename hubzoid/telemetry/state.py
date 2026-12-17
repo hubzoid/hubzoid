@@ -148,6 +148,19 @@ class FileState:
         """Whether ``claim(name)`` was already won."""
         return name in (self.read().get("milestones") or [])
 
+    def owe(self, name: str) -> None:
+        """A milestone that happened and is not yet accepted: the next event
+        carries it, in this process or a later one (``owed``)."""
+        def change(data):
+            owed = list(data.get("owed") or [])
+            return data if name in owed else {**data, "owed": owed + [name]}
+
+        if name not in self.owed():
+            self.update(change)
+
+    def owed(self) -> list[str]:
+        return [n for n in (self.read().get("owed") or []) if isinstance(n, str)]
+
 
 class StoreState:
     """The hub's operational store: shared by every process of a deployment."""
@@ -254,6 +267,22 @@ class StoreState:
             return self._get(name) is not None
         except Exception:  # noqa: BLE001
             return False
+
+    def owe(self, name: str) -> None:
+        """As ``FileState.owe``, shared by the deployment's processes."""
+        try:
+            owed = self.owed()
+            if name not in owed:
+                self._put("owed", json.dumps(owed + [name]))
+        except Exception:  # noqa: BLE001
+            log.debug("telemetry: could not keep an owed milestone", exc_info=True)
+
+    def owed(self) -> list[str]:
+        try:
+            found = json.loads(self._get("owed") or "[]")
+            return [n for n in found if isinstance(n, str)] if isinstance(found, list) else []
+        except Exception:  # noqa: BLE001
+            return []
 
 
 def _uuid(value) -> str | None:

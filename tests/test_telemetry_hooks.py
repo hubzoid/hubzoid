@@ -185,6 +185,9 @@ def test_failed_eval_run_says_why(runs, hub, monkeypatch):
     assert (judge["error_type"], judge["judge_errors"]) == ("judge_error", 1)
     broke = run_with(CaseResult("a", error="TimeoutError"), CaseResult("b", judge=judged(0, "x")))
     assert (broke["error_type"], broke["cases_errored"], broke["cases_failed"]) == ("case_error", 1, 2)
+    timed = run_with(CaseResult("a", error="timed out after 60s while judging", error_type="judge_timeout"),
+                     CaseResult("b", error="TimeoutError"))
+    assert (timed["cases_errored"], timed["cases_answered"]) == (2, 1)  # the judged case had an answer
     built = SuiteResult(hub="h", cases=[CaseResult("a", judge=judged(9))], model_id="gemini/gemini-2.5-flash")
     assert run_with(*built.cases)["model"] == "openai/gpt-5-mini"
     monkeypatch.setattr(suite, "_arun_cases", lambda *a, **kw: _done(built))
@@ -248,6 +251,64 @@ def test_hub_started_sent_once_and_before_its_stop(hub, monkeypatch):
     loop._send_start()  # the loop's own delayed report went out
     loop.stop()
     assert sent == ["hub_started", "hub_stopped"]
+
+
+def test_concurrent_stop_never_sends_its_stop_before_the_start(hub, monkeypatch):
+    """The loop's delayed start is being queued when the bridge stops."""
+    import threading
+
+    sent: list[str] = []
+    queuing = threading.Event()
+
+    def capture(event, props, hub_dir=None, store=False):
+        if event == "hub_started":
+            queuing.set()
+            time.sleep(0.2)  # the window a concurrent stop() used to slip into
+        sent.append(event)
+
+    monkeypatch.setattr(telemetry, "capture", capture)
+    loop = hub_lib.HubLoop(hub)
+    starter = threading.Thread(target=loop._send_start)
+    starter.start()
+    assert queuing.wait(5)
+    loop.stop()
+    starter.join(5)
+    assert sent == ["hub_started", "hub_stopped"]
+
+
+@pytest.mark.parametrize("notice, counted", [(None, True), ("auth", False), ("usage_limit", False)])
+def test_plain_hubzoid_test_counts_no_answer_on_an_error_notice(hub, monkeypatch, notice, counted):
+    """A refused login or usage limit is a plain sentence with no
+    '[agent error:' marker; plain `hubzoid test` must not count it."""
+    from typer.testing import CliRunner
+
+    from hubzoid import cli, run_events
+    from hubzoid import runtime as runtime_lib
+
+    class Runtime:
+        async def aopen(self):
+            return None
+
+        async def aclose(self):
+            return None
+
+        async def stream_events(self, prompt):
+            if notice is None:
+                yield "The refund window is 30 days."
+            else:
+                text = "Claude is not signed in. Run `claude login`." if notice == "auth" else \
+                    "The usage limit was reached. Try again later."
+                yield run_events.Notice(kind="error", text=text, legacy=f"\n\n{text}", error_kind=notice)
+
+        async def run(self, prompt):
+            return "".join([run_events.text_of(i) async for i in self.stream_events(prompt)])
+
+    answered: list = []
+    monkeypatch.setattr(runtime_lib, "build", lambda *a, **kw: Runtime())
+    monkeypatch.setattr(telemetry, "answered", lambda hub_dir, **kw: answered.append(hub_dir))
+    result = CliRunner().invoke(cli.app, ["test", str(hub), "--prompt", "refunds?"])
+    assert result.exit_code == 0, result.output
+    assert bool(answered) is counted
 
 
 def test_hub_started_survives_facts_that_fail(hub, monkeypatch):

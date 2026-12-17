@@ -141,8 +141,8 @@ def run_finished(hub_dir: Path | None, *, kind: str, trigger: str | None = None,
                  error_type: str | None = None, error_where: str | None = None,
                  error_line: int | None = None, tool_calls: int | None = None,
                  **counts: int | None) -> None:
-    """``counts``: an eval run's ``cases``, ``cases_failed``, ``cases_errored``
-    and ``judge_errors`` (schema.py)."""
+    """``counts``: an eval run's ``cases``, ``cases_failed``, ``cases_errored``,
+    ``cases_answered`` and ``judge_errors`` (schema.py)."""
     try:
         _process_runs[0] += 1
         if error is not None and error_where is None:
@@ -173,7 +173,7 @@ def answered(hub_dir: Path | None, *, store: bool = False) -> None:
     """A useful answer that is not a counted run: a hub tool answered over
     MCP, or ``hubzoid test`` got a reply. Reaches ``first_answer`` (and
     ``first_answer_own_material``) once per install; free after the first
-    call in a process."""
+    call in a process, until a failed delivery makes the next one queue it again."""
     try:
         key = str(hub_dir)
         if key in _answered:
@@ -253,8 +253,8 @@ def _process(item) -> tuple[tuple[str, str] | None, list[dict]]:
     if not install:
         return None, []
     # "installed" goes with this install's first delivered event, whichever
-    # command or process sends it.
-    out = _milestones(where, ["installed"], install, hub_dir, ts, values, store)
+    # command or process sends it; so does a milestone whose post failed.
+    out = _milestones(where, ["installed", *where.owed()], install, hub_dir, ts, values, store)
     if event is None:
         out += _held(where, dest, install, ts, force)
         return _last_check(dest, out, hub_dir, reads_store)
@@ -314,8 +314,11 @@ def _follow_ups(event: str, raw: dict, hub_dir: Path | None) -> list[str]:
             names.append("first_schedule_ran")
         ok_run = raw.get("outcome") == "ok" and raw.get("kind") in ("chat", "workflow", "task")
         # An eval run answered when one of its cases ran to an answer, even
-        # one the checks or the judge then failed.
-        eval_answer = raw.get("kind") == "eval" and _int(raw.get("cases")) > _int(raw.get("cases_errored"))
+        # one the checks or the judge then failed (or timed out grading).
+        answered = raw.get("cases_answered")
+        if answered is None:
+            answered = _int(raw.get("cases")) - _int(raw.get("cases_errored"))
+        eval_answer = raw.get("kind") == "eval" and _int(answered) > 0
         if ok_run or eval_answer:
             names += _answer_names(hub_dir)
     return names
@@ -342,9 +345,9 @@ def _claim_key(where, name: str) -> str:
 def _milestones(where, names, install: str, hub_dir: Path | None, ts: float, values: dict,
                 store: bool) -> list[dict]:
     """The milestone events among ``names`` this install has not sent yet.
-    One is saved as sent only when its post is accepted (``_delivered``), so
-    a command that exits mid-post, or a destination that is down, leaves it
-    for the next event to carry."""
+    One is saved as sent only when its post is accepted (``_delivered``);
+    until then it is kept as owed, so a command that exits mid-post, or a
+    destination that is down, leaves it for the next event to carry."""
     out: list[dict] = []
     for name in names:
         if name not in schema.MILESTONES:
@@ -355,6 +358,8 @@ def _milestones(where, names, install: str, hub_dir: Path | None, ts: float, val
         _claimed.update((key, name))
         if where.seen(_claim_key(where, name)):
             continue
+        if name != "installed":  # regenerated with every event anyway
+            where.owe(name)
         body = _envelope("milestone", {"name": name}, install, hub_dir, ts, values, store)
         body["uuid"] = str(uuid.uuid5(_MILESTONE_NS, f"{install}:{name}"))
         with _cache_lock:
@@ -378,6 +383,8 @@ def _delivered(batch: list[dict], ok: bool) -> None:
             else:
                 _claimed.discard(key)
                 _claimed.discard(name)
+                if name.startswith("first_answer"):
+                    _answered.clear()  # the next answer queues it again
         except Exception:  # noqa: BLE001
             continue
 

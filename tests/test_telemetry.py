@@ -77,6 +77,8 @@ def home(tmp_path, monkeypatch):
         monkeypatch.delenv(key, raising=False)
     sender.reset()
     telemetry._claimed.clear()
+    telemetry._answered.clear()
+    telemetry._pending.clear()
     telemetry._cache.clear()
     fold.reset()
     yield tmp_path
@@ -751,6 +753,55 @@ def test_installed_sent_until_a_post_is_accepted(collector, home):
     assert state.FileState().seen("installed")
 
 
+def test_a_failed_milestone_goes_with_the_next_event(collector, home):
+    """Not only `installed`: a milestone whose post failed goes again with the
+    next event, in this process and after a restart, until it is accepted."""
+    collector.status = 500
+    telemetry.milestone("first_correction_saved")
+    telemetry.flush(5)
+    telemetry.cli_command("doctor")  # same process, still down
+    telemetry.flush(5)
+    assert not state.FileState().seen("first_correction_saved")
+    collector.status = 200
+    sender.reset()
+    telemetry._claimed.clear()  # a new process
+    for _ in range(2):
+        telemetry.cli_command("doctor")
+        telemetry.flush(5)
+    names = [e["properties"]["name"] for e in collector.wait(9) if e["event"] == "milestone"]
+    assert names.count("first_correction_saved") == 3  # refused twice, accepted once, none after
+    assert state.FileState().seen("first_correction_saved")
+
+
+def test_an_answer_after_a_failed_delivery_is_reported(collector, home):
+    """The MCP / `hubzoid test` shortcut skips later answers only while the
+    first one is on its way or accepted."""
+    collector.status = 500
+    telemetry.answered(None)
+    telemetry.flush(5)
+    collector.status = 200
+    telemetry.answered(None)
+    telemetry.flush(5)
+    names = [e["properties"]["name"] for e in collector.wait(4) if e["event"] == "milestone"]
+    assert names.count("first_answer") == 2 and state.FileState().seen("first_answer")
+
+
+@pytest.mark.parametrize("status, ok", [(200, True), (202, True), (302, False), (307, False), (500, False)])
+def test_only_a_2xx_is_accepted(home, status, ok):
+    """Redirects are not followed, so a 3xx never reached the collector."""
+    c = Collector(status=status)
+    try:
+        assert sender.Sender()._post(c.url, "phc_test", []) is ok
+    finally:
+        c.close()
+
+
+def test_an_eval_whose_judge_timed_out_still_answered():
+    raw = {"kind": "eval", "cases": 1, "cases_errored": 1, "cases_answered": 1}
+    assert "first_answer" in telemetry._follow_ups("run_finished", raw, None)
+    assert "first_answer" not in telemetry._follow_ups("run_finished", {**raw, "cases_answered": 0}, None)
+
+
 def test_first_answer_from_eval_mcp_and_test(collector, home, tmp_path):
     telemetry.run_finished(None, kind="eval", trigger="cli", outcome="error", cases=2, cases_failed=2,
                            cases_errored=2)  # every case broke: no answer
@@ -849,6 +900,8 @@ def test_status_answers_when_files_cannot_be_read(home, tmp_path, monkeypatch):
     assert got.exit_code == 0 and "could not be read (PermissionError)" in got.output, got.output
 
 
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root ignores folder permissions")
+@pytest.mark.skipif(sys.platform == "win32", reason="chmod does not make a folder read-only on Windows")
 def test_unwritable_config_folder_is_not_writable(home):
     folder = state.FileState().folder
     folder.parent.mkdir(parents=True)

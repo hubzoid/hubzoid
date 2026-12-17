@@ -303,14 +303,16 @@ class HubLoop:
             pass
 
     def _send_start(self) -> None:
-        """Queue hub_started once, from the loop or from stop(), whichever is first."""
+        """Queue hub_started once, from the loop or from stop(), whichever is
+        first. Queued under the lock, so a stop() that finds it sent queues
+        hub_stopped after it."""
         from . import hub_started
 
         with self._start_lock:
             if self._start_sent:
                 return
+            hub_started(self.hub_dir)
             self._start_sent = True
-        hub_started(self.hub_dir)
 
     def drain(self) -> None:
         """Wait at most two seconds for queued events (hub_stopped) to go out."""
