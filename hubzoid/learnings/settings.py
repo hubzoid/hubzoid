@@ -144,22 +144,54 @@ class Limits:
     model: str = ""
 
 
-def limits(hub_dir: Path) -> Limits:
-    """The ``learning:`` block of ``hubzoid.yaml``; defaults for anything missing
-    or malformed (a bad value never turns a guard off)."""
-    lim = Limits()
-    path = Path(hub_dir) / "hubzoid.yaml"
+def _merge(base: dict, over: dict) -> dict:
+    """``over`` on top of ``base``; the ``dreaming`` and ``signals`` blocks merge key by key."""
+    out = dict(base)
+    for k, v in over.items():
+        if k in ("dreaming", "signals") and isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = {**out[k], **v}
+        else:
+            out[k] = v
+    return out
+
+
+def _block(hub_dir: Path) -> dict:
+    """The ``learning:`` block that applies to one hub: the one in its deployment's
+    ``hubzoid.yaml`` (``deployfile.owning``: the hub's own folder, else the parent or
+    grandparent that lists it), with ``learning.hubs.<hub>`` on top in a
+    deployment of several hubs."""
+    from .. import deployfile
+
+    hub_dir = Path(hub_dir).resolve()
+    path = deployfile.owning(hub_dir) or hub_dir / deployfile.FILE
     if not path.is_file():
-        return lim
+        return {}
     try:
         import yaml
 
         doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         block = doc.get("learning") or {}
-        if not isinstance(block, dict):
-            return lim
     except Exception:  # noqa: BLE001
         logger.warning("learning: could not read the learning block of %s", path, exc_info=True)
+        return {}
+    if not isinstance(block, dict):
+        return {}
+    per_hub = block.get("hubs")
+    block = {k: v for k, v in block.items() if k != "hubs"}
+    if isinstance(per_hub, dict):
+        for name, over in per_hub.items():
+            if isinstance(name, str) and isinstance(over, dict) \
+                    and (path.parent / name.strip()).resolve() == hub_dir:
+                block = _merge(block, over)
+    return block
+
+
+def limits(hub_dir: Path) -> Limits:
+    """The ``learning:`` block of the hub's deployment file (see ``_block``);
+    defaults for anything missing or malformed (a bad value never turns a guard off)."""
+    lim = Limits()
+    block = _block(hub_dir)
+    if not block:
         return lim
 
     def num(v, default, lo, hi):

@@ -223,6 +223,8 @@ def public(hub_dir: Path, ch: dict, *, viewer: str = "", full: bool = True) -> d
                                   "conversation_id", "decided_by", "decided_at", "note", "end_date", "undoes",
                                   "joined_into", "dream_run", "created_at", "updated_at")}
     out["flags"] = ch.get("flags") or []
+    # The title keeps its "Retire: " / "Edit: " prefix (approval reads it); a row shows a tag and the rest.
+    out["change"], out["label"] = checks.change_of(ch.get("title") or "")
     out.update(status_line(hub_dir, ch))
     if viewer:
         # Pending: approve or reject. Approved: stop using it. The level rule is the same.
@@ -587,7 +589,7 @@ def change(hub_dir: Path, lid: int, *, actor: str, action: str, new_text: str | 
             # Only in the database: stopping it is enough. The row records what it was.
             kind, find, new = ch["kind"], ch["find_text"], ch["new_text"]
         return _change_suggestion(hub_dir, ch, actor=actor, via=via, kind=kind, find=find, new=new,
-                                  title=f"Retire: {ch['title']}"[:300], why=why, present=present,
+                                  title=checks.clip(f"Retire: {ch['title']}"), why=why, present=present,
                                   credential=credential, approve_now=approve_now, origin=origin,
                                   conversation_id=conversation_id, published=st == view.PUBLISHED)
     if action == "edit":
@@ -602,7 +604,7 @@ def change(hub_dir: Path, lid: int, *, actor: str, action: str, new_text: str | 
             if kind == "remove":
                 kind = "correct"
         return _change_suggestion(hub_dir, ch, actor=actor, via=via, kind=kind, find=find, new=new_text,
-                                  title=f"Edit: {ch['title']}"[:300], why=why, present=present,
+                                  title=checks.clip(f"Edit: {ch['title']}"), why=why, present=present,
                                   credential=credential, approve_now=approve_now, origin=origin,
                                   conversation_id=conversation_id, published=st == view.PUBLISHED,
                                   made_from=ch["kind"])
@@ -727,14 +729,14 @@ def due_end_dates(hub_dir: Path) -> list[dict]:
             published = in_files(hub_dir, ch) and state(hub_dir, ch) != view.SUPERSEDED
             # Filed by Hubzoid itself: the proposer may have left, and a reviewer decides either way.
             out.append(_change_suggestion(hub_dir, ch, actor="hubzoid", via="system", kind="remove",
-                                          find=ch["new_text"], new=None, title=f"Retire: {ch['title']}"[:300],
+                                          find=ch["new_text"], new=None, title=checks.clip(f"Retire: {ch['title']}"),
                                           why="Its end date passed.", present=True, credential="",
                                           approve_now=False, origin="unknown", conversation_id=None,
                                           published=True)
                        if published else
                        _change_suggestion(hub_dir, ch, actor="hubzoid", via="system", kind=ch["kind"],
                                           find=ch["find_text"], new=ch["new_text"],
-                                          title=f"Retire: {ch['title']}"[:300], why="Its end date passed.",
+                                          title=checks.clip(f"Retire: {ch['title']}"), why="Its end date passed.",
                                           present=True, credential="", approve_now=False, origin="unknown",
                                           conversation_id=None, published=False))
         except LearningError:

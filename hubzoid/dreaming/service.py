@@ -542,7 +542,9 @@ def propose(hub_dir: Path, topic: str, planned: dict, run: dict, incs: list[dict
     if kind is None:
         _set_topic(hub_dir, topic, "question", question=planned.get("question"))
         return {"topic": topic, "question": planned.get("question") or f"What should the agent know about {topic}?"}
-    title = _clean_sentence(edit.get("title") or f"Update {topic}", 300) or f"Update {topic}"
+    from ..learnings.checks import clip
+
+    title = _clean_sentence(clip(edit.get("title") or f"Update {topic}", 300), 300) or f"Update {topic}"
     people = len(set().union(*(i["accounts"] for i in incs)))
     # The counts come from the evidence, never from the model's wording.
     why = (f"Seen {_times(len(incs))} by {_people(people)}. " + (_clean_sentence(edit.get("why")) or ""))
@@ -636,6 +638,48 @@ def list_runs(hub_dir: Path, limit: int = 20) -> list[dict]:
     return [_run_public(r) for r in rows]
 
 
+#: a queued or running row older than this was cut off (a restart, a crash): a
+#: live run stops itself at RUN_TIMEOUT (``_complete``).
+STALE_AFTER = RUN_TIMEOUT * 2
+INTERRUPTED = "Interrupted: the run stopped without finishing (the hub restarted or the run was cut off)."
+
+
+def reap_stale(hub_dir: Path, conn=None) -> int:
+    """Mark runs left queued or running past ``STALE_AFTER`` as failed. Nothing
+    else finishes them: the thread that ran them is gone, and with the schedule
+    off no newer run takes their place as the last run (HUB-216)."""
+    from ..learnings.store import dream_runs, ensure, exists, hub_id, now
+
+    if conn is None and not exists(hub_dir):
+        return 0
+    t = now()
+    q = dream_runs.update().where(
+        dream_runs.c.hub_id == hub_id(hub_dir), dream_runs.c.state.in_(("queued", "running")),
+        sa.func.coalesce(dream_runs.c.started_at, dream_runs.c.created_at) < t - STALE_AFTER,
+    ).values(state="failed", problem=INTERRUPTED, finished_at=t)
+    if conn is not None:
+        return conn.execute(q).rowcount or 0
+    with ensure(hub_dir).begin() as c:
+        n = c.execute(q).rowcount or 0
+    if n:
+        log.warning("dreaming: marked %s interrupted run(s) as failed", n)
+    return n
+
+
+def active_run(hub_dir: Path) -> dict | None:
+    """The run in progress now, if any (after stale ones are closed)."""
+    from ..learnings.store import dream_runs, ensure, exists, hub_id
+
+    if not exists(hub_dir):
+        return None
+    reap_stale(hub_dir)
+    with ensure(hub_dir).connect() as c:
+        r = c.execute(sa.select(dream_runs).where(dream_runs.c.hub_id == hub_id(hub_dir),
+                                                  dream_runs.c.state.in_(("queued", "running")))
+                      .order_by(dream_runs.c.id.desc()).limit(1)).first()
+    return _run_public(r) if r else None
+
+
 def start(hub_dir: Path, *, requested_by: str, dry_run: bool = False, since_days: int | None = None,
           conversation_id: str | None = None, focus: str | None = None, scope: str = "team") -> int:
     """Create the run row. One at a time per hub: the busy check and the
@@ -647,9 +691,9 @@ def start(hub_dir: Path, *, requested_by: str, dry_run: bool = False, since_days
 
     hid = hub_id(hub_dir)
     with locked(hub_dir, f"dreaming:{hid}") as c:
+        reap_stale(hub_dir, c)
         busy = c.execute(sa.select(dream_runs.c.id).where(dream_runs.c.hub_id == hid,
-                                                          dream_runs.c.state.in_(("queued", "running")),
-                                                          dream_runs.c.created_at > now() - RUN_TIMEOUT * 2)).first()
+                                                          dream_runs.c.state.in_(("queued", "running")))).first()
         if busy is not None and not dry_run:
             raise DreamError("Dreaming is already running.", code="busy", status=409)
         since = now() - since_days * 86400 if since_days else None
@@ -730,6 +774,12 @@ def execute(hub_dir: Path, rid: int, *, notify: bool = True) -> dict:
     except Exception as exc:  # noqa: BLE001
         log.exception("dreaming: run %s failed", rid)
         _finish(hub_dir, rid, "failed", run, None, f"{type(exc).__name__}: {exc}")
+    except BaseException:   # shutdown or a cancelled worker: never leave the row "running"
+        try:
+            _finish(hub_dir, rid, "failed", run, None, INTERRUPTED)
+        except Exception:  # noqa: BLE001
+            log.warning("dreaming: could not record run %s as interrupted", rid, exc_info=True)
+        raise
     return get_run(hub_dir, rid)
 
 
@@ -990,8 +1040,9 @@ def status(hub_dir: Path) -> dict:
     from . import scheduler
 
     lim = switches.limits(hub_dir)
+    running = active_run(hub_dir)   # also closes runs that were cut off
     return {"on": switches.on(hub_dir, "dreaming"), "schedule": lim.dreaming_schedule,
-            "last_run": last_run(hub_dir), "next_due": scheduler.next_due(hub_dir),
+            "running": running, "last_run": last_run(hub_dir), "next_due": scheduler.next_due(hub_dir),
             "paused_until": backoff_until(hub_dir) or None, "nudge": nudge(hub_dir),
             "waiting_proposals": _pending_dreams(hub_dir) if _exists(hub_dir) else 0,
             "questions": open_questions(hub_dir),

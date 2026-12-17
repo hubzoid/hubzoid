@@ -56,6 +56,10 @@ def tick(hub_dir: Path) -> dict | None:
     from ..learnings import settings as switches
     from . import service
 
+    try:   # with the schedule off nothing else would close a run that was cut off
+        service.reap_stale(hub_dir)
+    except Exception:  # noqa: BLE001
+        log.warning("dreaming: could not close interrupted runs", exc_info=True)
     if not switches.on(hub_dir, "dreaming"):
         return None
     if service.backoff_until(hub_dir) > time.time():
