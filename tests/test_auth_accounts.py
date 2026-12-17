@@ -187,6 +187,51 @@ def test_add_user_returns_a_one_time_link(hub, owner):
     assert r.status_code == 200 and r.json()["user"]["email"] == "new@example.com"
 
 
+@pytest.mark.invite_only
+def test_invite_only_refuses_access_for_an_email_with_no_account(hub, owner, monkeypatch):
+    """Sign-up off: access for an email with no account could never be used,
+    so it is refused and points to Add user. Nothing is written."""
+    monkeypatch.delenv("ENABLE_OAUTH_SIGNUP", raising=False)
+    service = AccessService(hub)
+    with pytest.raises(Denied) as exc:
+        service.apply_access_change(actor(), "nobody@example.com", "sales", [("grant", "use_hub")])
+    assert exc.value.status == 409 and exc.value.code == "no_account"
+    assert "Add user" in exc.value.message
+    assert not store_for(hub).can("nobody@example.com", "sales", "use_hub")
+    # Add user creates the account with the same access: the one way in.
+    service.create_account(actor(), email="nobody@example.com", name="N",
+                           grants=[("sales", "use_hub")])
+    assert store_for(hub).can("nobody@example.com", "sales", "use_hub")
+
+
+@pytest.mark.invite_only
+def test_invite_only_keeps_access_for_accounts_services_and_removal(hub, owner, monkeypatch):
+    monkeypatch.delenv("ENABLE_OAUTH_SIGNUP", raising=False)
+    service = AccessService(hub)
+    # An existing account is given access as before.
+    users.create(hub, email="has@example.com", name="H")
+    service.apply_access_change(actor(), "has@example.com", "sales", [("grant", "use_hub")])
+    assert store_for(hub).can("has@example.com", "sales", "use_hub")
+    # A service identity has no account and never needs one.
+    service.apply_access_change(actor(), "workflow:nightly", "sales", [("grant", "use_hub")])
+    # Access an email already holds can still be removed.
+    store_for(hub).grant("old@example.com", "sales", "use_hub", actor="test")
+    service.apply_access_change(actor(), "old@example.com", "sales", [("revoke", "use_hub")])
+    assert not store_for(hub).can("old@example.com", "sales", "use_hub")
+
+
+@pytest.mark.invite_only
+@pytest.mark.parametrize("flag", ["ENABLE_SIGNUP", "ENABLE_OAUTH_SIGNUP"])
+def test_access_for_a_future_sign_up_is_kept_when_sign_up_is_on(hub, owner, monkeypatch, flag):
+    """With sign-up on, the person can still claim access waiting for their email."""
+    monkeypatch.delenv("ENABLE_SIGNUP", raising=False)
+    monkeypatch.delenv("ENABLE_OAUTH_SIGNUP", raising=False)
+    monkeypatch.setenv(flag, "true")
+    AccessService(hub).apply_access_change(actor(), "later@example.com", "sales",
+                                           [("grant", "use_hub")])
+    assert store_for(hub).can("later@example.com", "sales", "use_hub")
+
+
 def test_add_user_with_a_typed_password_or_google(hub, owner, monkeypatch):
     service = AccessService(hub)
     out = service.create_account(actor(), email="typed@example.com", name="T",

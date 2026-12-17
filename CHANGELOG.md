@@ -39,6 +39,13 @@ pending sign-up as 409 `account_exists`, should read 403 `quota_exceeded` and
 - **A personal storage allowance that is full now answers 403
   `quota_exceeded`**, not 429. The upload screen reads every 413 as "file too
   large".
+- **Invite-only access.** With self sign-up off (`ENABLE_SIGNUP` and
+  `ENABLE_OAUTH_SIGNUP` unset, the default), access can no longer be given to
+  an email that has no account, because that person could never sign up to use
+  it. The portal, the API and the agent's access tools refuse it with
+  `409 no_account` and point to Add user, which creates the account, its access
+  and a sign-in link. Accounts, service identities and removing access are
+  unchanged, and so is a hub with sign-up on. See docs/auth.md.
 
 ### Fixed
 - **The eval judge works on Claude.** It no longer sends `temperature=0` to
