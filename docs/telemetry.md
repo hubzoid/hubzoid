@@ -220,7 +220,9 @@ for a person is counted when it finishes.
 
 ### `hub_stopped`
 
-One when a hub process stops cleanly. A crash sends nothing. A deployment
+One when a hub process stops cleanly. It is queued as soon as the process is
+asked to stop, so a hub held open by a web app tab still sends it. A crash
+sends nothing. A deployment
 with several hub processes sends one per process. A hub that stops within
 seconds of starting, before its `hub_started` went out, sends `hub_started`
 first, so every stop has its start.

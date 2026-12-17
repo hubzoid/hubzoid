@@ -13,6 +13,8 @@ All notable changes to Hubzoid. Versions follow the package version in
   person is signed out everywhere. An account that has been used and has no
   Google identity linked can't sign in with Google: **Switch back to password**
   (`--password`) gives a one-time link. Recorded as `account_sign_in_changed`.
+  Refused for an account that also signs in with Microsoft or another single
+  sign-on, and switching back is refused while password sign-in is off.
 
 ### Fixed
 
@@ -23,6 +25,10 @@ All notable changes to Hubzoid. Versions follow the package version in
 - **The builder skill gets one answer before asking anything**: install on Mac,
   Linux or Windows, Claude Code's install step when `claude` is missing, the
   starter's first answer with `hubzoid test`, then the web app in the browser.
+- **`hubzoid run` shows the start-up check's own line** (`… answered a test
+  question`), not a warning or a log-mode usage event the check wrote to stderr.
+- **`hub_stopped` is sent when a web app tab is open.** It is queued as soon as
+  the hub is asked to stop, instead of after open connections close.
 
 ### Changed
 

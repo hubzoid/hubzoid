@@ -104,13 +104,18 @@ password). After a confirmation, their password is cleared, they are signed
 out everywhere, their API keys and assistant connections stop working, and any
 unused sign-in link stops working. The change is recorded in **Activity** as
 `account_sign_in_changed`. Accounts a company directory manages, and the local
-owner, can't be switched.
+owner, can't be switched. Neither can an account that also signs in with
+Microsoft or another single sign-on, because Google sign-in only would leave
+that way in open: they unlink it first (Settings > Security), or keep the
+password.
 
 Google attaches to an account by email only while the account has never been
 used. A person who has signed in before and never linked Google (Settings >
 Security > Link) can't sign in with Google after the switch, and Settings
 says so. If they can't sign in, choose **Switch back to password**: it turns
-password sign-in on again and gives a one-time link for them to set one. The
+password sign-in on again and gives a one-time link for them to set one
+(offered only while password sign-in is on: `ENABLE_LOGIN_FORM` and
+`ENABLE_PASSWORD_AUTH` not set to false). The
 API is `POST /portal/api/accounts/{email}/sign-in` with
 `{"sign_in": "google"}` or `{"sign_in": "password"}`.
 

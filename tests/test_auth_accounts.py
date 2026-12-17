@@ -373,6 +373,26 @@ def test_google_only_switch_is_refused_where_it_cant_work(hub, owner, monkeypatc
     assert exc.value.code == "directory_managed"
 
 
+def test_google_only_is_refused_with_another_sign_in_linked_or_passwords_off(hub, owner, monkeypatch):
+    service = AccessService(hub)
+    _google(monkeypatch)
+    service.create_account(actor(), email="cy@example.com", name="Cy", grants=[])
+    cy = users.find_by_email(hub, "cy@example.com")
+    users.store(hub).link_identity(provider="microsoft", issuer="https://login.microsoftonline.com/t/v2.0",
+                                   subject="ms-1", user_id=cy["id"], email="cy@example.com")
+    with pytest.raises(Denied) as exc:
+        service.set_sign_in(actor(), "cy@example.com", "google")
+    assert exc.value.code == "other_sign_in_linked" and "Microsoft" in exc.value.message
+    assert users.find_by_email(hub, "cy@example.com")["password_enabled"]  # nothing changed
+    service.create_account(actor(), email="di@example.com", name="Di", grants=[])
+    assert service.set_sign_in(actor(), "di@example.com", "google")["changed"]
+    monkeypatch.setenv("ENABLE_PASSWORD_AUTH", "false")
+    with pytest.raises(Denied) as exc:
+        service.set_sign_in(actor(), "di@example.com", "password")
+    assert exc.value.code == "password_sign_in_off"
+    assert not users.find_by_email(hub, "di@example.com")["password_enabled"]
+
+
 def test_approve_role_and_delete(hub, owner):
     service = AccessService(hub)
     waiting = users.create(hub, email="w@example.com", name="W", status="pending",

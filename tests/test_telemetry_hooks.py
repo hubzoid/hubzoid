@@ -257,6 +257,28 @@ def test_hub_stopped_on_clean_stop(hub, monkeypatch):
     monkeypatch.setattr(telemetry, "flush", lambda wait=None: waited.append(wait))
     loop.drain()  # the bridge's last shutdown step: the event goes out before the process ends
     assert waited == [2.0]
+    loop.stop()  # the shutdown after a stop signal already queued it: no second stop
+    assert [e for e, _p, _s in sent] == ["hub_started", "hub_stopped"]
+
+
+def test_a_stop_signal_queues_hub_stopped_before_the_server_handles_it(hub, monkeypatch):
+    import signal
+
+    from hubzoid import server
+
+    calls: list[str] = []
+    monkeypatch.setattr(telemetry, "capture", lambda event, props, hub_dir=None, store=False: calls.append(event))
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        signal.signal(signal.SIGTERM, lambda sig, frame: calls.append("server"))
+        loop = hub_lib.HubLoop(hub)
+        server._count_stop_on_signal(loop)
+        signal.raise_signal(signal.SIGTERM)
+        assert calls == ["hub_started", "hub_stopped", "server"]
+        loop.stop()
+        assert calls.count("hub_stopped") == 1
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def test_hub_started_sent_once_and_before_its_stop(hub, monkeypatch):

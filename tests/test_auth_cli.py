@@ -129,7 +129,8 @@ def test_set_sign_in_switches_to_google_only_and_back(hub, monkeypatch):
     assert not users.find_by_email(hub, "ana@example.com")["password_enabled"]
     assert "already signs in" in run("set-sign-in", "ana@example.com", str(hub), "--google-only")[1]
     code, out = run("set-sign-in", "ana@example.com", str(hub), "--password")
-    assert code == 0 and "/auth/set-password?token=" in out
+    flat = "".join(out.split())
+    assert code == 0 and "http://" in flat and "/auth/set-password?token=" in flat  # a link to send
     assert users.find_by_email(hub, "ana@example.com")["password_enabled"]
     assert run("set-sign-in", "ana@example.com", str(hub))[0] == 2
     assert run("set-sign-in", "nobody@example.com", str(hub), "--password")[0] == 1

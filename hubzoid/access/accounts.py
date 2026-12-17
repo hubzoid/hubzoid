@@ -269,6 +269,14 @@ class HubzoidAccounts:
         if users.is_local_address(account["email"]):
             raise AccountError(409, "local_owner", "This is the local owner of a server without "
                                                    "sign-in. It signs in on this machine only.")
+        linked = self._run(st.identities_for, account_id) if sign_in == "google" else []
+        others = sorted({str(i.get("provider") or "") for i in linked} - {"google"})
+        if others:
+            names = " and ".join({"microsoft": "Microsoft"}.get(p, "single sign-on") for p in others)
+            raise AccountError(409, "other_sign_in_linked",
+                               f"This account also signs in with {names}, which Google sign-in only "
+                               "would not turn off. Keep the password, or have them unlink it under "
+                               "Settings > Security first.")
         try:
             self._run(st.set_password_enabled, account_id, sign_in == "password")
         except users.InvalidAccount as exc:
@@ -277,7 +285,7 @@ class HubzoidAccounts:
             raise AccountError(409, "not_found", "The account no longer exists.")
         if sign_in == "password":
             return self.issue_link(account_id, purpose="reset_password", created_by=created_by)
-        return {"google_linked": bool(self._run(st.identities_for, account_id)),
+        return {"google_linked": any(i.get("provider") == "google" for i in linked),
                 "used": account.get("last_login_at") is not None}
 
     def directory(self) -> list[dict]:

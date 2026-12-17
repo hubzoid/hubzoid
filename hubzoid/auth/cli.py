@@ -317,7 +317,12 @@ def set_sign_in(
     console.print(f"[green]{email} signs in with a password again.[/green]")
     link = result.get("link")
     if link:
-        console.print(f"One-time link to set it (shown once): {link}")
+        if not link.startswith(("http://", "https://")):
+            link = _link_base(hub).rstrip("/") + link  # no HUBZOID_PUBLIC_URL here
+        console.print("One-time link to set their password (share it with them directly; it works once):")
+        console.print(f"  {link}", soft_wrap=True, highlight=False)
+        if result.get("expires_at"):
+            console.print(f"Expires {_when(result['expires_at'])}.")
 
 
 @admin_app.command("list")

@@ -710,7 +710,7 @@ function PersonDrawer({
   const passwordReset = info.data?.sign_in !== "directory" && info.data?.sign_in !== "google";
   // Offered where a new account could be Google-only: Google attaches by email here.
   const toGoogle = info.data?.sign_in === "password" && !!me.sign_in?.google;
-  const toPassword = info.data?.sign_in === "google";
+  const toPassword = info.data?.sign_in === "google" && !!me.sign_in?.password;
 
   return (
     <Drawer

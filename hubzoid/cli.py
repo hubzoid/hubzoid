@@ -306,7 +306,7 @@ def _start_model_check(hub: Path, env: dict[str, str]):
     The question is one real model call: with an API-key model it is billed
     like any other (a few tokens). Returns the started process."""
     return subprocess.Popen([sys.executable, "-m", "hubzoid", "check-model", str(hub)], env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                             encoding="utf-8", errors="replace")
 
 
@@ -316,13 +316,17 @@ def _finish_model_check(proc) -> bool:
     if proc is None:
         return True
     try:
-        out, _ = proc.communicate(timeout=CHECK_SECONDS + 30)
+        out, err = proc.communicate(timeout=CHECK_SECONDS + 30)
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.communicate()
         console.print("[yellow]The model did not answer the test question in time. "
                       "Check it with `hubzoid doctor`.[/yellow]")
         return True
+    if err and err.strip():
+        # Warnings and log-mode usage events stay on stderr, never in place
+        # of the check's own line (its stdout).
+        sys.stderr.write(err if err.endswith("\n") else err + "\n")
     lines = [line for line in (out or "").splitlines() if line.strip()]
     text = lines[-1] if lines else "The start-up check gave no answer."
     if proc.returncode == 0:

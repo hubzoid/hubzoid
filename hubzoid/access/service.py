@@ -1205,6 +1205,10 @@ class AccessService:
             return dict(subject=email, sign_in=sign_in, changed=False)
         if sign_in == "google":
             self._check_google(email)
+        elif not self.sign_in_options().get("password"):
+            raise Denied(409, "password_sign_in_off",
+                         "Password sign-in is turned off on this deployment (ENABLE_LOGIN_FORM or "
+                         "ENABLE_PASSWORD_AUTH), so a password link would not work. Turn it on first.")
         who = actor.subject if isinstance(actor, Actor) else actor
         result = self._directory_call(directory.set_sign_in, identity["owui_id"], sign_in,
                                       created_by=who)

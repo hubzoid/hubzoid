@@ -111,20 +111,23 @@ comes from `knowledge/house-rules.md`. Show the person the answer and the file
 it came from. If `init`, `doctor` or `test` stops, it prints the fix: do that
 fix, or ask the person to, then run the same command again.
 
-**4. Open it in the browser.** Start the hub without `--no-open`, so the
-person's browser opens the web app, and let it keep running:
+**4. Open it in the browser.** Start the hub in the background and let it
+keep running. Run this way, it can't open a browser itself:
 
 ```bash
-nohup hubzoid run my-hub > my-hub-run.log 2>&1 &      # Mac or Linux
+nohup hubzoid run my-hub --no-open > my-hub-run.log 2>&1 &      # Mac or Linux
 echo $! > my-hub-run.pid
 ```
 
 ```powershell
-$p = Start-Process -PassThru -NoNewWindow .\.venv\Scripts\python -ArgumentList "-m","hubzoid","run","my-hub" -RedirectStandardOutput my-hub-run.log
+$p = Start-Process -PassThru -NoNewWindow .\.venv\Scripts\python -ArgumentList "-m","hubzoid","run","my-hub","--no-open" -RedirectStandardOutput my-hub-run.log
 ```
 
-Wait for `Hubzoid is ready` in the log, give the person the address it prints,
-and ask them to type one of the suggested questions in the web app. Stop the
+Wait for `Hubzoid is ready` in the log, then open the address it prints in
+the person's browser (`open http://127.0.0.1:3080` on a Mac, `xdg-open` on
+Linux, `Start-Process http://127.0.0.1:3080` on Windows, with the address
+from the log), or give them the address to open. Ask them to type one of the
+suggested questions in the web app. Stop the
 hub before you change files: stop only the process you started
 (`kill $(cat my-hub-run.pid)`, or `Stop-Process -Id $p.Id` on Windows).
 

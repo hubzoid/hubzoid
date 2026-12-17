@@ -274,6 +274,7 @@ def build_app() -> FastAPI:
         from .telemetry import hub as _telemetry_hub
         telemetry_loop = _telemetry_hub.HubLoop(hub_dir)
         telemetry_loop.start()
+        _count_stop_on_signal(telemetry_loop)
         try:
             if mcp_app is not None:
                 # Without this the MCP session manager never starts and
@@ -523,7 +524,7 @@ def build_app() -> FastAPI:
         if not prompt:
             raise HTTPException(status_code=400, detail="empty prompt after flattening messages")
         if not request.headers.get("x-hubzoid-task", "").strip():
-            _count_message(hub_dir, identity, attached=bool(images) or _has_file_parts(body))
+            _count_message(hub_dir, identity, attached=_has_file_parts(body))
 
         if bool(body.get("stream", False)):
             return StreamingResponse(
@@ -847,17 +848,45 @@ async def _record_turn(hub_dir, identity, chat_id, raw: dict, started: float) ->
                 error_type=raw.get("error_kind") or raw.get("error_class"))
 
 
-def _has_file_parts(body: dict) -> bool:
-    """Whether the request's messages carry an image or a stored file."""
+def _count_stop_on_signal(loop) -> None:
+    """Chain a SIGTERM handler that queues hub_stopped at once, ahead of the
+    server's own (docs/telemetry.md, ``hub_stopped``). Only where signals can
+    be set (the main thread); never raises."""
+    import signal
+    import threading
+
     try:
-        for message in body.get("messages") or []:
-            content = message.get("content") if isinstance(message, dict) else None
-            if isinstance(content, list) and any(isinstance(p, dict) and p.get("type") not in (None, "text")
-                                                 for p in content):
-                return True
+        if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "SIGTERM"):
+            return
+        previous = signal.getsignal(signal.SIGTERM)
+
+        def handler(sig, frame):
+            try:
+                loop.on_stop_signal()
+            except Exception:  # noqa: BLE001
+                pass
+            if callable(previous):
+                previous(sig, frame)
+            elif previous == signal.SIG_DFL:
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                signal.raise_signal(signal.SIGTERM)
+
+        signal.signal(signal.SIGTERM, handler)
     except Exception:  # noqa: BLE001
         pass
-    return False
+
+
+def _has_file_parts(body: dict) -> bool:
+    """Whether the newest user message carries a stored file or an image (the
+    part types ``_attach_parts`` takes). Earlier messages a client sends again
+    don't count."""
+    try:
+        users = [m for m in body.get("messages") or [] if isinstance(m, dict) and m.get("role") == "user"]
+        content = users[-1].get("content") if users else None
+        return isinstance(content, list) and any(
+            isinstance(p, dict) and p.get("type") in ("file", "input_file", "image") for p in content)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _count_message(hub_dir, identity, *, attached: bool) -> None:

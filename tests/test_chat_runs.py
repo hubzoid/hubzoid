@@ -430,3 +430,6 @@ async def test_the_completions_api_counts_messages_but_not_background_tasks(hub,
     assert server._has_file_parts({"messages": [{"role": "user", "content": [
         {"type": "text", "text": "x"}, {"type": "file", "file": {"file_id": "f1"}}]}]})
     assert not server._has_file_parts({"messages": [{"role": "user", "content": "x"}]})
+    assert not server._has_file_parts({"messages": [  # an earlier file, sent again, is not this message's
+        {"role": "user", "content": [{"type": "file", "file": {"file_id": "f1"}}]},
+        {"role": "assistant", "content": "ok"}, {"role": "user", "content": "and now?"}]})
