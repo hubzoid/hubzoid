@@ -135,7 +135,9 @@ they add up to all 1,440 runs.
 
 One per `hubzoid` command you run. Long-running commands (`hubzoid run`,
 `gateway`, `service`, `runner`, the Slack and inbound listeners) are counted by
-the hub itself instead.
+the hub itself instead. The test question `hubzoid run` asks its model as it
+starts is counted as `check-model`: a failed one sends `error_type`
+`claude_code_missing` (Claude Code missing or signed out) or `model_no_answer`.
 
 | Field | Values |
 |---|---|

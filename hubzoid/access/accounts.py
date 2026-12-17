@@ -251,6 +251,35 @@ class HubzoidAccounts:
             raise AccountError(409, "not_found", "The account no longer exists.")
         return self.issue_link(account_id, purpose="reset_password", created_by=created_by)
 
+    def set_sign_in(self, account_id: str, sign_in: str, *, created_by: str | None = None) -> dict:
+        """Change how an existing account signs in.
+
+        "google": Google sign-in only. The password is cleared, every session
+        and API key ends, and unused links stop working. Returns
+        ``{"google_linked", "used"}``: an account that has been used and has no
+        Google identity linked can't sign in until it is switched back.
+        "password": password sign-in again, with a one-time link to set it
+        (``{"link", "expires_at"}``)."""
+        from ..auth import users
+
+        st = self._store()
+        account = self._run(st.get, account_id)
+        if account is None or account.get("status") == "deleted":
+            raise AccountError(409, "not_found", "The account no longer exists.")
+        if users.is_local_address(account["email"]):
+            raise AccountError(409, "local_owner", "This is the local owner of a server without "
+                                                   "sign-in. It signs in on this machine only.")
+        try:
+            self._run(st.set_password_enabled, account_id, sign_in == "password")
+        except users.InvalidAccount as exc:
+            raise AccountError(409, "directory_managed", exc.message)
+        except KeyError:
+            raise AccountError(409, "not_found", "The account no longer exists.")
+        if sign_in == "password":
+            return self.issue_link(account_id, purpose="reset_password", created_by=created_by)
+        return {"google_linked": bool(self._run(st.identities_for, account_id)),
+                "used": account.get("last_login_at") is not None}
+
     def directory(self) -> list[dict]:
         """Every account, shaped like ``access.owui.directory`` rows, for an
         account refresh (``GrantStore.reconcile_accounts``)."""

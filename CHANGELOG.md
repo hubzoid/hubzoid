@@ -5,6 +5,31 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+### Added
+
+- **Switch an existing account to Google sign-in only** ([#213](https://github.com/hubzoid/hubzoid/issues/213)).
+  In Settings > People, `hubzoid admin set-sign-in <email> --google-only`, or
+  `POST /portal/api/accounts/{email}/sign-in`. The password is cleared and the
+  person is signed out everywhere. An account that has been used and has no
+  Google identity linked can't sign in with Google: **Switch back to password**
+  (`--password`) gives a one-time link. Recorded as `account_sign_in_changed`.
+
+### Fixed
+
+- **`hubzoid test`, `eval run` and `schedule run` on a folder that isn't a hub**
+  say so with doctor's fix (`hubzoid init my-hub`), instead of a traceback or
+  "no eval cases". `hubzoid test` on a Claude Code hub with no Claude Code stops
+  with the install and `claude auth login` steps, as `init` and `run` do.
+- **The builder skill gets one answer before asking anything**: install on Mac,
+  Linux or Windows, Claude Code's install step when `claude` is missing, the
+  starter's first answer with `hubzoid test`, then the web app in the browser.
+
+### Changed
+
+- **Usage telemetry counts `hubzoid run`'s start-up model check**, with
+  `error_type` `claude_code_missing` or `model_no_answer` when the hub's model
+  could not answer.
+
 ## [2.2.4]
 
 Bug and first-run fixes since 2.2.3. The eval judge works on Claude, the

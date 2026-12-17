@@ -372,13 +372,23 @@ class UserStore:
         return True
 
     def set_password_enabled(self, user_id: str, enabled: bool) -> None:
-        """Turn password sign-in on or off. Off also clears the password."""
+        """Turn password sign-in on or off. Off also clears the password, ends
+        every session, moves the credential counter (API keys and MCP grants
+        stop working) and cancels unused one-time links, as a reset does. On
+        sets no password: a one-time link does (``links``)."""
+        if self._managed(user_id):
+            raise InvalidAccount("This account signs in through the company directory, so "
+                                 "the directory decides how it signs in.")
         with self.engine.begin() as conn:
             values = {"password_enabled": 1 if enabled else 0}
             if not enabled:
                 values["password_hash"] = None
             if not self._update(conn, user_id, **values):
                 raise KeyError(user_id)
+            if not enabled:
+                self._revoke(conn, user_id, time.time(), credentials=True)
+                conn.execute(links.delete().where(links.c.user_id == str(user_id),
+                                                  links.c.used_at.is_(None)))
 
     def touch_login(self, user_id: str, now: float | None = None) -> None:
         with self.engine.begin() as conn:

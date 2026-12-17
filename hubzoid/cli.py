@@ -206,7 +206,7 @@ def _hub_model(hub_dir: Path, *, secrets: bool = True) -> str:
 
 
 _CLAUDE_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
-CLAUDE_CODE_INSTALL = "https://docs.claude.com/en/docs/claude-code/setup"
+CLAUDE_CODE_INSTALL = "https://code.claude.com/docs/en/setup"
 
 
 def _claude_code_problem(hub_dir: Path, *, probe_login: bool = True) -> str | None:
@@ -257,6 +257,28 @@ def _claude_code_problem(hub_dir: Path, *, probe_login: bool = True) -> str | No
                 f"own terminal. {other}")
     return (f"This hub uses Claude Code (MODEL={model}), and Claude Code is not signed in. "
             f"Run `claude auth login` in your own terminal. {other}")
+
+
+def _not_a_hub_problem(hub: Path) -> str | None:
+    """Doctor's one line and fix when ``hub`` is not a hub folder, else None.
+
+    A command that needs a hub says this and stops, instead of a traceback
+    (``test``) or a misleading "no eval cases" (``eval run``)."""
+    if (hub / "AGENTS.md").is_file():
+        return None
+    from . import doctor as doctor_lib
+
+    check = doctor_lib.not_a_hub(hub, exists=hub.is_dir())
+    return f"{check.summary}. {check.fix}"
+
+
+def _require_hub(hub: Path) -> None:
+    """Stop with doctor's fix when ``hub`` is not a hub folder."""
+    problem = _not_a_hub_problem(hub)
+    if problem:
+        _TELEMETRY_EXTRA.setdefault("error_type", "not_a_hub")
+        console.print(f"[red]{escape(problem)}[/red]")
+        raise typer.Exit(2)
 
 
 def _stop_without_claude_code(hub_dir: Path) -> None:
@@ -326,6 +348,7 @@ def check_model(hub: Path = typer.Argument(..., help="Hub folder.")) -> None:
     hub = hub.resolve()
     problem = _claude_code_problem(hub)
     if problem and (factory_claude.login_known() or not logins.claude_binary()):
+        _TELEMETRY_EXTRA["error_type"] = "claude_code_missing"
         typer.echo(problem)
         raise typer.Exit(CHECK_STOP)
     try:
@@ -334,10 +357,12 @@ def check_model(hub: Path = typer.Argument(..., help="Hub folder.")) -> None:
                                     surface="diagnostics", kind="check")
         reply = " ".join(str((out or {}).get("text") or "").split())
     except Exception as exc:  # noqa: BLE001 - said in one line, never a traceback
+        _TELEMETRY_EXTRA["error_type"] = "model_no_answer"
         typer.echo(f"The hub's model did not answer a test question: {scrub_error(exc)}. "
                    "Check it with `hubzoid doctor`.")
         raise typer.Exit(1)
     if not reply:
+        _TELEMETRY_EXTRA["error_type"] = "model_no_answer"
         typer.echo(f"{model} returned an empty reply to a test question. Check it with `hubzoid doctor`.")
         raise typer.Exit(1)
     typer.echo(f"{model} answered a test question: {reply[:80]}")
@@ -2961,6 +2986,10 @@ def test_hub(
     from contextlib import nullcontext
 
     hub = hub.resolve()
+    _require_hub(hub)
+    # The builder skill's first answer comes from here: a hub with no Claude
+    # Code to answer with says how to fix it, as `init` and `run` do.
+    _stop_without_claude_code(hub)
     files = list(file or [])
 
     # Stage before building the runtime: an over-cap attachment should fail
@@ -3402,6 +3431,8 @@ def schedule_run(
         candidates = definitions(hub)
         want = task_name.replace('-', '_')
         match_def = next((w for w in candidates if w['name'] == want), None)
+        if match_def is None:
+            _require_hub(hub)   # the wrong folder: say so, not "no task named ..."
         if match_def and match_def['error']:
             console.print(f"[red]{match_def['error']}[/red]")
             raise typer.Exit(2)
@@ -4469,6 +4500,8 @@ def eval_run(
     from .evals.cases import EvalCaseError
 
     hub = hub.resolve()
+    if problem := _not_a_hub_problem(hub):
+        _eval_fail(problem, 2, as_json, "not_a_hub")
     try:
         run_as = suite_lib.check_run_as(run_as)
     except EvalCaseError as exc:
@@ -4819,7 +4852,8 @@ app.add_typer(_telemetry_app, name="telemetry",
 # Entry point: the CLI plus its usage count (docs/telemetry.md)
 # ---------------------------------------------------------------------------
 # Long-lived or internal commands: the hub itself reports them (hub_started).
-_UNCOUNTED = frozenset({"run", "gateway", "service", "runner", "check-hub", "check-model"})
+# `check-model` is counted: its outcome says whether a started hub's model can answer.
+_UNCOUNTED = frozenset({"run", "gateway", "service", "runner", "check-hub"})
 _UNCOUNTED_SUB = frozenset({("slack", "run"), ("inbound", "run"), ("telemetry", "show")})
 # Filled by a command with what its usage count may add: `init` the model it
 # set up, a failing `doctor` why it failed (fixed kinds and check ids only).

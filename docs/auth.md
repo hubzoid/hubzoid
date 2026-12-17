@@ -496,6 +496,7 @@ never printed.
 | `hubzoid admin create <email> [hub] [--name NAME] [--admin] [--owner] [--password] [--google-only]` | Creates an active account. `--admin` makes an Administrator, `--owner` also gives the owner's access on every hub. Prints a one-time link unless `--password` or `--google-only` |
 | `hubzoid admin reset-password <email> [hub] [--password]` | Ends the current password and the person's sessions, then prints a link (or sets the password you type) |
 | `hubzoid admin list [hub]` | Every account: role, status, how they sign in, last sign-in |
+| `hubzoid admin set-sign-in <email> [hub] --google-only\|--password` | Switches an existing account to Google sign-in only (clears the password, signs them out everywhere), or back to a password with a one-time link. See [Google sign-in only](access-management.md#google-sign-in-only-implemented) |
 | `hubzoid admin set-role <email> admin\|user [hub]` | Sets the Administrator role in Hubzoid and in the web app together, and approves an account that was waiting. Refuses to demote the last administrator |
 
 `--google-only` creates an account with no password. It can sign in only when

@@ -114,6 +114,27 @@ def test_create_google_only(hub, monkeypatch):
     assert run("create", "g3@example.com", str(hub), "--google-only", "--password")[0] == 2
 
 
+def test_set_sign_in_switches_to_google_only_and_back(hub, monkeypatch):
+    run("create", "ana@example.com", str(hub))
+    code, out = run("set-sign-in", "ana@example.com", str(hub), "--google-only")
+    assert code == 1 and "isn't set up to attach" in " ".join(out.split())
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("OAUTH_MERGE_ACCOUNTS_BY_EMAIL", "true")
+    user = users.find_by_email(hub, "ana@example.com")
+    users.store(hub).touch_login(user["id"])
+    code, out = run("set-sign-in", "ana@example.com", str(hub), "--google-only")
+    flat = " ".join(out.split())
+    assert code == 0 and "now signs in with Google only" in flat and "--password" in flat
+    assert not users.find_by_email(hub, "ana@example.com")["password_enabled"]
+    assert "already signs in" in run("set-sign-in", "ana@example.com", str(hub), "--google-only")[1]
+    code, out = run("set-sign-in", "ana@example.com", str(hub), "--password")
+    assert code == 0 and "/auth/set-password?token=" in out
+    assert users.find_by_email(hub, "ana@example.com")["password_enabled"]
+    assert run("set-sign-in", "ana@example.com", str(hub))[0] == 2
+    assert run("set-sign-in", "nobody@example.com", str(hub), "--password")[0] == 1
+
+
 def test_create_refusals(hub, tmp_path):
     run("create", "dup@example.com", str(hub))
     code, out = run("create", "DUP@example.com", str(hub))

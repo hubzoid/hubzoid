@@ -629,6 +629,43 @@ function PersonDrawer({
     }
   }
 
+  /** #213: switch an existing account to Google sign-in only, or back to a
+   *  password (which gives a one-time link, shown in the password panel). */
+  async function switchSignIn(next: "google" | "password") {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await request<SignInLink & { needs_link?: boolean }>(path + "/sign-in", { sign_in: next });
+      if (next === "password") {
+        setShownLink(result);
+        setPanel("password");
+        message.success(`${name} signs in with a password again. Send them the link to set it.`);
+      } else if (result.needs_link) {
+        message.warning(`${name} now signs in with Google only. They haven’t linked Google yet, so if `
+          + "they can’t sign in, choose Switch back to password.");
+      } else {
+        message.success(`${name} now signs in with Google only. They were signed out everywhere.`);
+      }
+      info.reload();
+      data.reload();
+      onChanged();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const confirmGoogleOnly = () =>
+    modal.confirm({
+      title: `Switch ${name} to Google sign-in only?`,
+      content: "Their password stops working and they’re signed out everywhere, API keys included. "
+        + `From then on they sign in with Google as ${person?.subject ?? "their email"}. `
+        + "If they can’t sign in, switch them back to a password.",
+      okText: "Switch to Google only",
+      onOk: () => switchSignIn("google"),
+    });
+
   const roleControl = () => {
     if (!manageAccount) return person ? <RoleTag role={roleOf(person)} /> : null;
     if (!info.data)
@@ -671,6 +708,9 @@ function PersonDrawer({
     info.data?.sign_in === "directory" ? "Signs in through your company directory, which manages their password."
     : "Signs in with Google, which manages their password.";
   const passwordReset = info.data?.sign_in !== "directory" && info.data?.sign_in !== "google";
+  // Offered where a new account could be Google-only: Google attaches by email here.
+  const toGoogle = info.data?.sign_in === "password" && !!me.sign_in?.google;
+  const toPassword = info.data?.sign_in === "google";
 
   return (
     <Drawer
@@ -841,6 +881,16 @@ function PersonDrawer({
                     }}
                   >
                     Reset password
+                  </Button>
+                )}
+                {toGoogle && (
+                  <Button disabled={busy} onClick={confirmGoogleOnly}>
+                    Switch to Google sign-in only
+                  </Button>
+                )}
+                {toPassword && (
+                  <Button disabled={busy} onClick={() => void switchSignIn("password")}>
+                    Switch back to password
                   </Button>
                 )}
                 {person.two_step !== false && (

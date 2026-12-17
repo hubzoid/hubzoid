@@ -10,6 +10,7 @@ and a reset get a one-time sign-in link instead (72 hours, single use).
     hubzoid admin create ops@example.com --owner --password
     hubzoid admin create bo@example.com --google-only
     hubzoid admin reset-password ana@example.com
+    hubzoid admin set-sign-in bo@example.com --google-only
     hubzoid admin set-role ana@example.com user
     hubzoid admin list
 """
@@ -272,6 +273,51 @@ def reset_password(
                       "out and the old password no longer works.")
         _print_link(token, expires, hub)
     store_for(hub).audit_event(operator, "account_password_reset", subject=email, hub=ORG)
+
+
+@admin_app.command("set-sign-in")
+def set_sign_in(
+    email: str = typer.Argument(..., help="Their email address."),
+    hub: Path = typer.Argument(Path("."), help=_HUB_HELP),
+    google_only: bool = typer.Option(False, "--google-only", help="Google sign-in only: the password is cleared."),
+    password: bool = typer.Option(False, "--password", help="Password sign-in again: prints a one-time link to set it."),
+) -> None:
+    """Switch an existing account to Google sign-in only, or back to a password.
+
+    --google-only clears the password and ends their sessions and API keys. If
+    they have used the account and never linked Google, they can't sign in with
+    Google: switch them back with --password and send them the link."""
+    from ..access.service import AccessService, Denied
+    from . import users
+
+    if google_only == password:
+        _fail("Choose --google-only or --password.", 2)
+    hub = _prepare(hub)
+    email = _email(email)
+    user = users.store(hub).find_by_email(email)
+    if user is None or user.get("status") == "deleted":
+        _fail(f"No account uses {email}.")
+    try:
+        result = AccessService(hub).switch_sign_in(
+            _operator(), {"subject": email, "owui_id": user["id"]},
+            "google" if google_only else "password")
+    except Denied as exc:
+        _fail(exc.message, 2 if exc.status == 422 else 1)
+    if not result.get("changed"):
+        console.print(f"{email} already signs in with {'Google only' if google_only else 'a password'}.")
+        return
+    if google_only:
+        console.print(f"[green]{email} now signs in with Google only.[/green] Their password was "
+                      "cleared, and their sessions and API keys were signed out.")
+        if result.get("needs_link"):
+            console.print("[yellow]They have used this account and haven't linked Google, so Google "
+                          "won't sign them in yet. If they can't sign in, run "
+                          f"`hubzoid admin set-sign-in {email} --password` and send them the link.[/yellow]")
+        return
+    console.print(f"[green]{email} signs in with a password again.[/green]")
+    link = result.get("link")
+    if link:
+        console.print(f"One-time link to set it (shown once): {link}")
 
 
 @admin_app.command("list")

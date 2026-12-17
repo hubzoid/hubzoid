@@ -1172,6 +1172,52 @@ class AccessService:
         self._audit(actor, "account_password_reset", subject=identity["subject"], hub=ORG)
         return None
 
+    def set_sign_in(self, actor: Actor, subject: str, sign_in: str) -> dict:
+        """Switch how an existing account signs in (organization administrators).
+
+        "google": Google sign-in only, offered where Google attaches to
+        accounts by email for this domain (as for a new Google-only account).
+        The password is cleared and every session and API key ends. An account
+        that has been used must have Google linked to sign in with it, so the
+        result says ``needs_link`` when it hasn't: if the person can't sign in,
+        switch them back. "password": password sign-in again, with a one-time
+        link (``{"link", "expires_at"}``) for them to set it."""
+        if sign_in not in ("google", "password"):
+            raise Denied(422, "invalid_sign_in", "Choose Google sign-in only or password.")
+        return self.switch_sign_in(actor, self._account_target(actor, subject), sign_in)
+
+    def switch_sign_in(self, actor: Actor | str, identity: dict, sign_in: str) -> dict:
+        """`set_sign_in` for a caller already allowed to change the account:
+        an organization administrator (`set_sign_in`) or the operator at the
+        command line (`hubzoid admin set-sign-in`). ``identity`` holds the
+        account's ``subject`` (email) and ``owui_id`` (account id)."""
+        directory = self.accounts()
+        if not callable(getattr(directory, "set_sign_in", None)):
+            raise Denied(409, "unsupported", "This deployment can't change how an account signs in.")
+        account = self._live_account(directory, identity)
+        current = account.get("sign_in")
+        if current == "directory":
+            raise Denied(409, "directory_managed",
+                         "This user signs in through your company directory, which manages "
+                         "their sign-in.")
+        email = identity["subject"]
+        if current == sign_in:
+            return dict(subject=email, sign_in=sign_in, changed=False)
+        if sign_in == "google":
+            self._check_google(email)
+        who = actor.subject if isinstance(actor, Actor) else actor
+        result = self._directory_call(directory.set_sign_in, identity["owui_id"], sign_in,
+                                      created_by=who)
+        self._record_sign_in(email, sign_in)
+        self._audit(actor, "account_sign_in_changed", subject=email, hub=ORG)
+        out = dict(subject=email, sign_in=sign_in, changed=True)
+        if sign_in == "google":
+            out.update(google_linked=bool(result.get("google_linked")),
+                       needs_link=bool(result.get("used")) and not result.get("google_linked"))
+        else:
+            out.update(link=result.get("link"), expires_at=result.get("expires_at"))
+        return out
+
     def _reset_with_link(self, actor: Actor, identity: dict, password: str | None) -> dict:
         if password:
             check_hubzoid_password(password)
