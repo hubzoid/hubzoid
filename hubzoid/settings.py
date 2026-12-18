@@ -94,14 +94,22 @@ Environment variables explicitly supported:
   HUBZOID_SMTP_STARTTLS  Upgrade with STARTTLS. Default: true.
   HUBZOID_SMTP_SSL       Implicit TLS (usually port 465). Default: false.
   HUBZOID_SMTP_TIMEOUT   Seconds per SMTP operation. Default: 30.
+  HUBZOID_EMAIL_DELIVERY smtp (default), ses (Amazon SES with the server's
+                         AWS role, no stored key), mailbox (a connected Gmail
+                         or Microsoft 365 mailbox, OAuth) or preview, which
+                         writes each email to .hubzoid/outbox/ and sends
+                         nothing. See docs/reports-and-email.md.
+  HUBZOID_EMAIL_FROM     The sender for smtp and ses. Default: HUBZOID_SMTP_FROM.
+                         Not used in mailbox mode: the mailbox is the sender.
+  HUBZOID_SES_REGION     The SES region. Default: AWS_REGION.
+  HUBZOID_SES_CONFIGURATION_SET / HUBZOID_SES_IDENTITY_ARN  Optional SES
+                         configuration set, and an identity in another account.
+  HUBZOID_EMAIL_MAILBOX  mailbox mode: the email channel id that sends (hub .env).
   HUBZOID_MCP_TIMEOUT    Seconds one MCP tool call may take, for every MCP
                          server and connector. Default: 30. A server's own
                          client_session_timeout_seconds in .mcp.json wins. On
                          the Claude runtime it is passed as MCP_TOOL_TIMEOUT
                          (ms) only when set, and only if that isn't set.
-  HUBZOID_EMAIL_DELIVERY smtp | preview. preview writes each email to
-                         .hubzoid/outbox/ and reports that nothing was sent.
-                         Default: smtp. See docs/reports-and-email.md.
   MODEL_LABEL            Optional name shown to OpenAI-compatible clients in
                          /v1/models. If blank, derived from AGENTS.md `name`.
   ENABLE_SIGNUP          Public email sign-up. Default: false; administrators

@@ -90,6 +90,17 @@ signed in as the mailbox. Consent for any other mailbox is refused.
 | Gmail | `gmail.readonly` to read. `--mode approve` adds `gmail.send`; `--mode draft` adds `gmail.compose` (which can also send at Google, but Hubzoid still sends only what a person approved). |
 | Microsoft 365 | `offline_access`, `User.Read`, `Mail.ReadWrite` (read and drafts), `Mail.Send`. |
 
+## A mailbox that only sends workflow email
+
+A Gmail or Microsoft 365 channel can also be the sender of the hub's workflow,
+list and alert email (`HUBZOID_EMAIL_DELIVERY=mailbox`, see
+[Sending without a stored password](../reports-and-email.md#sending-without-a-stored-password)).
+For a mailbox that only sends, leave out `workflow` and keep `enabled: false`:
+nothing reads its inbox, and enabling it needs a `workflow` first. Connect it
+in approve mode (`gmail.send`). Each consent records the mailbox, provider,
+OAuth app and token slot it was given for; after any of them changes, sending
+stops until the mailbox is connected again.
+
 ## Import selected Gmail history
 
 New-only polling remains the default. An operator or their trusted local

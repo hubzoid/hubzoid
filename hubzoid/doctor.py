@@ -377,6 +377,132 @@ def _google_merge(deployment_values: dict[str, str]) -> Check | None:
                  "account created in Settings cannot sign in with Google (see docs/auth.md)")
 
 
+# boto3 credential providers whose keys are stored and never rotate on their own.
+_STORED_AWS_KEYS = frozenset({"env", "shared-credentials-file", "config-file", "boto-config"})
+
+
+def _email(hub: Path) -> Check | None:
+    """Email delivery: whether it can send, and for Amazon SES which kind of
+    credential the default chain found (never the key itself)."""
+    from . import email_delivery as ed
+
+    cfg = ed.config()
+    if cfg.mode == "smtp" and not (cfg.host or cfg.sender):
+        return None  # email is not set up; nothing sends it
+    problem = ed.config_problem(cfg) or ed.mailbox_problem(hub, cfg, read_only=True)
+    if problem:
+        return Check("email.delivery", "fail", problem)
+    if cfg.mode == "preview":
+        return Check("email.delivery", "info", "Email is previewed to the outbox; nothing is sent")
+    if cfg.mode == "mailbox":
+        settings = ed._mailbox(hub, cfg, read_only=True)
+        sender = settings.mailbox.strip()
+        state = _channel_state(hub, cfg.mailbox)
+        if state is None:
+            return Check("email.delivery", "info", f"Email is sent from the mailbox {sender} (channel "
+                         f"{cfg.mailbox}) with its OAuth token; its consent could not be read here")
+        try:
+            ed._consent_problem(cfg, settings, state)
+        except ed._NotSent as exc:
+            return Check("email.delivery", "fail", f"Email cannot be sent from the mailbox {sender}: "
+                         f"{exc.detail}")
+        return Check("email.delivery", "ok", f"Email is sent from the mailbox {sender} (channel "
+                     f"{cfg.mailbox}) with its OAuth token")
+    if cfg.mode == "smtp":
+        status = "info" if cfg.password else "ok"
+        return Check("email.delivery", status, f"Email is sent over SMTP via {cfg.host}:{cfg.port}"
+                     + (" with a stored password" if cfg.password else ""),
+                     fix=("On AWS, HUBZOID_EMAIL_DELIVERY=ses sends with the task or instance role "
+                          "instead of an SES SMTP password") if cfg.password and "amazonaws.com" in cfg.host
+                     else None)
+    try:
+        import boto3
+
+        creds = boto3.session.Session().get_credentials()
+    except Exception as exc:  # noqa: BLE001 - a broken profile or credential endpoint
+        return Check("email.delivery", "fail", f"Amazon SES: AWS credentials could not be resolved "
+                     f"({type(exc).__name__})")
+    if creds is None:
+        return Check("email.delivery", "fail", "Amazon SES: no AWS credentials found",
+                     fix="Give the ECS task or EC2 instance a role allowed ses:SendRawEmail")
+    method = getattr(creds, "method", "unknown")
+    detail = {"region": cfg.ses_region, "from": cfg.sender, "credentials": method}
+    if method in _STORED_AWS_KEYS:
+        return Check("email.delivery", "warn", f"Amazon SES in {cfg.ses_region} with stored AWS keys "
+                     f"({method})", detail,
+                     fix="Use the task, instance or pod role instead of access keys")
+    account = _ses_account(cfg)
+    detail["account"] = account
+    if account.get("sending") is False:
+        return Check("email.delivery", "fail", f"Amazon SES in {cfg.ses_region}: sending is paused for "
+                     "this account", detail, fix="Check the account's status in the SES console")
+    sandbox = (" The SES account is in the sandbox: it sends only to verified addresses."
+               if account.get("production") is False else "")
+    unverified = ("" if account.get("checked") else
+                  f" The account's sending status was not checked ({account.get('reason')}).")
+    model = (os.environ.get("MODEL") or "").strip().lower()
+    if (os.environ.get("CLAUDE_CODE_USE_BEDROCK") or "").strip().lower() in ("1", "true", "yes", "on") \
+            or model.startswith("bedrock/"):
+        return Check("email.delivery", "warn", f"Amazon SES in {cfg.ses_region} with {method} credentials, "
+                     "which agent processes on Bedrock share." + sandbox, detail,
+                     fix="Agents on Bedrock keep the role, so they could call SES too: limit the role with "
+                         "ses:FromAddress and ses:Recipients conditions, or send from a separate role")
+    return Check("email.delivery", "warn" if sandbox else "ok",
+                 f"Amazon SES in {cfg.ses_region} as {cfg.sender}, with {method} credentials." + sandbox
+                 + unverified, detail)
+
+
+def _channel_state(hub: Path, cid: str) -> dict | None:
+    """A channel's stored state (its consent), read without writing anything;
+    None when the store or the row is not there."""
+    import json
+
+    from sqlalchemy import create_engine, inspect, text
+
+    from . import db
+
+    try:
+        url = db.operational_url(hub)
+        if _sqlite_missing(url):
+            return None
+        engine = create_engine(db.sqlalchemy_url(url))
+        try:
+            if not inspect(engine).has_table("hz_channel_connections"):
+                return None
+            with engine.connect() as c:
+                row = c.execute(text("SELECT state_json FROM hz_channel_connections WHERE id=:i"),
+                                {"i": cid}).fetchone()
+        finally:
+            engine.dispose()
+    except Exception:  # noqa: BLE001 - reported by the store checks
+        return None
+    if row is None:
+        return {}
+    raw = row[0]
+    try:
+        return (json.loads(raw) if isinstance(raw, str) else raw) or {}
+    except ValueError:
+        return None
+
+
+def _ses_account(cfg) -> dict:
+    """SES GetAccount: whether this account may send, and whether it is in
+    the sandbox. A role without ses:GetAccount, or no network, leaves it unchecked."""
+    try:
+        import boto3
+        from botocore.config import Config
+
+        client = boto3.session.Session().client(
+            "sesv2", region_name=cfg.ses_region,
+            config=Config(retries={"total_max_attempts": 1}, connect_timeout=3, read_timeout=5))
+        resp = client.get_account()
+    except Exception as exc:  # noqa: BLE001
+        code = getattr(exc, "response", {}).get("Error", {}).get("Code") if hasattr(exc, "response") else None
+        return {"checked": False, "reason": code or type(exc).__name__}
+    return {"checked": True, "sending": bool(resp.get("SendingEnabled", True)),
+            "production": bool(resp.get("ProductionAccessEnabled", True))}
+
+
 def _versions() -> Check:
     from importlib.metadata import PackageNotFoundError, version
 
@@ -1287,6 +1413,9 @@ def run(hub: Path, *, fetch_secrets: bool = True) -> list[Check]:
             checks.append(google)
         checks.append(_exposure())
         checks.append(_usage_telemetry(hub))
+        email = _email(hub)
+        if email is not None:
+            checks.append(email)
         for optional in (_legacy_management_flag(), _mcp_access_group()):
             if optional:
                 checks.append(optional)

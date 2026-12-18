@@ -110,7 +110,8 @@ async def send(hub_dir, row):
     if 'unconfigured' in target:
         raise ValueError('No alert destination configured')
     if 'email' in target:
-        await asyncio.to_thread(_email, hub_dir, row, target['email'], payload)
+        await asyncio.to_thread(_email, hub_dir, row, target['email'], payload,
+                                edge=payload['kind'] in ENGINE_KINDS)
         return
     key = 'slack' if 'slack' in target else 'webhook'
     ref = target.get(key, '')
@@ -133,14 +134,24 @@ async def send(hub_dir, row):
             response.raise_for_status()
 
 
-def _email(hub_dir, row, recipient, payload):
+class FinalDelivery(ValueError):
+    """An alert email that must not be sent again: the mail service refused it,
+    or may already have taken it. Its alert ends failed, with this reason."""
+
+
+def _email(hub_dir, row, recipient, payload, *, edge=False):
     from .. import email_delivery
     from email.message import EmailMessage
-    import smtplib
     cfg = email_delivery.config()
-    problem = email_delivery.config_problem(cfg) or email_delivery.recipient_problem(recipient)
+    if edge and cfg.mode == 'mailbox':
+        # Engine alerts go from the edge, which does not read hub secrets.
+        raise ValueError('Engine alerts cannot use mailbox delivery: set HUBZOID_EMAIL_DELIVERY to ses or smtp '
+                         'for the deployment')
+    problem = (email_delivery.config_problem(cfg) or email_delivery.mailbox_problem(hub_dir, cfg)
+               or email_delivery.recipient_problem(recipient))
     if problem:
         raise ValueError(problem)
+    cfg = email_delivery.sending_config(hub_dir, cfg)
     msg = EmailMessage()
     msg['From'],msg['To'] = cfg.sender,recipient
     from ..ui.branding_store import brand_name
@@ -156,14 +167,48 @@ def _email(hub_dir, row, recipient, payload):
         with os.fdopen(fd,'wb') as stream:
             stream.write(msg.as_bytes())
     else:
-        email_delivery._smtp_send(cfg,msg,recipient,lambda:None,None)
+        try:
+            email_delivery._send(cfg,msg,recipient,lambda:_handing_over(hub_dir,row),hub_dir=hub_dir,
+                                 delivery_id=row['id'])
+        except email_delivery._LostClaim:
+            raise FinalDelivery('Not sent from here: recovery handed this alert to another attempt') from None
+        except email_delivery._NotSent as exc:
+            if exc.permanent:
+                raise FinalDelivery(f'Not sent: {email_delivery._clean(exc.detail, cfg)}') from None
+            raise ValueError(f'Not sent yet: {email_delivery._clean(exc.detail, cfg)}') from None
+        except email_delivery._Rejected as exc:
+            raise FinalDelivery(f'Refused: {email_delivery._clean(exc.detail, cfg)}') from None
+        except email_delivery._Ambiguous as exc:
+            raise FinalDelivery(f'Unknown whether it was sent, so it is not sent again: '
+                                f'{email_delivery._clean(exc.detail, cfg)}') from None
+
+
+# Set on a claimed alert just before its email goes to the mail service.
+HANDED_OVER = 'Email handed to the mail service'
+
+
+def _handing_over(hub_dir, row):
+    """Record that this attempt's email is about to go out. Only while this
+    worker's claim holds: once recovery took it back, nothing is sent."""
+    with events._engine(hub_dir).begin() as conn:
+        moved = conn.execute(text("UPDATE hz_workflow_alerts SET error=:e WHERE id=:i AND state='sending' AND attempt=:a"),
+            {'e':HANDED_OVER, 'i':row['id'], 'a':row['attempt']+1}).rowcount
+    if moved != 1:
+        from .. import email_delivery
+        raise email_delivery._LostClaim(row['id'])
 
 
 def recover_deliveries(hub_dir):
     # A killed sender cannot retain its claim forever. The fixed receiver key
-    # handles an ambiguous send before the process died (at-least-once).
+    # handles an ambiguous send before the process died (at-least-once). An
+    # email handed to the mail service may already have gone, so that alert
+    # ends failed and is not sent again; one interrupted before then is retried.
+    # One statement and one clock reading decide every row.
     with events._engine(hub_dir).begin() as conn:
-        conn.execute(text("UPDATE hz_workflow_alerts SET state=CASE WHEN attempt>=5 THEN 'failed' ELSE 'pending' END,error='Delivery interrupted' WHERE state='sending' AND due<=:n"), {'n':time.time()})
+        conn.execute(text("UPDATE hz_workflow_alerts SET "
+            "state=CASE WHEN error=:h THEN 'failed' WHEN attempt>=5 THEN 'failed' ELSE 'pending' END,"
+            "error=CASE WHEN error=:h THEN 'Delivery interrupted; the email may have been sent, so it is not sent again' "
+            "ELSE 'Delivery interrupted' END WHERE state='sending' AND due<=:n"), {'n':time.time(), 'h':HANDED_OVER})
 
 
 def _claim(hub_dir, aid, prior):
@@ -189,7 +234,7 @@ async def deliver(hub_dir, aid, *, sender=None):
     try:
         await (sender or send)(hub_dir, row)
     except Exception as exc:
-        state = 'failed' if attempt >= 5 else 'pending'
+        state = 'failed' if attempt >= 5 or isinstance(exc, FinalDelivery) else 'pending'
         # A ValueError here is our own configuration problem with a plain reason
         # ("No alert destination configured"). Other errors can carry a webhook
         # URL, so only their type is kept.

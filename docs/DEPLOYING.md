@@ -195,8 +195,8 @@ reaches.
   (never a value) in `deployment.json` as `deployment_secret`.
 - **Bridges** take only these keys from the deployment secret:
   `HUBZOID_ADMIN_EMAIL`, `HUBZOID_ADMIN_PASSWORD`, `HUBZOID_SECRET_KEY`,
-  `HUBZOID_WORKFLOW_USER`, the `HUBZOID_SMTP_*` and `HUBZOID_EMAIL_DELIVERY`
-  settings, `HUBZOID_ARTIFACT_LINK_DAYS`, `HUBZOID_ARTIFACT_ALLOW_ORIGINS`,
+  `HUBZOID_WORKFLOW_USER`, the `HUBZOID_SMTP_*`, `HUBZOID_EMAIL_DELIVERY`,
+  `HUBZOID_EMAIL_FROM` and `HUBZOID_SES_*` settings, `HUBZOID_ARTIFACT_LINK_DAYS`, `HUBZOID_ARTIFACT_ALLOW_ORIGINS`,
   every `OAUTH_*_ENCRYPTION_KEY`, `DATABASE_URL`, `DATABASE_SCHEMA`,
   `HUBZOID_OPERATIONAL_DB`, `HUBZOID_PUBLIC_URL`, `HUBZOID_OTEL_ENDPOINT` and
   `OTEL_*`. `hubzoid run` names the other keys at start (they stay with the

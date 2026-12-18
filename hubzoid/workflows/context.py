@@ -411,7 +411,7 @@ class Hub:
         """Email the run's own account with optional links to artifacts it
         published. `email_list="leads"` instead emails each address of that list
         in workflows/settings.yaml, from a team run only. Returns the delivery result;
-        by default raises `EmailError` unless the SMTP server accepted it or it
+        by default raises `EmailError` unless the mail service accepted it or it
         was written to the preview outbox. Checkpointed as a step: a recovered
         run never sends an accepted message twice, and an interrupted send is
         reported as ambiguous rather than repeated. ``body_format="markdown"``
