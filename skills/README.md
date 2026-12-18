@@ -32,8 +32,9 @@ in [`docs/`](../docs/README.md) instead of repeating them.
 
 ## For contributors to Hubzoid
 
-- **[`propose-change.md`](propose-change.md)**. Turn an idea into a short
-  `proposals/` document and open the PR.
+- **[`propose-change.md`](propose-change.md)**. Write the short proposal for a
+  bigger change and open the PR: a draft PR with the proposal on top of the
+  code, or a `proposals/` file alone when agreement comes before any code.
 - **[`implement-proposal.md`](implement-proposal.md)**. Turn an agreed proposal
   into a plan, get it approved, then build and test it.
 

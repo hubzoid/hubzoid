@@ -1,15 +1,26 @@
 ---
 name: propose-change
-description: Turn an idea for changing Hubzoid into a short proposals/ document and open the PR. Use when someone wants a non-trivial change and there is no proposal yet, or hands you a draft to file.
+description: Write the short proposal for a bigger or design-level Hubzoid change, then open the PR: a draft PR with the proposal on top of the code when there is code, or a proposals/ file alone when the person wants agreement before any code. Use when someone wants a bigger change and there is no proposal yet, or hands you a draft to file.
 ---
 
 # propose-change
 
-Turn an idea into a `proposals/` document and open a PR. Keep it light.
+Write a short proposal for a change and open the PR. Keep it light.
 
-For a **small, obvious** fix (typo, doc, a clearly-scoped bug with a test) there
-is no proposal — just make the change and open a PR with `git commit -s`. This
-skill is for anything bigger.
+## 0. Pick the lane
+
+See the three lanes in [`CONTRIBUTING.md`](../CONTRIBUTING.md):
+
+- **Small fix or clear feature** (typo, doc, a scoped bug with a test, a feature
+  that follows an existing pattern). No proposal. Make the change and open a PR
+  with `git commit -s`. This skill stops here.
+- **Bigger or design-level change, and there is code**, even rough or half done.
+  The proposal goes at the top of the description of one **draft** PR, with the
+  code below it. Do the interview, then open the draft PR in step 4.
+- **The person wants agreement before anyone writes code.** The proposal is a
+  `proposals/` file and the PR holds only that file.
+
+If the person has working code, never hold it back to send a proposal alone.
 
 ## 1. Interview — one question at a time
 
@@ -28,9 +39,17 @@ not.
 
 ## 2. Write it
 
-Copy `proposals/TEMPLATE.md` to `proposals/YYYY-MM-DD-<slug>.md` (today's date;
-slug from the title, lowercased and hyphenated). Write their meaning, not an
-embellished version. Show them the full path before writing.
+For a draft PR, write the proposal as the top of the PR description, under a
+`## Proposal` heading (the PR template has one): a few lines each for the
+problem, what should happen, scope and non-goals, and open questions. Add it as
+a `proposals/` file in the same PR too only if the reasoning is worth keeping
+after the PR merges.
+
+For a proposal alone, copy `proposals/TEMPLATE.md` to
+`proposals/YYYY-MM-DD-<slug>.md` (today's date; slug from the title, lowercased
+and hyphenated). Show them the full path before writing.
+
+Either way, write their meaning, not an embellished version.
 
 Keep the house style: short sentences, concrete nouns, lead with the answer, no
 marketing tone.
@@ -45,7 +64,22 @@ with the gaps named.
 
 ## 4. Open the PR — ask first
 
-Opening a PR is outward-facing. Ask, then:
+Opening a PR is outward-facing. Ask, then open the one that fits the lane.
+
+A draft PR with the code (the proposal is the top of the body):
+
+```
+git checkout -b <area>/<slug>
+git add <the work>
+git commit -s -m "<area>: <what it does>"
+git push -u origin <area>/<slug>
+gh pr create --draft --title "<area>: <what it does>" --body-file <pr-body.md>
+```
+
+Tell them to mark it ready for review once the design is agreed and the code and
+tests are finished.
+
+A proposal alone:
 
 ```
 git checkout -b proposal/<slug>
@@ -62,9 +96,13 @@ Only the one file. The document is the PR body.
 - Write a proposal for someone who hasn't been interviewed.
 - Fill a section from your own knowledge instead of asking.
 - Open a PR without asking.
-- Turn a small obvious fix into a proposal — just send the fix.
+- Turn a small fix or a clear feature into a proposal — just send the change.
+- Send a proposal alone when the person already has code. It goes in a draft PR
+  with the code.
 
-## After it merges
+## After it's agreed
 
-Nothing watches `main`. A person runs `implement-proposal` against the merged
-document when they want it built. Tell them that's the next step.
+For a draft PR, the code is already there: finish it on the same branch and mark
+the PR ready for review. For a proposal alone, nothing watches `main` once it
+merges. A person runs `implement-proposal` against the merged document when they
+want it built. Tell them that's the next step.

@@ -3,6 +3,6 @@ contact_links:
   - name: 💡 Idea, question, or feature request
     url: https://github.com/hubzoid/hubzoid/discussions
     about: Start in Discussions. It's the front door for anything that isn't a confirmed bug.
-  - name: 📝 Propose a non-trivial change
-    url: https://github.com/hubzoid/hubzoid/blob/main/proposals/README.md
-    about: Write the intent as text in proposals/, not a big code PR.
+  - name: 📝 Propose a bigger change
+    url: https://github.com/hubzoid/hubzoid/blob/main/CONTRIBUTING.md#2-bigger-or-design-level-changes-one-draft-pr-proposal-on-top-code-below
+    about: Open one draft PR with a short proposal on top and your code below, or a proposals/ file alone if you want agreement before any code.
