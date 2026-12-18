@@ -7,7 +7,9 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [2.2.5]
 
-Getting-started and sign-in fixes since 2.2.4. Commands run on a folder that
+Getting-started and sign-in fixes since 2.2.4. A file sent in Slack or another
+channel reaches the agent again, instead of the message never being answered.
+Commands run on a folder that
 isn't a hub say so with the fix, the builder skill and the website's setup
 prompt get one answer before asking about the person's own agent, an
 administrator can switch an existing account to Google sign-in only, hosted
@@ -59,6 +61,13 @@ reference. No database change.
 
 ### Fixed
 
+- **A file sent in Slack or another channel reaches the agent again**
+  ([#216](https://github.com/hubzoid/hubzoid/pull/216)). A channel message
+  with a file attached was never answered: storing the file failed on every
+  try, so the delivery was routed again and the file downloaded again without
+  end. The file is now attached to the message the agent reads. If a file
+  can't be stored, the agent gets the message with a note that the file wasn't
+  added, instead of the message waiting forever.
 - **`hubzoid test`, `eval run` and `schedule run` on a folder that isn't a hub**
   say so with doctor's fix (`hubzoid init my-hub`), instead of a traceback or
   "no eval cases". `hubzoid test` on a Claude Code hub with no Claude Code stops
