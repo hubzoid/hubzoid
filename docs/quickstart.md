@@ -1,44 +1,67 @@
 # Quickstart
 
-**Setting this up for someone with Claude Code or Codex?** Follow this page
-with them. Use a new folder and a Python 3.11 or 3.12 virtual environment.
-Help them choose an available runtime, and never ask them to paste a secret,
-token or API key into chat: show the command for them to run themselves. Run
-the starter and show one answer from its house rules. Then help them turn it
-into an agent for one task, using material they choose, and show each file
-change before you make it. Your conversation with them is not saved into the
-hub. Only the files are.
+Three steps: install, create the starter hub, run it and ask it a question.
+You need Python 3.11 or 3.12 and Claude Code signed in on this machine
+(check with `claude auth status`, and run `claude auth login` if it says you
+are signed out). Codex or a model API key also work, see [providers](providers.md).
 
-Start with Python 3.11 or 3.12 in a virtual environment. With
-[uv](https://docs.astral.sh/uv/):
+**Setting this up for someone with Claude Code or Codex?** Get them one answer
+from the starter first and ask your questions after it. Follow the three steps
+below in a new folder. Start `hubzoid run` in the background, give them the
+address it prints and ask them to type the sample question there. Run
+`hubzoid doctor my-hub` only when a step fails, once, and do what its `Fix:`
+line says. If the same check fails twice, stop and tell them. Never ask them
+to paste a secret, token or API key into chat: show the command for them to
+run themselves. Then help them replace the sample with their own task and
+material, showing each file change before you make it. Your conversation with
+them is not saved into the hub. Only the files are.
+
+**1. Install.** With [uv](https://docs.astral.sh/uv/) (Mac, Linux and
+Windows):
 
 ```bash
-uv venv --python 3.12
-source .venv/bin/activate
-uv pip install hubzoid
-hubzoid init my-hub
-hubzoid run my-hub
+uv tool install --python 3.12 hubzoid
 ```
 
-Or with pip:
+If `hubzoid` is not found afterwards, run `uv tool update-shell` and open a new
+terminal.
+
+Without uv, use a virtual environment. Mac or Linux:
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install hubzoid
-hubzoid init my-hub
-hubzoid run my-hub
 ```
 
-On Windows PowerShell, use Python 3.12. Calling the virtual environment's
-Python directly avoids activation-policy changes:
+Windows PowerShell. Calling the virtual environment's Python directly avoids
+activation-policy changes, so put `.\.venv\Scripts\python -m` in front of
+each `hubzoid` command below:
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python -m pip install hubzoid
-.\.venv\Scripts\python -m hubzoid init my-hub
-.\.venv\Scripts\python -m hubzoid run my-hub
 ```
+
+**2. Create the starter hub.**
+
+```bash
+hubzoid init my-hub
+```
+
+**3. Run it and ask.**
+
+```bash
+hubzoid run my-hub
+```
+
+The web app opens at http://127.0.0.1:3080. Ask:
+
+> A customer wants a refund 40 days after delivery. What can we offer?
+
+The agent answers from `knowledge/house-rules.md` and names the file. That is
+your first answer. If a step stopped with an error instead, run
+`hubzoid doctor my-hub`: each failed line has a `Fix:` with the next step.
 
 `pip install hubzoid` installs the Hubzoid web app and the Python runtime
 adapters. Open WebUI is not part of Hubzoid 2.0 (see [upgrading](UPGRADING.md#upgrading-to-20-open-webui-removed)).
@@ -129,7 +152,6 @@ hub root, so choose that boundary deliberately.
 cd existing-project
 # Create AGENTS.md with the hub agent's purpose and instructions.
 python -c 'from pathlib import Path; import secrets; p = Path(".env"); p.touch(mode=0o600, exist_ok=False); p.write_text("MODEL=claude-local\nBRIDGE_API_KEYS=" + secrets.token_urlsafe(32) + "\n")'
-hubzoid doctor .
 hubzoid run .
 ```
 
