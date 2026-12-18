@@ -656,8 +656,7 @@ def _route_chat(hub_dir: Path, conn, row: dict, thread: dict, event: InboundEven
         mine = _open_conversation(hub_dir, conn, thread, actor, chat)
     content = _content(conn, event, person, chat, mine, first=first)
     branch = thread_branch(engine, mine, actor.id)
-    out, plan = engine.enqueue(mine, actor, {"content": content, "lane": "queue", "branch_id": branch},
-                               key=f"channel:{row['id']}")
+    out, plan = _enqueue(conn, engine, mine, actor, content, branch, key=f"channel:{row['id']}")
     _record_origin(hub_dir, conn, event, mine, person.email, first=first)
     body = out.body if isinstance(out.body, dict) else {}
     _finish(hub_dir, row["id"], "routed", None, target="chat", conversation_id=mine, account=person.email,
@@ -824,6 +823,45 @@ def _content(conn, event: InboundEvent, person, chat, conversation_id: str, *, f
     if notes:
         parts[0]["text"] += "\n\n" + "\n".join(notes)
     return parts
+
+
+def _error_status(exc: Exception) -> int | None:
+    status = getattr(exc, "status", None) or getattr(exc, "status_code", None)
+    try:
+        return int(status) if status is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _error_message(exc: Exception) -> str:
+    detail = getattr(exc, "detail", None)
+    if isinstance(detail, dict) and detail.get("message"):
+        return str(detail["message"])
+    return str(getattr(exc, "message", "") or "it was refused")
+
+
+def _enqueue(conn, engine, conversation_id: str, actor, content: list[dict], branch, *, key: str):
+    """Queue the channel message. When the chat refuses its files for good (a
+    storage allowance, too many files, a type it can't take), the message goes
+    on without them and with a note, instead of the delivery being routed again
+    and the files downloaded again without end. A refusal that can pass (busy,
+    queue full, storage down) still sends the delivery back for the next pass."""
+    body = {"content": content, "lane": "queue", "branch_id": branch}
+    try:
+        return engine.enqueue(conversation_id, actor, body, key=key)
+    except Exception as exc:
+        status = _error_status(exc)
+        files = [p for p in content if p.get("type") == "file"]
+        if not files or status is None or not 400 <= status < 500 or status in (408, 409, 425, 429):
+            raise
+        log.warning("channel %s: the chat refused this message's attachments (%s): sending it without them",
+                    conn.id, status)
+        kept = [dict(p) for p in content if p.get("type") != "file"]
+        if not kept or kept[0].get("type") != "text":
+            kept.insert(0, {"type": "text", "text": ""})
+        note = f"({len(files)} attachment{'s' if len(files) != 1 else ''} not added: {_error_message(exc)})"
+        kept[0]["text"] = (kept[0]["text"] + "\n\n" + note).strip()
+        return engine.enqueue(conversation_id, actor, {**body, "content": kept}, key=key + ":no-files")
 
 
 def _ingest_file(conn, event: InboundEvent, ref: dict, person, chat, conversation_id: str) -> str:

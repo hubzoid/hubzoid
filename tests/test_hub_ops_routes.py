@@ -199,6 +199,30 @@ def test_an_eval_run_starts_runs_once_at_a_time_and_saves_its_results(hub, fake_
         assert again.status_code == 202
 
 
+def test_an_eval_run_is_running_work_for_a_stop_and_none_starts_during_one(hub, fake_model, monkeypatch):
+    """Codex round 5: an API eval counts as running work, so a stop or reload
+    drains it before the process ends, and a draining hub starts none."""
+    from fastapi import FastAPI
+
+    from hubzoid import drain
+    from hubzoid.server import _InFlight
+
+    inflight = _InFlight()
+    app = FastAPI()
+    ops_routes.mount(app, hub, inflight=inflight)
+    with f.client_for(app, APP) as tc:
+        fake_model.clear()
+        run = tc.post("/api/hubs/desk/evals/runs", json={}, headers=SAME).json()
+        assert inflight.busy()
+        fake_model.set()
+        _wait(tc, f"/api/hubs/desk/evals/runs/{run['run_id']}")
+        assert not inflight.busy()
+        monkeypatch.setattr(drain, "_since", 1.0)
+        r = tc.post("/api/hubs/desk/evals/runs", json={}, headers=SAME)
+        assert r.status_code == 503 and r.json()["detail"]["code"] == "draining"
+        assert not inflight.busy()
+
+
 def test_an_eval_run_names_bad_input(hub):
     tc = client(hub)
     r = tc.post("/api/hubs/desk/evals/runs", json={"cases": ["nope"]}, headers=SAME)

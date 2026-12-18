@@ -439,7 +439,7 @@ def test_google_only_is_never_set_without_its_enforcement(hub, owner, monkeypatc
         assert users.find_by_email(hub, "fi@example.com") is None  # never created
     assert service.set_sign_in(actor(), "ed@example.com", "google")["changed"]
     ed = users.find_by_email(hub, "ed@example.com")
-    assert store_for(hub).metadata(GOOGLE_ONLY_PREFIX + ed["id"]) is True and oidc.google_only(hub, ed)
+    assert store_for(hub).metadata(GOOGLE_ONLY_PREFIX + ed["id"]) is not None and oidc.google_only(hub, ed)
     service.create_account(actor(), email="fi@example.com", name="Fi", grants=[], sign_in="google")
     assert oidc.google_only(hub, users.find_by_email(hub, "fi@example.com"))
     with monkeypatch.context() as m:
@@ -449,6 +449,36 @@ def test_google_only_is_never_set_without_its_enforcement(hub, owner, monkeypatc
         assert exc.value.code == "unavailable"
     service.set_sign_in(actor(), "ed@example.com", "password")
     assert store_for(hub).metadata(GOOGLE_ONLY_PREFIX + ed["id"]) is None
+
+def test_a_switch_to_google_only_during_a_switch_to_password_stays_enforced(hub, owner, monkeypatch):
+    """Codex round 5: two administrators switching one account in opposite
+    directions. The password switch finishes its directory call, then the
+    Google-only switch records its marker and turns passwords off; the
+    password switch must not then remove that newer marker."""
+    from hubzoid.access.service import GOOGLE_ONLY_PREFIX
+    from hubzoid.auth import oidc
+
+    service = AccessService(hub)
+    _google(monkeypatch)
+    service.create_account(actor(), email="ed@example.com", name="Ed", grants=[])
+    service.set_sign_in(actor(), "ed@example.com", "google")
+    ed = users.find_by_email(hub, "ed@example.com")
+    real = service._directory_call
+
+    def interleaved(fn, account_id, sign_in, **kw):
+        out = real(fn, account_id, sign_in, **kw)
+        if sign_in == "password":                     # the other administrator, now
+            service._enforce_google_only(account_id)
+            real(fn, account_id, "google", **kw)
+        return out
+
+    monkeypatch.setattr(service, "_directory_call", interleaved)
+    service.set_sign_in(actor(), "ed@example.com", "password")
+    ed = users.get(hub, ed["id"])
+    assert not ed["password_enabled"]
+    assert store_for(hub).metadata(GOOGLE_ONLY_PREFIX + ed["id"]) is not None
+    assert oidc.google_only(hub, ed)
+
 
 def test_approve_role_and_delete(hub, owner):
     service = AccessService(hub)

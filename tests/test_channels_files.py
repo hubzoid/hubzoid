@@ -76,3 +76,49 @@ def test_a_file_that_cannot_be_stored_keeps_the_message_and_says_so(client, monk
     assert len(parts) == 1
     assert parts[0]["text"].startswith("hello")
     assert "orders.csv was not added: it could not be stored" in parts[0]["text"]
+
+
+def test_files_the_chat_refuses_for_good_send_the_message_without_them(client, monkeypatch):
+    # Codex round 5: a refusal at attach time (here, too many files for one
+    # message) used to send the delivery back for another pass, downloading
+    # the files again without end. The message now goes on with a note.
+    from hubzoid.chat import routes as chat_routes
+
+    monkeypatch.setattr(chat_routes, "_max_files", lambda: 1)
+    chat = client.app.state.chat
+    person = PEOPLE["ana"]
+    actor = chat.engine.actor(person)
+    cid, branch = new_conv(client, {**ORIGIN, "X-Test-User": "ana"})
+    conn = _channel(lambda conn, event, ref: (ref["name"], "text/csv", b"id\n1\n"))
+    event = SimpleNamespace(text="two files", files=[{"name": "a.csv"}, {"name": "b.csv"}])
+    parts = router._content(conn, event, person, chat, cid)
+    assert [p["type"] for p in parts] == ["text", "file", "file"]
+
+    sent = []
+    real = chat.engine.enqueue
+    monkeypatch.setattr(chat.engine, "enqueue", lambda c, a, body, key: (sent.append(body), real(c, a, body, key=key))[1])
+    out, _plan = router._enqueue(conn, chat.engine, cid, actor, parts, branch["id"], key="channel:d2")
+    assert out.status < 300, out.body
+    content = sent[-1]["content"]
+    assert [p["type"] for p in content] == ["text"]
+    assert content[0]["text"].startswith("two files\n\n(2 attachments not added: Attach at most 1 files")
+    # The same delivery routed again replays the message, never a second copy.
+    again, _ = router._enqueue(conn, chat.engine, cid, actor, parts, branch["id"], key="channel:d2")
+    assert again.replayed
+
+
+def test_a_passing_refusal_still_sends_the_delivery_back(client, monkeypatch):
+    chat = client.app.state.chat
+    person = PEOPLE["ana"]
+    actor = chat.engine.actor(person)
+    cid, branch = new_conv(client, {**ORIGIN, "X-Test-User": "ana"})
+    parts = [{"type": "text", "text": "hi"}, {"type": "file", "file_id": "f1"}]
+
+    def busy(*a, **k):
+        from hubzoid.chat import graph
+        raise graph.GraphError(429, "queue_full", "full", retry_after=5)
+
+    monkeypatch.setattr(chat.engine, "enqueue", busy)
+    with pytest.raises(Exception) as err:
+        router._enqueue(SimpleNamespace(id="slack-main"), chat.engine, cid, actor, parts, branch["id"], key="k")
+    assert getattr(err.value, "status", None) == 429

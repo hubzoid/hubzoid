@@ -118,7 +118,7 @@ def test_create_google_only(hub, monkeypatch):
     from hubzoid.auth import oidc
 
     g2 = users.find_by_email(hub, "g2@example.com")
-    assert store_for(hub).metadata(GOOGLE_ONLY_PREFIX + g2["id"]) is True
+    assert store_for(hub).metadata(GOOGLE_ONLY_PREFIX + g2["id"]) is not None
     assert store_for(hub).metadata(SIGN_IN_PREFIX + "g2@example.com") == "google"
     assert oidc.google_only(hub, g2)
     run("create", "p@example.com", str(hub))

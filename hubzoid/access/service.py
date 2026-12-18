@@ -137,6 +137,14 @@ SIGN_IN_PREFIX = "sign_in:"
 #: reused, and written before the account is created or switched, so the
 #: restriction never lags the account. `sign_in:<email>` is only what People shows.
 GOOGLE_ONLY_PREFIX = "google_only:"
+
+
+def google_only_token() -> str:
+    """The value saved under `GOOGLE_ONLY_PREFIX`: any value means Google
+    sign-in only (`auth.oidc.google_only`); each save gets its own."""
+    import uuid
+
+    return uuid.uuid4().hex
 DELETED_PREFIX = "account_deleted:"
 ROLES = ("user", "admin")
 
@@ -1070,18 +1078,32 @@ class AccessService:
         that then fails leaves nothing to undo. Refuses with 503 when it can't
         be saved: nothing has changed then."""
         try:
-            self.store.set_metadata(GOOGLE_ONLY_PREFIX + str(account_id), True)
+            # A fresh value each time, so a switch back to password removes
+            # only the record it saw (`_lift_google_only`), never one a
+            # concurrent switch to Google only has just written.
+            self.store.set_metadata(GOOGLE_ONLY_PREFIX + str(account_id), google_only_token())
         except Exception:  # noqa: BLE001
             log.error("account sign-in: Google sign-in only could not be recorded")
             raise Denied(503, "unavailable",
                          "How this account signs in could not be saved, so nothing was changed. "
                          "Try again.")
 
-    def _lift_google_only(self, account_id: str) -> None:
-        """Back on password sign-in: the record goes (best effort, since a
-        password account ignores it)."""
+    def _google_only_record(self, account_id: str):
         try:
-            self.store.clear_metadata(GOOGLE_ONLY_PREFIX + str(account_id))
+            return self.store.metadata(GOOGLE_ONLY_PREFIX + str(account_id))
+        except Exception:  # noqa: BLE001 - then nothing is lifted, which restricts nothing more
+            log.warning("account sign-in: the Google sign-in only record could not be read")
+            return None
+
+    def _lift_google_only(self, account_id: str, seen) -> None:
+        """Back on password sign-in: the record read before the switch goes,
+        and only if it is still that record (best effort, since a password
+        account ignores it). A switch to Google only that ran meanwhile wrote
+        a new record and turned passwords off: its record stays."""
+        if seen is None:
+            return
+        try:
+            self.store.clear_metadata(GOOGLE_ONLY_PREFIX + str(account_id), only_if=seen)
         except Exception:  # noqa: BLE001
             log.warning("account sign-in: the Google sign-in only record could not be cleared")
 
@@ -1253,14 +1275,17 @@ class AccessService:
                          "Password sign-in is turned off on this deployment (ENABLE_LOGIN_FORM or "
                          "ENABLE_PASSWORD_AUTH), so a password link would not work. Turn it on first.")
         who = actor.subject if isinstance(actor, Actor) else actor
+        seen = None
         if sign_in == "google":
             # Recorded first, so the switch never stands without its
             # enforcement, whatever happens to the switch itself.
             self._enforce_google_only(identity["owui_id"])
+        else:
+            seen = self._google_only_record(identity["owui_id"])
         result = self._directory_call(directory.set_sign_in, identity["owui_id"], sign_in,
                                       created_by=who)
         if sign_in == "password":
-            self._lift_google_only(identity["owui_id"])
+            self._lift_google_only(identity["owui_id"], seen)
         self._record_sign_in(email, sign_in)
         self._audit(actor, "account_sign_in_changed", subject=email, hub=ORG)
         out = dict(subject=email, sign_in=sign_in, changed=True)

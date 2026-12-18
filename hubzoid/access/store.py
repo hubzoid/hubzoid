@@ -39,6 +39,8 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
+_UNSET = object()  # clear_metadata: no expected value
+
 from ..read_once import per_request
 from . import db_tables
 from .identity import normalize
@@ -1339,9 +1341,19 @@ class GrantStore:
     def clear_schedule_hold(self) -> None:
         self.clear_metadata(self.HOLD_KEY)
 
-    def clear_metadata(self, key: str) -> None:
+    def clear_metadata(self, key: str, *, only_if=_UNSET) -> bool:
+        """Delete a metadata value. With ``only_if``, only while it still
+        holds that value (compare and delete, in one statement). Returns
+        whether a row was deleted."""
+        import json
+
         with self._engine.begin() as c:
-            c.execute(text("DELETE FROM hz_meta WHERE k=:k"), {"k": key})
+            if only_if is _UNSET:
+                res = c.execute(text("DELETE FROM hz_meta WHERE k=:k"), {"k": key})
+            else:
+                res = c.execute(text("DELETE FROM hz_meta WHERE k=:k AND v=:v"),
+                                {"k": key, "v": json.dumps(only_if)})
+            return bool(res.rowcount)
 
     def metadata(self, key: str, default=None):
         import json

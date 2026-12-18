@@ -32,6 +32,8 @@ reference. No database change.
   set, another provider can't sign the account in or be linked to it. The
   setting belongs to the account id, not the email, is saved before the
   account is created or switched, and a sign-in that can't read it is refused.
+  A switch back to password never removes the setting saved by a switch to
+  Google only made at the same time.
   `hubzoid admin create --google-only` records it too. An account made Google
   only before 2.2.5 is restricted once it is switched again.
 - **Run a hub over the API.** Four routes for a program or an AI agent with no
@@ -41,7 +43,8 @@ reference. No database change.
   hub_has_problems` with the problems, otherwise `202` and a drained restart),
   `GET .../logs?lines=` (organization administrators only, redacted) and
   `POST .../evals/runs` with `GET .../evals/runs/{run_id}` (one run at a time,
-  recorded with the new eval trigger `api`). Reloads, log reads and eval runs
+  recorded with the new eval trigger `api`; a stop or reload waits for a
+  running one, and none starts while the hub is stopping). Reloads, log reads and eval runs
   are recorded in the access audit as `hub_reload`, `hub_logs_read` and
   `eval_run`. Writes need an API key with `manage`.
 - **The routes behind Settings are in the API reference**, as beta: hub
@@ -66,7 +69,8 @@ reference. No database change.
   with a file attached was never answered: storing the file failed on every
   try, so the delivery was routed again and the file downloaded again without
   end. The file is now attached to the message the agent reads. If a file
-  can't be stored, the agent gets the message with a note that the file wasn't
+  can't be stored, or the chat refuses it for good (a storage allowance, too
+  many files), the agent gets the message with a note that the file wasn't
   added, instead of the message waiting forever.
 - **`hubzoid test`, `eval run` and `schedule run` on a folder that isn't a hub**
   say so with doctor's fix (`hubzoid init my-hub`), instead of a traceback or

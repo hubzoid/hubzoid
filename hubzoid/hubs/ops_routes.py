@@ -171,7 +171,7 @@ def _run_body(row: dict, hub: str) -> dict:
     return out
 
 
-def build_router(hub_dir: Path):
+def build_router(hub_dir: Path, inflight=None):
     hub_dir = Path(hub_dir)
     router = hub_routes.router(hub_dir, tags=["hub operations"])
     evals = _EvalRuns()
@@ -208,8 +208,16 @@ def build_router(hub_dir: Path):
             raise _not_supervised()
         if time.monotonic() - reloading["at"] < 5.0:
             raise error(409, "reload_running", "A reload of this hub has just started. Poll its status.")
-        problems = await run_in_threadpool(check_folder, hub_dir)
+        # Taken before the folder check yields, so a second reload sent
+        # meanwhile gets 409 instead of a second restart.
+        before, reloading["at"] = reloading["at"], time.monotonic()
+        try:
+            problems = await run_in_threadpool(check_folder, hub_dir)
+        except BaseException:
+            reloading["at"] = before
+            raise
         if problems:
+            reloading["at"] = before
             raise error(422, "hub_has_problems", "The hub's folder has problems, so it was not restarted. "
                                                  "Fix them and reload again.", problems=problems)
         reloading["at"] = time.monotonic()
@@ -268,6 +276,10 @@ def build_router(hub_dir: Path):
             raise error(422, "validation_failed", str(exc)) from None
         if not cases:
             raise error(422, "no_cases", "This hub has no enabled eval cases. Add one in evals/.")
+        from .. import drain as drain_lib
+
+        if drain_lib.active():
+            raise error(503, "draining", drain_lib.MESSAGE, retryable=True)
         run_id = uuid.uuid4().hex[:16]
         row = {"run_id": run_id, "status": "running", "started": time.time(), "finished": None,
                "cases": [c.name for c in cases], "judge": judge, "run_as": who.email}
@@ -275,6 +287,11 @@ def build_router(hub_dir: Path):
             raise error(409, "eval_running", "An eval run of this hub is still going. Poll it, then start again.",
                         run_id=evals.running)
         _audit(hub_dir, request, who, "eval_run", subject=",".join(row["cases"])[:300])
+
+        # Running work, like a chat answer: a stop or reload drains it
+        # (`server._busy`) before the process ends, so its results are saved.
+        if inflight is not None:
+            inflight.enter()
 
         async def run() -> None:
             try:
@@ -293,6 +310,9 @@ def build_router(hub_dir: Path):
 
                 log.warning("hubs: eval run %s failed", run_id, exc_info=True)
                 evals.finish(run_id, status="error", error=scrub_error(exc, limit=500))
+            finally:
+                if inflight is not None:
+                    inflight.leave()
 
         task = asyncio.get_running_loop().create_task(run())
         request.app.state.__dict__.setdefault("hz_eval_tasks", set()).add(task)
@@ -312,5 +332,5 @@ def build_router(hub_dir: Path):
     return router
 
 
-def mount(app, hub_dir, **ctx) -> None:  # noqa: ARG001 - webapp passes runtime context
-    app.include_router(build_router(Path(hub_dir)))
+def mount(app, hub_dir, **ctx) -> None:
+    app.include_router(build_router(Path(hub_dir), inflight=ctx.get("inflight")))

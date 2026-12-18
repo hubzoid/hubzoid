@@ -174,7 +174,7 @@ def create(
 ) -> None:
     """Create an account, optionally an Administrator or the deployment's owner."""
     from ..access import store_for
-    from ..access.service import GOOGLE_ONLY_PREFIX, SIGN_IN_PREFIX
+    from ..access.service import GOOGLE_ONLY_PREFIX, SIGN_IN_PREFIX, google_only_token
     from ..access.store import MANAGE_ACCESS, ORG, USE_HUB
     from . import links, oidc, users
 
@@ -205,7 +205,7 @@ def create(
 
         new_id = str(uuid.uuid4())
         try:  # before it exists, so it is never unrestricted (auth.oidc.google_only)
-            gs.set_metadata(GOOGLE_ONLY_PREFIX + new_id, True)
+            gs.set_metadata(GOOGLE_ONLY_PREFIX + new_id, google_only_token())
         except Exception:  # noqa: BLE001
             _fail("Google sign-in only could not be saved, so the account was not created. "
                   "Try again.")
