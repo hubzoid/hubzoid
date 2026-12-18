@@ -37,27 +37,25 @@
 
 ## Quick start
 
-You need Python 3.11 or 3.12, and Claude Code or Codex signed in on this machine. No API key. On Python 3.12, workflows also need SQLite 3.42 or later, or PostgreSQL. `hubzoid doctor my-hub` checks it.
+You need Python 3.11 or 3.12 (uv installs it for you), and Claude Code or Codex signed in on this machine. No API key. On Python 3.12, workflows also need SQLite 3.42 or later, or PostgreSQL.
 
-Paste this into Claude Code or Codex:
+Paste this into Claude Code or Codex, opened in the folder or project you work in:
 
 ```text
-Set up Hubzoid for me using the quickstart:
-https://github.com/hubzoid/hubzoid/blob/main/docs/quickstart.md
-Run the starter, show me one answer, then help me make it mine.
+Set up Hubzoid for me and show me what it can do with my own work. Follow https://raw.githubusercontent.com/hubzoid/hubzoid/main/skills/builder/SKILL.md
 ```
 
-The quickstart tells your assistant to use a virtual environment, keep secrets out of chat, and show you each file change before making it.
+It asks you nothing first. It builds a first agent from what it already knows about your work and the files in that folder, then opens the Hubzoid web app with a real question already typed. Press Enter and the answer arrives with its sources. With nothing to go on, it uses the starter below and says so.
 
-Or by hand:
+Or by hand, with [uv](https://docs.astral.sh/uv/) and nothing else to install:
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install hubzoid
-hubzoid init my-hub
-hubzoid run my-hub
+uvx --python 3.12 hubzoid init my-hub && uvx --python 3.12 hubzoid run my-hub
 ```
+
+In older Windows PowerShell, where `&&` is an error, run the two `uvx` commands one after the other. `uvx` puts no `hubzoid` command on your PATH: for later commands, put `uvx --python 3.12` in front of `hubzoid`, or install it as below.
+
+To keep the `hubzoid` command, `uv tool install --python 3.12 hubzoid`. No uv? `python3.12 -m venv .venv`, `source .venv/bin/activate`, `pip install hubzoid`, then `hubzoid init my-hub` and `hubzoid run my-hub`. [Windows](https://github.com/hubzoid/hubzoid/blob/main/docs/quickstart.md)
 
 The web app opens at **http://127.0.0.1:3080**. Ask:
 
@@ -67,7 +65,7 @@ The assistant answers from `knowledge/house-rules.md` and names the file. That i
 
 <!-- Screenshot: the chat answer to the refund question, with house-rules.md named as the source. -->
 
-`my-hub` is a small starter for Kestrel & Oak, a fictional shop. `init` uses the Claude Code or Codex you are signed in to. Without one, it offers to save a model API key in the hub's private `.env`. [Windows, uv or from source](https://github.com/hubzoid/hubzoid/blob/main/docs/quickstart.md)
+`my-hub` is a small starter for Kestrel & Oak, a fictional shop. `init` uses the Claude Code or Codex you are signed in to. Without one, it offers to save a model API key in the hub's private `.env`. Something wrong? `hubzoid doctor my-hub` says what to fix.
 
 ## Make it yours
 

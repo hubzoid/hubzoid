@@ -36,12 +36,15 @@ Then ask Codex to set up a Hubzoid hub for your work.
 
 For a new Hub:
 
-1. Asks for your task, an example of a good answer, the files to use, your rules,
+1. Installs Hubzoid (uv, or a virtual environment) and, before asking you
+   anything, builds a first agent from what it knows about your work and the
+   files in your folder (the sample only when there is nothing), then opens it
+   in the web app with a real question ready.
+2. Asks for your task, an example of a good answer, the files to use, your rules,
    which actions need a person's approval and a usage limit.
-2. Installs Hubzoid in a virtual environment and creates a Hub.
 3. Turns your material into knowledge and rules files, keeping the originals
    unchanged in `raw_data/sources/`.
-4. Sets approvals and usage limits, gets a first answer and runs `hubzoid doctor`.
+4. Sets approvals and usage limits, then gets a first answer from your material.
 5. Saves a correction you choose in a file and shows the next answer changing.
 6. Adds evals, starts the Hub, restarts it and asks it again.
 7. With your go-ahead, connects your assistant over MCP or gives a teammate access.

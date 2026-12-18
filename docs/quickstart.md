@@ -1,51 +1,86 @@
 # Quickstart
 
-**Setting this up for someone with Claude Code or Codex?** Follow this page
-with them. Use a new folder and a Python 3.11 or 3.12 virtual environment.
-Help them choose an available runtime, and never ask them to paste a secret,
-token or API key into chat: show the command for them to run themselves. Run
-the starter and show one answer from its house rules. Then help them turn it
-into an agent for one task, using material they choose, and show each file
-change before you make it. Your conversation with them is not saved into the
-hub. Only the files are.
+Three steps: install, create the starter hub, run it and ask it a question.
+You need Python 3.11 or 3.12 (uv installs it for you) and Claude Code signed in
+on this machine. Check with `claude auth status`. If it says you are signed
+out, run `claude auth login`. No Claude Code yet? Install it from
+https://code.claude.com/docs/en/setup first. Codex or a model API key also
+work, see [providers](providers.md).
 
-Start with Python 3.11 or 3.12 in a virtual environment. With
-[uv](https://docs.astral.sh/uv/):
+**Setting this up for someone with Claude Code or Codex?** Follow the Start
+section of the [build-hub skill](../skills/builder/SKILL.md). It asks them
+nothing first: it installs Hubzoid, builds a first agent from what you know
+about their work and the files in the folder (the starter below only when
+there is nothing), and opens the web app with one real question already
+typed (`?share_text=`), so they press Enter and see the answer with its
+sources. Run `hubzoid doctor` only when a step fails, once. Questions about
+their work come after that first answer.
+
+**Fastest by hand.** With [uv](https://docs.astral.sh/uv/), nothing else to
+install:
 
 ```bash
-uv venv --python 3.12
-source .venv/bin/activate
-uv pip install hubzoid
-hubzoid init my-hub
-hubzoid run my-hub
+uvx --python 3.12 hubzoid init my-hub && uvx --python 3.12 hubzoid run my-hub
 ```
 
-Or with pip:
+In older Windows PowerShell, where `&&` is an error, run the two `uvx` commands one after the other. `uvx` puts no `hubzoid` command on your PATH: for the commands further down, put `uvx --python 3.12` in front of `hubzoid`, or install it with `uv tool install --python 3.12 hubzoid`.
+
+Or step by step:
+
+**1. Install.** With [uv](https://docs.astral.sh/uv/) (Mac, Linux and
+Windows):
+
+```bash
+uv tool install --python 3.12 hubzoid
+```
+
+If `hubzoid` is not found afterwards, run `uv tool update-shell` and open a new
+terminal.
+
+Without uv, use a virtual environment. Mac or Linux:
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install hubzoid
-hubzoid init my-hub
-hubzoid run my-hub
 ```
 
-On Windows PowerShell, use Python 3.12. Calling the virtual environment's
-Python directly avoids activation-policy changes:
+Windows PowerShell. Calling the virtual environment's Python directly avoids
+activation-policy changes, so put `.\.venv\Scripts\python -m` in front of
+each `hubzoid` command below:
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python -m pip install hubzoid
-.\.venv\Scripts\python -m hubzoid init my-hub
-.\.venv\Scripts\python -m hubzoid run my-hub
 ```
+
+**2. Create the starter hub.**
+
+```bash
+hubzoid init my-hub
+```
+
+**3. Run it and ask.**
+
+```bash
+hubzoid run my-hub
+```
+
+The web app opens at http://127.0.0.1:3080. Ask:
+
+> A customer wants a refund 40 days after delivery. What can we offer?
+
+The agent answers from `knowledge/house-rules.md` and names the file. That is
+your first answer. If a step stopped with an error instead, run
+`hubzoid doctor my-hub` once: each failed line has a `Fix:` with the next
+step. Do it, then repeat the step that failed.
 
 `pip install hubzoid` installs the Hubzoid web app and the Python runtime
 adapters. Open WebUI is not part of Hubzoid 2.0 (see [upgrading](UPGRADING.md#upgrading-to-20-open-webui-removed)).
 
 **Workflows on Python 3.12:** the workflow engine (DBOS, which runs markdown
 schedules and code workflows) needs SQLite 3.42 or newer, or PostgreSQL.
-Check with the same Python the hub uses:
+With a venv, check with the same Python the hub uses:
 `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
 `hubzoid doctor` reports it as `deps.sqlite`. Python 3.11 is not affected.
 
@@ -129,7 +164,6 @@ hub root, so choose that boundary deliberately.
 cd existing-project
 # Create AGENTS.md with the hub agent's purpose and instructions.
 python -c 'from pathlib import Path; import secrets; p = Path(".env"); p.touch(mode=0o600, exist_ok=False); p.write_text("MODEL=claude-local\nBRIDGE_API_KEYS=" + secrets.token_urlsafe(32) + "\n")'
-hubzoid doctor .
 hubzoid run .
 ```
 
@@ -179,8 +213,8 @@ In Claude Code you can install it as a plugin:
    **Suggest** instead, and a reviewer approves it first. When the hub is a Git
    repository, Hubzoid also commits the edit to the knowledge file. Otherwise
    the learning stays in the agent's database. Or edit the file
-   yourself with Claude Code, Codex or your editor, run `hubzoid doctor my-hub`
-   and restart after configuration changes. Either way, repeat the task to see
+   yourself with Claude Code, Codex or your editor, and restart after
+   configuration changes (`hubzoid doctor my-hub` if the restart fails). Either way, repeat the task to see
    the correction applied, and add an [eval](evals.md) for behaviour you rely
    on. "Remember that I prefer tables" saves a note for you alone
    ([Memory](memory.md)), not for the team.

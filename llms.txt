@@ -9,9 +9,9 @@ The published documentation lives at https://hubzoid.com/docs and matches the la
 ## Start
 
 - [Quickstart](https://hubzoid.com/docs/getting-started/quickstart.md): Create a Hub, run it on your laptop and get your first answer from your own agent in about five minutes.
-- [Installation](https://hubzoid.com/docs/getting-started/installation.md): Install Hubzoid with pip on macOS, Linux or Windows and check it with the doctor command.
+- [Installation](https://hubzoid.com/docs/getting-started/installation.md): Install Hubzoid with uv or pip on macOS, Linux or Windows, start a Hub and get its first answer.
 - [Project structure](https://hubzoid.com/docs/getting-started/project-structure.md): What hubzoid init writes, every folder Hubzoid reads and which runtime folders stay out of Git.
-- [Builder skill](https://github.com/hubzoid/hubzoid/blob/main/skills/builder/SKILL.md): Instructions that let Claude Code or Codex build a working Hub from a person's task, material and rules.
+- [Builder skill](https://github.com/hubzoid/hubzoid/blob/main/skills/builder/SKILL.md): Instructions that let Claude Code or Codex build a first agent from a person's own work, with no questions before the first answer, then make it theirs.
 - [Bring an existing agent](https://hubzoid.com/docs/guides/existing-agents.md): Turn a Claude Code or similar agent project into a Hub your team can use, or connect your assistant to a Hub through MCP.
 
 ## For AI agents
