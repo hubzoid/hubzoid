@@ -23,7 +23,7 @@ install:
 uvx --python 3.12 hubzoid init my-hub && uvx --python 3.12 hubzoid run my-hub
 ```
 
-In Windows PowerShell 5.1, run the two `uvx` commands one after the other instead of joining them with `&&`.
+In older Windows PowerShell, where `&&` is an error, run the two `uvx` commands one after the other. `uvx` puts no `hubzoid` command on your PATH: for the commands further down, put `uvx --python 3.12` in front of `hubzoid`, or install it with `uv tool install --python 3.12 hubzoid`.
 
 Or step by step:
 
@@ -213,8 +213,8 @@ In Claude Code you can install it as a plugin:
    **Suggest** instead, and a reviewer approves it first. When the hub is a Git
    repository, Hubzoid also commits the edit to the knowledge file. Otherwise
    the learning stays in the agent's database. Or edit the file
-   yourself with Claude Code, Codex or your editor, run `hubzoid doctor my-hub`
-   and restart after configuration changes. Either way, repeat the task to see
+   yourself with Claude Code, Codex or your editor, and restart after
+   configuration changes (`hubzoid doctor my-hub` if the restart fails). Either way, repeat the task to see
    the correction applied, and add an [eval](evals.md) for behaviour you rely
    on. "Remember that I prefer tables" saves a note for you alone
    ([Memory](memory.md)), not for the team.

@@ -36,8 +36,10 @@ Then ask Codex to set up a Hubzoid hub for your work.
 
 For a new Hub:
 
-1. Installs Hubzoid (uv, or a virtual environment), starts the sample Hub and
-   shows you its first answer before asking you anything.
+1. Installs Hubzoid (uv, or a virtual environment) and, before asking you
+   anything, builds a first agent from what it knows about your work and the
+   files in your folder (the sample only when there is nothing), then opens it
+   in the web app with a real question ready.
 2. Asks for your task, an example of a good answer, the files to use, your rules,
    which actions need a person's approval and a usage limit.
 3. Turns your material into knowledge and rules files, keeping the originals
