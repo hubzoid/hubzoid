@@ -6,6 +6,7 @@ switch and no account sync. A deployment that still needs Open WebUI stays on
 the 1.x line (`pip install "hubzoid<2"`). The sections for 1.x releases below
 describe those releases as they were.
 
+- [Upgrading to 2.2.6](#upgrading-to-226)
 - [Upgrading to 2.2.5](#upgrading-to-225)
 - [Upgrading to 2.2.4](#upgrading-to-224)
 - [Upgrading to 2.2.3](#upgrading-to-223)
@@ -20,6 +21,18 @@ describe those releases as they were.
 - [Upgrading to 1.2: MCP connectors in the Console](#upgrading-to-12-mcp-connectors-in-the-console)
 - [Upgrading to 1.1 from 1.0.x](#upgrading-to-11-from-10x)
 - [Upgrading to 1.0.1 from 0.9.x](#upgrading-to-101-from-09x)
+
+## Upgrading to 2.2.6
+
+No database change. Upgrade the package and restart.
+
+| What changes | What to do |
+|---|---|
+| **Email can be sent without a stored password.** `HUBZOID_EMAIL_DELIVERY=ses` sends through the Amazon SES API with the server's AWS role, and `HUBZOID_EMAIL_DELIVERY=mailbox` sends from a Gmail or Microsoft 365 mailbox connected with OAuth. `smtp` stays the default. | Nothing, unless you want to drop the SES SMTP password or app password. See [Sending without a stored password](reports-and-email.md#sending-without-a-stored-password), which has the IAM policy. Run `hubzoid doctor` after the switch: it reports email delivery. |
+| **`HUBZOID_EMAIL_FROM` names the sender** for `smtp` and `ses`. | Nothing. `HUBZOID_SMTP_FROM` still works. |
+| **An email recipient must be one plain address**, for every way of sending. A list such as `a@x.org, b@company.com` was let through before. | A workflow that passed several addresses in one string should send one email per address. |
+| **A list email whose sends were all refused reports `failed`, not `refused`**, and one whose sends all had an unknown outcome reports `ambiguous`. | A workflow that checked a list email's result for `refused` should check for `failed`. |
+| **An alert email that may already have gone is not sent again**, also after a restart. | Nothing. |
 
 ## Upgrading to 2.2.5
 
