@@ -64,11 +64,12 @@ class ChannelConfig(BaseModel):
         if self.agent and self.workflow:
             raise ValueError("set exactly one of agent (a chat agent answers) or workflow (a workflow "
                              "starts for each request)")
-        if not self.agent and not self.workflow and self.enabled:
-            # A disabled connection with no target is outbound only (an email
-            # mailbox that sends workflow email); it can never take requests.
+        if not self.agent and not self.workflow and (self.enabled or self.provider != "email"):
+            # Only a disabled email connection may have no target: an outbound-only
+            # mailbox that sends workflow email. It can never take requests.
             raise ValueError("set exactly one of agent (a chat agent answers) or workflow (a workflow "
-                             "starts for each request), or enabled: false for an outbound-only connection")
+                             "starts for each request), or, for an email mailbox that only sends "
+                             "workflow email, enabled: false")
         if self.run_as is None:
             self.run_as = "linked_requester" if self.agent else "workflow"
         if self.run_as not in RUN_AS:

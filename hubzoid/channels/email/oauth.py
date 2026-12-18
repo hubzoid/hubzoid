@@ -160,6 +160,8 @@ def callback(conn, *, code: str, state: str) -> dict:
     if (who or "").lower() != conn.settings.mailbox.lower():
         raise ChannelError("mailbox_mismatch", f"Consent was given for {who}, not {conn.settings.mailbox}. Nothing was "
                            "saved.", status=409)
+    # The token set records whose it is, so a token is never used for another mailbox.
+    tokens["mailbox"] = who.strip().lower()
     _save(conn, tokens, actor=attempt.get("actor") or "email-connect")
     store.set_connection_state(conn.hub_dir, conn.hub, conn.id, email_scopes=str(tokens.get("scope") or "").split(),
                                email_blocked=False, email_binding=binding(conn.settings),
@@ -174,14 +176,20 @@ def _save(conn, tokens: dict, *, actor: str) -> None:
 
     section, field = endpoints(conn)["token_field"]
     scope, target, name = _ref_parts(getattr(getattr(conn.settings, section), field))
-    keep = {k: tokens[k] for k in ("access_token", "refresh_token", "expires_at", "scope") if k in tokens}
-    if "refresh_token" not in keep:
-        try:
-            old = json.loads(secret_store.value(conn.hub_dir, scope=scope, target=target, name=name) or "{}")
-            if old.get("refresh_token"):
-                keep["refresh_token"] = old["refresh_token"]
-        except ValueError:
-            pass
+    keep = {k: tokens[k] for k in ("access_token", "refresh_token", "expires_at", "scope", "mailbox")
+            if k in tokens}
+    try:
+        old = json.loads(secret_store.value(conn.hub_dir, scope=scope, target=target, name=name) or "{}")
+    except ValueError:
+        old = {}
+    if not isinstance(old, dict):
+        old = {}
+    if "mailbox" not in keep and old.get("mailbox"):
+        keep["mailbox"] = old["mailbox"]          # a renewal keeps the consent's mailbox
+    if "refresh_token" not in keep and old.get("refresh_token") and old.get("mailbox") == keep.get("mailbox"):
+        # Only the same mailbox's grant keeps its refresh token: a consent for
+        # another mailbox never inherits the previous one's.
+        keep["refresh_token"] = old["refresh_token"]
     secret_store.put(conn.hub_dir, scope=scope, target=target, name=name, value=json.dumps(keep), actor=actor)
 
 

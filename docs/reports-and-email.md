@@ -308,12 +308,18 @@ domain if every recipient is internal:
 }
 ```
 
-Every process that can use the role can send this way. Agent processes have
-AWS credentials removed from their environment, except agents that run on
-Amazon Bedrock with the same role: they keep it, so they could call SES too.
-`hubzoid doctor` warns in that case. Keep the conditions above, or send from a
-separate role. Doctor also says which kind of credential it found (a role or
-stored keys), never the key.
+Every process that can reach the role can send this way, and the role is the
+boundary, not Hubzoid. Agent processes have AWS credential variables removed
+from their environment, but that does not stop a process from finding the role
+on its own: the ECS task metadata endpoint, the EC2 instance metadata service
+and shared credential files are all part of the AWS default credential chain.
+Agents that run on Amazon Bedrock keep the role on purpose, and `hubzoid
+doctor` warns in that case. Keep the conditions above so the role can send only
+as your sender and only to your own domain, and where agents must not send
+email at all, run the sending service under a separate role that agent
+processes cannot reach. Doctor says which kind of credential it found (a role
+or stored keys), never the key, and with `ses:GetAccount` allowed it also says
+whether the account may send and whether it is still in the SES sandbox.
 
 SES sets its own `Message-ID`. The delivery record keeps SES's message id
 (`detail` is `ses:<id>`) and each message carries the SES tag

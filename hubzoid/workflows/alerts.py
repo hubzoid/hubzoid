@@ -168,7 +168,10 @@ def _email(hub_dir, row, recipient, payload, *, edge=False):
             stream.write(msg.as_bytes())
     else:
         try:
-            email_delivery._send(cfg,msg,recipient,lambda:None,hub_dir=hub_dir,delivery_id=row['id'])
+            email_delivery._send(cfg,msg,recipient,lambda:_handing_over(hub_dir,row),hub_dir=hub_dir,
+                                 delivery_id=row['id'])
+        except email_delivery._LostClaim:
+            raise FinalDelivery('Not sent from here: recovery handed this alert to another attempt') from None
         except email_delivery._NotSent as exc:
             if exc.permanent:
                 raise FinalDelivery(f'Not sent: {email_delivery._clean(exc.detail, cfg)}') from None
@@ -180,13 +183,32 @@ def _email(hub_dir, row, recipient, payload, *, edge=False):
                                 f'{email_delivery._clean(exc.detail, cfg)}') from None
 
 
+# Set on a claimed alert just before its email goes to the mail service.
+HANDED_OVER = 'Email handed to the mail service'
+
+
+def _handing_over(hub_dir, row):
+    """Record that this attempt's email is about to go out. Only while this
+    worker's claim holds: once recovery took it back, nothing is sent."""
+    with events._engine(hub_dir).begin() as conn:
+        moved = conn.execute(text("UPDATE hz_workflow_alerts SET error=:e WHERE id=:i AND state='sending' AND attempt=:a"),
+            {'e':HANDED_OVER, 'i':row['id'], 'a':row['attempt']+1}).rowcount
+    if moved != 1:
+        from .. import email_delivery
+        raise email_delivery._LostClaim(row['id'])
+
+
 def recover_deliveries(hub_dir):
     # A killed sender cannot retain its claim forever. The fixed receiver key
-    # handles an ambiguous send before the process died (at-least-once).
+    # handles an ambiguous send before the process died (at-least-once). An
+    # email handed to the mail service may already have gone, so that alert
+    # ends failed and is not sent again; one interrupted before then is retried.
+    # One statement and one clock reading decide every row.
     with events._engine(hub_dir).begin() as conn:
-        # An interrupted email may already have gone: it is not sent again.
-        conn.execute(text("UPDATE hz_workflow_alerts SET state='failed',error='Delivery interrupted; the email may have been sent, so it is not sent again' WHERE state='sending' AND due<=:n AND destination LIKE '%\"email\"%'"), {'n':time.time()})
-        conn.execute(text("UPDATE hz_workflow_alerts SET state=CASE WHEN attempt>=5 THEN 'failed' ELSE 'pending' END,error='Delivery interrupted' WHERE state='sending' AND due<=:n"), {'n':time.time()})
+        conn.execute(text("UPDATE hz_workflow_alerts SET "
+            "state=CASE WHEN error=:h THEN 'failed' WHEN attempt>=5 THEN 'failed' ELSE 'pending' END,"
+            "error=CASE WHEN error=:h THEN 'Delivery interrupted; the email may have been sent, so it is not sent again' "
+            "ELSE 'Delivery interrupted' END WHERE state='sending' AND due<=:n"), {'n':time.time(), 'h':HANDED_OVER})
 
 
 def _claim(hub_dir, aid, prior):

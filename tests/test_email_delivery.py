@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import json
 import logging
 import smtplib
 import socketserver
 import threading
+import time
 
 import pytest
 from sqlalchemy import text
@@ -456,7 +458,7 @@ def ses(monkeypatch):
         monkeypatch.setenv("HUBZOID_SES_REGION", "us-east-1")
         for k, v in env.items():
             monkeypatch.setenv(k, v)
-        monkeypatch.setattr(mail, "_ses_client", lambda region: fake)
+        monkeypatch.setattr(mail, "_ses_client", lambda *a, **k: fake)
         return fake
 
     return make
@@ -503,7 +505,7 @@ def test_ses_request_matches_the_sesv2_api():
                           {"FromEmailAddress": "a@company.com", "Destination": {"ToAddresses": [OWNER]},
                            "Content": {"Raw": {"Data": mail._wire(msg)}}})
         import unittest.mock as um
-        with um.patch.object(mail, "_ses_client", lambda region: client):
+        with um.patch.object(mail, "_ses_client", lambda *a, **k: client):
             assert mail._ses_send(cfg, msg, OWNER, lambda: None) == "id-1"
 
 
@@ -526,38 +528,40 @@ def test_ses_client_uses_the_default_chain_with_retries_off(monkeypatch):
     assert made["config"].retries["total_max_attempts"] == 1
 
 
-@pytest.mark.parametrize("error, status, attempts, permanent", [
-    ("throttle", "failed", 3, False),           # SES did not take it: retried
-    ("connect", "failed", 3, False),            # never reached SES: retried
-    ("denied", "failed", 1, True),              # 4xx: not taken, not retried
-    ("nocreds", "failed", 1, True),
-    ("rejected", "failed", 1, True),            # MessageRejected
-    ("timeout", "ambiguous", 1, True),          # may have landed: never resent
-    ("5xx", "ambiguous", 1, True),
+@pytest.mark.parametrize("error, status, attempts", [
+    ("throttle", "failed", 3),           # SES did not take it: retried
+    ("connect", "failed", 3),            # never reached SES: retried
+    ("connect_timeout", "failed", 3),    # never reached SES: retried
+    ("denied", "failed", 1),             # 4xx: not taken, not retried
+    ("nocreds", "failed", 1),
+    ("rejected", "failed", 1),           # MessageRejected
+    ("timeout", "ambiguous", 1),         # may have landed: never resent
+    ("5xx", "ambiguous", 1),
 ])
-def test_ses_outcomes_are_classified_honestly(hub, ses, error, status, attempts, permanent):
+def test_ses_outcomes_are_classified_honestly(hub, ses, error, status, attempts):
     from botocore.exceptions import (ConnectTimeoutError, EndpointConnectionError, NoCredentialsError,
                                      ReadTimeoutError)
 
+    url = "https://email.us-east-1.amazonaws.com"
     exc = {"throttle": _client_error("TooManyRequestsException", 429),
-           "connect": EndpointConnectionError(endpoint_url="https://email.us-east-1.amazonaws.com"),
+           "connect": EndpointConnectionError(endpoint_url=url),
+           "connect_timeout": ConnectTimeoutError(endpoint_url=url),
            "denied": _client_error("AccessDeniedException", 403),
            "nocreds": NoCredentialsError(),
            "rejected": _client_error("MessageRejected", 400),
-           "timeout": ReadTimeoutError(endpoint_url="https://email.us-east-1.amazonaws.com"),
+           "timeout": ReadTimeoutError(endpoint_url=url),
            "5xx": _client_error("InternalFailure", 500)}[error]
-    assert ConnectTimeoutError  # imported for parity with the classification table
-    fake = ses(exc)
-    result = _send(hub)
+    fake = ses(*([exc] * attempts))
+    result = _send(hub, idem_key="run-ses:1")
     assert result["status"] == status and not result["sent"]
     assert len(fake.calls) == attempts
     [row] = _rows(hub)
     assert row["status"] == status
     if status == "ambiguous":
         assert "not resent" in result["message"]
-    # A replay never sends a possibly delivered message again.
-    again = _send(hub, idem_key=None)
-    assert again is not None
+        # A replay of the same step never sends a possibly delivered message again.
+        again = _send(hub, idem_key="run-ses:1")
+        assert again["status"] == "ambiguous" and again.get("repeated") and len(fake.calls) == attempts
 
 
 def test_ses_replay_after_acceptance_does_not_send_twice(hub, ses):
@@ -594,14 +598,45 @@ def test_ses_configuration_problems_are_refused_before_sending(hub, ses, monkeyp
                         "AWS_DEFAULT_REGION": "eu-west-1"}).sender == "old@company.com"
 
 
+def events_engine(hub):
+    from hubzoid.workflows import events
+
+    return events._engine(hub)
+
+
+def _alert(hub, aid, **values):
+    """A pending alert to OWNER by email, as `alerts.record` stores it."""
+    from hubzoid.workflows import events
+
+    row = dict(i=aid, h="sales", k="run.failed", n=time.time() - 1,
+               p=json.dumps({"kind": "run.failed", "hub": "sales", "url": "https://x"}),
+               d=json.dumps({"email": OWNER}), s="pending", a=0, e=None)
+    row.update(values)
+    with events._engine(hub).begin() as c:
+        c.execute(text("INSERT INTO hz_workflow_alerts (id,hub,kind,payload,destination,state,attempt,due,"
+                       "created,error) VALUES (:i,:h,:k,:p,:d,:s,:a,:n,:n,:e)"), row)
+
+
+def _alert_state(hub, aid):
+    from hubzoid.workflows import events
+
+    with events._engine(hub).connect() as c:
+        return dict(c.execute(text("SELECT state, attempt, error FROM hz_workflow_alerts WHERE id=:i"),
+                              {"i": aid}).mappings().first())
+
+
 def test_alerts_use_the_configured_mode(hub, ses):
+    import asyncio
+
     from hubzoid.workflows import alerts
 
     fake = ses("alert-1")
-    alerts._email(hub, {"id": "al:1"}, OWNER, {"kind": "run.failed", "hub": "sales"})
+    _alert(hub, "al:1")
+    asyncio.run(alerts.deliver(hub, "al:1"))
     [call] = fake.calls
     assert call["Destination"] == {"ToAddresses": [OWNER]}
     assert b"run.failed" in call["Content"]["Raw"]["Data"]
+    assert _alert_state(hub, "al:1")["state"] == "sent"
 
 
 # --- a connected mailbox (Gmail or Microsoft 365) over OAuth --------------------------
@@ -657,6 +692,7 @@ def mailbox(hub, monkeypatch):
     fake = FakeHttp()
     fake.token = "ya29.token"
     fake.scope = None
+    fake.mailbox = "reports@company.com"   # whose token set it is, as the consent recorded
 
     def token(conn):
         if isinstance(fake.token, BaseException):
@@ -665,7 +701,8 @@ def mailbox(hub, monkeypatch):
 
     monkeypatch.setattr(transports, "http", lambda: fake)
     monkeypatch.setattr(oauth, "access_token", token)
-    monkeypatch.setattr(oauth, "_tokens", lambda conn: {"scope": fake.scope} if fake.scope else {})
+    monkeypatch.setattr(oauth, "_tokens", lambda conn: {
+        "access_token": fake.token, "mailbox": fake.mailbox, **({"scope": fake.scope} if fake.scope else {})})
     monkeypatch.setenv("HUBZOID_EMAIL_DELIVERY", "mailbox")
     monkeypatch.setenv("HUBZOID_EMAIL_MAILBOX", "reports")
     monkeypatch.delenv("HUBZOID_EMAIL_FROM", raising=False)
@@ -685,11 +722,13 @@ def _consent(hub, scopes, **extra):
 GMAIL_SEND = ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send"]
 
 
-def test_mailbox_sends_as_the_connected_mailbox(hub, mailbox):
+def test_mailbox_sends_as_the_connected_mailbox(hub, mailbox, monkeypatch):
     import base64
 
     _mailbox_channel(hub)
     _consent(hub, GMAIL_SEND)
+    # A deployment-wide sender for SES or SMTP does not apply: the mailbox sends as itself.
+    monkeypatch.setenv("HUBZOID_EMAIL_FROM", "alerts@company.com")
     result = _send(hub)
     assert result["status"] == "accepted"
     [(method, url, kw)] = mailbox.posts
@@ -697,7 +736,7 @@ def test_mailbox_sends_as_the_connected_mailbox(hub, mailbox):
     assert kw["headers"]["Authorization"] == "Bearer ya29.token"
     raw = base64.urlsafe_b64decode(kw["json"]["raw"] + "==")
     assert b"From: reports@company.com\r\n" in raw and b"To: priya@company.com\r\n" in raw
-    assert b"legacy@company.com" not in raw
+    assert b"legacy@company.com" not in raw and b"alerts@company.com" not in raw
     assert _rows(hub)[0]["detail"] == "mailbox:gmail-1"
 
 
@@ -711,7 +750,12 @@ def test_an_outbound_only_mailbox_needs_no_intake_target_but_cannot_be_enabled(h
     assert cc.load_text(hub, yaml.safe_dump(data), expected_id="reports").valid
     data["enabled"] = True
     v = cc.load_text(hub, yaml.safe_dump(data), expected_id="reports")
-    assert not v.valid and "outbound-only" in v.errors[0]["message"]
+    assert not v.valid and "enabled: false" in v.errors[0]["message"]
+    # Only an email mailbox may go without a target.
+    slack = {"version": 1, "id": "reports", "provider": "slack", "enabled": False,
+             "provider_config": {"team_id": "T1"}}
+    v = cc.load_text(hub, yaml.safe_dump(slack), expected_id="reports")
+    assert not v.valid and any("enabled: false" in e["message"] for e in v.errors)
 
 
 @pytest.mark.parametrize("case, words", [
@@ -719,7 +763,6 @@ def test_an_outbound_only_mailbox_needs_no_intake_target_but_cannot_be_enabled(h
     ("imap", "Gmail or Microsoft 365"),
     ("not_connected", "not connected"),
     ("compose_only", "does not allow sending"),
-    ("other_from", "is not the mailbox"),
     ("rebound", "changed since its mailbox was connected"),
     ("blocked", "was withdrawn"),
 ])
@@ -734,9 +777,6 @@ def test_mailbox_problems_are_refused_before_sending(hub, mailbox, monkeypatch, 
         if case == "compose_only":
             _consent(hub, ["https://www.googleapis.com/auth/gmail.readonly",
                            "https://www.googleapis.com/auth/gmail.compose"])
-        elif case == "other_from":
-            _consent(hub, GMAIL_SEND)
-            monkeypatch.setenv("HUBZOID_EMAIL_FROM", "someone@company.com")
         elif case == "rebound":
             _consent(hub, GMAIL_SEND)
             _mailbox_channel(hub, mailbox="other@company.com")
@@ -806,6 +846,7 @@ def test_doctor_names_the_credential_kind_never_the_key(hub, monkeypatch):
     monkeypatch.setenv("HUBZOID_SES_REGION", "us-east-1")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAEXAMPLEKEY123456")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "verysecret")
+    monkeypatch.setattr(doctor, "_ses_account", lambda cfg: {"checked": False, "reason": "AccessDenied"})
     check = doctor._email(hub)
     assert check.status == "warn" and check.detail["credentials"] == "env"
     assert "AKIA" not in str(check.summary) + str(check.detail) and "verysecret" not in str(check.detail)
@@ -852,6 +893,18 @@ def test_a_list_whose_sends_are_all_unknown_says_so(hub, ses):
     assert result["status"] == "ambiguous" and "unknown (not resent)" in result["message"]
 
 
+def test_a_list_whose_sends_were_all_refused_is_failed_not_refused(hub, ses):
+    """"refused" means nothing was tried; here SES was asked and said no."""
+    from hubzoid.email_delivery import send_to_list
+
+    ses(_client_error("MessageRejected", 400))
+    (hub / "workflows").mkdir()
+    (hub / "workflows" / "settings.yaml").write_text("email_lists:\n  leads:\n    - priya@company.com\n")
+    result = send_to_list(hub, hub="sales", identity=ME, list_name="leads", subject="Hi", body="x",
+                          sleep=lambda s: None)
+    assert result["status"] == "failed" and result["counts"]["failed"] == 1
+
+
 def test_a_replayed_step_answers_from_its_record_even_after_settings_change(hub, ses, monkeypatch):
     fake = ses("m-1")
     assert _send(hub, idem_key="k")["status"] == "accepted"
@@ -861,8 +914,9 @@ def test_a_replayed_step_answers_from_its_record_even_after_settings_change(hub,
     assert again["status"] == "accepted" and again["repeated"] and len(fake.calls) == 1
 
 
-def test_two_workers_never_send_the_same_delivery(hub, ses):
-    """The second worker finds the attempt claimed and sends nothing."""
+def test_two_workers_never_send_the_same_delivery(hub, ses, monkeypatch):
+    """The second worker finds the delivery mid-send, waits for it, and
+    reports the first worker's outcome. One request; the record keeps SES's id."""
     import threading as th
 
     gate, release = th.Event(), th.Event()
@@ -873,24 +927,156 @@ def test_two_workers_never_send_the_same_delivery(hub, ses):
             release.wait(5)
             return super().send_email(**kw)
 
+    ses()  # settings only
     fake = Slow("m-1")
-    import unittest.mock as um
-    with um.patch.object(mail, "_ses_client", lambda region: fake):
-        ses()  # settings only
-        mail._ses_client = lambda region: fake
-        out = {}
-        t = th.Thread(target=lambda: out.setdefault("a", _send(hub, idem_key="same")))
-        t.start()
-        assert gate.wait(5)
-        out["b"] = _send(hub, idem_key="same")
-        release.set()
-        t.join(5)
+    monkeypatch.setattr(mail, "_ses_client", lambda *a, **k: fake)
+    out = {}
+    t = th.Thread(target=lambda: out.setdefault("a", _send(hub, idem_key="same")))
+    t.start()
+    assert gate.wait(5)
+    th.Timer(0.3, release.set).start()          # the first worker finishes while the second waits
+    out["b"] = _send(hub, idem_key="same", sleep=lambda s: time.sleep(0.05))
+    t.join(5)
     assert len(fake.calls) == 1
     assert out["a"]["status"] == "accepted"
-    # The second worker saw it mid-send: it reports "unknown" and sends nothing.
-    assert out["b"]["sent"] is False and out["b"]["status"] == "ambiguous"
+    assert out["b"]["status"] == "accepted" and out["b"]["repeated"]
     [row] = _rows(hub)
-    assert row["status"] == "accepted"      # the sender's own outcome is what the record keeps
+    assert row["status"] == "accepted" and row["detail"] == "ses:m-1"   # never overwritten
+
+
+def test_a_stalled_worker_whose_claim_was_taken_over_sends_nothing(hub, ses, monkeypatch):
+    """Worker A claims, then stalls fetching credentials until its claim goes
+    stale. Worker B takes over and sends. When A wakes it must not send too."""
+    import threading as th
+
+    ses()  # settings only
+    fake = FakeSES("m-1")
+    stalled, wake = th.Event(), th.Event()
+    calls = []
+
+    def client(*a, **k):
+        calls.append(th.current_thread().name)
+        if len(calls) == 1:          # A, before anything went out
+            stalled.set()
+            wake.wait(5)
+        return fake
+
+    monkeypatch.setattr(mail, "_ses_client", client)
+    out = {}
+    t = th.Thread(target=lambda: out.setdefault("a", _send(hub, idem_key="same")), name="A")
+    t.start()
+    assert stalled.wait(5)
+    out["b"] = _send(hub, idem_key="same")      # waits until A's claim is stale, then takes over
+    assert out["b"]["status"] == "accepted"
+    wake.set()
+    t.join(5)
+    assert len(fake.calls) == 1                 # A stopped at the hand-over
+    assert out["a"]["status"] == "accepted" and out["a"]["repeated"]
+    [row] = _rows(hub)
+    assert row["attempts"] == 2 and row["detail"] == "ses:m-1"
+
+
+def test_a_worker_that_died_before_sending_is_taken_over_on_replay(hub, ses):
+    """Crash after the claim, before any request: the replayed step waits out
+    the dead claim and sends, instead of returning "in progress" for good."""
+    fake = ses(_client_error("TooManyRequestsException", 429))
+    assert _send(hub, idem_key="k")["status"] == "failed"
+    [row] = _rows(hub)
+    with store_for(hub)._engine.begin() as c:
+        c.execute(text("UPDATE hz_email_deliveries SET status='connecting', updated=:t WHERE id=:i"),
+                  {"t": time.time(), "i": row["id"]})
+    fake.script = ["m-2"]
+    calls = len(fake.calls)
+    again = _send(hub, idem_key="k")
+    assert again["status"] == "accepted" and len(fake.calls) == calls + 1
+
+
+def test_a_retry_by_another_mode_records_that_mode(hub, smtp, ses, monkeypatch):
+    """Failed over SMTP, then replayed after the switch to SES: the record says ses."""
+    smtp(rcpt_code=450)
+    assert _send(hub, idem_key="k")["status"] == "failed"
+    fake = ses("m-1")
+    again = _send(hub, idem_key="k")
+    assert again["status"] == "accepted" and "Amazon SES" in again["message"]
+    [row] = _rows(hub)
+    assert row["mode"] == "ses" and row["detail"] == "ses:m-1"
+    replay = _send(hub, idem_key="k")
+    assert "Amazon SES" in replay["message"] and len(fake.calls) == 1
+
+
+def test_ses_credentials_briefly_unreachable_are_retried(hub, ses, monkeypatch):
+    """The ECS credential endpoint can fail while the client is made: nothing
+    was sent, so it is retried, not given up on."""
+    from botocore.exceptions import CredentialRetrievalError
+
+    fake = ses("m-1")
+    made = []
+
+    def client(*a, **k):
+        made.append(1)
+        if len(made) == 1:
+            raise CredentialRetrievalError(provider="container-role", error_msg="timeout")
+        return fake
+
+    monkeypatch.setattr(mail, "_ses_client", client)
+    assert _send(hub)["status"] == "accepted" and len(made) == 2 and len(fake.calls) == 1
+
+
+def test_gmail_rate_limits_are_retried_and_other_403s_are_not(hub, mailbox):
+    import httpx
+
+    _mailbox_channel(hub)
+    _consent(hub, GMAIL_SEND)
+    limited = {"error": {"code": 403, "errors": [{"reason": "userRateLimitExceeded"}]}}
+    mailbox.answers = [httpx.Response(403, json=limited)] * 3
+    result = _send(hub)
+    assert result["status"] == "failed" and len(mailbox.posts) == 3      # retried, never sent
+    mailbox.posts.clear()
+    mailbox.answers = [httpx.Response(403, json={"error": {"errors": [{"reason": "insufficientPermissions"}]}})]
+    assert _send(hub)["status"] == "failed" and len(mailbox.posts) == 1  # final
+
+
+def test_a_token_for_another_mailbox_is_never_used(hub, mailbox):
+    _mailbox_channel(hub)
+    _consent(hub, GMAIL_SEND)
+    mailbox.mailbox = "someone-else@company.com"     # the slot now holds another mailbox's token
+    result = _send(hub)
+    assert result["status"] == "failed" and "is not for the mailbox" in result["message"]
+    assert mailbox.posts == []
+
+
+def test_a_reconnect_for_another_mailbox_never_inherits_the_old_refresh_token(monkeypatch):
+    import json as js
+    from types import SimpleNamespace
+
+    from hubzoid.channels.email import oauth
+    from hubzoid.secretstore import store as secret_store
+
+    saved = {"v": js.dumps({"access_token": "a1", "refresh_token": "r-A", "mailbox": "a@company.com"})}
+    monkeypatch.setattr(secret_store, "value", lambda *a, **k: saved["v"])
+    monkeypatch.setattr(secret_store, "put", lambda *a, value, **k: saved.update(v=value))
+    monkeypatch.setattr(oauth, "endpoints", lambda conn: {"token_field": ("gmail", "oauth_ref")})
+    conn = SimpleNamespace(hub_dir="/x", settings=SimpleNamespace(
+        gmail=SimpleNamespace(oauth_ref="secret:channel/sales/reports/gmail-oauth")))
+    oauth._save(conn, {"access_token": "a2", "mailbox": "b@company.com"}, actor="t")   # consent for B
+    assert "refresh_token" not in js.loads(saved["v"])
+    saved["v"] = js.dumps({"access_token": "a1", "refresh_token": "r-B", "mailbox": "b@company.com"})
+    oauth._save(conn, {"access_token": "a3"}, actor="t")                               # a renewal
+    kept = js.loads(saved["v"])
+    assert kept["refresh_token"] == "r-B" and kept["mailbox"] == "b@company.com"
+
+
+def test_doctor_reads_the_mailbox_consent_without_changing_it(hub, mailbox):
+    from hubzoid import doctor
+
+    _mailbox_channel(hub)
+    check = doctor._email(hub)
+    assert check.status in ("fail", "info")      # not connected yet (or the store is not there)
+    _consent(hub, GMAIL_SEND)
+    assert doctor._email(hub).status == "ok"
+    _consent(hub, GMAIL_SEND, email_blocked=True)
+    check = doctor._email(hub)
+    assert check.status == "fail" and "withdrawn" in check.summary
 
 
 @pytest.mark.parametrize("code, http, status, calls", [
@@ -932,14 +1118,70 @@ def test_alert_email_that_may_have_gone_is_not_retried(hub, ses):
     from botocore.exceptions import ReadTimeoutError
     from hubzoid.workflows import alerts
 
-    ses(ReadTimeoutError(endpoint_url="https://email"))
-    with pytest.raises(alerts.FinalDelivery):
-        alerts._email(hub, {"id": "al:1"}, OWNER, {"kind": "run.failed", "hub": "sales"})
-    ses(_client_error("TooManyRequestsException", 429))
-    with pytest.raises(ValueError) as exc:
-        alerts._email(hub, {"id": "al:2"}, OWNER, {"kind": "run.failed", "hub": "sales"})
-    assert not isinstance(exc.value, alerts.FinalDelivery)
-    assert asyncio  # the delivery loop itself is covered in test_cov_workflows_alerts
+    fake = ses(ReadTimeoutError(endpoint_url="https://email"))
+    _alert(hub, "al:1")
+    asyncio.run(alerts.deliver(hub, "al:1"))
+    state = _alert_state(hub, "al:1")
+    assert state["state"] == "failed" and "FinalDelivery" in state["error"]
+    # Neither another delivery pass nor recovery sends it again.
+    asyncio.run(alerts.deliver(hub, "al:1"))
+    alerts.recover_deliveries(hub)
+    assert len(fake.calls) == 1 and _alert_state(hub, "al:1")["state"] == "failed"
+
+    fake = ses(_client_error("TooManyRequestsException", 429))
+    _alert(hub, "al:2")
+    asyncio.run(alerts.deliver(hub, "al:2"))
+    assert _alert_state(hub, "al:2")["state"] == "pending"   # SES did not take it: retried later
+
+
+def test_alert_recovery_retries_only_what_never_reached_the_mail_service(hub, ses):
+    """A worker that died while it renewed a token or built the message sent
+    nothing: recovery retries it. One that died after handing the email over
+    may have sent it: that alert ends failed. One statement decides both."""
+    from hubzoid.workflows import alerts
+
+    past = time.time() - 1
+    _alert(hub, "al:before", s="sending", a=1, n=past)
+    _alert(hub, "al:after", s="sending", a=1, n=past, e=alerts.HANDED_OVER)
+    alerts.recover_deliveries(hub)
+    assert _alert_state(hub, "al:before")["state"] == "pending"
+    after = _alert_state(hub, "al:after")
+    assert after["state"] == "failed" and "may have been sent" in after["error"]
+
+
+def test_a_stalled_alert_worker_whose_claim_was_recovered_sends_nothing(hub, ses):
+    """Recovery took the alert back while its worker stalled before sending:
+    that worker must not send it, or the alert goes twice."""
+    from hubzoid.workflows import alerts
+
+    fake = ses("alert-1")
+    _alert(hub, "al:1")
+    row = alerts._row(hub, "al:1")
+    assert alerts._claim(hub, "al:1", 0)
+    with events_engine(hub).begin() as c:   # recovery (after the lease ran out) took it back
+        c.execute(text("UPDATE hz_workflow_alerts SET state='pending', error='Delivery interrupted' "
+                       "WHERE id='al:1'"))
+    with pytest.raises(alerts.FinalDelivery, match="Not sent from here"):
+        alerts._email(hub, row, OWNER, {"kind": "run.failed", "hub": "sales"})
+    assert fake.calls == []
+
+
+def test_an_unexpected_answer_after_hand_over_is_unknown_not_retried(hub, mailbox):
+    """Gmail 200 with a JSON array: the message may have gone. The alert is
+    not put back to pending (which would send it again)."""
+    import asyncio
+
+    import httpx
+    from hubzoid.workflows import alerts
+
+    _mailbox_channel(hub)
+    _consent(hub, GMAIL_SEND)
+    mailbox.answers = [httpx.Response(200, json=["not", "an", "object"])]
+    _alert(hub, "al:1")
+    asyncio.run(alerts.deliver(hub, "al:1"))
+    assert _alert_state(hub, "al:1")["state"] == "failed" and len(mailbox.posts) == 1
+    mailbox.answers = [httpx.Response(200, json={"id": 123})]   # an id that is not a string
+    assert _send(hub)["status"] == "ambiguous"
 
 
 def test_engine_alerts_from_the_edge_refuse_mailbox_delivery(hub, monkeypatch):
@@ -982,7 +1224,13 @@ def test_doctor_warns_when_bedrock_agents_share_the_sending_role(hub, monkeypatc
     class Role:
         method = "container-role"
     monkeypatch.setattr("boto3.session.Session.get_credentials", lambda self: Role())
+    monkeypatch.setattr(doctor, "_ses_account", lambda cfg: {"checked": True, "sending": True, "production": True})
     assert doctor._email(hub).status == "ok"
+    monkeypatch.setattr(doctor, "_ses_account", lambda cfg: {"checked": True, "sending": True, "production": False})
+    assert "sandbox" in doctor._email(hub).summary
+    monkeypatch.setattr(doctor, "_ses_account", lambda cfg: {"checked": True, "sending": False, "production": True})
+    assert doctor._email(hub).status == "fail"
+    monkeypatch.setattr(doctor, "_ses_account", lambda cfg: {"checked": True, "sending": True, "production": True})
     monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
     check = doctor._email(hub)
     assert check.status == "warn" and "ses:Recipients" in check.fix

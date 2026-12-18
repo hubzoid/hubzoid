@@ -106,11 +106,10 @@ def config(env=None) -> SmtpConfig:
     except ValueError:
         timeout = 30.0
     mode = (env.get("HUBZOID_EMAIL_DELIVERY") or "smtp").strip().lower()
-    sender = env.get("HUBZOID_EMAIL_FROM") or ""
-    if mode != "mailbox":
-        # The older name still works where the sender is configured, not where
-        # a connected mailbox decides it.
-        sender = sender or env.get("HUBZOID_SMTP_FROM") or ""
+    # In mailbox mode the connected mailbox is the sender (the provider sends as
+    # it), so a deployment-wide HUBZOID_EMAIL_FROM never applies there. The
+    # older HUBZOID_SMTP_FROM still works where the sender is configured.
+    sender = "" if mode == "mailbox" else (env.get("HUBZOID_EMAIL_FROM") or env.get("HUBZOID_SMTP_FROM") or "")
     return SmtpConfig(
         host=(env.get("HUBZOID_SMTP_HOST") or "").strip(), port=port,
         username=(env.get("HUBZOID_SMTP_USERNAME") or "").strip(),
@@ -161,8 +160,6 @@ def config_problem(cfg: SmtpConfig) -> str | None:
         if not cfg.mailbox:
             return ("Mailbox delivery needs HUBZOID_EMAIL_MAILBOX: the id of an email channel "
                     "(channels/<id>.yaml) on Gmail or Microsoft 365 that is connected.")
-        if cfg.sender and not _one_address(cfg.sender):
-            return "HUBZOID_EMAIL_FROM must be a single email address."
         return None
     if not cfg.host or not cfg.sender:
         return ("Email is not configured: set HUBZOID_SMTP_HOST and HUBZOID_SMTP_FROM (and "
@@ -247,30 +244,86 @@ def _by_key(hub_dir, idem_key: str) -> dict | None:
     return dict(r._mapping) if r else None
 
 
-def _update(hub_dir, delivery_id: str, _fence: dict | None = None, **values) -> None:
+def _update(hub_dir, delivery_id: str, _fence: dict | None = None, **values) -> int:
     """Update a delivery. `_fence` ({"attempts": n}) applies it only while this
-    worker's claim still holds."""
+    worker's claim still holds. Returns the number of rows changed."""
     values["updated"] = time.time()
     sets = ", ".join(f"{k}=:{k}" for k in values)
     where = " AND attempts=:fence_attempts" if _fence else ""
     with _engine(hub_dir).begin() as c:
-        c.execute(text(f"UPDATE hz_email_deliveries SET {sets} WHERE id=:id{where}"),
-                  {**values, "id": delivery_id,
-                   **({"fence_attempts": _fence["attempts"]} if _fence else {})})
+        return c.execute(text(f"UPDATE hz_email_deliveries SET {sets} WHERE id=:id{where}"),
+                         {**values, "id": delivery_id,
+                          **({"fence_attempts": _fence["attempts"]} if _fence else {})}).rowcount
 
 
-def _claim(hub_dir, delivery_id: str, seen: int, message_id: str, *, stale_after: float) -> bool:
+class _LostClaim(Exception):
+    """Another worker took this delivery over: this one must not send it."""
+
+
+def _start_sending(hub_dir, delivery_id: str, attempts: int) -> None:
+    """Mark the hand-over to the mail service, the last step before a request
+    goes out. Only the worker whose claim still holds may pass: a worker that
+    stalled while another took its stale claim over stops here, unsent."""
+    with _engine(hub_dir).begin() as c:
+        moved = c.execute(text(
+            "UPDATE hz_email_deliveries SET status='sending', updated=:t WHERE id=:id AND "
+            "attempts=:a AND status='connecting'"),
+            dict(t=time.time(), id=delivery_id, a=attempts)).rowcount
+    if moved != 1:
+        raise _LostClaim(delivery_id)
+
+
+_POLL = 2.0   # seconds between looks at a delivery another worker holds
+
+
+def _wait(hub_dir, delivery_id: str, *, stale_after: float, sleep) -> tuple[dict, bool]:
+    """Wait while another worker holds the delivery (`connecting` or `sending`).
+    Returns (row, abandoned): the row once it settles, or with abandoned=True
+    once it has not changed for `stale_after` seconds (its worker died)."""
+    row = _record(hub_dir, delivery_id)
+    seen = (row["status"], row["attempts"], row["updated"])
+    waited = 0.0
+    while row["status"] in ("connecting", "sending"):
+        if waited >= stale_after:
+            return row, True
+        sleep(_POLL)
+        waited += _POLL
+        row = _record(hub_dir, delivery_id)
+        now = (row["status"], row["attempts"], row["updated"])
+        if now != seen:
+            seen, waited = now, 0.0
+    return row, False
+
+
+def _abandon_sending(hub_dir, row: dict) -> dict:
+    """A `sending` row whose worker died: the message may have gone, so it ends
+    ambiguous and is never sent again. Only that exact row state is changed;
+    a worker that finished meanwhile keeps its outcome."""
+    with _engine(hub_dir).begin() as c:
+        c.execute(text(
+            "UPDATE hz_email_deliveries SET status='ambiguous', detail=:d, updated=:t WHERE id=:id "
+            "AND status='sending' AND attempts=:a AND updated=:u"),
+            dict(d="interrupted while the mail service was receiving the message", t=time.time(),
+                 id=row["id"], a=row["attempts"], u=row["updated"]))
+    return _record(hub_dir, row["id"])
+
+
+def _claim(hub_dir, delivery_id: str, seen: int, message_id: str, *, stale_after: float,
+           mode: str | None = None, abandoned: float | None = None) -> bool:
     """Take the next attempt of a delivery, or return False when another worker
     holds it. A `connecting` row is taken over only once it is stale (its
-    worker died before sending anything); `sending` never is."""
+    worker died before sending anything), or when this worker watched it sit
+    unchanged at `abandoned` (its `updated`) for that long; `sending` never is.
+    The attempt records the mode it is sent by."""
     now = time.time()
     with _engine(hub_dir).begin() as c:
         return c.execute(text(
             "UPDATE hz_email_deliveries SET status='connecting', attempts=:next, message_id=:m, "
-            "updated=:t WHERE id=:id AND attempts=:seen AND (status IN ('pending', 'failed') OR "
-            "(status='connecting' AND updated < :stale))"),
-            dict(next=seen + 1, m=message_id, t=now, id=delivery_id, seen=seen,
-                 stale=now - stale_after)).rowcount == 1
+            "mode=COALESCE(:mode, mode), updated=:t WHERE id=:id AND attempts=:seen AND "
+            "(status IN ('pending', 'failed') OR (status='connecting' AND (updated < :stale OR "
+            "updated = :abandoned)))"),
+            dict(next=seen + 1, m=message_id, mode=mode, t=now, id=delivery_id, seen=seen,
+                 stale=now - stale_after, abandoned=abandoned)).rowcount == 1
 
 
 def _result(row: dict, message: str, **extra) -> dict:
@@ -648,13 +701,14 @@ def _wire(msg: EmailMessage) -> bytes:
     return msg.as_bytes(policy=msg.policy.clone(linesep="\r\n", max_line_length=policy.SMTP.max_line_length))
 
 
-def _ses_client(region: str):
+def _ses_client(region: str, timeout: float = 30):
     """An SES v2 client from boto3's default credential chain (an ECS task role,
     an EC2 instance role, EKS pod identity, or AWS_PROFILE locally). Hubzoid
     never reads or passes AWS keys. botocore's own retries are off: one call is
     one send, so a message whose first attempt may have landed is never sent
     again behind our back. Tests replace this function."""
-    client = _ses_clients.get(region)
+    key = (region, timeout)
+    client = _ses_clients.get(key)
     if client is None:
         import boto3
         from botocore.config import Config
@@ -662,8 +716,8 @@ def _ses_client(region: str):
         client = boto3.session.Session().client(
             "sesv2", region_name=region,
             config=Config(retries={"total_max_attempts": 1, "mode": "standard"},
-                          connect_timeout=10, read_timeout=30))
-        _ses_clients[region] = client
+                          connect_timeout=min(10, timeout), read_timeout=timeout))
+        _ses_clients[key] = client
     return client
 
 
@@ -682,9 +736,13 @@ def _ses_send(cfg: SmtpConfig, msg: EmailMessage, recipient: str, on_data, deliv
     except ImportError:
         raise _NotSent("boto3 is not installed", permanent=True) from None
     try:
-        client = _ses_client(cfg.ses_region)
+        client = _ses_client(cfg.ses_region, cfg.timeout)
     except bx.NoRegionError:
         raise _NotSent("no AWS region configured", permanent=True) from None
+    except (bx.CredentialRetrievalError, bx.EndpointConnectionError, bx.ConnectTimeoutError,
+            bx.ReadTimeoutError) as exc:
+        # The credential endpoint was briefly unreachable: nothing was sent, try again.
+        raise _NotSent(f"could not reach AWS ({type(exc).__name__})") from None
     except Exception as exc:  # noqa: BLE001 - nothing has been sent yet
         raise _NotSent(f"could not create the SES client ({type(exc).__name__})", permanent=True) from None
     kwargs = dict(FromEmailAddress=cfg.sender, Destination={"ToAddresses": [recipient]},
@@ -735,6 +793,8 @@ def _ses_send(cfg: SmtpConfig, msg: EmailMessage, recipient: str, on_data, deliv
 
 # -- A connected mailbox (Gmail or Microsoft 365) through its API, with OAuth ---------
 
+# gmail.compose can send at Google too, but a draft-mode consent was given for
+# drafts a person sends: workflow email needs the approve-mode gmail.send grant.
 _GMAIL_SEND = frozenset({"https://www.googleapis.com/auth/gmail.send", "https://mail.google.com/"})
 
 
@@ -775,12 +835,15 @@ def _mailbox(hub_dir, cfg: SmtpConfig, *, read_only: bool = False):
     if provider != "email" or transport not in ("gmail", "microsoft365"):
         raise _NotSent(f"channel {cfg.mailbox!r} must be an email channel on Gmail or Microsoft 365 "
                        "(an IMAP mailbox sends over SMTP with a password)", permanent=True)
-    mailbox = settings.mailbox.strip()
-    if cfg.sender and _address(cfg.sender) != mailbox.lower():
-        raise _NotSent(f"HUBZOID_EMAIL_FROM ({cfg.sender}) is not the mailbox {mailbox}: the "
-                       "provider sends as the connected mailbox", permanent=True)
     if read_only:
         return settings
+    _consent_problem(cfg, settings, state)
+    return conn
+
+
+def _consent_problem(cfg: SmtpConfig, settings, state: dict) -> None:
+    """Raise `_NotSent` (permanent) unless the stored consent may send: given,
+    not withdrawn, for this exact mailbox, app and token slot, with a send scope."""
     if state.get("email_blocked"):
         raise _NotSent(f"the consent for channel {cfg.mailbox!r} was withdrawn: connect the mailbox "
                        "again", permanent=True)
@@ -792,8 +855,7 @@ def _mailbox(hub_dir, cfg: SmtpConfig, *, read_only: bool = False):
     if state.get("email_binding") != binding(settings):
         raise _NotSent(f"channel {cfg.mailbox!r} changed since its mailbox was connected (or was "
                        "connected by an older release): connect it again", permanent=True)
-    _check_send_scope(cfg, transport, state.get("email_scopes"))
-    return conn
+    _check_send_scope(cfg, settings.transport, state.get("email_scopes"))
 
 
 def _check_send_scope(cfg: SmtpConfig, transport: str, scopes) -> None:
@@ -845,12 +907,20 @@ def _mailbox_token(conn, cfg: SmtpConfig) -> str:
     except Exception as exc:  # noqa: BLE001 - token endpoint unreachable or slow: nothing was sent
         raise _NotSent(f"the mailbox token could not be renewed ({type(exc).__name__})") from None
     try:
-        stored = oauth._tokens(conn).get("scope")
+        stored = oauth._tokens(conn)
     except ChannelError:
-        stored = None
-    if stored:
+        stored = {}
+    if stored.get("access_token") != token:
+        # The mailbox was connected again while this token was fetched: the
+        # token in hand may be the old grant's, so it is not used.
+        raise _NotSent("the mailbox was connected again while sending; trying again")
+    if stored.get("mailbox") != conn.settings.mailbox.strip().lower():
+        # The token set records the mailbox the provider said consented.
+        raise _NotSent(f"the stored token of channel {cfg.mailbox!r} is not for the mailbox "
+                       f"{conn.settings.mailbox.strip()}: connect it again", permanent=True)
+    if stored.get("scope"):
         # A renewal can narrow the grant: check what the provider granted last.
-        _check_send_scope(cfg, conn.settings.transport, str(stored).split())
+        _check_send_scope(cfg, conn.settings.transport, str(stored["scope"]).split())
     return token
 
 
@@ -884,23 +954,38 @@ def _mailbox_send(cfg: SmtpConfig, msg: EmailMessage, recipient: str, on_data, h
     except Exception as exc:  # noqa: BLE001 - read timeout, dropped connection: unknown
         raise _Ambiguous(f"{type(exc).__name__} while the mail provider was receiving the message") from None
     status = resp.status_code
-    if status == 429:
-        raise _NotSent("the mail provider asked to slow down (429)", status)
+    if status == 429 or (status == 403 and _rate_limited(resp)):
+        raise _NotSent(f"the mail provider asked to slow down ({status})", status)
     if status in (401, 403):
         raise _NotSent(f"the mail provider refused the token ({status})", status, permanent=True)
     if 400 <= status < 500:
         raise _Rejected(f"the mail provider refused the message ({status})", status)
     if gmail and status == 200:
         try:
-            provider_id = str((resp.json() or {}).get("id") or "")
-        except ValueError:
-            provider_id = ""
-        if provider_id:
-            return provider_id
+            body = resp.json()
+        except Exception:  # noqa: BLE001 - not JSON: the outcome is unknown
+            body = None
+        provider_id = body.get("id") if isinstance(body, dict) else None
+        if isinstance(provider_id, str) and provider_id.strip():
+            return provider_id.strip()[:200]
     elif not gmail and status == 202:
         return ""
     raise _Ambiguous(f"the mail provider answered {status} without the expected acceptance; the "
                      "outcome is unknown")
+
+
+# Gmail's 403 reasons that mean "slow down", not "this token may not send".
+_RATE_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded",
+                           "quotaExceeded"})
+
+
+def _rate_limited(resp) -> bool:
+    try:
+        error = resp.json().get("error") or {}
+        reasons = {str(e.get("reason")) for e in error.get("errors") or () if isinstance(e, dict)}
+    except Exception:  # noqa: BLE001 - an unreadable 403 is a refusal
+        return False
+    return bool(reasons & _RATE_REASONS)
 
 
 def _headers_problem(msg: EmailMessage, recipient: str) -> str | None:
@@ -920,11 +1005,25 @@ def _send(cfg: SmtpConfig, msg: EmailMessage, recipient: str, on_data, *, hub_di
     problem = recipient_problem(recipient) or _headers_problem(msg, recipient)
     if problem:
         raise _NotSent(problem, permanent=True)
-    if cfg.mode == "ses":
-        return None, _ses_send(cfg, msg, recipient, on_data, delivery_id)
-    if cfg.mode == "mailbox":
-        return None, _mailbox_send(cfg, msg, recipient, on_data, hub_dir)
-    return _smtp_send(cfg, msg, recipient, on_data, smtp_factory), None
+    handed_over = []
+
+    def start():
+        on_data()
+        handed_over.append(True)
+
+    try:
+        if cfg.mode == "ses":
+            return None, _ses_send(cfg, msg, recipient, start, delivery_id)
+        if cfg.mode == "mailbox":
+            return None, _mailbox_send(cfg, msg, recipient, start, hub_dir)
+        return _smtp_send(cfg, msg, recipient, start, smtp_factory), None
+    except (_NotSent, _Rejected, _Ambiguous, _LostClaim):
+        raise
+    except Exception as exc:  # noqa: BLE001 - classified by whether the message was handed over
+        if handed_over:
+            raise _Ambiguous(f"{type(exc).__name__} after the message was handed to the mail "
+                             "service; the outcome is unknown") from None
+        raise _NotSent(f"{type(exc).__name__} before sending") from None
 
 
 def send_to_owner(hub_dir, *, hub: str, identity, subject: str, body: str,
@@ -969,6 +1068,12 @@ def _provider(mode: str | None) -> str:
     return PROVIDER.get(mode or "smtp", "the mail provider")
 
 
+def _replayed(row: dict) -> dict:
+    return _result(row, _MESSAGES[row["status"]].format(
+        to=row["recipient"], outbox=row.get("detail") or "the outbox",
+        provider=_provider(row.get("mode"))), repeated=True)
+
+
 def _deliver(hub_dir, *, hub: str, owner: str, recipient: str, subject: str, body: str,
              links, artifact_ids, workflow, run_id, idem_key, smtp_factory, sleep, body_format="text",
              footer="") -> dict:
@@ -976,18 +1081,18 @@ def _deliver(hub_dir, *, hub: str, owner: str, recipient: str, subject: str, bod
     `idem_key` so a retry never sends an accepted message twice."""
     row = _by_key(hub_dir, idem_key) if idem_key else None
     stale_after = config().timeout * 4 + 60
+    abandoned = None
+    if row is not None and row["status"] in ("connecting", "sending"):
+        # Another worker holds it, or held it and died: wait for its outcome.
+        row, gone = _wait(hub_dir, row["id"], stale_after=stale_after, sleep=sleep)
+        if gone and row["status"] == "sending":
+            # It may have been sent before its worker died: never sent again.
+            row = _abandon_sending(hub_dir, row)
+        elif gone:
+            abandoned = row["updated"]   # it died before sending: take it over below
     # A replayed step answers from its record first, whatever the settings say now.
-    if row is not None and row["status"] in ("accepted", "previewed", "ambiguous", "sending"):
-        # A row left "sending" may be a crash after the message went, or another
-        # worker mid-send; either way it is not sent again from here.
-        if row["status"] == "sending":
-            _update(hub_dir, row["id"], status="ambiguous",
-                    detail="interrupted while the mail service was receiving the message")
-            row = _record(hub_dir, row["id"])
-            return _result(row, _MESSAGES["ambiguous"].format(to=row["recipient"]))
-        return _result(row, _MESSAGES[row["status"]].format(
-            to=row["recipient"], outbox=row.get("detail") or "the outbox",
-            provider=_provider(row.get("mode"))), repeated=True)
+    if row is not None and row["status"] in ("accepted", "previewed", "ambiguous"):
+        return _replayed(row)
 
     cfg = config()
     problem = config_problem(cfg) or mailbox_problem(hub_dir, cfg)
@@ -1047,21 +1152,43 @@ def _deliver(hub_dir, *, hub: str, owner: str, recipient: str, subject: str, bod
 
     seen = (_record(hub_dir, delivery_id) or {}).get("attempts") or 0
     last = None
-    for attempt in range(1, MAX_ATTEMPTS + 1):
+    attempt = lost = 0
+    while attempt < MAX_ATTEMPTS:
         # Claim the attempt: only one worker sends a given delivery at a time.
-        if not _claim(hub_dir, delivery_id, seen, message_id, stale_after=stale_after):
-            row = _record(hub_dir, delivery_id)
-            if row["status"] in ("accepted", "ambiguous"):
-                return _result(row, _MESSAGES[row["status"]].format(
-                    to=recipient, provider=_provider(row.get("mode"))), repeated=True)
-            return _result(row, f"Another worker is sending the email to {recipient} now; it is not "
-                                "sent twice.", in_progress=True)
+        if not _claim(hub_dir, delivery_id, seen, message_id, stale_after=stale_after,
+                      mode=cfg.mode, abandoned=abandoned):
+            lost += 1
+            row, gone = _wait(hub_dir, delivery_id, stale_after=stale_after, sleep=sleep)
+            if gone and row["status"] == "sending":
+                row = _abandon_sending(hub_dir, row)
+            if row["status"] in ("accepted", "ambiguous", "previewed"):
+                return _replayed(row)
+            if lost > MAX_ATTEMPTS * 2:
+                return _result(row, f"Another worker is sending the email to {recipient} now; it is "
+                                    "not sent twice.", in_progress=True)
+            # Failed, pending, or abandoned before sending: claim it again.
+            seen, abandoned = row["attempts"], (row["updated"] if gone else None)
+            continue
+        attempt += 1
         seen += 1
+        abandoned = None
         fence = dict(attempts=seen)
         try:
             code, provider_id = _send(cfg, msg, recipient,
-                                      lambda: _update(hub_dir, delivery_id, status="sending", _fence=fence),
+                                      lambda: _start_sending(hub_dir, delivery_id, fence["attempts"]),
                                       hub_dir=hub_dir, smtp_factory=smtp_factory, delivery_id=delivery_id)
+        except _LostClaim:
+            # A stalled worker whose claim was taken over: it sent nothing. The
+            # worker that took over decides the outcome.
+            log.warning("email: delivery %s was taken over by another worker; not sent from here",
+                        delivery_id)
+            row, gone = _wait(hub_dir, delivery_id, stale_after=stale_after, sleep=sleep)
+            if gone and row["status"] == "sending":
+                row = _abandon_sending(hub_dir, row)
+            if row["status"] in ("accepted", "ambiguous", "previewed"):
+                return _replayed(row)
+            return _result(row, f"The email to {recipient} was taken over by another worker and was "
+                                "not sent from here.", in_progress=row["status"] == "connecting")
         except _NotSent as exc:
             last = exc
             _update(hub_dir, delivery_id, status="failed", detail=_clean(exc.detail, cfg),
@@ -1212,8 +1339,10 @@ def send_to_list(hub_dir, *, hub: str, identity, list_name: str, subject: str, b
     counts = {k: sum(1 for r in results if r.get("status") == k)
               for k in ("accepted", "previewed", "ambiguous", "failed")}
     ok = counts["accepted"] + counts["previewed"]
-    status = ("ambiguous" if not ok and counts["ambiguous"] else "refused" if not ok
-              else "previewed" if not counts["accepted"] else "accepted")
+    # Nothing went: unknown if any send may have landed, failed if sends were
+    # tried and refused, refused if nothing was tried.
+    status = ("ambiguous" if not ok and counts["ambiguous"] else "failed" if not ok and counts["failed"]
+              else "refused" if not ok else "previewed" if not counts["accepted"] else "accepted")
     if ok and ok < len(results):
         status = "partial"
     said = [f"{counts['accepted']} sent", f"{counts['previewed']} previewed (not sent)",
