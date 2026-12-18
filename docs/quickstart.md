@@ -7,23 +7,22 @@ out, run `claude auth login`. No Claude Code yet? Install it from
 https://code.claude.com/docs/en/setup first. Codex or a model API key also
 work, see [providers](providers.md).
 
-**Setting this up for someone with Claude Code or Codex?** Get them one answer
-from the starter first and ask your questions after it. Follow the three steps
-below in a new folder. With Codex instead of Claude Code (`codex login status`),
-run `hubzoid init my-hub --model codex-local`. Start `hubzoid run my-hub` in the
-background and wait for `Hubzoid is ready`, or for the process to exit: then
-the end of its output says the fix. Without a terminal it opens no browser.
-Then run `hubzoid test my-hub --prompt "A customer wants a refund 40 days after
-delivery. What can we offer?"`, show them the answer and give them the address
-`run` printed. If `hubzoid` is not found after `uv tool install`, call it by
-its full path: `"$(uv tool dir --bin)/hubzoid"`, or
-`& "$(uv tool dir --bin)\hubzoid.exe"` in PowerShell. Run
-`hubzoid doctor my-hub` only when a step fails, once, and do what its `Fix:`
-line says. If the same check fails twice, stop and tell them. Never ask them
-to paste a secret, token or API key into chat: show the command for them to
-run themselves. Then help them replace the sample with their own task and
-material, showing each file change before you make it. Your conversation with
-them is not saved into the hub. Only the files are.
+**Setting this up for someone with Claude Code or Codex?** Follow the Start
+section of the [build-hub skill](../skills/builder/SKILL.md). It asks them
+nothing first: it installs Hubzoid, makes a first agent from the files in the
+folder they opened you in (or uses the starter below when there are none), asks
+it one real question and shows the answer with its sources. Run
+`hubzoid doctor` only when a step fails, once. Questions about their own work
+come after that first answer.
+
+**Fastest by hand.** With [uv](https://docs.astral.sh/uv/), nothing else to
+install:
+
+```bash
+uvx --python 3.12 hubzoid init my-hub && uvx --python 3.12 hubzoid run my-hub
+```
+
+Or step by step:
 
 **1. Install.** With [uv](https://docs.astral.sh/uv/) (Mac, Linux and
 Windows):

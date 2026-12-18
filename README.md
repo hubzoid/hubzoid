@@ -39,33 +39,25 @@
 
 You need Python 3.11 or 3.12 (uv installs it for you), and Claude Code or Codex signed in on this machine. No API key. On Python 3.12, workflows also need SQLite 3.42 or later, or PostgreSQL.
 
-Paste this into Claude Code or Codex:
+Paste this into Claude Code or Codex, opened in a folder with your own docs, price lists or notes:
 
 ```text
-Set up Hubzoid on this computer and get me one answer from it before you ask me anything.
-Follow https://github.com/hubzoid/hubzoid/blob/main/docs/quickstart.md
-1. Install it: uv tool install --python 3.12 hubzoid
-   (no uv: a Python 3.12 venv and pip install hubzoid, on Windows with py and .venv\Scripts\python -m).
-2. Check a model is signed in: claude auth status, or codex login status if I use Codex (then add --model codex-local to init).
-   If Claude Code is missing or signed out, ask me to install it and run claude auth login, and wait.
-3. Run: hubzoid init my-hub
-4. Start it in the background with hubzoid run my-hub. Wait for "Hubzoid is ready", or for it to exit: then the end of its output says the fix.
-5. Run: hubzoid test my-hub --prompt "A customer wants a refund 40 days after delivery. What can we offer?"
-   Show me the answer, then give me the address run printed so I can ask it myself.
-6. Only if a step fails: run hubzoid doctor my-hub once and follow its Fix line. If the same check fails twice, stop and tell me.
-Then help me replace the sample with my own work, showing each file change first.
-Never ask me to paste a key into chat.
+Set up Hubzoid here and show me what it can do, without asking me questions first.
+Read https://raw.githubusercontent.com/hubzoid/hubzoid/main/skills/builder/SKILL.md and follow its Start section:
+install Hubzoid, make a first agent from the files in this folder (or use the sample if there are none),
+ask it one real question and show me the answer with the files it used.
+Run hubzoid doctor only if a step fails. Then help me make it mine.
 ```
 
-Or by hand:
+It asks you nothing first. It picks one job your files support, builds that agent, asks it a real question and shows you the answer with its sources. In an empty folder it uses the starter below.
+
+Or by hand, with [uv](https://docs.astral.sh/uv/) and nothing else to install:
 
 ```bash
-uv tool install --python 3.12 hubzoid
-hubzoid init my-hub
-hubzoid run my-hub
+uvx --python 3.12 hubzoid init my-hub && uvx --python 3.12 hubzoid run my-hub
 ```
 
-No uv? `python3.12 -m venv .venv`, `source .venv/bin/activate`, then `pip install hubzoid`. [Windows](https://github.com/hubzoid/hubzoid/blob/main/docs/quickstart.md)
+To keep the `hubzoid` command, `uv tool install --python 3.12 hubzoid`. No uv? `python3.12 -m venv .venv`, `source .venv/bin/activate`, `pip install hubzoid`, then `hubzoid init my-hub` and `hubzoid run my-hub`. [Windows](https://github.com/hubzoid/hubzoid/blob/main/docs/quickstart.md)
 
 The web app opens at **http://127.0.0.1:3080**. Ask:
 
