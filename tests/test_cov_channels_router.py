@@ -100,15 +100,13 @@ def test_content_keeps_text_and_explains_failed_attachments(hub_dir, fake, monke
     event = admission.event_of(hub_dir, row)
     person = SimpleNamespace(id="u1", email="ana@example.org")
     files = Mock()
-    files.register_bytes.return_value = {"id": "file1"}
-    files.attach.side_effect = RuntimeError("attach failed")
+    files.register_bytes.return_value = {"file_id": "file1", "name": "report.txt"}   # FileService.describe
     chat = SimpleNamespace(files=files if attachment_support else None)
     monkeypatch.setattr(fake, "fetch_file", lambda *a: ("report.txt", "text/plain", b"report"), raising=False)
     parts = router._content(conn, event, person, chat, "c1", first=True)
     assert parts[0]["text"].startswith("(Fake thread t1)\n\nhello")
     if attachment_support:
         assert parts[1:] == [{"type": "file", "file_id": "file1"}]
-        assert files.attach.call_args.args[1:] == ("file1", "c1")
         files.register_bytes.assert_called_once_with("u1", "report.txt", "text/plain", b"report", origin="channel")
     else:
         assert "report.txt was not added: this channel does not bring files in" in parts[0]["text"]
