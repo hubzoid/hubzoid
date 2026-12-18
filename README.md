@@ -57,6 +57,8 @@ Or by hand, with [uv](https://docs.astral.sh/uv/) and nothing else to install:
 uvx --python 3.12 hubzoid init my-hub && uvx --python 3.12 hubzoid run my-hub
 ```
 
+In Windows PowerShell 5.1, run the two `uvx` commands one after the other instead of joining them with `&&`.
+
 To keep the `hubzoid` command, `uv tool install --python 3.12 hubzoid`. No uv? `python3.12 -m venv .venv`, `source .venv/bin/activate`, `pip install hubzoid`, then `hubzoid init my-hub` and `hubzoid run my-hub`. [Windows](https://github.com/hubzoid/hubzoid/blob/main/docs/quickstart.md)
 
 The web app opens at **http://127.0.0.1:3080**. Ask:

@@ -22,6 +22,8 @@ install:
 uvx --python 3.12 hubzoid init my-hub && uvx --python 3.12 hubzoid run my-hub
 ```
 
+In Windows PowerShell 5.1, run the two `uvx` commands one after the other instead of joining them with `&&`.
+
 Or step by step:
 
 **1. Install.** With [uv](https://docs.astral.sh/uv/) (Mac, Linux and
