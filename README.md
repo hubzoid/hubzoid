@@ -39,17 +39,13 @@
 
 You need Python 3.11 or 3.12 (uv installs it for you), and Claude Code or Codex signed in on this machine. No API key. On Python 3.12, workflows also need SQLite 3.42 or later, or PostgreSQL.
 
-Paste this into Claude Code or Codex, opened in a folder with your own docs, price lists or notes:
+Paste this into Claude Code or Codex, opened in the folder or project you work in:
 
 ```text
-Set up Hubzoid here and show me what it can do, without asking me questions first.
-Read https://raw.githubusercontent.com/hubzoid/hubzoid/main/skills/builder/SKILL.md and follow its Start section:
-install Hubzoid, make a first agent from the files in this folder (or use the sample if there are none),
-ask it one real question and show me the answer with the files it used.
-Run hubzoid doctor only if a step fails. Then help me make it mine.
+Set up Hubzoid for me and show me what it can do with my own work. Follow https://raw.githubusercontent.com/hubzoid/hubzoid/main/skills/builder/SKILL.md
 ```
 
-It asks you nothing first. It picks one job your files support, builds that agent, asks it a real question and shows you the answer with its sources. In an empty folder it uses the starter below.
+It asks you nothing first. It builds a first agent from what it already knows about your work and the files in that folder, then opens the Hubzoid web app with a real question already typed. Press Enter and the answer arrives with its sources. With nothing to go on, it uses the starter below and says so.
 
 Or by hand, with [uv](https://docs.astral.sh/uv/) and nothing else to install:
 

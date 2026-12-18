@@ -9,11 +9,12 @@ work, see [providers](providers.md).
 
 **Setting this up for someone with Claude Code or Codex?** Follow the Start
 section of the [build-hub skill](../skills/builder/SKILL.md). It asks them
-nothing first: it installs Hubzoid, makes a first agent from the files in the
-folder they opened you in (or uses the starter below when there are none), asks
-it one real question and shows the answer with its sources. Run
-`hubzoid doctor` only when a step fails, once. Questions about their own work
-come after that first answer.
+nothing first: it installs Hubzoid, builds a first agent from what you know
+about their work and the files in the folder (the starter below only when
+there is nothing), and opens the web app with one real question already
+typed (`?share_text=`), so they press Enter and see the answer with its
+sources. Run `hubzoid doctor` only when a step fails, once. Questions about
+their work come after that first answer.
 
 **Fastest by hand.** With [uv](https://docs.astral.sh/uv/), nothing else to
 install:
