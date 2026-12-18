@@ -88,7 +88,7 @@ release, provider configuration, runtime and limits. A working local assistant
 login does not establish unattended hosted or shared subscription use.
 
 This is a framework requirement, separate from a public demo or optional
-Hubzoid-managed hosting. Use the proposal workflow for non-trivial implementation.
+Hubzoid-managed hosting. Build it as a bigger change (lane 2 in `CONTRIBUTING.md`).
 Do not claim provider support from this instruction alone or provision paid
 resources without the actual authorized scope. Preserve the name Maritime.
 
@@ -115,8 +115,13 @@ disallowed; neither is justified by feature breadth alone.
 Hubzoid is **Apache-2.0, all of it** (see `LICENSING.md`) — there is no enterprise
 edition, license key, or paid tier in this repo; don't add feature gating.
 
-Non-trivial changes come in as text in `proposals/`, not as large code PRs. See
-`CONTRIBUTING.md` and the `skills/` (`propose-change`, `implement-proposal`).
+Changes come in through three lanes (see `CONTRIBUTING.md`): small fixes and
+clear features as a PR with the code; bigger or design-level changes as one
+draft PR with a short proposal on top of the description and the code below;
+and a `proposals/` file alone only when agreement is wanted before any code. A
+large code PR with no proposal is hard to review, so add one rather than hold
+back the code. The `skills/` (`propose-change`, `implement-proposal`) cover both
+proposal lanes.
 
 ## Project layout
 

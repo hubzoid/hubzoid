@@ -19,6 +19,6 @@
     {"title": "Memory and history", "purpose": "Shared Hub knowledge, personal memory, conversation history and what scheduled work remembers.", "parent": "Overview"},
     {"title": "Evals", "purpose": "Hub-owned behavioural checks in evals/, the runner, the judge and scheduled evals.", "parent": "Overview"},
     {"title": "Operations", "purpose": "Backup and restore, upgrading, observability with OpenTelemetry, budgets and doctor checks.", "parent": "Overview"},
-    {"title": "Contributing", "purpose": "The proposal workflow in proposals/, CONTRIBUTING.md, tests and the Apache-2.0 sign-off.", "parent": "Overview"}
+    {"title": "Contributing", "purpose": "The three contribution lanes in CONTRIBUTING.md (a PR with code, one draft PR with a proposal on top, or a proposals/ file alone), tests and the Apache-2.0 sign-off.", "parent": "Overview"}
   ]
 }
