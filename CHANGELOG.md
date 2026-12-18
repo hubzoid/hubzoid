@@ -13,21 +13,26 @@ All notable changes to Hubzoid. Versions follow the package version in
   IAM user or SMTP password is needed. `HUBZOID_EMAIL_DELIVERY=mailbox` sends
   from a Gmail or Microsoft 365 mailbox connected with OAuth, reusing the email
   channel's consent; an email channel can be outbound only (`enabled: false`,
-  no `workflow`). `HUBZOID_EMAIL_FROM` names the sender for every mode
-  (`HUBZOID_SMTP_FROM` still works). `hubzoid doctor` reports email delivery,
-  the kind of AWS credential found and Bedrock agents that share the role. See
+  no `workflow`). `HUBZOID_EMAIL_FROM` names the sender for `smtp` and `ses`
+  (`HUBZOID_SMTP_FROM` still works); a mailbox always sends as itself.
+  `hubzoid doctor` reports email delivery, the kind of AWS credential found,
+  the SES account's sending and sandbox status, the mailbox consent, and
+  Bedrock agents that share the role. See
   [docs/reports-and-email.md](docs/reports-and-email.md#sending-without-a-stored-password).
 
 ### Fixed
 
 - Two workers running the same email step can no longer both send it: each
-  attempt is claimed in the delivery record first.
+  attempt is claimed in the delivery record first, and a worker whose claim
+  was taken over stops before handing the message over. A replay waits for a
+  worker that is still sending and reports its outcome.
 - A recipient must be one plain address for every transport (an address list
   such as `a@x.org, b@company.com` passed the company-domain check before).
 - An alert email that may already have gone, or was refused, is no longer
-  retried, and an interrupted one is not sent again after a restart.
-- A list email whose sends all had an unknown outcome reports `ambiguous`, not
-  `refused`, and list results count accepted, previewed, unknown and failed
+  retried. After a restart, an interrupted one is not sent again if it had
+  been handed to the mail service, and is retried if it had not.
+- A list email whose sends all had an unknown outcome reports `ambiguous`, and
+  one whose sends were all refused reports `failed`, not `refused`; list results count accepted, previewed, unknown and failed
   sends separately.
 - A replayed email step returns its recorded outcome even after the email
   settings changed.
