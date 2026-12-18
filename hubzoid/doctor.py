@@ -377,6 +377,61 @@ def _google_merge(deployment_values: dict[str, str]) -> Check | None:
                  "account created in Settings cannot sign in with Google (see docs/auth.md)")
 
 
+# boto3 credential providers whose keys are stored and never rotate on their own.
+_STORED_AWS_KEYS = frozenset({"env", "shared-credentials-file", "config-file", "boto-config"})
+
+
+def _email(hub: Path) -> Check | None:
+    """Email delivery: whether it can send, and for Amazon SES which kind of
+    credential the default chain found (never the key itself)."""
+    from . import email_delivery as ed
+
+    cfg = ed.config()
+    if cfg.mode == "smtp" and not (cfg.host or cfg.sender):
+        return None  # email is not set up; nothing sends it
+    problem = ed.config_problem(cfg) or ed.mailbox_problem(hub, cfg, read_only=True)
+    if problem:
+        return Check("email.delivery", "fail", problem)
+    if cfg.mode == "preview":
+        return Check("email.delivery", "info", "Email is previewed to the outbox; nothing is sent")
+    if cfg.mode == "mailbox":
+        sender = ed.sending_config(hub, cfg).sender
+        return Check("email.delivery", "ok", f"Email is sent from the mailbox {sender} (channel "
+                     f"{cfg.mailbox}) with its OAuth token, once that mailbox is connected")
+    if cfg.mode == "smtp":
+        status = "info" if cfg.password else "ok"
+        return Check("email.delivery", status, f"Email is sent over SMTP via {cfg.host}:{cfg.port}"
+                     + (" with a stored password" if cfg.password else ""),
+                     fix=("On AWS, HUBZOID_EMAIL_DELIVERY=ses sends with the task or instance role "
+                          "instead of an SES SMTP password") if cfg.password and "amazonaws.com" in cfg.host
+                     else None)
+    try:
+        import boto3
+
+        creds = boto3.session.Session().get_credentials()
+    except Exception as exc:  # noqa: BLE001 - a broken profile or credential endpoint
+        return Check("email.delivery", "fail", f"Amazon SES: AWS credentials could not be resolved "
+                     f"({type(exc).__name__})")
+    if creds is None:
+        return Check("email.delivery", "fail", "Amazon SES: no AWS credentials found",
+                     fix="Give the ECS task or EC2 instance a role allowed ses:SendRawEmail")
+    method = getattr(creds, "method", "unknown")
+    detail = {"region": cfg.ses_region, "from": cfg.sender, "credentials": method}
+    if method in _STORED_AWS_KEYS:
+        return Check("email.delivery", "warn", f"Amazon SES in {cfg.ses_region} with stored AWS keys "
+                     f"({method})", detail,
+                     fix="Use the task, instance or pod role instead of access keys")
+    model = (os.environ.get("MODEL") or "").strip().lower()
+    if (os.environ.get("CLAUDE_CODE_USE_BEDROCK") or "").strip().lower() in ("1", "true", "yes", "on") \
+            or model.startswith("bedrock/"):
+        return Check("email.delivery", "warn", f"Amazon SES in {cfg.ses_region} with {method} credentials, "
+                     "which agent processes on Bedrock share", detail,
+                     fix="Agents on Bedrock keep the role, so they could call SES too: limit the role with "
+                         "ses:FromAddress and ses:Recipients conditions, or send from a separate role")
+    return Check("email.delivery", "ok", f"Amazon SES in {cfg.ses_region} as {cfg.sender}, with "
+                 f"{method} credentials", detail)
+
+
 def _versions() -> Check:
     from importlib.metadata import PackageNotFoundError, version
 
@@ -1287,6 +1342,9 @@ def run(hub: Path, *, fetch_secrets: bool = True) -> list[Check]:
             checks.append(google)
         checks.append(_exposure())
         checks.append(_usage_telemetry(hub))
+        email = _email(hub)
+        if email is not None:
+            checks.append(email)
         for optional in (_legacy_management_flag(), _mcp_access_group()):
             if optional:
                 checks.append(optional)

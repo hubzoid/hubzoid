@@ -61,9 +61,14 @@ class ChannelConfig(BaseModel):
 
     @model_validator(mode="after")
     def _target(self):
-        if bool(self.agent) == bool(self.workflow):
+        if self.agent and self.workflow:
             raise ValueError("set exactly one of agent (a chat agent answers) or workflow (a workflow "
                              "starts for each request)")
+        if not self.agent and not self.workflow and self.enabled:
+            # A disabled connection with no target is outbound only (an email
+            # mailbox that sends workflow email); it can never take requests.
+            raise ValueError("set exactly one of agent (a chat agent answers) or workflow (a workflow "
+                             "starts for each request), or enabled: false for an outbound-only connection")
         if self.run_as is None:
             self.run_as = "linked_requester" if self.agent else "workflow"
         if self.run_as not in RUN_AS:
@@ -75,6 +80,8 @@ class ChannelConfig(BaseModel):
 
     @property
     def target(self) -> str:
+        if not self.agent and not self.workflow:
+            return "outbound"
         return f"agent:{self.agent}" if self.agent else f"workflow:{self.workflow}"
 
 

@@ -132,7 +132,8 @@ def email_on(hub_dir) -> bool:
     try:
         if wf_settings(Path(hub_dir)).get("notify_by_email") is not True:
             return False
-        return email_delivery.config_problem(email_delivery.config()) is None
+        cfg = email_delivery.config()
+        return (email_delivery.config_problem(cfg) or email_delivery.mailbox_problem(hub_dir, cfg)) is None
     except Exception:  # noqa: BLE001 — a broken settings file or setup sends nothing
         return False
 

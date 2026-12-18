@@ -262,29 +262,115 @@ secret). A hub can override them in its `.env` or hub secret.
 | `HUBZOID_SMTP_STARTTLS` | true | Certificates and host names are verified. |
 | `HUBZOID_SMTP_SSL` | false | Implicit TLS. |
 | `HUBZOID_SMTP_TIMEOUT` | 30 | Seconds per SMTP operation. |
-| `HUBZOID_EMAIL_DELIVERY` | `smtp` | `preview` writes each email to `<hub>/.hubzoid/outbox/<person>/` and sends nothing. |
+| `HUBZOID_EMAIL_DELIVERY` | `smtp` | `smtp`, `ses`, `mailbox` or `preview`. `preview` writes each email to `<hub>/.hubzoid/outbox/<person>/` and sends nothing. |
+| `HUBZOID_EMAIL_FROM` | `HUBZOID_SMTP_FROM` | The sender for `smtp` and `ses`. In `mailbox` mode the mailbox itself is the sender. |
 
 The SMTP credentials stay out of workflow code, agent processes, run results
 and logs. The email is refused, never reported as sent, when:
 
 - email is not configured;
-- the recipient cannot receive mail (`admin@localhost`, a `.local` address, a
-  single-word domain);
+- the recipient is not one plain address, or cannot receive mail
+  (`admin@localhost`, a `.local` address, a single-word domain);
 - the account is blocked or awaiting approval.
+
+### Sending without a stored password
+
+Two delivery modes need no mail password or access key on the server.
+
+**Amazon SES with the server's AWS role (`ses`).** Hubzoid calls the SES v2 API
+with whatever AWS credentials the standard chain finds: the ECS task role, the
+EC2 instance role or EKS pod identity (locally, `AWS_PROFILE`). Hubzoid never
+reads or stores AWS keys. SES SMTP passwords are always made from an IAM user's
+access key; this mode removes that user.
+
+```bash
+HUBZOID_EMAIL_DELIVERY=ses
+HUBZOID_EMAIL_FROM=reports@company.com        # an identity verified in SES
+HUBZOID_SES_REGION=us-east-1                  # or AWS_REGION
+# Optional:
+# HUBZOID_SES_CONFIGURATION_SET=hubzoid       # SES events and sending limits
+# HUBZOID_SES_IDENTITY_ARN=arn:aws:ses:us-east-1:111111111111:identity/company.com
+#   (an identity in another account, shared with SES sending authorization)
+```
+
+Give the role permission to send as that address, and only to your own
+domain if every recipient is internal:
+
+```json
+{
+  "Effect": "Allow",
+  "Action": ["ses:SendEmail", "ses:SendRawEmail"],
+  "Resource": "arn:aws:ses:us-east-1:111111111111:identity/company.com",
+  "Condition": {
+    "StringEquals": {"ses:FromAddress": "reports@company.com"},
+    "ForAllValues:StringLike": {"ses:Recipients": ["*@company.com"]}
+  }
+}
+```
+
+Every process that can use the role can send this way. Agent processes have
+AWS credentials removed from their environment, except agents that run on
+Amazon Bedrock with the same role: they keep it, so they could call SES too.
+`hubzoid doctor` warns in that case. Keep the conditions above, or send from a
+separate role. Doctor also says which kind of credential it found (a role or
+stored keys), never the key.
+
+SES sets its own `Message-ID`. The delivery record keeps SES's message id
+(`detail` is `ses:<id>`) and each message carries the SES tag
+`hubzoid-delivery=<delivery id>`.
+
+**A connected Gmail or Microsoft 365 mailbox (`mailbox`).** Hubzoid sends from
+a mailbox you connected with OAuth, through the Gmail API or Microsoft Graph.
+The token is kept in the secret store and renewed as needed. The mailbox is an
+[email channel](channels/email.md) file in the hub; for sending only, leave out
+`workflow` and keep `enabled: false`, so nothing reads its inbox:
+
+```yaml
+# channels/reports-mailbox.yaml
+version: 1
+id: reports-mailbox
+provider: email
+enabled: false                 # outbound only: no intake
+provider_config:
+  transport: gmail             # or microsoft365
+  mailbox: reports@company.com
+  gmail:
+    client_id: 1234.apps.googleusercontent.com
+    client_secret_ref: secret:hub/company-hub/google-client-secret
+    oauth_ref: secret:channel/company-hub/reports-mailbox/gmail-oauth
+```
+
+Then, in the hub's `.env` (a hub setting, never a deployment-wide one):
+
+```bash
+HUBZOID_EMAIL_DELIVERY=mailbox
+HUBZOID_EMAIL_MAILBOX=reports-mailbox
+```
+
+Connect it once with `hubzoid channels email connect <hub> reports-mailbox`
+(approve mode). Setting `HUBZOID_EMAIL_MAILBOX` is the operator's decision that
+workflows may email from this mailbox without asking each time. It does not
+change the approval that replies to customers need, and no agent gets a new
+tool or chooses recipients. Sending is refused, with the fix, when the consent
+lacks `gmail.send` (Gmail) or `Mail.Send` (Microsoft 365), when it was
+withdrawn, or when the mailbox, provider, OAuth app or token slot changed after
+the consent (connect again). Engine alerts sent from the web front door cannot
+use a hub's mailbox; give the deployment `ses` or `smtp` for those.
 
 Locally, use `HUBZOID_EMAIL_DELIVERY=preview`. The result says plainly that
 nothing was sent and where the `.eml` file is.
 
 ### What "sent" means, and retries
 
-SMTP cannot promise exactly-once delivery, and Hubzoid does not claim it.
+No mail service promises exactly-once delivery, and Hubzoid does not claim it
+(AWS notes that SES can, rarely, accept a message it answered with an error).
 
 | Result | Meaning |
 |---|---|
-| `accepted` | The SMTP server accepted the message for delivery. Delivery to the inbox is not confirmed. |
+| `accepted` | The mail service accepted the message for delivery: the SMTP server's 250, SES's MessageId, Gmail's message id or Microsoft Graph's 202. Delivery to the inbox is not confirmed. |
 | `previewed` | Written to the outbox. Not sent. |
-| `failed` | Not sent: refused before the message was transferred, or rejected by the server. |
-| `ambiguous` | The connection ended while the server was receiving the message. It may or may not have been accepted. |
+| `failed` | Not sent: refused before the message was transferred, or rejected. |
+| `ambiguous` | The connection ended, or the service answered unexpectedly (a 5xx, a redirect, a success without an id), while it was receiving the message. It may or may not have been accepted. |
 | `refused` | Hubzoid did not try: configuration, recipient, account or input problem. |
 
 Each email is a recorded step with a delivery record (`hz_email_deliveries`):
@@ -293,7 +379,14 @@ Each email is a recorded step with a delivery record (`hz_email_deliveries`):
   a failure could be a connection error, or a temporary refusal of the sender or
   recipient. Nothing could have been accepted, so a retry is safe.
 - **An `ambiguous` send is never retried automatically.** Check the inbox and
-  send again only if it did not arrive.
+  send again only if it did not arrive. The same holds for alert emails: an
+  alert whose email may have gone, or was refused, ends `failed` instead of
+  being retried.
+- **One worker sends a given email.** Each attempt is claimed in its record
+  first, so two workers running the same step never both send it.
+- **Throttling is retried; other refusals are not.** For SES, throttling and an
+  expired role token are retried; a refused permission, an unverified sender or
+  a paused account fail at once with the AWS error code.
 - **A run that resumes after the server accepted the message does not send it
   again.**
 - **Duplicates are recognizable.** Each message's `Message-ID` is derived from

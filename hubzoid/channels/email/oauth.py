@@ -81,6 +81,15 @@ def _ref_parts(ref: str) -> tuple[str, str, str]:
     return r.scope, r.target, r.name
 
 
+def binding(settings) -> dict:
+    """What a consent was given for: the mailbox, the provider, the OAuth app and
+    the token slot. Mailbox delivery refuses to send once any of them changed."""
+    section = getattr(settings, settings.transport)
+    return {"mailbox": settings.mailbox.strip().lower(), "transport": settings.transport,
+            "client": getattr(section, "client_id", None) or getattr(section, "app_id", None),
+            "tenant": getattr(section, "tenant_id", None), "token_ref": section.oauth_ref}
+
+
 def _redirect(conn) -> str:
     base = (os.environ.get("HUBZOID_PUBLIC_URL") or "").rstrip("/")
     if not base:
@@ -153,7 +162,7 @@ def callback(conn, *, code: str, state: str) -> dict:
                            "saved.", status=409)
     _save(conn, tokens, actor=attempt.get("actor") or "email-connect")
     store.set_connection_state(conn.hub_dir, conn.hub, conn.id, email_scopes=str(tokens.get("scope") or "").split(),
-                               email_blocked=False,
+                               email_blocked=False, email_binding=binding(conn.settings),
                                email_credential_generation=int((conn.state or {}).get(
                                    "email_credential_generation") or 0) + 1)
     config_lib.audit(conn.hub_dir, attempt.get("actor") or "system", "email_connected", conn.id)

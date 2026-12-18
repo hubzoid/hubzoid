@@ -5,6 +5,33 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+### Added
+
+- **Email without a stored password.** `HUBZOID_EMAIL_DELIVERY=ses` sends
+  workflow, list and alert email through the Amazon SES v2 API with the
+  server's AWS role (ECS task role, EC2 instance role, EKS pod identity), so no
+  IAM user or SMTP password is needed. `HUBZOID_EMAIL_DELIVERY=mailbox` sends
+  from a Gmail or Microsoft 365 mailbox connected with OAuth, reusing the email
+  channel's consent; an email channel can be outbound only (`enabled: false`,
+  no `workflow`). `HUBZOID_EMAIL_FROM` names the sender for every mode
+  (`HUBZOID_SMTP_FROM` still works). `hubzoid doctor` reports email delivery,
+  the kind of AWS credential found and Bedrock agents that share the role. See
+  [docs/reports-and-email.md](docs/reports-and-email.md#sending-without-a-stored-password).
+
+### Fixed
+
+- Two workers running the same email step can no longer both send it: each
+  attempt is claimed in the delivery record first.
+- A recipient must be one plain address for every transport (an address list
+  such as `a@x.org, b@company.com` passed the company-domain check before).
+- An alert email that may already have gone, or was refused, is no longer
+  retried, and an interrupted one is not sent again after a restart.
+- A list email whose sends all had an unknown outcome reports `ambiguous`, not
+  `refused`, and list results count accepted, previewed, unknown and failed
+  sends separately.
+- A replayed email step returns its recorded outcome even after the email
+  settings changed.
+
 ## [2.2.5]
 
 Getting-started and sign-in fixes since 2.2.4. A file sent in Slack or another

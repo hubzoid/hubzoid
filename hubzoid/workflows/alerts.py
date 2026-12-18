@@ -110,7 +110,8 @@ async def send(hub_dir, row):
     if 'unconfigured' in target:
         raise ValueError('No alert destination configured')
     if 'email' in target:
-        await asyncio.to_thread(_email, hub_dir, row, target['email'], payload)
+        await asyncio.to_thread(_email, hub_dir, row, target['email'], payload,
+                                edge=payload['kind'] in ENGINE_KINDS)
         return
     key = 'slack' if 'slack' in target else 'webhook'
     ref = target.get(key, '')
@@ -133,14 +134,24 @@ async def send(hub_dir, row):
             response.raise_for_status()
 
 
-def _email(hub_dir, row, recipient, payload):
+class FinalDelivery(ValueError):
+    """An alert email that must not be sent again: the mail service refused it,
+    or may already have taken it. Its alert ends failed, with this reason."""
+
+
+def _email(hub_dir, row, recipient, payload, *, edge=False):
     from .. import email_delivery
     from email.message import EmailMessage
-    import smtplib
     cfg = email_delivery.config()
-    problem = email_delivery.config_problem(cfg) or email_delivery.recipient_problem(recipient)
+    if edge and cfg.mode == 'mailbox':
+        # Engine alerts go from the edge, which does not read hub secrets.
+        raise ValueError('Engine alerts cannot use mailbox delivery: set HUBZOID_EMAIL_DELIVERY to ses or smtp '
+                         'for the deployment')
+    problem = (email_delivery.config_problem(cfg) or email_delivery.mailbox_problem(hub_dir, cfg)
+               or email_delivery.recipient_problem(recipient))
     if problem:
         raise ValueError(problem)
+    cfg = email_delivery.sending_config(hub_dir, cfg)
     msg = EmailMessage()
     msg['From'],msg['To'] = cfg.sender,recipient
     from ..ui.branding_store import brand_name
@@ -156,13 +167,25 @@ def _email(hub_dir, row, recipient, payload):
         with os.fdopen(fd,'wb') as stream:
             stream.write(msg.as_bytes())
     else:
-        email_delivery._smtp_send(cfg,msg,recipient,lambda:None,None)
+        try:
+            email_delivery._send(cfg,msg,recipient,lambda:None,hub_dir=hub_dir,delivery_id=row['id'])
+        except email_delivery._NotSent as exc:
+            if exc.permanent:
+                raise FinalDelivery(f'Not sent: {email_delivery._clean(exc.detail, cfg)}') from None
+            raise ValueError(f'Not sent yet: {email_delivery._clean(exc.detail, cfg)}') from None
+        except email_delivery._Rejected as exc:
+            raise FinalDelivery(f'Refused: {email_delivery._clean(exc.detail, cfg)}') from None
+        except email_delivery._Ambiguous as exc:
+            raise FinalDelivery(f'Unknown whether it was sent, so it is not sent again: '
+                                f'{email_delivery._clean(exc.detail, cfg)}') from None
 
 
 def recover_deliveries(hub_dir):
     # A killed sender cannot retain its claim forever. The fixed receiver key
     # handles an ambiguous send before the process died (at-least-once).
     with events._engine(hub_dir).begin() as conn:
+        # An interrupted email may already have gone: it is not sent again.
+        conn.execute(text("UPDATE hz_workflow_alerts SET state='failed',error='Delivery interrupted; the email may have been sent, so it is not sent again' WHERE state='sending' AND due<=:n AND destination LIKE '%\"email\"%'"), {'n':time.time()})
         conn.execute(text("UPDATE hz_workflow_alerts SET state=CASE WHEN attempt>=5 THEN 'failed' ELSE 'pending' END,error='Delivery interrupted' WHERE state='sending' AND due<=:n"), {'n':time.time()})
 
 
@@ -189,7 +212,7 @@ async def deliver(hub_dir, aid, *, sender=None):
     try:
         await (sender or send)(hub_dir, row)
     except Exception as exc:
-        state = 'failed' if attempt >= 5 else 'pending'
+        state = 'failed' if attempt >= 5 or isinstance(exc, FinalDelivery) else 'pending'
         # A ValueError here is our own configuration problem with a plain reason
         # ("No alert destination configured"). Other errors can carry a webhook
         # URL, so only their type is kept.

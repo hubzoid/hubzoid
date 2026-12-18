@@ -4250,6 +4250,10 @@ _STARTER_ENV = """\
 # HUBZOID_SMTP_FROM=hubzoid@company.com
 # HUBZOID_SMTP_STARTTLS=true
 # HUBZOID_EMAIL_DELIVERY=preview  # write emails to .hubzoid/outbox/ instead of sending
+# On AWS, send with the task or instance role instead of a stored password:
+# HUBZOID_EMAIL_DELIVERY=ses
+# HUBZOID_EMAIL_FROM=reports@company.com
+# HUBZOID_SES_REGION=us-east-1
 
 # --- Slack chat surface (optional, opt-in per agent) ----------------------
 # Run `hubzoid slack manifest .` to generate an App Manifest you can paste
