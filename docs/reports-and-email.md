@@ -336,7 +336,7 @@ provider_config:
   mailbox: reports@company.com
   gmail:
     client_id: 1234.apps.googleusercontent.com
-    client_secret_ref: secret:hub/company-hub/google-client-secret
+    client_secret_ref: secret:channel/company-hub/reports-mailbox/google-client-secret
     oauth_ref: secret:channel/company-hub/reports-mailbox/gmail-oauth
 ```
 
