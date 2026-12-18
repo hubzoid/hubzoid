@@ -81,8 +81,9 @@ may ask for are a sign-in or an install the model needs (step B). Run
 names a hub that already exists: go to step 0. Tell the person what you are
 doing in one line, then do it.
 
-On Windows, run the PowerShell lines in PowerShell. From Git Bash, wrap each in
-`powershell -NoProfile -Command '...'`.
+On Windows, run the PowerShell blocks in PowerShell. From Git Bash, run each
+whole block in one `powershell -NoProfile -Command '...'`, so a variable such
+as `$p` lives until the block ends.
 
 **A. Install.** With `uv`, on every OS. It installs Python 3.12 if needed:
 
