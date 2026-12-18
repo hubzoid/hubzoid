@@ -189,7 +189,7 @@ _MAX_LIST = 50
 DOCTOR_CHECKS = frozenset({
     "access.restricted", "access.who", "agents.mode", "auth.bridge_keys", "auth.chat_signin",
     "auth.google_merge", "backup.age", "config.layers", "connectors.files", "data.dir", "db.hub",
-    "db.network_fs", "db.operational", "db.read", "deployment.key", "deps.sqlite", "deps.versions",
+    "db.network_fs", "db.operational", "db.read", "deployment.key", "deps.sqlite", "deps.versions", "email.delivery",
     "evals.quality", "exposure.bind", "exposure.local_mode", "files.s3", "get_started", "guardrails.model",
     "hub.agents_md", "hub.dir", "hub.env", "identity.resolver", "learning.store", "mcp.access_group", "model.credentials",
     "runner.config", "runner.timeouts", "runtime.build", "runtime.codex_login", "schedule.tasks",
