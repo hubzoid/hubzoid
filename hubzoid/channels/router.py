@@ -664,7 +664,8 @@ def _route_chat(hub_dir: Path, conn, row: dict, thread: dict, event: InboundEven
         content = _content(conn, event, person, chat, mine, first=first)
         branch = thread_branch(engine, mine, actor.id)
         out, plan = _enqueue(conn, engine, mine, actor, content, branch, key=key)
-    _record_origin(hub_dir, conn, event, mine, person.email, first=first)
+    if not out.replayed:  # a replay added no message: the latest one's origin stays
+        _record_origin(hub_dir, conn, event, mine, person.email, first=first)
     body = out.body if isinstance(out.body, dict) else {}
     _finish(hub_dir, row["id"], "routed", None, target="chat", conversation_id=mine, account=person.email,
             dispatched=bool(body.get("dispatched")), run_id=body.get("run_id"),

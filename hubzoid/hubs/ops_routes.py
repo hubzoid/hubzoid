@@ -323,10 +323,9 @@ def build_router(hub_dir: Path, inflight=None):
 
         def never_ran(t) -> None:
             # Cancelled before its first step, the run's own finally never ran.
-            if held[0]:
-                release()
-                if (evals.get(run_id) or {}).get("status") == "running":
-                    evals.finish(run_id, status="cancelled")
+            release()
+            if t.cancelled() and (evals.get(run_id) or {}).get("status") == "running":
+                evals.finish(run_id, status="cancelled")
 
         task.add_done_callback(never_ran)
         return JSONResponse(_run_body(row, hub_key(hub_dir)), status_code=202,

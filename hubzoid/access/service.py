@@ -139,7 +139,8 @@ SIGN_IN_PREFIX = "sign_in:"
 GOOGLE_ONLY_PREFIX = "google_only:"
 #: One sign-in change per account at a time (`AccessService.switch_sign_in`).
 SIGN_IN_LEASE_PREFIX = "sign_in_change:"
-SIGN_IN_LEASE_SECONDS = 60.0
+#: Far longer than a switch takes (a few writes); taken over after it, from a holder that died.
+SIGN_IN_LEASE_SECONDS = 300.0
 
 
 def google_only_token() -> str:
