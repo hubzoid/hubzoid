@@ -43,6 +43,7 @@ SCHEMA = {
                      "description": "The question, with the context needed to answer it."},
         "options": {
             "type": "array", "minItems": 2, "maxItems": 3,
+            "description": "Optional: 2 or 3 answers to choose from. Leave it out for a free-text answer.",
             "items": {"type": "object", "properties": {
                 "label": {"type": "string", "minLength": 1, "maxLength": 120},
                 "description": {"type": "string", "maxLength": 200,

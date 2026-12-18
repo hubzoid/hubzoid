@@ -204,7 +204,10 @@ def make(hub_dir) -> list[FunctionTool]:
         FunctionTool(
             name="list_signals",
             description="List corrections and ratings: everyone's for a reviewer, otherwise the person's own.",
-            params_json_schema={**obj, "properties": {"kind": {"type": "string"}, "limit": {"type": "integer"}},
+            params_json_schema={**obj, "properties": {
+                "kind": {"type": "string", "description": "Optional: one of correction, rating_down, rating_up, "
+                         "regenerate, undo, rejected."},
+                "limit": {"type": "integer", "description": "At most this many. Default 50."}},
                                 "required": []},
             on_invoke_tool=list_invoke, strict_json_schema=False),
     ]

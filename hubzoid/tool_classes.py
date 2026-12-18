@@ -32,10 +32,17 @@ BUILTIN: dict[str, str] = {
         "list_files", "list_knowledge", "list_skills", "list_workflows", "load_skill",
         "my_management_scope", "my_reports", "my_schedules", "read_file", "read_knowledge",
         "read_upload", "read_upload_full", "render_jinja", "web_search", "who_has_access",
-        "workflow_runs")},
+        "workflow_runs",
+        # Read only, under their own grants (served over MCP, where the class is its readOnlyHint).
+        "agent_health", "eval_status", "recent_denials", "my_requests", "read_hub_file",
+        "hub_change_status", "search_learnings", "search_memories", "search_chats", "search_sources",
+        "list_signals", "list_conversations", "read_conversation", "dreaming_status",
+        "explain_dreaming")},
     **{name: "personal_store" for name in (
         "write_artifact", "make_excel", "make_pdf", "make_word", "publish_artifact", "schedule_workflow", "change_schedule",
-        "propose_access_change", "propose_new_account")},
+        "propose_access_change", "propose_new_account", "save_memory", "update_memory", "upload_file")},
+    **{name: "shared_knowledge" for name in (
+        "save_learning", "change_learning", "propose_hub_change")},  # suggestions a person reviews
     "remember": "shared_knowledge",
     "write_hub_file": "shared_knowledge",
     "run_git": "source_push",
@@ -46,6 +53,7 @@ BUILTIN: dict[str, str] = {
 
 _CLASS_ATTR = "hz_class"
 _ACTION_ATTR = "hz_action"
+_ADD_ONLY_ATTR = "hz_add_only"
 
 
 def check(cls: str) -> str:
@@ -83,13 +91,29 @@ def copy_tool(tool: Any, **changes) -> Any:
 
 def classify(tool: Any) -> str:
     """The tool's class: what it declared, else the built-in table, else
-    ``external_write``. Accepts a tool object or a tool name."""
+    ``external_write``. Accepts a tool object or a tool name. A hub's own tool
+    (``tools_local/``, marked ``_hz_source``) gets only the class it declared:
+    one named like a built-in, such as ``read_file``, is not that built-in."""
     if isinstance(tool, str):
         return BUILTIN.get(tool, UNCLASSIFIED)
     declared = getattr(tool, _CLASS_ATTR, None)
     if declared in CLASSES:
         return declared
+    if getattr(tool, "_hz_source", None) is not None:
+        return UNCLASSIFIED
     return BUILTIN.get(getattr(tool, "name", ""), UNCLASSIFIED)
+
+
+def add_only(tool: Any) -> Any:
+    """Mark a built-in tool whose only effect is to add something a person
+    reviews (served over MCP as not destructive). Set where the built-in is
+    made, so a hub's tool or workflow with the same name never has it."""
+    setattr(tool, _ADD_ONLY_ATTR, True)
+    return tool
+
+
+def is_add_only(tool: Any) -> bool:
+    return bool(getattr(tool, _ADD_ONLY_ATTR, False)) and getattr(tool, "_hz_source", None) is None
 
 
 def action_of(tool: Any) -> str | None:

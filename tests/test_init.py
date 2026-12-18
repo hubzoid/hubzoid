@@ -681,6 +681,61 @@ def test_check_model_says_why_the_model_did_not_answer(tmp_path, monkeypatch):
     assert res.exit_code == 1 and "did not answer a test question" in res.output and "Traceback" not in res.output
 
 
+@pytest.mark.parametrize("args", [["test"], ["eval", "run"], ["eval", "run", "--json"],
+                                  ["schedule", "run", "{hub}", "daily"]])
+@pytest.mark.parametrize("made", [True, False])
+def test_commands_that_need_a_hub_name_the_fix_when_there_is_none(tmp_path, args, made):
+    """A first run that points `test`, `eval run` or `schedule run` at the wrong
+    folder gets doctor's one line and fix, not a traceback or "no eval cases"."""
+    folder = tmp_path / "my-hub"
+    if made:
+        folder.mkdir()
+    argv = [a.replace("{hub}", str(folder)) for a in args]
+    if "{hub}" not in args:
+        argv.insert(2 if args[0] != "test" else 1, str(folder))
+    res = runner.invoke(app, argv)
+    assert res.exit_code == 2, res.output
+    assert "Traceback" not in res.output and "no eval cases" not in res.output
+    assert ("is not a hub" if made else "not found") in res.output.replace("\n", " ")
+    assert "hubzoid init my-hub" in " ".join(res.output.split())
+
+
+def test_test_stops_with_the_fix_when_claude_code_is_missing(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+    from hubzoid import runtime
+
+    monkeypatch.setattr(cli, "_claude_code_problem", lambda hub, **kw: "Claude Code is not installed.")
+    monkeypatch.setattr(runtime, "build", lambda *a, **k: pytest.fail("no runtime without Claude Code"))
+    res = runner.invoke(app, ["test", str(_claude_hub(tmp_path))])
+    assert res.exit_code == 2 and "Claude Code isn't ready" in res.output and "not installed" in res.output
+
+
+@pytest.mark.real_logins
+@pytest.mark.parametrize("problem, answer, kind", [
+    ("Claude Code is not installed.", None, "claude_code_missing"),
+    (None, RuntimeError("refused"), "model_no_answer"),
+    (None, {"text": ""}, "model_no_answer"),
+    (None, {"text": "ready"}, None),
+])
+def test_check_model_reports_whether_the_model_answered(tmp_path, monkeypatch, problem, answer, kind):
+    """Usage data says why a started hub could not answer (error kind only)."""
+    import hubzoid.cli as cli
+    from hubzoid import factory_claude, runtime
+
+    def reply(*a, **k):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(cli, "_claude_code_problem", lambda hub, **kw: problem)
+    monkeypatch.setattr(factory_claude, "login_known", lambda: True)
+    monkeypatch.setattr(runtime, "complete_once", reply)
+    monkeypatch.setattr(cli, "_TELEMETRY_EXTRA", {})
+    runner.invoke(app, ["check-model", str(_claude_hub(tmp_path))])
+    assert cli._TELEMETRY_EXTRA.get("error_type") == kind
+    assert "check-model" not in cli._UNCOUNTED
+
+
 def test_the_supervisor_reads_no_hub_secret_for_its_claude_check(tmp_path, monkeypatch):
     """The start check in `run` and the gateway reads the hub's .env only:
     a supervisor must not fetch a hub's named secret."""

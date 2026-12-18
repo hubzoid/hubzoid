@@ -61,6 +61,24 @@ def test_hub_facts_are_counts_only(hub, monkeypatch):
     assert hub_lib.own_material(hub) is True
 
 
+def test_hub_facts_say_whether_the_model_has_its_sign_in(hub, monkeypatch):
+    from hubzoid import doctor
+
+    monkeypatch.setenv("MODEL", "openrouter/anthropic/claude-haiku-4.5")
+    for status, ready in (("ok", True), ("fail", False), ("warn", None)):
+        monkeypatch.setattr(doctor, "_model", lambda hub, model, s=status: doctor.Check("model.credentials", s, "x"))
+        assert hub_lib.facts(hub)["model_ready"] is ready
+    monkeypatch.setattr(doctor, "_model", lambda hub, model: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert hub_lib.facts(hub)["model_ready"] is None
+    monkeypatch.setenv("MODEL", "codex-local")
+    telemetry._cache.clear()  # the hub's model is kept a minute
+    monkeypatch.setattr(doctor, "_codex_model", lambda model: doctor.Check("model.credentials", "ok", "x"))
+    assert hub_lib.facts(hub)["model_ready"] is True
+    # Bedrock's check asks AWS: `telemetry show` and hub_started never do.
+    monkeypatch.setattr(doctor, "_model", lambda hub, model: (_ for _ in ()).throw(AssertionError("asked AWS")))
+    assert hub_lib.model_ready(hub, "bedrock/anthropic.claude-sonnet-4-5") is None
+
+
 def test_daily_summary_counts_in_sql(hub):
     from hubzoid import usage as usage_lib
 
@@ -242,6 +260,32 @@ def test_hub_stopped_on_clean_stop(hub, monkeypatch):
     monkeypatch.setattr(telemetry, "flush", lambda wait=None: waited.append(wait))
     loop.drain()  # the bridge's last shutdown step: the event goes out before the process ends
     assert waited == [2.0]
+    loop.stop()  # the shutdown after a stop signal already queued it: no second stop
+    assert [e for e, _p, _s in sent] == ["hub_started", "hub_stopped"]
+
+
+def test_a_stop_signal_queues_hub_stopped_before_the_server_handles_it(hub, monkeypatch):
+    import signal
+
+    from hubzoid import server
+
+    calls: list[str] = []
+    monkeypatch.setattr(telemetry, "capture", lambda event, props, hub_dir=None, store=False: calls.append(event))
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        signal.signal(signal.SIGTERM, lambda sig, frame: calls.append("server"))
+        loop = hub_lib.HubLoop(hub)
+        server._count_stop_on_signal(loop)
+        signal.raise_signal(signal.SIGTERM)
+        deadline = time.monotonic() + 5
+        while "hub_stopped" not in calls and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert calls[0] in ("server", "hub_started") and calls.count("hub_stopped") == 1
+        assert "server" in calls  # the server's own handler ran too
+        loop.stop()
+        assert calls.count("hub_stopped") == 1
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def test_hub_started_sent_once_and_before_its_stop(hub, monkeypatch):

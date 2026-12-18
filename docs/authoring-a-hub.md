@@ -159,6 +159,11 @@ def lookup_order(order_id: str, include_items: bool = False) -> dict:
 
 `@tool` makes only arguments without a default required, so every runtime
 (Claude, Codex, an API model, MCP clients) can leave the optional ones out.
+The docstring is what the model reads: say when to use the tool, and describe
+each argument under `Args:`. A tool that only reads can say so with
+`lookup_order = declare(lookup_order, "read")` (`from hubzoid.tool_classes
+import declare`), so assistants connected over MCP see it as read-only
+([tool hints](mcp-server.md#tool-hints)).
 A tool written with `from agents import function_tool` still loads, but its
 schema marks every argument required. `hubzoid doctor` names such tools.
 

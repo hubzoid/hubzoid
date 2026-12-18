@@ -76,6 +76,23 @@
   },
   "stability": "beta"
  },
+ "DELETE /api/chat/retrieval/collections/{cid}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "cid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "204": {}
+  },
+  "stability": "beta"
+ },
  "DELETE /api/conversations/{cid}/messages/{mid}/feedback": {
   "key_operations": [
    "chat",
@@ -135,6 +152,35 @@
   },
   "stability": "stable"
  },
+ "DELETE /api/hubs/{hub_id}/secrets/{name}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub_id",
+    true
+   ],
+   [
+    "path",
+    "name",
+    true
+   ],
+   [
+    "query",
+    "expected_revision",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "DELETE /api/memories": {
   "key_operations": [
    "manage"
@@ -180,6 +226,30 @@
   },
   "stability": "beta"
  },
+ "DELETE /api/secrets/{name}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "name",
+    true
+   ],
+   [
+    "query",
+    "expected_revision",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "DELETE /api/shares/{share_id}": {
   "key_operations": [
    "chat",
@@ -209,6 +279,121 @@
     true
    ]
   ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "DELETE /portal/api/connectors/{connector_id}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "connector_id",
+    true
+   ],
+   [
+    "query",
+    "expected_revision",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "204": {}
+  },
+  "stability": "beta"
+ },
+ "DELETE /portal/api/connectors/{connector_id}/agents/{hub}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "connector_id",
+    true
+   ],
+   [
+    "path",
+    "hub",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "204": {}
+  },
+  "stability": "beta"
+ },
+ "GET /api/admin/capabilities": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/admin/config": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/admin/config/export": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/admin/config/plans": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/agents": {
+  "key_operations": [
+   "chat",
+   "read",
+   "manage"
+  ],
+  "parameters": [],
   "request": {},
   "responses": {
    "200": {
@@ -380,6 +565,51 @@
   },
   "stability": "stable"
  },
+ "GET /api/chat/authoring/files": {
+  "key_operations": [
+   "chat",
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/chat/authoring/files/content": {
+  "key_operations": [
+   "chat",
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/chat/authoring/files/versions": {
+  "key_operations": [
+   "chat",
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "GET /api/chat/files": {
   "key_operations": [
    "chat",
@@ -545,6 +775,99 @@
   },
   "stability": "beta"
  },
+ "GET /api/chat/retrieval/citations/{cit}": {
+  "key_operations": [
+   "chat",
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "cit",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/chat/retrieval/collections": {
+  "key_operations": [
+   "chat",
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/chat/retrieval/collections/{cid}": {
+  "key_operations": [
+   "chat",
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "cid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/chat/retrieval/health": {
+  "key_operations": [
+   "chat",
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/chat/retrieval/jobs/{jid}": {
+  "key_operations": [
+   "chat",
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "jid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "GET /api/chat/runs/{run_id}": {
   "key_operations": [
    "chat",
@@ -610,6 +933,20 @@
  "GET /api/chat/search/status": {
   "key_operations": [
    "chat",
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/connections": {
+  "key_operations": [
    "read",
    "manage"
   ],
@@ -920,6 +1257,20 @@
   },
   "stability": "beta"
  },
+ "GET /api/hitl/config": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "GET /api/hub-changes": {
   "key_operations": [
    "read",
@@ -956,6 +1307,373 @@
   "responses": {
    "200": {
     "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/hubs/{hub_id}/evals/runs/{run_id}": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub_id",
+    true
+   ],
+   [
+    "path",
+    "run_id",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {
+     "properties": {
+      "cases": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "error": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "failed": {
+       "anyOf": [
+        {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "finished": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "judge": {
+       "type": "boolean"
+      },
+      "passed": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "result": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "run_as": {
+       "type": "string"
+      },
+      "run_id": {
+       "type": "string"
+      },
+      "stamp": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "started": {
+       "type": "number"
+      },
+      "status": {
+       "enum": [
+        "running",
+        "passed",
+        "failed",
+        "error",
+        "cancelled"
+       ],
+       "type": "string"
+      },
+      "total": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "run_id",
+      "status",
+      "started",
+      "cases",
+      "judge",
+      "run_as"
+     ],
+     "type": "object"
+    }
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/hubs/{hub_id}/get-started": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub_id",
+    true
+   ],
+   [
+    "query",
+    "refresh",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/hubs/{hub_id}/logs": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub_id",
+    true
+   ],
+   [
+    "query",
+    "lines",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {
+     "properties": {
+      "hub": {
+       "type": "string"
+      },
+      "lines": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "hub",
+      "lines"
+     ],
+     "type": "object"
+    }
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/hubs/{hub_id}/secrets": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub_id",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/hubs/{hub_id}/settings": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub_id",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/hubs/{hub_id}/settings/schema": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub_id",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/hubs/{hub_id}/status": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub_id",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {
+     "properties": {
+      "error": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "hub": {
+       "type": "string"
+      },
+      "last_exit": {},
+      "pid": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "reload_needed": {
+       "anyOf": [
+        {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "restarts": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "retry_in": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "since": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "state": {
+       "type": "string"
+      },
+      "supervised": {
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "hub",
+      "supervised",
+      "state"
+     ],
+     "type": "object"
+    }
    }
   },
   "stability": "beta"
@@ -1429,6 +2147,20 @@
   },
   "stability": "beta"
  },
+ "GET /api/secrets": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "GET /api/shares": {
   "key_operations": [
    "chat",
@@ -1532,6 +2264,376 @@
    "manage"
   ],
   "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/workflow-access": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/workflow-access/resources": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /api/workflow-access/subjects": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/access": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "hub",
+    true
+   ],
+   [
+    "query",
+    "limit",
+    false
+   ],
+   [
+    "query",
+    "offset",
+    false
+   ],
+   [
+    "query",
+    "q",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/access-changes": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "action",
+    false
+   ],
+   [
+    "query",
+    "actor",
+    false
+   ],
+   [
+    "query",
+    "hub",
+    false
+   ],
+   [
+    "query",
+    "limit",
+    false
+   ],
+   [
+    "query",
+    "offset",
+    false
+   ],
+   [
+    "query",
+    "since",
+    false
+   ],
+   [
+    "query",
+    "until",
+    false
+   ],
+   [
+    "query",
+    "user",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/audit": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "denied",
+    false
+   ],
+   [
+    "query",
+    "hub",
+    false
+   ],
+   [
+    "query",
+    "kind",
+    false
+   ],
+   [
+    "query",
+    "limit",
+    false
+   ],
+   [
+    "query",
+    "offset",
+    false
+   ],
+   [
+    "query",
+    "outcome",
+    false
+   ],
+   [
+    "query",
+    "result",
+    false
+   ],
+   [
+    "query",
+    "since",
+    false
+   ],
+   [
+    "query",
+    "surface",
+    false
+   ],
+   [
+    "query",
+    "tool",
+    false
+   ],
+   [
+    "query",
+    "until",
+    false
+   ],
+   [
+    "query",
+    "user",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/change-requests/{request_id}": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "request_id",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/connectors": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/evals": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "hub",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/evals/runs": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "hub",
+    true
+   ],
+   [
+    "query",
+    "limit",
+    false
+   ],
+   [
+    "query",
+    "offset",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/evals/runs/{stamp}": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "stamp",
+    true
+   ],
+   [
+    "query",
+    "hub",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/evals/summary": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "hub",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/hubs": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/hubs/{hub}/budgets": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub",
+    true
+   ]
+  ],
   "request": {},
   "responses": {
    "200": {
@@ -1684,6 +2786,51 @@
   },
   "stability": "beta"
  },
+ "GET /portal/api/people": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "agent",
+    false
+   ],
+   [
+    "query",
+    "limit",
+    false
+   ],
+   [
+    "query",
+    "offset",
+    false
+   ],
+   [
+    "query",
+    "q",
+    false
+   ],
+   [
+    "query",
+    "role",
+    false
+   ],
+   [
+    "query",
+    "status",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "GET /portal/api/runs": {
   "key_operations": [
    "read",
@@ -1728,6 +2875,126 @@
    [
     "query",
     "workflow",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/schedules": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "hub",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/schedules/{schedule_id}/runs": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "schedule_id",
+    true
+   ],
+   [
+    "query",
+    "hub",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/usage": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "hub",
+    false
+   ],
+   [
+    "query",
+    "period",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "GET /portal/api/usage/people": {
+  "key_operations": [
+   "read",
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "hub",
+    false
+   ],
+   [
+    "query",
+    "order",
+    false
+   ],
+   [
+    "query",
+    "page",
+    false
+   ],
+   [
+    "query",
+    "period",
+    false
+   ],
+   [
+    "query",
+    "q",
+    false
+   ],
+   [
+    "query",
+    "size",
+    false
+   ],
+   [
+    "query",
+    "sort",
     false
    ]
   ],
@@ -1898,6 +3165,70 @@
   },
   "stability": "stable"
  },
+ "PATCH /portal/api/connectors/{connector_id}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "connector_id",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/admin/config/plans": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "201": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/admin/config/plans/{plan_id}/apply": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "plan_id",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/admin/config/validate": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "POST /api/agui": {
   "key_operations": [
    "manage"
@@ -2060,6 +3391,38 @@
     true
    ]
   ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/chat/retrieval/collections/{cid}/jobs": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "cid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "202": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/chat/retrieval/queries": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
   "request": {},
   "responses": {
    "200": {
@@ -2417,6 +3780,19 @@
   },
   "stability": "beta"
  },
+ "POST /api/hitl/config/validate": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "POST /api/hub-changes": {
   "key_operations": [
    "manage"
@@ -2551,6 +3927,251 @@
    [
     "path",
     "cid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/hubs/{hub_id}/doctor": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub_id",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/hubs/{hub_id}/evals/runs": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub_id",
+    true
+   ]
+  ],
+  "request": {
+   "application/json": {
+    "properties": {
+     "cases": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "judge": {
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   }
+  },
+  "responses": {
+   "202": {
+    "application/json": {
+     "properties": {
+      "cases": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "error": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "failed": {
+       "anyOf": [
+        {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "finished": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "judge": {
+       "type": "boolean"
+      },
+      "passed": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "result": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "run_as": {
+       "type": "string"
+      },
+      "run_id": {
+       "type": "string"
+      },
+      "stamp": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "started": {
+       "type": "number"
+      },
+      "status": {
+       "enum": [
+        "running",
+        "passed",
+        "failed",
+        "error",
+        "cancelled"
+       ],
+       "type": "string"
+      },
+      "total": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "required": [
+      "run_id",
+      "status",
+      "started",
+      "cases",
+      "judge",
+      "run_as"
+     ],
+     "type": "object"
+    }
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/hubs/{hub_id}/reload": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub_id",
+    true
+   ]
+  ],
+  "request": {
+   "application/json": {
+    "properties": {
+     "grace": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object"
+   }
+  },
+  "responses": {
+   "202": {
+    "application/json": {
+     "properties": {
+      "hub": {
+       "type": "string"
+      },
+      "state": {
+       "type": "string"
+      },
+      "status": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "hub",
+      "state",
+      "status"
+     ],
+     "type": "object"
+    }
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/hubs/{hub_id}/settings/validate": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub_id",
     true
    ]
   ],
@@ -2961,6 +4582,264 @@
   },
   "stability": "beta"
  },
+ "POST /api/workflow-access/diff": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/workflow-access/explain": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /api/workflow-access/validate": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /portal/api/access/apply": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {
+   "application/json": {
+    "properties": {
+     "expected_revision": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "hub": {
+      "type": "string"
+     },
+     "operations": {
+      "items": {
+       "properties": {
+        "action": null,
+        "permission": null
+       },
+       "required": [
+        "action",
+        "permission"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "subject": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "subject",
+     "hub",
+     "operations"
+    ],
+    "type": "object"
+   }
+  },
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /portal/api/access/grant": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {
+   "application/json": {
+    "properties": {
+     "expected_revision": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "hub": {
+      "type": "string"
+     },
+     "permission": {
+      "type": "string"
+     },
+     "subject": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "subject",
+     "hub",
+     "permission"
+    ],
+    "type": "object"
+   }
+  },
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /portal/api/access/revoke": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {
+   "application/json": {
+    "properties": {
+     "expected_revision": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "hub": {
+      "type": "string"
+     },
+     "permission": {
+      "type": "string"
+     },
+     "subject": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "subject",
+     "hub",
+     "permission"
+    ],
+    "type": "object"
+   }
+  },
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /portal/api/connectors": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "query",
+    "hub",
+    false
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /portal/api/connectors/{connector_id}/test": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "connector_id",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "POST /portal/api/hubs/{hub}/budgets/validate": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub",
+    true
+   ]
+  ],
+  "request": {
+   "application/json": {
+    "properties": {
+     "expected_revision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "yaml": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "yaml"
+    ],
+    "type": "object"
+   }
+  },
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "POST /portal/api/hubs/{hub}/operations/{op_id}/approve": {
   "key_operations": [
    "approve"
@@ -3197,6 +5076,42 @@
   },
   "stability": "beta"
  },
+ "POST /portal/api/schedules/{schedule_id}/{action}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "action",
+    true
+   ],
+   [
+    "path",
+    "schedule_id",
+    true
+   ]
+  ],
+  "request": {
+   "application/json": {
+    "properties": {
+     "hub": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "hub"
+    ],
+    "type": "object"
+   }
+  },
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "POST /portal/api/workflows/run": {
   "key_operations": [
    "manage"
@@ -3384,6 +5299,25 @@
   },
   "stability": "beta"
  },
+ "PUT /api/chat/retrieval/collections/{cid}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "cid",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "PUT /api/conversations/{cid}/collaborators": {
   "key_operations": [
    "chat",
@@ -3449,6 +5383,62 @@
   },
   "stability": "stable"
  },
+ "PUT /api/hitl/config": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "PUT /api/hubs/{hub_id}/secrets/{name}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub_id",
+    true
+   ],
+   [
+    "path",
+    "name",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "PUT /api/hubs/{hub_id}/settings": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub_id",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "PUT /api/learning/settings": {
   "key_operations": [
    "manage"
@@ -3497,12 +5487,107 @@
   },
   "stability": "beta"
  },
+ "PUT /api/secrets/{name}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "name",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
  "PUT /api/signals/opt-out": {
   "key_operations": [
    "manage"
   ],
   "parameters": [],
   "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "PUT /api/workflow-access": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [],
+  "request": {},
+  "responses": {
+   "200": {
+    "application/json": {}
+   }
+  },
+  "stability": "beta"
+ },
+ "PUT /portal/api/connectors/{connector_id}/agents/{hub}": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "connector_id",
+    true
+   ],
+   [
+    "path",
+    "hub",
+    true
+   ]
+  ],
+  "request": {},
+  "responses": {
+   "204": {}
+  },
+  "stability": "beta"
+ },
+ "PUT /portal/api/hubs/{hub}/budgets": {
+  "key_operations": [
+   "manage"
+  ],
+  "parameters": [
+   [
+    "path",
+    "hub",
+    true
+   ]
+  ],
+  "request": {
+   "application/json": {
+    "properties": {
+     "expected_revision": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "yaml": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "yaml"
+    ],
+    "type": "object"
+   }
+  },
   "responses": {
    "200": {
     "application/json": {}

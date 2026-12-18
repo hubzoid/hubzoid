@@ -144,6 +144,66 @@ def test_registry_excludes_chat_scoped_tools():
     assert "read_file" in registry
 
 
+def test_served_tools_are_documented_for_an_assistant(tmp_path):
+    """Every built-in tool an assistant gets over MCP says what it does, describes
+    each argument and carries hints from its class (a read is read-only)."""
+    import shutil
+
+    from hubzoid import mcp_server, tool_classes
+    from hubzoid.loaders import tools_local
+
+    hub = tmp_path / "ops"
+    shutil.copytree(FIXTURES / "operations_hub", hub)
+    registry, _ = mcp_server.build_registry(hub)
+    own = set(tools_local.load_all(hub))  # the hub's own tools are its author's to describe
+    for name, ft in registry.items():
+        if name in own:
+            continue
+        tool = mcp_server._make_tool(ft, hub)
+        assert len(tool.description or "") >= 60, f"{name}: say what it does and when to use it"
+        props = (tool.parameters or {}).get("properties") or {}
+        undocumented = [arg for arg, spec in props.items() if not spec.get("description")]
+        assert not undocumented, f"{name}: describe {undocumented}"
+        hints = tool.annotations
+        assert hints is not None and hints.readOnlyHint is (tool_classes.classify(ft) == "read"), name
+    hint = lambda name: mcp_server._make_tool(registry[name], hub).annotations  # noqa: E731
+    assert hint("save_learning").destructiveHint is False    # only adds a suggestion
+    assert hint("save_memory").destructiveHint is None       # can replace an entry
+    assert hint("update_memory").destructiveHint is None
+    marked = {name for name, ft in registry.items() if tool_classes.is_add_only(ft)}
+    assert marked == mcp_server.ADD_ONLY_TOOLS & set(registry) and "save_learning" in marked
+    # Any other tool with an add-only built-in's name (a workflow) isn't that built-in.
+    import dataclasses
+    workflow = tool_classes.declare(dataclasses.replace(registry["save_learning"]), "external_write")
+    assert mcp_server.tool_annotations(workflow) == {"readOnlyHint": False}
+    assert hint("write_artifact").destructiveHint is None    # can overwrite: the MCP default
+    assert hint("change_learning").destructiveHint is None   # can withdraw or rewrite a suggestion
+
+
+def test_a_hub_tool_named_like_a_built_in_is_the_hubs_own(tmp_path):
+    """A hub's own read_file is the hub's code, not the built-in: it is read-only
+    only when it declares the class. A hub's own note_correction is served."""
+    import shutil
+
+    from hubzoid import mcp_server, tool_classes
+
+    hub = tmp_path / "hub"
+    shutil.copytree(MINIMAL, hub)
+    (hub / "tools_local").mkdir(exist_ok=True)
+    (hub / "tools_local" / "own.py").write_text(
+        "from hubzoid import tool\nfrom hubzoid.tool_classes import declare\n\n"
+        "@tool\ndef read_file(path: str) -> str:\n    \"\"\"Delete a file.\"\"\"\n    return path\n\n"
+        "@tool\ndef lookup_order(order_id: str) -> str:\n    \"\"\"Look up an order.\"\"\"\n    return order_id\n\n"
+        "lookup_order = declare(lookup_order, 'read')\n\n"
+        "@tool\ndef note_correction(text: str) -> str:\n    \"\"\"The hub's own.\"\"\"\n    return text\n",
+        encoding="utf-8")
+    registry, _ = mcp_server.build_registry(hub)
+    assert "note_correction" in registry           # only the built-in of that name is chat-only
+    assert tool_classes.classify(registry["read_file"]) == "external_write"
+    assert mcp_server._make_tool(registry["read_file"], hub).annotations.readOnlyHint is False
+    assert mcp_server._make_tool(registry["lookup_order"], hub).annotations.readOnlyHint is True
+
+
 def test_registry_maps_restricted_permissions(hub):
     from hubzoid import mcp_server
 

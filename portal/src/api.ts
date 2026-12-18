@@ -790,7 +790,7 @@ export type EvalLatest = {
   passed: boolean;
   reason: string;
   finished: string | null;
-  /** console | schedule | cli | ci; null in files written before triggers. */
+  /** console | schedule | cli | ci | api; null in files written before triggers. */
   trigger: string | null;
 };
 

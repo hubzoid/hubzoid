@@ -132,6 +132,23 @@ EXISTS_MSG = (
 #: "google"); `account_deleted:<email>` is the chat-app id of an account the
 #: Console deleted, so People no longer lists that person.
 SIGN_IN_PREFIX = "sign_in:"
+#: `google_only:<account id>`: Google sign-in only is enforced for this
+#: account (`auth.oidc.google_only`). Keyed by the account id, which is never
+#: reused, and written before the account is created or switched, so the
+#: restriction never lags the account. `sign_in:<email>` is only what People shows.
+GOOGLE_ONLY_PREFIX = "google_only:"
+#: One sign-in change per account at a time (`AccessService.switch_sign_in`).
+SIGN_IN_LEASE_PREFIX = "sign_in_change:"
+#: Far longer than a switch takes (a few writes); taken over after it, from a holder that died.
+SIGN_IN_LEASE_SECONDS = 300.0
+
+
+def google_only_token() -> str:
+    """The value saved under `GOOGLE_ONLY_PREFIX`: any value means Google
+    sign-in only (`auth.oidc.google_only`); each save gets its own."""
+    import uuid
+
+    return uuid.uuid4().hex
 DELETED_PREFIX = "account_deleted:"
 ROLES = ("user", "admin")
 
@@ -856,10 +873,17 @@ class AccessService:
         directory = self.accounts()
         from .accounts import AccountError
 
+        new_id = None
+        if links and sign_in == "google":
+            import uuid
+
+            new_id = str(uuid.uuid4())
+            self._enforce_google_only(new_id)  # before it exists: never unrestricted
         try:
             if links:
                 created = directory.create(email=email, name=name, password=secret, role="user",
-                                           password_enabled=sign_in == "password")
+                                           password_enabled=sign_in == "password",
+                                           **({"account_id": new_id} if new_id else {}))
             else:
                 created = directory.create(email=email, name=name, password=secret, role="user")
         except AccountError as exc:
@@ -1042,14 +1066,50 @@ class AccessService:
             return False  # unknown: treat the binding as current (the safer refusal)
 
     def _record_sign_in(self, email: str, sign_in: str) -> None:
-        """Remember how the Console created this account, so a Google-only
-        account's password is shown as managed through Google. Best effort: the
-        account exists either way, and a missing marker only means the Console
-        offers a password reset it would otherwise explain away."""
+        """Remember how this account signs in, so People shows a Google-only
+        account's password as managed through Google. Best effort: a missing
+        marker only means the Console offers a reset it would otherwise explain
+        away. Enforcement is `_enforce_google_only`."""
         try:
             self.store.set_metadata(SIGN_IN_PREFIX + normalize(email), sign_in)
         except Exception:  # noqa: BLE001
-            log.warning("account create: how the account signs in could not be recorded")
+            log.warning("account sign-in: how the account signs in could not be recorded")
+
+    def _enforce_google_only(self, account_id: str) -> None:
+        """Record Google sign-in only for this account id before the account
+        is created or switched (`GOOGLE_ONLY_PREFIX`). While the account still
+        has password sign-in on, it restricts nothing, so a create or switch
+        that then fails leaves nothing to undo. Refuses with 503 when it can't
+        be saved: nothing has changed then."""
+        try:
+            # A fresh value each time, so a switch back to password removes
+            # only the record it saw (`_lift_google_only`), never one a
+            # concurrent switch to Google only has just written.
+            self.store.set_metadata(GOOGLE_ONLY_PREFIX + str(account_id), google_only_token())
+        except Exception:  # noqa: BLE001
+            log.error("account sign-in: Google sign-in only could not be recorded")
+            raise Denied(503, "unavailable",
+                         "How this account signs in could not be saved, so nothing was changed. "
+                         "Try again.")
+
+    def _google_only_record(self, account_id: str):
+        try:
+            return self.store.metadata(GOOGLE_ONLY_PREFIX + str(account_id))
+        except Exception:  # noqa: BLE001 - then nothing is lifted, which restricts nothing more
+            log.warning("account sign-in: the Google sign-in only record could not be read")
+            return None
+
+    def _lift_google_only(self, account_id: str, seen) -> None:
+        """Back on password sign-in: the record read before the switch goes,
+        and only if it is still that record (best effort, since a password
+        account ignores it). A switch to Google only that ran meanwhile wrote
+        a new record and turned passwords off: its record stays."""
+        if seen is None:
+            return
+        try:
+            self.store.clear_metadata(GOOGLE_ONLY_PREFIX + str(account_id), only_if=seen)
+        except Exception:  # noqa: BLE001
+            log.warning("account sign-in: the Google sign-in only record could not be cleared")
 
     def _remove_new(self, directory, created: dict) -> bool:
         try:
@@ -1171,6 +1231,116 @@ class AccessService:
         self._directory_call(directory.update, identity["owui_id"], password=password)
         self._audit(actor, "account_password_reset", subject=identity["subject"], hub=ORG)
         return None
+
+    def set_sign_in(self, actor: Actor, subject: str, sign_in: str) -> dict:
+        """Switch how an existing account signs in (organization administrators).
+
+        "google": Google sign-in only, offered where Google attaches to
+        accounts by email for this domain (as for a new Google-only account).
+        The password is cleared and every session and API key ends. An account
+        that has been used must have Google linked to sign in with it, so the
+        result says ``needs_link`` when it hasn't: if the person can't sign in,
+        switch them back. "password": password sign-in again, with a one-time
+        link (``{"link", "expires_at"}``) for them to set it."""
+        if sign_in not in ("google", "password"):
+            raise Denied(422, "invalid_sign_in", "Choose Google sign-in only or password.")
+        return self.switch_sign_in(actor, self._account_target(actor, subject), sign_in)
+
+    def switch_sign_in(self, actor: Actor | str, identity: dict, sign_in: str) -> dict:
+        """`set_sign_in` for a caller already allowed to change the account:
+        an organization administrator (`set_sign_in`) or the operator at the
+        command line (`hubzoid admin set-sign-in`). ``identity`` holds the
+        account's ``subject`` (email) and ``owui_id`` (account id).
+
+        One change to an account's sign-in runs at a time, across processes
+        (a lease in the access store): the Google-only record and the
+        password switch are two writes, so overlapping switches could
+        otherwise leave passwords off without the record."""
+        key = SIGN_IN_LEASE_PREFIX + str(identity["owui_id"])
+        try:
+            lease = self.store.take_lease(key, seconds=SIGN_IN_LEASE_SECONDS)
+        except Exception:  # noqa: BLE001
+            log.error("account sign-in: the account could not be reserved for the change")
+            raise Denied(503, "unavailable",
+                         "How this account signs in could not be changed right now, so nothing was "
+                         "changed. Try again.")
+        if lease is None:
+            raise Denied(409, "sign_in_change_running",
+                         "Another change to how this account signs in is still running. Try again "
+                         "in a moment.")
+        try:
+            return self._switch_sign_in(actor, identity, sign_in)
+        finally:
+            try:
+                self.store.release_lease(key, lease)
+            except Exception:  # noqa: BLE001 - it lapses on its own
+                log.warning("account sign-in: the reservation for the change could not be released")
+
+    def _switch_sign_in(self, actor: Actor | str, identity: dict, sign_in: str) -> dict:
+        directory = self.accounts()
+        if not callable(getattr(directory, "set_sign_in", None)):
+            raise Denied(409, "unsupported", "This deployment can't change how an account signs in.")
+        account = self._live_account(directory, identity)
+        current = account.get("sign_in")
+        if current == "directory":
+            raise Denied(409, "directory_managed",
+                         "This user signs in through your company directory, which manages "
+                         "their sign-in.")
+        email = identity["subject"]
+        if current == sign_in == "google":
+            # Passwords off reads as "google" for any external sign-in: an
+            # account on Microsoft alone isn't Google only yet.
+            self._refuse_other_sign_in(identity["owui_id"])
+        if current == sign_in:
+            if sign_in == "google":
+                # Enforced from now on (auth.oidc.google_only), also for an
+                # account made Google only before 2.2.5.
+                self._enforce_google_only(identity["owui_id"])
+                self._record_sign_in(email, sign_in)
+            return dict(subject=email, sign_in=sign_in, changed=False)
+        if sign_in == "google":
+            self._check_google(email)
+        elif not self.sign_in_options().get("password"):
+            raise Denied(409, "password_sign_in_off",
+                         "Password sign-in is turned off on this deployment (ENABLE_LOGIN_FORM or "
+                         "ENABLE_PASSWORD_AUTH), so a password link would not work. Turn it on first.")
+        who = actor.subject if isinstance(actor, Actor) else actor
+        seen = None
+        if sign_in == "google":
+            # Recorded first, so the switch never stands without its
+            # enforcement, whatever happens to the switch itself.
+            self._enforce_google_only(identity["owui_id"])
+        else:
+            seen = self._google_only_record(identity["owui_id"])
+        result = self._directory_call(directory.set_sign_in, identity["owui_id"], sign_in,
+                                      created_by=who)
+        if sign_in == "password":
+            self._lift_google_only(identity["owui_id"], seen)
+        self._record_sign_in(email, sign_in)
+        self._audit(actor, "account_sign_in_changed", subject=email, hub=ORG)
+        out = dict(subject=email, sign_in=sign_in, changed=True)
+        if sign_in == "google":
+            out.update(google_linked=bool(result.get("google_linked")),
+                       needs_link=bool(result.get("used")) and not result.get("google_linked"))
+        else:
+            out.update(link=result.get("link"), expires_at=result.get("expires_at"))
+        return out
+
+    def _refuse_other_sign_in(self, account_id: str) -> None:
+        from ..access.accounts import other_sign_in
+
+        try:
+            names = other_sign_in(self.hub_dir, account_id)
+        except Exception:  # noqa: BLE001 - unknown: never lock them out of their only way in
+            log.warning("account sign-in: the account's other sign-ins could not be read")
+            raise Denied(503, "unavailable",
+                         "This account's sign-ins could not be checked, so nothing was changed. "
+                         "Try again.")
+        if names:
+            raise Denied(409, "other_sign_in_linked",
+                         f"This account also signs in with {names}, which Google sign-in only would "
+                         "not turn off. Keep the password, or have them unlink it under Settings > "
+                         "Security first.")
 
     def _reset_with_link(self, actor: Actor, identity: dict, password: str | None) -> dict:
         if password:

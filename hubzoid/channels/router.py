@@ -654,11 +654,18 @@ def _route_chat(hub_dir: Path, conn, row: dict, thread: dict, event: InboundEven
     first = mine is None
     if first:
         mine = _open_conversation(hub_dir, conn, thread, actor, chat)
-    content = _content(conn, event, person, chat, mine, first=first)
-    branch = thread_branch(engine, mine, actor.id)
-    out, plan = engine.enqueue(mine, actor, {"content": content, "lane": "queue", "branch_id": branch},
-                               key=f"channel:{row['id']}")
-    _record_origin(hub_dir, conn, event, mine, person.email, first=first)
+    key = f"channel:{row['id']}"
+    # Already queued on an earlier pass (whose bookkeeping then failed): the
+    # same message, never a second one, and its files aren't fetched again.
+    done = engine.queued_by_key(mine, actor, key) if not first else None
+    if done is not None:
+        out, plan = done, None
+    else:
+        content = _content(conn, event, person, chat, mine, first=first)
+        branch = thread_branch(engine, mine, actor.id)
+        out, plan = _enqueue(conn, engine, mine, actor, content, branch, key=key)
+    if not out.replayed:  # a replay added no message: the latest one's origin stays
+        _record_origin(hub_dir, conn, event, mine, person.email, first=first)
     body = out.body if isinstance(out.body, dict) else {}
     _finish(hub_dir, row["id"], "routed", None, target="chat", conversation_id=mine, account=person.email,
             dispatched=bool(body.get("dispatched")), run_id=body.get("run_id"),
@@ -818,9 +825,53 @@ def _content(conn, event: InboundEvent, person, chat, conversation_id: str, *, f
             parts.append({"type": "file", "file_id": file_id})
         except ChannelError as exc:
             notes.append(f"(The attachment {ref.get('name') or ''} was not added: {exc.message})")
+        except Exception:  # noqa: BLE001 - a broken attachment never holds the message back
+            log.exception("channel %s: could not bring in the attachment %s", conn.id, ref.get("name") or "")
+            notes.append(f"(The attachment {ref.get('name') or ''} was not added: it could not be stored)")
     if notes:
         parts[0]["text"] += "\n\n" + "\n".join(notes)
     return parts
+
+
+def _error_status(exc: Exception) -> int | None:
+    status = getattr(exc, "status", None) or getattr(exc, "status_code", None)
+    try:
+        return int(status) if status is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _error_message(exc: Exception) -> str:
+    detail = getattr(exc, "detail", None)
+    if isinstance(detail, dict) and detail.get("message"):
+        return str(detail["message"])
+    return str(getattr(exc, "message", "") or "it was refused")
+
+
+def _enqueue(conn, engine, conversation_id: str, actor, content: list[dict], branch, *, key: str):
+    """Queue the channel message. When the chat refuses its files for good (a
+    storage allowance, too many files, a type it can't take), the message goes
+    on without them and with a note, instead of the delivery being routed again
+    and the files downloaded again without end. A refusal that can pass (busy,
+    queue full, storage down) still sends the delivery back for the next pass."""
+    body = {"content": content, "lane": "queue", "branch_id": branch}
+    try:
+        return engine.enqueue(conversation_id, actor, body, key=key)
+    except Exception as exc:
+        status = _error_status(exc)
+        files = [p for p in content if p.get("type") == "file"]
+        if not files or status is None or not 400 <= status < 500 or status in (408, 409, 425, 429):
+            raise
+        log.warning("channel %s: the chat refused this message's attachments (%s): sending it without them",
+                    conn.id, status)
+        kept = [dict(p) for p in content if p.get("type") != "file"]
+        if not kept or kept[0].get("type") != "text":
+            kept.insert(0, {"type": "text", "text": ""})
+        note = f"({len(files)} attachment{'s' if len(files) != 1 else ''} not added: {_error_message(exc)})"
+        kept[0]["text"] = (kept[0]["text"] + "\n\n" + note).strip()
+        # The same key: the refused form stored nothing, so at most one of the
+        # two forms is ever queued for this delivery.
+        return engine.enqueue(conversation_id, actor, {**body, "content": kept}, key=key)
 
 
 def _ingest_file(conn, event: InboundEvent, ref: dict, person, chat, conversation_id: str) -> str:
@@ -829,15 +880,11 @@ def _ingest_file(conn, event: InboundEvent, ref: dict, person, chat, conversatio
     if fetch is None or files is None:
         raise ChannelError("attachment_unsupported", "this channel does not bring files in", status=422)
     name, mime, data = fetch(conn, event, ref)
+    # The stored file's record (``FileService.describe``) names it ``file_id``.
+    # The chat engine attaches it to the conversation when it saves the message
+    # (the part validator, ``attachments.attach``), so nothing is attached here.
     rec = files.register_bytes(person.id, name, mime, data, origin="channel")
-    file_id = rec["id"] if isinstance(rec, dict) else rec
-    try:
-        from ..chat.engine import Actor
-
-        files.attach(Actor(id=person.id, email=person.email), file_id, conversation_id)
-    except Exception:  # noqa: BLE001 - the part validator reports a file it cannot use
-        log.warning("channel %s: could not attach %s", conn.id, name, exc_info=True)
-    return file_id
+    return rec["file_id"] if isinstance(rec, dict) else rec
 
 
 def _acknowledge(conn, thread: dict, event: InboundEvent, row: dict) -> None:

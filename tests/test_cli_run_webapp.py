@@ -637,11 +637,11 @@ def test_the_gateways_bridge_wait_can_be_raised_and_a_silent_bridge_is_not_blame
 class _Check:
     """A finished `hubzoid check-model` child."""
 
-    def __init__(self, code, out):
-        self.returncode, self._out = code, out
+    def __init__(self, code, out, err=""):
+        self.returncode, self._out, self._err = code, out, err
 
     def communicate(self, timeout=None):
-        return self._out, ""
+        return self._out, self._err
 
     def poll(self):
         return self.returncode
@@ -654,6 +654,14 @@ def test_run_prints_the_test_answer_and_starts(tmp_path, launched, monkeypatch):
     res = _run(_hub(tmp_path))
     assert res.exit_code == 0, res.output
     assert started and "answered a test question: ready" in res.output and "Hubzoid is ready" in res.output
+
+
+def test_run_shows_the_answer_line_not_what_the_check_wrote_to_stderr(tmp_path, launched, monkeypatch):
+    monkeypatch.setattr(cli, "_start_model_check", lambda hub, env: _Check(
+        0, "claude-local answered a test question: ready\n",
+        '[hubzoid telemetry] {"event": "cli_command"}\n'))
+    res = _run(_hub(tmp_path))
+    assert res.exit_code == 0 and "✓ claude-local answered a test question: ready" in res.output
 
 
 def test_run_stops_when_claude_code_is_signed_out(tmp_path, launched, monkeypatch):

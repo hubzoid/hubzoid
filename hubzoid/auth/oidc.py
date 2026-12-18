@@ -570,6 +570,8 @@ def account_for(hub_dir: Path, p: Provider, claims: Mapping,
             raise SignInRefused("domain_not_allowed")
     if user is not None and user.get("managed_by"):
         raise SignInRefused("managed_account")
+    if user is not None and p.id != "google" and google_only(Path(hub_dir), user):
+        raise SignInRefused("google_only")
     if user is not None:
         if migrated:
             adopted = st.adopt_migrated_identity(p.id, issuer, subject)
@@ -617,6 +619,8 @@ def account_for(hub_dir: Path, p: Provider, claims: Mapping,
     if existing.get("managed_by"):
         # A company directory's account signs in through that directory only.
         raise SignInRefused("managed_account")
+    if p.id != "google" and google_only(Path(hub_dir), existing):
+        raise SignInRefused("google_only")
     if existing.get("last_login_at") is not None or st.identities_for(existing["id"]):
         # Email matching only completes an invitation: an account that has
         # already been used is never taken over by a provider that says it
@@ -663,6 +667,27 @@ def fresh_enough(claims: Mapping, handshake: Mapping) -> bool:
         return False
 
 
+def google_only(hub_dir: Path, account: Mapping) -> bool:
+    """Whether an administrator set this account to Google sign-in only
+    (``AccessService.set_sign_in``, or created it that way). Another provider
+    then neither signs it in nor links to it. Recorded per account id
+    (``GOOGLE_ONLY_PREFIX``), so a new account with the same email never
+    inherits it; an account with password sign-in on never is. Raises
+    SignInRefused("unavailable") when the setting can't be read: a failed read
+    never opens the account to another provider."""
+    if not account or account.get("password_enabled") or not account.get("id"):
+        return False
+    try:
+        from ..access import store_for
+        from ..access.service import GOOGLE_ONLY_PREFIX
+
+        marker = store_for(Path(hub_dir)).metadata(GOOGLE_ONLY_PREFIX + str(account["id"]))
+    except Exception:  # noqa: BLE001
+        log.warning("auth: whether an account is Google sign-in only could not be read")
+        raise SignInRefused("unavailable")
+    return marker is not None
+
+
 def link_to(hub_dir: Path, p: Provider, claims: Mapping, user_id: str) -> str:
     """Add this provider sign-in to the signed-in account ``user_id`` (both
     sides are proven: the session and the provider). Returns "linked", or
@@ -674,6 +699,8 @@ def link_to(hub_dir: Path, p: Provider, claims: Mapping, user_id: str) -> str:
     owner = st.get(user_id) or {}
     if owner.get("managed_by"):
         raise SignInRefused("managed_account")
+    if p.id != "google" and google_only(Path(hub_dir), owner):
+        raise SignInRefused("google_only")
     issuer, subject = str(claims["iss"]), str(claims["sub"])
     email = users.normalize_email(claims.get("email") if isinstance(claims.get("email"), str) else "")
     found = st.find_identity(issuer, subject)

@@ -363,6 +363,11 @@ def make(ctx) -> list:
             return f"[not proposed: {exc.message}]"
         return proposed(result, actor)
 
-    return [dataclasses.replace(t, is_enabled=is_enabled)
-            for t in (my_management_scope, who_has_access, explain_access,
-                      propose_access_change, propose_new_account)]
+    from .. import tool_classes
+
+    out = [dataclasses.replace(t, is_enabled=is_enabled)
+           for t in (my_management_scope, who_has_access, explain_access,
+                     propose_access_change, propose_new_account)]
+    for t in out[3:]:
+        tool_classes.add_only(t)  # proposals a person confirms
+    return out

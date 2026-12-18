@@ -3,7 +3,8 @@
 
 Routes live under /portal/api/evals. A gateway redirects file reads to the
 hub's own bridge; administration alone does not grant another account's results.
-CLI, CI and existing schedules are the only ways to start evals.
+The CLI, CI, schedules and ``POST /api/hubs/{hub_id}/evals/runs``
+(``hubzoid.hubs.ops_routes``) start evals.
 """
 
 from __future__ import annotations

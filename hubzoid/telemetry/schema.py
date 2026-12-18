@@ -26,8 +26,11 @@ PROVIDERS = ("anthropic", "openai", "openrouter", "bedrock", "azure", "gemini", 
              "nvidia_nim", "perplexity", "huggingface", "dashscope", "moonshot", "zai", "cohere",
              "deepinfra", "github_copilot")
 MODEL_KINDS = ("claude-local", "codex-local", "openrouter", "anthropic", "openai", "bedrock")
-MILESTONES = ("installed", "first_run", "first_answer", "first_answer_own_material",
-              "first_correction_saved", "first_schedule_ran", "first_teammate_added")
+MILESTONES = ("installed", "first_run", "first_page_opened", "first_message_sent", "first_answer",
+              "first_answer_own_material", "first_correction_saved", "first_schedule_ran",
+              "first_teammate_added")
+# The web app's pages, by kind (webapp.SHELL_PATHS and the Console at /portal/).
+PAGES = ("chat", "shared", "sign_in", "account", "workspace", "console")
 OSES = ("darwin", "linux", "windows")
 ARCHES = ("x86_64", "arm64", "aarch64", "amd64")
 DISTROS = ("ubuntu", "debian", "alpine", "fedora", "rhel", "centos", "amzn", "arch", "rocky", "almalinux",
@@ -104,6 +107,19 @@ EVENTS: dict[str, dict[str, object]] = {
         "email": "bool",
         "gateway": "bool",
         "own_material": "bool",
+        "model_ready": "bool",
+        "count": "count",
+    },
+    "page_opened": {
+        "page": ("enum", PAGES),
+        "count": "count",
+    },
+    "message_sent": {
+        "surface": ("enum", SURFACES),
+        "runtime": ("enum", RUNTIMES),
+        "provider": ("enum", PROVIDERS),
+        "model": "model",
+        "attachments": "bool",
         "count": "count",
     },
     "run_finished": {

@@ -39,6 +39,8 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
+_UNSET = object()  # clear_metadata: no expected value
+
 from ..read_once import per_request
 from . import db_tables
 from .identity import normalize
@@ -1339,9 +1341,19 @@ class GrantStore:
     def clear_schedule_hold(self) -> None:
         self.clear_metadata(self.HOLD_KEY)
 
-    def clear_metadata(self, key: str) -> None:
+    def clear_metadata(self, key: str, *, only_if=_UNSET) -> bool:
+        """Delete a metadata value. With ``only_if``, only while it still
+        holds that value (compare and delete, in one statement). Returns
+        whether a row was deleted."""
+        import json
+
         with self._engine.begin() as c:
-            c.execute(text("DELETE FROM hz_meta WHERE k=:k"), {"k": key})
+            if only_if is _UNSET:
+                res = c.execute(text("DELETE FROM hz_meta WHERE k=:k"), {"k": key})
+            else:
+                res = c.execute(text("DELETE FROM hz_meta WHERE k=:k AND v=:v"),
+                                {"k": key, "v": json.dumps(only_if)})
+            return bool(res.rowcount)
 
     def metadata(self, key: str, default=None):
         import json
@@ -1349,6 +1361,37 @@ class GrantStore:
         with self._engine.connect() as c:
             value = self._meta_get(c, key)
         return json.loads(value) if value else default
+
+    def take_lease(self, key: str, *, seconds: float) -> str | None:
+        """Take a named lease shared by every process on this store: one
+        holder at a time, taken over once it is ``seconds`` old (a holder
+        that died). Returns the handle for `release_lease`, or None while
+        another holder has it."""
+        import json
+        import time
+        import uuid
+
+        now = time.time()
+        value = json.dumps({"lease": uuid.uuid4().hex, "until": now + seconds})
+        with self._engine.begin() as c:
+            res = c.execute(text("INSERT INTO hz_meta(k, v) VALUES(:k, :v) ON CONFLICT (k) DO NOTHING"),
+                            {"k": key, "v": value})
+            if res.rowcount:
+                return value
+            current = self._meta_get(c, key)
+            try:
+                until = float(json.loads(current)["until"])
+            except (TypeError, ValueError, KeyError):
+                until = 0.0
+            if until > now:
+                return None
+            res = c.execute(text("UPDATE hz_meta SET v=:v WHERE k=:k AND v=:old"),
+                            {"k": key, "v": value, "old": current})
+            return value if res.rowcount else None
+
+    def release_lease(self, key: str, handle: str) -> None:
+        with self._engine.begin() as c:
+            c.execute(text("DELETE FROM hz_meta WHERE k=:k AND v=:v"), {"k": key, "v": handle})
 
     def set_metadata(self, key: str, value) -> None:
         import json

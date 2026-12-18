@@ -6,6 +6,7 @@ switch and no account sync. A deployment that still needs Open WebUI stays on
 the 1.x line (`pip install "hubzoid<2"`). The sections for 1.x releases below
 describe those releases as they were.
 
+- [Upgrading to 2.2.5](#upgrading-to-225)
 - [Upgrading to 2.2.4](#upgrading-to-224)
 - [Upgrading to 2.2.3](#upgrading-to-223)
 - [Upgrading to 2.2.1](#upgrading-to-221)
@@ -19,6 +20,20 @@ describe those releases as they were.
 - [Upgrading to 1.2: MCP connectors in the Console](#upgrading-to-12-mcp-connectors-in-the-console)
 - [Upgrading to 1.1 from 1.0.x](#upgrading-to-11-from-10x)
 - [Upgrading to 1.0.1 from 0.9.x](#upgrading-to-101-from-09x)
+
+## Upgrading to 2.2.5
+
+No database change. Upgrade the package and restart.
+
+| What changes | What to do |
+|---|---|
+| **A message with a file sent in Slack or another channel is answered again.** Before 2.2.5 it was never answered and its file was downloaded again on every routing pass. | Nothing. A message the bug held back is answered when the upgraded hub starts, possibly long after it was sent. `hubzoid channels deliveries <channel> --status accepted` lists what is still waiting. |
+| **`hubzoid test`, `eval run` and `schedule run` on a folder that isn't a hub exit 2** with `hubzoid init my-hub` as the fix, instead of a traceback or "no eval cases". | A script that ran these from the wrong folder should run them from the hub's folder or pass the hub. |
+| **An administrator can switch an existing account to Google sign-in only** (Settings > People, `hubzoid admin set-sign-in <email> --google-only`). The password is cleared and the person is signed out. Once set, Microsoft or another single sign-on can't sign the account in or be linked to it, and the switch is refused for an account that already signs in with one. The setting belongs to the account (a new account with the same email doesn't inherit it), is saved before the account is created or switched, and a sign-in that can't read it is refused. `hubzoid admin create --google-only` records it too. | An account made Google only before 2.2.5, in Settings or with `hubzoid admin create --google-only`, isn't restricted yet: run `hubzoid admin set-sign-in <email> --google-only` for it once. **Switch back to password** (`--password`) gives a one-time link, and works only while password sign-in is on. See [Access management](access-management.md). |
+| **Stopping `hubzoid run` (Ctrl+C or SIGTERM) gives running work (chat and API answers, hosted MCP tool calls) up to 15 seconds, then closes what is still open after 5 more**, such as a web app tab's stream, instead of waiting until the hub is killed. `hubzoid stop` and `restart` drain as before. | Nothing. |
+| **A single `$` in an answer is text, not math**, so prices such as $500 show as written. | Write a formula between `$$` and `$$`. |
+| **Usage telemetry sends two more events**, `page_opened` (the kind of page, never its address) and `message_sent` (never the message), and `hub_started` says whether the model has its sign-in (`model_ready`, left out for Bedrock, whose check would ask AWS). | Nothing. `HUBZOID_TELEMETRY=off` still turns all of it off. See [Telemetry](telemetry.md). |
+| **Hosted MCP tools carry `readOnlyHint`, and the built-in tools that only propose something for review carry `destructiveHint: false`** (every other tool keeps the protocol default), and `note_correction` and `offer_to_keep` are no longer offered over MCP. | An assistant that called those two over MCP uses `save_memory` and `save_learning`. A hub's own read-only tool can say so with `declare(tool, "read")`. See [MCP server](mcp-server.md). |
 
 ## Upgrading to 2.2.4
 

@@ -145,6 +145,10 @@ def make(ctx) -> list:  # noqa: ARG001
     def web_search(query: str, limit: int = 5) -> str:
         """Search the web via DuckDuckGo and return top results.
 
+        Use it for public, current facts the hub's own knowledge does not
+        hold. Read a result in full with http_get. Prefer the hub's
+        knowledge for its own rules and data.
+
         Args:
             query: Search query.
             limit: Max results (default 5).

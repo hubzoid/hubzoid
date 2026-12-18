@@ -18,6 +18,10 @@ def make(ctx) -> list:  # noqa: ARG001
     def render_jinja(template: str, context_json: str = "{}") -> str:
         """Render a Jinja2 template with a JSON-encoded context.
 
+        Use it to fill a fixed template, such as an email or a report from a
+        skill, with values. Example: template "Dear {{ name }}," and
+        context_json '{"name": "Asha"}'.
+
         Args:
             template: Jinja2 template source.
             context_json: JSON object string. Empty string or "{}" means no variables.

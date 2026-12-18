@@ -5,6 +5,124 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+## [2.2.5]
+
+Getting-started and sign-in fixes since 2.2.4. A file sent in Slack or another
+channel reaches the agent again, instead of the message never being answered.
+Commands run on a folder that
+isn't a hub say so with the fix, the builder skill and the website's setup
+prompt get one answer before asking about the person's own agent, an
+administrator can switch an existing account to Google sign-in only, hosted
+MCP tools carry read-only and destructive hints with every argument
+described, and usage telemetry follows a new install from start to first
+message. An AI agent or a script with an API key can check, reload, read the
+log of and evaluate a hub, and the routes behind Settings are in the API
+reference. No database change.
+
+### Added
+
+- **Switch an existing account to Google sign-in only** ([#213](https://github.com/hubzoid/hubzoid/issues/213)).
+  In Settings > People, `hubzoid admin set-sign-in <email> --google-only`, or
+  `POST /portal/api/accounts/{email}/sign-in`. The password is cleared and the
+  person is signed out everywhere. An account that has been used and has no
+  Google identity linked can't sign in with Google: **Switch back to password**
+  (`--password`) gives a one-time link. Recorded as `account_sign_in_changed`.
+  Refused for an account that also signs in with Microsoft or another single
+  sign-on, and switching back is refused while password sign-in is off. Once
+  set, another provider can't sign the account in or be linked to it. The
+  setting belongs to the account id, not the email, is saved before the
+  account is created or switched, and a sign-in that can't read it is refused.
+  One change to an account's sign-in runs at a time; another sent meanwhile
+  answers `409 sign_in_change_running`.
+  `hubzoid admin create --google-only` records it too. An account made Google
+  only before 2.2.5 is restricted once it is switched again.
+- **Run a hub over the API.** Four routes for a program or an AI agent with no
+  shell on the server, for the hub's administrators:
+  `GET /api/hubs/{hub_id}/status` (state, pid, restarts, files that need a
+  reload), `POST .../reload` (checks the folder first, answers `422
+  hub_has_problems` with the problems, otherwise `202` and a drained restart),
+  `GET .../logs?lines=` (organization administrators only, redacted) and
+  `POST .../evals/runs` with `GET .../evals/runs/{run_id}` (one run at a time,
+  recorded with the new eval trigger `api`; a stop or reload waits for a
+  running one, and none starts while the hub is stopping). Reloads, log reads and eval runs
+  are recorded in the access audit as `hub_reload`, `hub_logs_read` and
+  `eval_run`. Writes need an API key with `manage`.
+- **The routes behind Settings are in the API reference**, as beta: hub
+  status, settings, secrets, doctor and Get started, evals, connectors,
+  approval policy, workflow access, people and access, budgets, schedules,
+  usage, audit, knowledge collections and the administration config. The
+  reference now lists 224 operations. Key creation, two-step sign-in,
+  diagnostics, domains and confirming access change requests stay out.
+- **`hubzoid api list [AREA]` and `hubzoid api METHOD PATH --schema`** list
+  the published routes as JSON, with stability and the key operations that
+  may call them, and print one route's shapes, both from the deployment's own
+  reference.
+- **The API for AI agents** (docs/api-for-agents.md): set up a key, find the
+  routes, the shared conventions, recipes for checking, reloading, changing
+  and evaluating a hub, and what stays with a person. Linked from `llms.txt`
+  and the builder skill.
+
+### Fixed
+
+- **A file sent in Slack or another channel reaches the agent again**
+  ([#216](https://github.com/hubzoid/hubzoid/pull/216)). A channel message
+  with a file attached was never answered: storing the file failed on every
+  try, so the delivery was routed again and the file downloaded again without
+  end. The file is now attached to the message the agent reads. If a file
+  can't be stored, or the chat refuses it for good (a storage allowance, too
+  many files), the agent gets the message with a note that the file wasn't
+  added, instead of the message waiting forever.
+- **`hubzoid test`, `eval run` and `schedule run` on a folder that isn't a hub**
+  say so with doctor's fix (`hubzoid init my-hub`), instead of a traceback or
+  "no eval cases". `hubzoid test` on a Claude Code hub with no Claude Code stops
+  with the install and `claude auth login` steps, as `init` and `run` do.
+- **The builder skill gets one answer before asking anything**: install on Mac,
+  Linux or Windows, Claude Code's install step when `claude` is missing, the
+  starter's first answer with `hubzoid test`, then the web app in the browser.
+- **`hubzoid run` shows the start-up check's own line** (`… answered a test
+  question`), not a warning or a log-mode usage event the check wrote to stderr.
+- **`hub_stopped` is sent when a web app tab is open.** It is queued as soon as
+  the hub is asked to stop, instead of after open connections close.
+- **`hubzoid run` stops in seconds with a web app tab open.** On Ctrl+C or
+  SIGTERM, running work (chat and API answers, and now hosted MCP tool calls,
+  which a drain didn't wait for) gets up to 15 seconds, as `hubzoid stop`
+  drains it, then what is still open (a tab's stream) is closed after 5 seconds,
+  instead of the hub waiting until it is killed. A deployment's hubs stop the
+  same way.
+- **Prices in answers no longer show as math.** A single `$` is text, so
+  "$500 … $650" isn't drawn as an italic formula with its spaces dropped. A
+  formula goes between `$$` and `$$`.
+
+### Changed
+
+- **Usage telemetry counts `hubzoid run`'s start-up model check**, with
+  `error_type` `claude_code_missing` or `model_no_answer` when the hub's model
+  could not answer.
+- **Usage telemetry has no blind spot between a start and an answer**
+  (docs/telemetry.md). `hub_started` says whether the hub's model has its
+  sign-in or key (`model_ready`). Two new events: `page_opened` (the kind of
+  web app page a browser loaded, never its address) and `message_sent` (a chat
+  message reached the hub, before any answer, never the message), with the
+  milestones `first_page_opened` and `first_message_sent`. Repeats fold as the
+  other events do. `daily_summary` is documented as one row per hub.
+- **Hosted MCP tools are easier for an assistant to use.** Every tool now
+  carries MCP hints: a read (`hubzoid/tool_classes.py`) is
+  `readOnlyHint: true`, and a built-in tool that only adds a suggestion or
+  proposal for review is `destructiveHint: false` (memory tools, which can
+  replace an entry, keep the default). A hub's
+  own tool gets only the class it declares, even when it has a built-in
+  tool's name. Hints grant nothing;
+  access is still checked on every call. Every built-in tool's arguments are
+  described, and the shortest descriptions (`write_artifact`, `read_file`,
+  `grep_data`, `web_search`, `list_knowledge`, `load_skill`, `eval_status` and
+  others) now say when to use them. A hub's own tool can declare itself
+  read-only with `declare(tool, "read")`. See docs/mcp-server.md, which now
+  lists every tool.
+- **`note_correction` and `offer_to_keep` are no longer offered over MCP.**
+  They need the chat's last message and its one-tap cards, so over MCP one
+  always refused and the other made an offer nobody saw. Assistants use
+  `save_memory` and `save_learning` when the person asks.
+
 ## [2.2.4]
 
 Bug and first-run fixes since 2.2.3. The eval judge works on Claude, the

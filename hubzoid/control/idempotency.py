@@ -126,6 +126,22 @@ def run(engine, *, deployment_id: str, actor_id: str, route: str, key: str | Non
                                      "message": "The same request is still being handled. Try again."})
 
 
+def stored(engine, *, deployment_id: str, actor_id: str, route: str, key: str,
+           hub_id: str | None = None, now: float | None = None) -> Outcome | None:
+    """The result a key already committed, whatever its body, as a replay;
+    None when nothing is stored under it (or it expired)."""
+    now = time.time() if now is None else now
+    c = operations.c
+    with engine.connect() as conn:
+        row = conn.execute(sa.select(operations).where(
+            c.deployment_id == deployment_id, c.hub_id == (hub_id or DEPLOYMENT_SCOPE),
+            c.actor_id == actor_id, c.route == route, c.idempotency_key == key)).first()
+    if row is None or row.expires_at < now:
+        return None
+    out = json.loads(row.result_json or "{}")
+    return Outcome(int(out.get("status", 200)), out.get("body"), True)
+
+
 def purge(engine, now: float | None = None) -> int:
     now = time.time() if now is None else now
     with engine.begin() as conn:

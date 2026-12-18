@@ -274,6 +274,7 @@ def build_app() -> FastAPI:
         from .telemetry import hub as _telemetry_hub
         telemetry_loop = _telemetry_hub.HubLoop(hub_dir)
         telemetry_loop.start()
+        _count_stop_on_signal(telemetry_loop)
         try:
             if mcp_app is not None:
                 # Without this the MCP session manager never starts and
@@ -522,6 +523,8 @@ def build_app() -> FastAPI:
         prompt = _flatten_messages(messages)
         if not prompt:
             raise HTTPException(status_code=400, detail="empty prompt after flattening messages")
+        if not request.headers.get("x-hubzoid-task", "").strip():
+            _count_message(hub_dir, identity, attached=_has_file_parts(body))
 
         if bool(body.get("stream", False)):
             return StreamingResponse(
@@ -665,7 +668,7 @@ def build_app() -> FastAPI:
         # the sub-app's 404 instead of FastAPI's (cosmetic difference only).
         # Mounting at "/mcp" instead would serve the endpoint at /mcp/ and
         # 307-redirect POST /mcp, which not every MCP client follows.
-        app.mount("/", mcp_app)
+        app.mount("/", _CountCalls(mcp_app, inflight))
 
     return app
 
@@ -685,6 +688,27 @@ class _InFlight:
 
     def busy(self) -> bool:
         return self.n > 0
+
+
+class _CountCalls:
+    """Hosted MCP's requests count as running work (`_InFlight`), so a drain
+    waits for a tool call as it does for a chat answer and the scheduler's
+    idle gate sees it. Only POSTs: a client's GET holds a notification stream
+    open for as long as it is connected, which is no work."""
+
+    def __init__(self, app, inflight: _InFlight) -> None:
+        self.app = app
+        self.inflight = inflight
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") != "http" or scope.get("method") != "POST":
+            await self.app(scope, receive, send)
+            return
+        self.inflight.enter()
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self.inflight.leave()
 
 
 # ---------------------------------------------------------------------------
@@ -843,6 +867,65 @@ async def _record_turn(hub_dir, identity, chat_id, raw: dict, started: float) ->
     _count_turn(hub_dir, identity, raw, started,
                 outcome="ok" if status == "ok" else ("cancelled" if status in ("cancelled", "stopped") else "error"),
                 error_type=raw.get("error_kind") or raw.get("error_class"))
+
+
+def _count_stop_on_signal(loop) -> None:
+    """Chain a SIGTERM handler that has hub_stopped queued at once, ahead of
+    the server's own (docs/telemetry.md, ``hub_stopped``). Only where signals
+    can be set (the main thread); never raises."""
+    import signal
+    import threading
+
+    try:
+        if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "SIGTERM"):
+            return
+        previous = signal.getsignal(signal.SIGTERM)
+
+        def handler(sig, frame):
+            # Off the signal handler: queuing takes locks the interrupted main
+            # thread may hold, so a thread does it while the server stops.
+            try:
+                threading.Thread(target=loop.on_stop_signal, name="hubzoid-telemetry-stop",
+                                 daemon=True).start()
+            except Exception:  # noqa: BLE001
+                pass
+            if callable(previous):
+                previous(sig, frame)
+            elif previous == signal.SIG_DFL:
+                signal.signal(signal.SIGTERM, signal.SIG_DFL)
+                signal.raise_signal(signal.SIGTERM)
+
+        signal.signal(signal.SIGTERM, handler)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _has_file_parts(body: dict) -> bool:
+    """Whether the newest user message carries a stored file or an image (the
+    part types ``_attach_parts`` takes). Earlier messages a client sends again
+    don't count."""
+    try:
+        users = [m for m in body.get("messages") or [] if isinstance(m, dict) and m.get("role") == "user"]
+        content = users[-1].get("content") if users else None
+        return isinstance(content, list) and any(
+            isinstance(p, dict) and p.get("type") in ("file", "input_file", "image") for p in content)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _count_message(hub_dir, identity, *, attached: bool) -> None:
+    """Queue this message's anonymous count before any answer (docs/telemetry.md,
+    ``message_sent``), so a message that never got one still shows. Background
+    tasks are not messages. Returns at once."""
+    if hub_dir is None:
+        return
+    try:
+        from . import telemetry
+
+        telemetry.message_sent(Path(hub_dir), surface=getattr(identity, "surface", None) or "api",
+                               model=os.environ.get("MODEL"), attachments=attached)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _count_turn(hub_dir, identity, raw: dict | None, started: float, *, outcome: str,

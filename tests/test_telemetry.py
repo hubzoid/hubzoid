@@ -354,6 +354,24 @@ def test_run_finished_and_milestones(collector, home, tmp_path):
     assert milestones == ["installed", "first_answer", "first_schedule_ran"]
 
 
+def test_pages_and_messages_are_counted_with_their_firsts(collector, home):
+    for _ in range(2):
+        telemetry.page_opened(None, "chat")
+        telemetry.message_sent(None, surface="web", model="claude-local", attachments=True)
+    telemetry.page_opened(None, "/" + "Users/someone/acme-hub")  # not a page kind
+    telemetry.flush(5)
+    events = collector.wait(7)
+    pages = [e["properties"]["page"] for e in events if e["event"] == "page_opened"]
+    assert pages == ["chat", "chat", "other"]
+    messages = [e["properties"] for e in events if e["event"] == "message_sent"]
+    assert len(messages) == 2 and messages[0]["surface"] == "web" and messages[0]["attachments"] is True
+    assert messages[0]["runtime"] == "claude-local"
+    milestones = [e["properties"]["name"] for e in events if e["event"] == "milestone"]
+    assert milestones.count("first_page_opened") == 1 and milestones.count("first_message_sent") == 1
+    for secret in SECRETS:
+        assert secret not in json.dumps(events)
+
+
 def test_repeats_fold_into_one_event_with_a_count(collector, home, monkeypatch):
     for _ in range(6):
         telemetry.run_finished(None, kind="chat", outcome="error", seconds=2)

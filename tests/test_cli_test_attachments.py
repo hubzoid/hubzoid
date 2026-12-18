@@ -32,7 +32,8 @@ def _uploads(hub: Path, chat_id: str = "cli-test") -> Path:
 
 @pytest.fixture
 def hub(tmp_path: Path) -> Path:
-    """A bare hub dir. `hubzoid test` needs no scaffolding beyond a path."""
+    """A bare hub: `hubzoid test` needs only its AGENTS.md."""
+    (tmp_path / "AGENTS.md").write_text("# hub\n")
     return tmp_path
 
 
@@ -160,6 +161,7 @@ def fake_runtime(monkeypatch) -> _RecordingRuntime:
 
     rt = _RecordingRuntime()
     monkeypatch.setattr(runtime_lib, "build", lambda *a, **kw: rt)
+    monkeypatch.setattr(cli, "_claude_code_problem", lambda hub, **kw: None)  # no Claude Code needed
     return rt
 
 

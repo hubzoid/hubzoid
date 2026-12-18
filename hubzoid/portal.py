@@ -227,6 +227,11 @@ class RoleRequest(BaseModel):
     role: Literal["user", "admin"]
 
 
+class SignInRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sign_in: Literal["google", "password"]
+
+
 class PhoneRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     # Empty clears it. Digits, spaces, dashes, brackets and a leading +.
@@ -1332,6 +1337,15 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
             payload.password.get_secret_value() if payload.password else None)
         # Default mode without a password: the one-time link, shown once.
         return dict(ok=True, subject=normalize(subject), **(result or {}))
+
+    @router.post("/accounts/{subject}/sign-in")
+    @_denied
+    def set_sign_in(subject: str, request: Request, payload: SignInRequest,
+                    admin=Depends(require_admin)):
+        """Switch an existing account to Google sign-in only, or back to a
+        password (with a one-time link, shown once). Organization administrators."""
+        _check_mutation(request, admin)
+        return dict(ok=True, **service.set_sign_in(admin.actor(), subject, payload.sign_in))
 
     @router.post("/accounts/{subject}/phone")
     @_denied

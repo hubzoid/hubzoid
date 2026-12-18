@@ -10,6 +10,7 @@ and a reset get a one-time sign-in link instead (72 hours, single use).
     hubzoid admin create ops@example.com --owner --password
     hubzoid admin create bo@example.com --google-only
     hubzoid admin reset-password ana@example.com
+    hubzoid admin set-sign-in bo@example.com --google-only
     hubzoid admin set-role ana@example.com user
     hubzoid admin list
 """
@@ -173,6 +174,7 @@ def create(
 ) -> None:
     """Create an account, optionally an Administrator or the deployment's owner."""
     from ..access import store_for
+    from ..access.service import GOOGLE_ONLY_PREFIX, SIGN_IN_PREFIX, google_only_token
     from ..access.store import MANAGE_ACCESS, ORG, USE_HUB
     from . import links, oidc, users
 
@@ -197,14 +199,29 @@ def create(
     secret = _ask_password() if password else None
     role = "admin" if (admin or owner) else "user"
     display = name.strip() or email.split("@", 1)[0]
+    new_id = None
+    if google_only:
+        import uuid
+
+        new_id = str(uuid.uuid4())
+        try:  # before it exists, so it is never unrestricted (auth.oidc.google_only)
+            gs.set_metadata(GOOGLE_ONLY_PREFIX + new_id, google_only_token())
+        except Exception:  # noqa: BLE001
+            _fail("Google sign-in only could not be saved, so the account was not created. "
+                  "Try again.")
     try:
         user = st.create(email=email, name=display, role=role, status="active",
-                         password=secret, password_enabled=not google_only, source="admin")
+                         password=secret, password_enabled=not google_only, source="admin",
+                         id=new_id)
     except users.AccountExists:
         _fail(f"An account for {email} already exists.")
     except users.InvalidAccount as exc:
         _fail(exc.message, 2)
     secret = None  # noqa: F841 — not kept past the hash
+    try:  # how it signs in, as People shows it
+        gs.set_metadata(SIGN_IN_PREFIX + email, "google" if google_only else "password")
+    except Exception:  # noqa: BLE001
+        pass
     operator = _operator()
     recorded = (gs.identity(email) or {}).get("owui_id")
     replaced = bool(recorded and recorded != user["id"])
@@ -272,6 +289,56 @@ def reset_password(
                       "out and the old password no longer works.")
         _print_link(token, expires, hub)
     store_for(hub).audit_event(operator, "account_password_reset", subject=email, hub=ORG)
+
+
+@admin_app.command("set-sign-in")
+def set_sign_in(
+    email: str = typer.Argument(..., help="Their email address."),
+    hub: Path = typer.Argument(Path("."), help=_HUB_HELP),
+    google_only: bool = typer.Option(False, "--google-only", help="Google sign-in only: the password is cleared."),
+    password: bool = typer.Option(False, "--password", help="Password sign-in again: prints a one-time link to set it."),
+) -> None:
+    """Switch an existing account to Google sign-in only, or back to a password.
+
+    --google-only clears the password and ends their sessions and API keys. If
+    they have used the account and never linked Google, they can't sign in with
+    Google: switch them back with --password and send them the link."""
+    from ..access.service import AccessService, Denied
+    from . import users
+
+    if google_only == password:
+        _fail("Choose --google-only or --password.", 2)
+    hub = _prepare(hub)
+    email = _email(email)
+    user = users.store(hub).find_by_email(email)
+    if user is None or user.get("status") == "deleted":
+        _fail(f"No account uses {email}.")
+    try:
+        result = AccessService(hub).switch_sign_in(
+            _operator(), {"subject": email, "owui_id": user["id"]},
+            "google" if google_only else "password")
+    except Denied as exc:
+        _fail(exc.message, 2 if exc.status == 422 else 1)
+    if not result.get("changed"):
+        console.print(f"{email} already signs in with {'Google only' if google_only else 'a password'}.")
+        return
+    if google_only:
+        console.print(f"[green]{email} now signs in with Google only.[/green] Their password was "
+                      "cleared, and their sessions and API keys were signed out.")
+        if result.get("needs_link"):
+            console.print("[yellow]They have used this account and haven't linked Google, so Google "
+                          "won't sign them in yet. If they can't sign in, run "
+                          f"`hubzoid admin set-sign-in {email} --password` and send them the link.[/yellow]")
+        return
+    console.print(f"[green]{email} signs in with a password again.[/green]")
+    link = result.get("link")
+    if link:
+        if not link.startswith(("http://", "https://")):
+            link = _link_base(hub).rstrip("/") + link  # no HUBZOID_PUBLIC_URL here
+        console.print("One-time link to set their password (share it with them directly; it works once):")
+        console.print(f"  {link}", soft_wrap=True, highlight=False)
+        if result.get("expires_at"):
+            console.print(f"Expires {_when(result['expires_at'])}.")
 
 
 @admin_app.command("list")

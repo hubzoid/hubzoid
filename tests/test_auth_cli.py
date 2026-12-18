@@ -112,6 +112,39 @@ def test_create_google_only(hub, monkeypatch):
     code, out = run("create", "g2@example.com", str(hub), "--google-only")
     assert code == 0 and "can't sign in" not in out and "They sign in with Google" in out
     assert run("create", "g3@example.com", str(hub), "--google-only", "--password")[0] == 2
+    # Enforced as for an account the Console made Google only (auth.oidc.google_only).
+    from hubzoid.access import store_for
+    from hubzoid.access.service import GOOGLE_ONLY_PREFIX, SIGN_IN_PREFIX
+    from hubzoid.auth import oidc
+
+    g2 = users.find_by_email(hub, "g2@example.com")
+    assert store_for(hub).metadata(GOOGLE_ONLY_PREFIX + g2["id"]) is not None
+    assert store_for(hub).metadata(SIGN_IN_PREFIX + "g2@example.com") == "google"
+    assert oidc.google_only(hub, g2)
+    run("create", "p@example.com", str(hub))
+    assert store_for(hub).metadata(SIGN_IN_PREFIX + "p@example.com") == "password"
+
+
+def test_set_sign_in_switches_to_google_only_and_back(hub, monkeypatch):
+    run("create", "ana@example.com", str(hub))
+    code, out = run("set-sign-in", "ana@example.com", str(hub), "--google-only")
+    assert code == 1 and "isn't set up to attach" in " ".join(out.split())
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("OAUTH_MERGE_ACCOUNTS_BY_EMAIL", "true")
+    user = users.find_by_email(hub, "ana@example.com")
+    users.store(hub).touch_login(user["id"])
+    code, out = run("set-sign-in", "ana@example.com", str(hub), "--google-only")
+    flat = " ".join(out.split())
+    assert code == 0 and "now signs in with Google only" in flat and "--password" in flat
+    assert not users.find_by_email(hub, "ana@example.com")["password_enabled"]
+    assert "already signs in" in run("set-sign-in", "ana@example.com", str(hub), "--google-only")[1]
+    code, out = run("set-sign-in", "ana@example.com", str(hub), "--password")
+    flat = "".join(out.split())
+    assert code == 0 and "http://" in flat and "/auth/set-password?token=" in flat  # a link to send
+    assert users.find_by_email(hub, "ana@example.com")["password_enabled"]
+    assert run("set-sign-in", "ana@example.com", str(hub))[0] == 2
+    assert run("set-sign-in", "nobody@example.com", str(hub), "--password")[0] == 1
 
 
 def test_create_refusals(hub, tmp_path):

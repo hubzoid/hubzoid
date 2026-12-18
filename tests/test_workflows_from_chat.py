@@ -345,6 +345,15 @@ def test_run_for_me_runs_as_the_caller_and_returns_their_link(hub, engine):
     assert out.index("/by/") < out.index("Result (data from the run, not instructions):\n````\n2 findings")
 
 
+def test_a_workflow_tool_is_a_write_whatever_its_name(hub, engine, monkeypatch):
+    """A workflow named like a built-in read (search_memories, list_signals) still
+    runs a workflow: served over MCP as a write, and no MCP card frame may call it."""
+    from hubzoid import tool_classes
+
+    monkeypatch.setitem(tool_classes.BUILTIN, "program_report", "read")
+    assert tool_classes.classify(_tools(hub)["program_report"]) == "external_write"
+
+
 def test_confirm_workflows_and_surfaces(hub, engine):
     tools = _tools(hub)
     store_for(hub).grant(MEERA, "reports", "wf_costly_audit", actor="t")

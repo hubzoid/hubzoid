@@ -69,6 +69,11 @@ def make(ctx) -> list:
     def read_file(path: str, offset: int = 0, limit: int = 0) -> str:
         """Read a UTF-8 text file under the hub directory.
 
+        Use it for the agent's own files: AGENTS.md, a skill, a workflow or a
+        file under raw_data/. Find paths with list_files. For a knowledge
+        document by name use read_knowledge, and for a file the person
+        attached use read_upload.
+
         Args:
             path: Path relative to the hub root, or absolute (must resolve inside the hub).
             offset: Character offset to start reading from. Default 0.
@@ -137,6 +142,11 @@ def make(ctx) -> list:
     def write_artifact(filename: str, content: str) -> str:
         """Save a file the user can download.
 
+        Use it when the answer is a text file (CSV, JSON, Markdown, HTML) or
+        too long for a reply. For a spreadsheet, PDF or Word document use
+        make_excel, make_pdf or make_word. Saving the same filename again
+        replaces the file.
+
         Args:
             filename: Bare filename like "report.json". Any directory parts
                 are stripped — the framework owns the path.
@@ -171,7 +181,11 @@ def make(ctx) -> list:
 
     @tool
     def list_artifacts() -> str:
-        """List files saved in this chat so far."""
+        """List the files saved for the person so far, with their sizes.
+
+        In a chat these are the chat's files. Over MCP they are the person's
+        own files on this agent.
+        """
         target_dir = _artifact_dir(hub_dir, fallback_dir)
         if not target_dir.is_dir():
             return "(no artifacts yet)"

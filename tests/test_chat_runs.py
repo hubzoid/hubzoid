@@ -380,3 +380,56 @@ async def test_a_failed_reply_is_counted_with_its_error_class(hub, monkeypatch):
     assert counted[0]["error_where"] is None
     assert (counted[1]["error_where"] or "").startswith("hubzoid.") and counted[1]["error_line"] > 0
     assert "secret" not in repr(counted)
+
+
+@pytest.mark.asyncio
+async def test_a_message_is_counted_when_it_arrives_and_pages_by_kind(hub, monkeypatch):
+    """message_sent goes before any answer, with where it came from; the page
+    shell counts its kind. Neither carries the message or the address."""
+    from hubzoid import telemetry
+
+    sent: list[dict] = []
+    pages: list[str] = []
+    monkeypatch.setattr(telemetry, "message_sent", lambda hub_dir, **kw: sent.append(kw))
+    monkeypatch.setattr(telemetry, "page_opened", lambda hub_dir, page: pages.append(page))
+    app = build_app()
+    agent = app.state.chat.model_label
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        await client.post("/api/chat", headers=ORIGIN, json=chat_body(
+            "c_msg000001", "the refund policy", agent=agent, message_id="m_user1000a",
+            assistant_id="m_asst1000a"))
+        for path in ("/", "/c/c_msg000001", "/s/abc", "/auth", "/settings", "/inbox", "/portal/"):
+            await client.get(path)
+    await _until(lambda: len(sent) == 1)
+    assert sent[0]["surface"] == "web" and sent[0]["attachments"] is False
+    assert "refund" not in repr(sent)
+    assert pages == ["chat", "chat", "shared", "sign_in", "console", "workspace"]  # /portal/ goes to /settings
+
+
+@pytest.mark.asyncio
+async def test_the_completions_api_counts_messages_but_not_background_tasks(hub, monkeypatch):
+    from hubzoid import telemetry
+
+    sent: list[dict] = []
+    monkeypatch.setattr(telemetry, "message_sent", lambda hub_dir, **kw: sent.append(kw))
+    app = build_app()
+    agent = app.state.chat.model_label
+    body = {"model": agent, "messages": [{"role": "user", "content": "read this"}]}
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        from tests.chat_helpers import api_headers
+
+        bridge = api_headers(hub)
+        first = await client.post("/v1/chat/completions", json=body, headers=bridge)
+        await client.post("/v1/chat/completions", json=body, headers={**bridge, "x-hubzoid-task": "t1"})
+    assert first.status_code == 200, first.text[:300]
+    assert len(sent) == 1 and sent[0]["surface"] == "api" and sent[0]["attachments"] is False
+    from hubzoid import server
+
+    assert server._has_file_parts({"messages": [{"role": "user", "content": [
+        {"type": "text", "text": "x"}, {"type": "file", "file": {"file_id": "f1"}}]}]})
+    assert not server._has_file_parts({"messages": [{"role": "user", "content": "x"}]})
+    assert not server._has_file_parts({"messages": [  # an earlier file, sent again, is not this message's
+        {"role": "user", "content": [{"type": "file", "file": {"file_id": "f1"}}]},
+        {"role": "assistant", "content": "ok"}, {"role": "user", "content": "and now?"}]})

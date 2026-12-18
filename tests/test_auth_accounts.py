@@ -303,6 +303,207 @@ def test_google_only_accounts_have_no_password_to_reset(hub, owner, monkeypatch)
     assert exc.value.code == "google_managed"
 
 
+def _google(monkeypatch, domains=None):
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("OAUTH_MERGE_ACCOUNTS_BY_EMAIL", "true")
+    if domains:
+        monkeypatch.setenv("OAUTH_ALLOWED_DOMAINS", domains)
+
+
+def test_an_existing_account_switches_to_google_only_and_back(hub, owner, monkeypatch):
+    """#213: an administrator switches a password account to Google sign-in
+    only. The password, sessions, keys and open links go. A used account with no
+    Google linked is flagged: switching back gives a one-time link."""
+    service = AccessService(hub)
+    service.create_account(actor(), email="ana@example.com", name="Ana", password="first secret",
+                           grants=[])
+    user = users.find_by_email(hub, "ana@example.com")
+    with pytest.raises(Denied) as exc:   # Google isn't set up to attach by email
+        service.set_sign_in(actor(), "ana@example.com", "google")
+    assert exc.value.code == "google_unavailable"
+    _google(monkeypatch)
+    sessions.create_session(hub, user, method="password")
+    users.store(hub).touch_login(user["id"])
+    token, _ = links.create(hub, user["id"], purpose="reset_password")
+    epoch = users.epoch(hub, user["id"])
+    out = service.set_sign_in(actor(), "ana@example.com", "google")
+    assert out == dict(subject="ana@example.com", sign_in="google", changed=True,
+                       google_linked=False, needs_link=True)
+    now = users.find_by_email(hub, "ana@example.com")
+    assert not now["password_enabled"] and users.store(hub).password_hash(user["id"]) is None
+    assert live_sessions(hub, user["id"]) == 0 and users.epoch(hub, user["id"]) == epoch + 1
+    assert not links.inspect(hub, token)["valid"]
+    assert service.account_info(actor(), "ana@example.com")["sign_in"] == "google"
+    with pytest.raises(Denied) as exc:
+        service.set_password(actor(), "ana@example.com")
+    assert exc.value.code == "google_managed"
+    assert service.set_sign_in(actor(), "ana@example.com", "google")["changed"] is False
+    assert store_for(hub).read_access_audit(20, action="account_sign_in_changed")
+    back = service.set_sign_in(actor(), "ana@example.com", "password")
+    assert back["sign_in"] == "password" and back["link"].startswith("/auth/set-password?token=")
+    assert service.account_info(actor(), "ana@example.com")["sign_in"] == "password"
+    assert links.inspect(hub, back["link"].split("token=", 1)[1])["valid"]
+
+
+def test_google_only_switch_is_refused_where_it_cant_work(hub, owner, monkeypatch):
+    service = AccessService(hub)
+    _google(monkeypatch, domains="example.org")
+    service.create_account(actor(), email="bo@example.com", name="Bo", grants=[])
+    with pytest.raises(Denied) as exc:
+        service.set_sign_in(actor(), "bo@example.com", "google")
+    assert exc.value.code == "google_domain"
+    with pytest.raises(Denied) as exc:
+        service.set_sign_in(actor(), "bo@example.com", "fax")
+    assert exc.value.code == "invalid_sign_in"
+    with pytest.raises(Denied) as exc:
+        service.set_sign_in(actor(), OWNER, "google")
+    assert exc.value.code == "self_change"
+    service.create_account(actor(), email="user@example.com", name="U", grants=[])
+    with pytest.raises(Denied) as exc:   # only organization administrators
+        service.set_sign_in(Actor("user@example.com", "console", "session"), "bo@example.com", "google")
+    assert exc.value.status == 403
+    st = users.store(hub)
+    managed = users.find_by_email(hub, "bo@example.com")
+    with st.engine.begin() as conn:
+        conn.execute(text("UPDATE hz_users SET managed_by='scim' WHERE id=:i"), {"i": managed["id"]})
+    monkeypatch.delenv("OAUTH_ALLOWED_DOMAINS")
+    with pytest.raises(Denied) as exc:
+        service.set_sign_in(actor(), "bo@example.com", "google")
+    assert exc.value.code == "directory_managed"
+
+
+def test_google_only_is_refused_with_another_sign_in_linked_or_passwords_off(hub, owner, monkeypatch):
+    service = AccessService(hub)
+    _google(monkeypatch)
+    service.create_account(actor(), email="cy@example.com", name="Cy", grants=[])
+    cy = users.find_by_email(hub, "cy@example.com")
+    users.store(hub).link_identity(provider="microsoft", issuer="https://login.microsoftonline.com/t/v2.0",
+                                   subject="ms-1", user_id=cy["id"], email="cy@example.com")
+    with pytest.raises(Denied) as exc:
+        service.set_sign_in(actor(), "cy@example.com", "google")
+    assert exc.value.code == "other_sign_in_linked" and "Microsoft" in exc.value.message
+    assert users.find_by_email(hub, "cy@example.com")["password_enabled"]  # nothing changed
+    users.store(hub).set_password_enabled(cy["id"], False)  # Microsoft alone reads as "google"
+    with pytest.raises(Denied) as exc:
+        service.set_sign_in(actor(), "cy@example.com", "google")
+    assert exc.value.code == "other_sign_in_linked"
+    service.create_account(actor(), email="di@example.com", name="Di", grants=[])
+    assert service.set_sign_in(actor(), "di@example.com", "google")["changed"]
+    monkeypatch.setenv("ENABLE_PASSWORD_AUTH", "false")
+    with pytest.raises(Denied) as exc:
+        service.set_sign_in(actor(), "di@example.com", "password")
+    assert exc.value.code == "password_sign_in_off"
+    assert not users.find_by_email(hub, "di@example.com")["password_enabled"]
+    monkeypatch.delenv("ENABLE_PASSWORD_AUTH")
+    from hubzoid.access import accounts as accountlib
+
+    di = users.find_by_email(hub, "di@example.com")
+    sessions.create_session(hub, di, method="oidc")  # signed in with Google meanwhile
+    monkeypatch.setattr(accountlib.HubzoidAccounts, "issue_link",
+                        lambda self, *a, **k: (_ for _ in ()).throw(RuntimeError("store down")))
+    with pytest.raises(Exception):
+        service.set_sign_in(actor(), "di@example.com", "password")
+    assert not users.find_by_email(hub, "di@example.com")["password_enabled"]  # put back: a retry starts again
+    assert live_sessions(hub, di["id"]) == 1  # nothing they sign in with changed, so they stay signed in
+
+
+def test_google_only_is_never_set_without_its_enforcement(hub, owner, monkeypatch):
+    """Google sign-in only is recorded for the account id before the switch,
+    and before a Google-only account is created: if it can't be, nothing
+    changes. A check of the account's other sign-ins that fails refuses."""
+    from hubzoid.access import accounts as accountlib
+    from hubzoid.access import store as storelib
+    from hubzoid.access.service import GOOGLE_ONLY_PREFIX
+    from hubzoid.auth import oidc
+
+    service = AccessService(hub)
+    _google(monkeypatch)
+    service.create_account(actor(), email="ed@example.com", name="Ed", grants=[])
+    real = storelib.GrantStore.set_metadata
+
+    def refuse(self, key, value):
+        if key.startswith(GOOGLE_ONLY_PREFIX):
+            raise RuntimeError("store down")
+        return real(self, key, value)
+
+    with monkeypatch.context() as m:
+        m.setattr(storelib.GrantStore, "set_metadata", refuse)
+        with pytest.raises(Denied) as exc:
+            service.set_sign_in(actor(), "ed@example.com", "google")
+        assert exc.value.status == 503 and exc.value.code == "unavailable"
+        assert users.find_by_email(hub, "ed@example.com")["password_enabled"]  # still a password account
+        with pytest.raises(Denied) as exc:
+            service.create_account(actor(), email="fi@example.com", name="Fi", grants=[], sign_in="google")
+        assert exc.value.code == "unavailable"
+        assert users.find_by_email(hub, "fi@example.com") is None  # never created
+    assert service.set_sign_in(actor(), "ed@example.com", "google")["changed"]
+    ed = users.find_by_email(hub, "ed@example.com")
+    assert store_for(hub).metadata(GOOGLE_ONLY_PREFIX + ed["id"]) is not None and oidc.google_only(hub, ed)
+    service.create_account(actor(), email="fi@example.com", name="Fi", grants=[], sign_in="google")
+    assert oidc.google_only(hub, users.find_by_email(hub, "fi@example.com"))
+    with monkeypatch.context() as m:
+        m.setattr(accountlib, "other_sign_in", lambda *a: (_ for _ in ()).throw(RuntimeError("down")))
+        with pytest.raises(Denied) as exc:                          # unknown: never lock them out
+            service.set_sign_in(actor(), "ed@example.com", "google")
+        assert exc.value.code == "unavailable"
+    service.set_sign_in(actor(), "ed@example.com", "password")
+    assert store_for(hub).metadata(GOOGLE_ONLY_PREFIX + ed["id"]) is None
+
+def test_a_switch_to_google_only_during_a_switch_to_password_stays_enforced(hub, owner, monkeypatch):
+    """Codex round 5: two administrators switching one account in opposite
+    directions. The password switch finishes its directory call, then the
+    Google-only switch records its marker and turns passwords off; the
+    password switch must not then remove that newer marker."""
+    from hubzoid.access.service import GOOGLE_ONLY_PREFIX
+    from hubzoid.auth import oidc
+
+    service = AccessService(hub)
+    _google(monkeypatch)
+    service.create_account(actor(), email="ed@example.com", name="Ed", grants=[])
+    service.set_sign_in(actor(), "ed@example.com", "google")
+    ed = users.find_by_email(hub, "ed@example.com")
+    real = service._directory_call
+
+    def interleaved(fn, account_id, sign_in, **kw):
+        out = real(fn, account_id, sign_in, **kw)
+        if sign_in == "password":                     # the other administrator, now
+            service._enforce_google_only(account_id)
+            real(fn, account_id, "google", **kw)
+        return out
+
+    monkeypatch.setattr(service, "_directory_call", interleaved)
+    service.set_sign_in(actor(), "ed@example.com", "password")
+    ed = users.get(hub, ed["id"])
+    assert not ed["password_enabled"]
+    assert store_for(hub).metadata(GOOGLE_ONLY_PREFIX + ed["id"]) is not None
+    assert oidc.google_only(hub, ed)
+
+
+def test_one_sign_in_change_per_account_at_a_time(hub, owner, monkeypatch):
+    """Codex round 6: overlapping switches are refused while one runs (a
+    lease in the access store, across processes), and a holder that died
+    is taken over once its lease lapses."""
+    from hubzoid.access.service import SIGN_IN_LEASE_PREFIX
+
+    service = AccessService(hub)
+    _google(monkeypatch)
+    service.create_account(actor(), email="ed@example.com", name="Ed", grants=[])
+    ed = users.find_by_email(hub, "ed@example.com")
+    gs = store_for(hub)
+    held = gs.take_lease(SIGN_IN_LEASE_PREFIX + ed["id"], seconds=60)
+    assert held and gs.take_lease(SIGN_IN_LEASE_PREFIX + ed["id"], seconds=60) is None
+    with pytest.raises(Denied) as exc:
+        service.set_sign_in(actor(), "ed@example.com", "google")
+    assert exc.value.status == 409 and exc.value.code == "sign_in_change_running"
+    assert users.get(hub, ed["id"])["password_enabled"]
+    gs.release_lease(SIGN_IN_LEASE_PREFIX + ed["id"], held)
+    assert service.set_sign_in(actor(), "ed@example.com", "google")["changed"]
+    assert gs.metadata(SIGN_IN_LEASE_PREFIX + ed["id"]) is None          # released after the change
+    gs.take_lease(SIGN_IN_LEASE_PREFIX + ed["id"], seconds=-1)            # a holder that died
+    assert service.set_sign_in(actor(), "ed@example.com", "password")["changed"]
+
+
 def test_approve_role_and_delete(hub, owner):
     service = AccessService(hub)
     waiting = users.create(hub, email="w@example.com", name="W", status="pending",
@@ -429,6 +630,22 @@ def test_console_add_user_and_reset_password_return_links(hub, owner):
     assert c.get("/portal/api/accounts/bo@example.com").json()["sign_in"] == "password"
     # Cross-site writes are refused, as before.
     assert c.post("/portal/api/accounts/bo@example.com/password", json={}).status_code == 403
+
+
+def test_console_switches_an_account_to_google_only(hub, owner, monkeypatch):
+    _google(monkeypatch)
+    c = console(hub)
+    c.post("/api/auth/login", json={"email": OWNER, "password": OWNER_PASSWORD}, headers=ORIGIN)
+    c.post("/portal/api/accounts", headers=ORIGIN,
+           json={"email": "bo@example.com", "name": "Bo", "sign_in": "password", "grants": []})
+    url = "/portal/api/accounts/bo@example.com/sign-in"
+    assert c.post(url, json={"sign_in": "google"}).status_code == 403   # cross-site
+    assert c.post(url, headers=ORIGIN, json={"sign_in": "fax"}).status_code == 422
+    r = c.post(url, headers=ORIGIN, json={"sign_in": "google"})
+    assert r.status_code == 200 and r.json()["sign_in"] == "google" and r.json()["needs_link"] is False
+    assert c.get("/portal/api/accounts/bo@example.com").json()["sign_in"] == "google"
+    r = c.post(url, headers=ORIGIN, json={"sign_in": "password"})
+    assert r.status_code == 200 and r.json()["link"].startswith("/auth/set-password?token=")
 
 
 def test_console_in_local_mode_is_the_local_owner(hub, monkeypatch):

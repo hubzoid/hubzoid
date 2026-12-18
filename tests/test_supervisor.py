@@ -198,3 +198,30 @@ def test_control_commands_go_over_the_socket_and_one_supervisor_holds_the_lock(t
         sup.shutdown()
     with pytest.raises(ConnectionError, match="No running deployment"):
         sup_lib.request(tmp_path / "state", {"op": "status"})
+
+
+def test_stopping_the_deployment_drains_running_work_before_the_bridge_stops(tmp_path, started, monkeypatch):
+    """Ctrl+C or SIGTERM on `hubzoid run` (Supervisor.shutdown) gives running
+    work its grace first, as a stop does: the bridge's own short graceful
+    shutdown then only closes what is still open."""
+    order = []
+    unit = sup_lib.Unit(name="sales", slug="sales", bridge_url="http://127.0.0.1:9", key="k",
+                        specs=[sup_lib.Spec(["bridge"], {})])
+    sup = _sup(tmp_path, [unit])
+    sup.start_all([unit])
+    busy = iter([True, False])
+
+    class R:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"busy": next(busy, False)}
+
+    import httpx
+    monkeypatch.setattr(httpx, "post", lambda url, **k: order.append("drain") or R())
+    monkeypatch.setattr(httpx, "get", lambda url, **k: order.append("check") or R())
+    monkeypatch.setattr(sup_lib, "_signal_group", lambda p, sig: order.append(("stop", p.cmd[0])) or p.terminate())
+    sup.shutdown()
+    assert order[0] == "drain" and order.count("check") == 2      # waited while work ran
+    assert order.index(("stop", "bridge")) > order.index("check")

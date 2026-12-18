@@ -148,7 +148,26 @@ def facts(hub_dir: Path) -> dict:
         "email": _truthy(env.get("HUBZOID_EMAIL_DELIVERY")),
         "gateway": env.get("HUBZOID_GATEWAY") == "1",
         "own_material": own_material(hub_dir),
+        "model_ready": model_ready(hub_dir, model),
     }
+
+
+def model_ready(hub_dir: Path, model: str) -> bool | None:
+    """Whether the hub's model has its sign-in or key, as ``hubzoid doctor``'s
+    ``model.credentials`` finds it: a signed-in Claude Code or Codex, or the
+    provider's key. None when it could not be checked. No model call, and
+    nothing leaves the machine: Bedrock's check asks AWS, so it is None there."""
+    try:
+        from .. import bedrock, doctor, runtime as runtime_lib
+
+        if bedrock.is_bedrock(model):
+            return None
+        if runtime_lib.classify(model).engine == "codex":
+            return doctor._codex_model(model).status == "ok"
+        check = doctor._model(hub_dir, model)
+        return None if check.status == "warn" else check.status == "ok"
+    except Exception:  # noqa: BLE001
+        return None
 
 
 # ---- daily summary ----------------------------------------------------------------
@@ -280,8 +299,9 @@ class HubLoop:
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
         self.started = time.monotonic()
-        self._start_lock = threading.Lock()
+        self._start_lock = threading.RLock()  # a stop signal can arrive while it is held
         self._start_sent = False
+        self._stop_sent = False
 
     def start(self) -> None:
         self.thread = threading.Thread(target=self._run, name="hubzoid-telemetry-hub", daemon=True)
@@ -298,9 +318,20 @@ class HubLoop:
             from . import hub_stopped
 
             self._send_start()
-            hub_stopped(self.hub_dir, time.monotonic() - self.started)
+            with self._start_lock:  # queued under it, so a second stop() flushes after it
+                if self._stop_sent:
+                    return  # queued already, when the stop signal arrived
+                hub_stopped(self.hub_dir, time.monotonic() - self.started)
+                self._stop_sent = True
         except Exception:  # noqa: BLE001
             pass
+
+    def on_stop_signal(self) -> None:
+        """Queue hub_stopped as soon as the process is asked to stop. A web
+        app tab keeps a connection open, and a hub that waits for it can be
+        killed before its shutdown runs, which would lose the event. The
+        sender thread posts it meanwhile; the shutdown's stop() adds nothing."""
+        self.stop()
 
     def _send_start(self) -> None:
         """Queue hub_started once, from the loop or from stop(), whichever is

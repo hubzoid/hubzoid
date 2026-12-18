@@ -97,6 +97,37 @@ standalone `hubzoid run` reads its own environment.
 A password account can also sign in with Google once the deployment is set up
 this way.
 
+**Switching an existing account.** In **Settings > People**, an organization
+administrator opens the person and chooses **Switch to Google sign-in only**
+(shown when the deployment is set up as above and the person signs in with a
+password). After a confirmation, their password is cleared, they are signed
+out everywhere, their API keys and assistant connections stop working, and any
+unused sign-in link stops working. The change is recorded in **Activity** as
+`account_sign_in_changed`. Accounts a company directory manages, and the local
+owner, can't be switched. Neither can an account that also signs in with
+Microsoft or another single sign-on, because Google sign-in only would leave
+that way in open: they unlink it first (Settings > Security), or keep the
+password. After the switch, Google sign-in only holds: another provider can't
+sign the account in, attach to it by email or be linked to it, until it is
+switched back to a password. The setting belongs to the account, not its
+email, so a new account with the same email never inherits it. It is saved
+before the account is created or switched (if it can't be, nothing changes
+and the administrator is asked to try again), and a sign-in that can't read
+it is refused rather than let in. An account created with `hubzoid admin
+create --google-only` holds the same way. An account made Google only before
+2.2.5 is restricted once it is set again: `hubzoid admin set-sign-in <email>
+--google-only`, or the API below with `{"sign_in": "google"}`.
+
+Google attaches to an account by email only while the account has never been
+used. A person who has signed in before and never linked Google (Settings >
+Security > Link) can't sign in with Google after the switch, and Settings
+says so. If they can't sign in, choose **Switch back to password**: it turns
+password sign-in on again and gives a one-time link for them to set one
+(offered only while password sign-in is on: `ENABLE_LOGIN_FORM` and
+`ENABLE_PASSWORD_AUTH` not set to false). The
+API is `POST /portal/api/accounts/{email}/sign-in` with
+`{"sign_in": "google"}` or `{"sign_in": "password"}`.
+
 ### User details (implemented)
 
 Open a user from **People**. Their details show name, email, status, **Role**
@@ -215,8 +246,10 @@ administrators keep their full scope.
 ## Management API (implemented)
 
 The API behind the team sections, under `/portal/api`, is also the management
-API. It accepts the web app's session cookie; every write needs a same-site
-Origin header. The Open WebUI API keys that 1.x accepted here are no longer
+API. It accepts the web app's session cookie, where every write needs a
+same-site Origin header, and a personal API key: reads need `read` and writes
+need `manage` ([The API for AI agents](api-for-agents.md)). A key never
+confirms or rejects a change request. The Open WebUI API keys that 1.x accepted here are no longer
 read. Endpoints and response fields are listed in
 [PORTAL-ACCOUNT-CONTRACT.md](PORTAL-ACCOUNT-CONTRACT.md).
 

@@ -164,6 +164,27 @@ def hub_stopped(hub_dir: Path, uptime: float) -> None:
             hub_dir, store=True)
 
 
+def page_opened(hub_dir: Path | None, page: str) -> None:
+    """A browser loaded one of the web app's pages (``schema.PAGES``). Only
+    the page's kind is sent, never its address. Reaches ``first_page_opened``."""
+    try:
+        capture("page_opened", {"page": page}, hub_dir, store=hub_dir is not None)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def message_sent(hub_dir: Path | None, *, surface: str | None, model: str | None = None,
+                 attachments: bool = False) -> None:
+    """A chat message reached the hub, before any answer: with run_finished it
+    shows a message that never got one. Never the message. Reaches
+    ``first_message_sent``."""
+    try:
+        capture("message_sent", {"surface": surface, "_model": model, "attachments": bool(attachments)},
+                hub_dir, store=hub_dir is not None)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def milestone(name: str, hub_dir: Path | None = None, *, store: bool = False) -> None:
     if name in schema.MILESTONES:
         capture("milestone", {"name": name}, hub_dir, store=store)
@@ -309,6 +330,10 @@ def _follow_ups(event: str, raw: dict, hub_dir: Path | None) -> list[str]:
     names: list[str] = []
     if event == "hub_started":
         names.append("first_run")
+    elif event == "page_opened":
+        names.append("first_page_opened")
+    elif event == "message_sent":
+        names.append("first_message_sent")
     elif event == "run_finished":
         if raw.get("trigger") == "schedule":
             names.append("first_schedule_ran")

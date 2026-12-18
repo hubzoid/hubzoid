@@ -76,6 +76,20 @@ def sign_in_options(hub_dir: Path) -> dict:
     return out
 
 
+def _other_names(linked: list[dict]) -> str:
+    """The sign-ins other than Google linked to an account, named for people
+    ("Microsoft", "single sign-on"), or ""."""
+    others = sorted({str(i.get("provider") or "") for i in linked} - {"google"})
+    return " and ".join(dict.fromkeys({"microsoft": "Microsoft"}.get(p, "single sign-on") for p in others))
+
+
+def other_sign_in(hub_dir: Path, account_id: str) -> str:
+    """``_other_names`` for one account of this deployment."""
+    from ..auth import users
+
+    return _other_names(users.store(Path(hub_dir)).identities_for(str(account_id)))
+
+
 def _env(hub_dir: Path) -> dict:
     from dotenv import dotenv_values
 
@@ -133,9 +147,12 @@ class HubzoidAccounts:
                 "sign_in": sign_in_of(user)}
 
     def create(self, *, email: str, name: str, password: str | None = None,
-               role: str = "user", password_enabled: bool = True) -> dict:
+               role: str = "user", password_enabled: bool = True,
+               account_id: str | None = None) -> dict:
         """A new active account with the user role. ``password`` is optional:
-        without one the person sets it through a one-time link."""
+        without one the person sets it through a one-time link. ``account_id``
+        is the id to create it with (one chosen first so a setting can be
+        recorded for it before it exists)."""
         from ..auth import passwords, users
 
         if role != "user":
@@ -146,7 +163,7 @@ class HubzoidAccounts:
         try:
             user = self._run(st.create, email=email, name=name, role="user", status="active",
                              password=password or None, password_enabled=password_enabled,
-                             source="admin")
+                             source="admin", id=account_id)
         except users.AccountExists:
             raise AccountError(409, "account_exists", "An account with this email already exists.")
         except users.InvalidAccount as exc:
@@ -250,6 +267,48 @@ class HubzoidAccounts:
         except KeyError:
             raise AccountError(409, "not_found", "The account no longer exists.")
         return self.issue_link(account_id, purpose="reset_password", created_by=created_by)
+
+    def set_sign_in(self, account_id: str, sign_in: str, *, created_by: str | None = None) -> dict:
+        """Change how an existing account signs in.
+
+        "google": Google sign-in only. The password is cleared, every session
+        and API key ends, and unused links stop working. Returns
+        ``{"google_linked", "used"}``: an account that has been used and has no
+        Google identity linked can't sign in until it is switched back.
+        "password": password sign-in again, with a one-time link to set it
+        (``{"link", "expires_at"}``)."""
+        from ..auth import users
+
+        st = self._store()
+        account = self._run(st.get, account_id)
+        if account is None or account.get("status") == "deleted":
+            raise AccountError(409, "not_found", "The account no longer exists.")
+        if users.is_local_address(account["email"]):
+            raise AccountError(409, "local_owner", "This is the local owner of a server without "
+                                                   "sign-in. It signs in on this machine only.")
+        linked = self._run(st.identities_for, account_id) if sign_in == "google" else []
+        names = _other_names(linked)
+        if names:
+            raise AccountError(409, "other_sign_in_linked",
+                               f"This account also signs in with {names}, which Google sign-in only "
+                               "would not turn off. Keep the password, or have them unlink it under "
+                               "Settings > Security first.")
+        try:
+            self._run(st.set_password_enabled, account_id, sign_in == "password")
+        except users.InvalidAccount as exc:
+            raise AccountError(409, "directory_managed", exc.message)
+        except KeyError:
+            raise AccountError(409, "not_found", "The account no longer exists.")
+        if sign_in == "password":
+            try:
+                return self.issue_link(account_id, purpose="reset_password", created_by=created_by)
+            except Exception:
+                # No link, so no way to set the password: put it back, and a
+                # retry starts again (never "already signs in with a password").
+                self._run(st.set_password_enabled, account_id, False, end_sessions=False)
+                raise
+        return {"google_linked": any(i.get("provider") == "google" for i in linked),
+                "used": account.get("last_login_at") is not None}
 
     def directory(self) -> list[dict]:
         """Every account, shaped like ``access.owui.directory`` rows, for an

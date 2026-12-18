@@ -239,7 +239,8 @@ class Orchestrator:
                                       title=conv.get("title") if plan.title_from else None,
                                       run_id=plan.run_id, branch_id=plan.branch_id, fence=plan.fence,
                                       prefix=plan.prefix, on_update=self._update, on_finish=self._finished,
-                                      session_slot=slot,
+                                      session_slot=slot, attached=_attached(path),
+                                      new_message=plan.kind in ("send", "revise"),
                                       guard=lambda: self.engine.run_state(plan.run_id, plan.branch_id, plan.fence))
             run.builder.waiting_source = slot
         except Exception as exc:  # noqa: BLE001 - the admission is released, never left running
@@ -824,3 +825,16 @@ def _copy_files(hub_dir: Path, body: dict) -> None:
                 fs.references.c.conversation_id == source, fs.references.c.resource_type == "conversation",
                 fs.references.c.deleted_at.is_(None))).all():
             svc._add_ref(conn, r.file_id, "conversation", new, new, r.created_by, r.local_name)
+
+
+def _attached(path: list) -> bool:
+    """Whether the person's newest message carries a file or an image (for the
+    anonymous ``message_sent`` count; never which)."""
+    try:
+        last = path[-1] if path else {}
+        if last.get("role") != "user":
+            return False
+        return any(isinstance(p, dict) and p.get("type") not in (None, "text", "request_outcome")
+                   for p in last.get("content") or [])
+    except Exception:  # noqa: BLE001
+        return False
