@@ -33,6 +33,7 @@ verification, and never appear in results, records or logs.
 from __future__ import annotations
 
 import html
+import functools
 import json
 import logging
 import os
@@ -1175,7 +1176,7 @@ def _deliver(hub_dir, *, hub: str, owner: str, recipient: str, subject: str, bod
         fence = dict(attempts=seen)
         try:
             code, provider_id = _send(cfg, msg, recipient,
-                                      lambda: _start_sending(hub_dir, delivery_id, fence["attempts"]),
+                                      functools.partial(_start_sending, hub_dir, delivery_id, seen),
                                       hub_dir=hub_dir, smtp_factory=smtp_factory, delivery_id=delivery_id)
         except _LostClaim:
             # A stalled worker whose claim was taken over: it sent nothing. The
