@@ -37,20 +37,22 @@
 
 ## Quick start
 
-You need Python 3.11 or 3.12, and Claude Code or Codex signed in on this machine. No API key. On Python 3.12, workflows also need SQLite 3.42 or later, or PostgreSQL.
+You need Python 3.11 or 3.12 (uv installs it for you), and Claude Code or Codex signed in on this machine. No API key. On Python 3.12, workflows also need SQLite 3.42 or later, or PostgreSQL.
 
 Paste this into Claude Code or Codex:
 
 ```text
-Set up Hubzoid on this computer and get me one answer from it before anything else.
+Set up Hubzoid on this computer and get me one answer from it before you ask me anything.
 Follow https://github.com/hubzoid/hubzoid/blob/main/docs/quickstart.md
 1. Install it: uv tool install --python 3.12 hubzoid
    (no uv: a Python 3.12 venv and pip install hubzoid, on Windows with py and .venv\Scripts\python -m).
-2. Check Claude Code is signed in with claude auth status. If not, ask me to run claude auth login and wait.
+2. Check a model is signed in: claude auth status, or codex login status if I use Codex (then add --model codex-local to init).
+   If Claude Code is missing or signed out, ask me to install it and run claude auth login, and wait.
 3. Run: hubzoid init my-hub
-4. Start it in the background with hubzoid run my-hub, tell me the address it prints,
-   and ask me to type there: A customer wants a refund 40 days after delivery. What can we offer?
-5. Only if a step fails: run hubzoid doctor my-hub once and follow its Fix line.
+4. Start it in the background with hubzoid run my-hub. Wait for "Hubzoid is ready", or for it to exit: then the end of its output says the fix.
+5. Run: hubzoid test my-hub --prompt "A customer wants a refund 40 days after delivery. What can we offer?"
+   Show me the answer, then give me the address run printed so I can ask it myself.
+6. Only if a step fails: run hubzoid doctor my-hub once and follow its Fix line. If the same check fails twice, stop and tell me.
 Then help me replace the sample with my own work, showing each file change first.
 Never ask me to paste a key into chat.
 ```

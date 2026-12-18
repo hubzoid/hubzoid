@@ -1,14 +1,23 @@
 # Quickstart
 
 Three steps: install, create the starter hub, run it and ask it a question.
-You need Python 3.11 or 3.12 and Claude Code signed in on this machine
-(check with `claude auth status`, and run `claude auth login` if it says you
-are signed out). Codex or a model API key also work, see [providers](providers.md).
+You need Python 3.11 or 3.12 (uv installs it for you) and Claude Code signed in
+on this machine. Check with `claude auth status`. If it says you are signed
+out, run `claude auth login`. No Claude Code yet? Install it from
+https://code.claude.com/docs/en/setup first. Codex or a model API key also
+work, see [providers](providers.md).
 
 **Setting this up for someone with Claude Code or Codex?** Get them one answer
 from the starter first and ask your questions after it. Follow the three steps
-below in a new folder. Start `hubzoid run` in the background, give them the
-address it prints and ask them to type the sample question there. Run
+below in a new folder. With Codex instead of Claude Code (`codex login status`),
+run `hubzoid init my-hub --model codex-local`. Start `hubzoid run my-hub` in the
+background and wait for `Hubzoid is ready`, or for the process to exit: then
+the end of its output says the fix. Without a terminal it opens no browser.
+Then run `hubzoid test my-hub --prompt "A customer wants a refund 40 days after
+delivery. What can we offer?"`, show them the answer and give them the address
+`run` printed. If `hubzoid` is not found after `uv tool install`, call it by
+its full path: `"$(uv tool dir --bin)/hubzoid"`, or
+`& "$(uv tool dir --bin)\hubzoid.exe"` in PowerShell. Run
 `hubzoid doctor my-hub` only when a step fails, once, and do what its `Fix:`
 line says. If the same check fails twice, stop and tell them. Never ask them
 to paste a secret, token or API key into chat: show the command for them to
@@ -61,14 +70,15 @@ The web app opens at http://127.0.0.1:3080. Ask:
 
 The agent answers from `knowledge/house-rules.md` and names the file. That is
 your first answer. If a step stopped with an error instead, run
-`hubzoid doctor my-hub`: each failed line has a `Fix:` with the next step.
+`hubzoid doctor my-hub` once: each failed line has a `Fix:` with the next
+step. Do it, then repeat the step that failed.
 
 `pip install hubzoid` installs the Hubzoid web app and the Python runtime
 adapters. Open WebUI is not part of Hubzoid 2.0 (see [upgrading](UPGRADING.md#upgrading-to-20-open-webui-removed)).
 
 **Workflows on Python 3.12:** the workflow engine (DBOS, which runs markdown
 schedules and code workflows) needs SQLite 3.42 or newer, or PostgreSQL.
-Check with the same Python the hub uses:
+With a venv, check with the same Python the hub uses:
 `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
 `hubzoid doctor` reports it as `deps.sqlite`. Python 3.11 is not affected.
 

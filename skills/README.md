@@ -8,7 +8,9 @@ Plain-markdown skills for coding agents. Any tool (Claude Code, Cursor, Codex,
 - **[`builder/SKILL.md`](builder/SKILL.md)** (`build-hub`). Takes a
   builder from "here is my task, my material and my rules" to a running hub,
   with files and the CLI only: knowledge, a skill, a workflow, `hitl.yaml`,
-  usage limits, MCP, evals, a teammate's access and `hubzoid doctor`.
+  usage limits, MCP, evals and a teammate's access. It gets the sample's
+  first answer before asking anything, and runs `hubzoid doctor` only when a
+  step fails.
 
 - **[`embed/SKILL.md`](embed/SKILL.md)** (`hubzoid-embed`). Puts a hub's chat
   inside another app (ERP, dashboard, portal), signed in by that app, with
