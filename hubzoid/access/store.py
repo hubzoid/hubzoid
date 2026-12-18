@@ -1362,6 +1362,37 @@ class GrantStore:
             value = self._meta_get(c, key)
         return json.loads(value) if value else default
 
+    def take_lease(self, key: str, *, seconds: float) -> str | None:
+        """Take a named lease shared by every process on this store: one
+        holder at a time, taken over once it is ``seconds`` old (a holder
+        that died). Returns the handle for `release_lease`, or None while
+        another holder has it."""
+        import json
+        import time
+        import uuid
+
+        now = time.time()
+        value = json.dumps({"lease": uuid.uuid4().hex, "until": now + seconds})
+        with self._engine.begin() as c:
+            res = c.execute(text("INSERT INTO hz_meta(k, v) VALUES(:k, :v) ON CONFLICT (k) DO NOTHING"),
+                            {"k": key, "v": value})
+            if res.rowcount:
+                return value
+            current = self._meta_get(c, key)
+            try:
+                until = float(json.loads(current)["until"])
+            except (TypeError, ValueError, KeyError):
+                until = 0.0
+            if until > now:
+                return None
+            res = c.execute(text("UPDATE hz_meta SET v=:v WHERE k=:k AND v=:old"),
+                            {"k": key, "v": value, "old": current})
+            return value if res.rowcount else None
+
+    def release_lease(self, key: str, handle: str) -> None:
+        with self._engine.begin() as c:
+            c.execute(text("DELETE FROM hz_meta WHERE k=:k AND v=:v"), {"k": key, "v": handle})
+
     def set_metadata(self, key: str, value) -> None:
         import json
 

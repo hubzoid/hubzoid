@@ -137,6 +137,9 @@ SIGN_IN_PREFIX = "sign_in:"
 #: reused, and written before the account is created or switched, so the
 #: restriction never lags the account. `sign_in:<email>` is only what People shows.
 GOOGLE_ONLY_PREFIX = "google_only:"
+#: One sign-in change per account at a time (`AccessService.switch_sign_in`).
+SIGN_IN_LEASE_PREFIX = "sign_in_change:"
+SIGN_IN_LEASE_SECONDS = 60.0
 
 
 def google_only_token() -> str:
@@ -1246,7 +1249,33 @@ class AccessService:
         """`set_sign_in` for a caller already allowed to change the account:
         an organization administrator (`set_sign_in`) or the operator at the
         command line (`hubzoid admin set-sign-in`). ``identity`` holds the
-        account's ``subject`` (email) and ``owui_id`` (account id)."""
+        account's ``subject`` (email) and ``owui_id`` (account id).
+
+        One change to an account's sign-in runs at a time, across processes
+        (a lease in the access store): the Google-only record and the
+        password switch are two writes, so overlapping switches could
+        otherwise leave passwords off without the record."""
+        key = SIGN_IN_LEASE_PREFIX + str(identity["owui_id"])
+        try:
+            lease = self.store.take_lease(key, seconds=SIGN_IN_LEASE_SECONDS)
+        except Exception:  # noqa: BLE001
+            log.error("account sign-in: the account could not be reserved for the change")
+            raise Denied(503, "unavailable",
+                         "How this account signs in could not be changed right now, so nothing was "
+                         "changed. Try again.")
+        if lease is None:
+            raise Denied(409, "sign_in_change_running",
+                         "Another change to how this account signs in is still running. Try again "
+                         "in a moment.")
+        try:
+            return self._switch_sign_in(actor, identity, sign_in)
+        finally:
+            try:
+                self.store.release_lease(key, lease)
+            except Exception:  # noqa: BLE001 - it lapses on its own
+                log.warning("account sign-in: the reservation for the change could not be released")
+
+    def _switch_sign_in(self, actor: Actor | str, identity: dict, sign_in: str) -> dict:
         directory = self.accounts()
         if not callable(getattr(directory, "set_sign_in", None)):
             raise Denied(409, "unsupported", "This deployment can't change how an account signs in.")

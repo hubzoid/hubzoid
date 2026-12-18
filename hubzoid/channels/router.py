@@ -654,9 +654,16 @@ def _route_chat(hub_dir: Path, conn, row: dict, thread: dict, event: InboundEven
     first = mine is None
     if first:
         mine = _open_conversation(hub_dir, conn, thread, actor, chat)
-    content = _content(conn, event, person, chat, mine, first=first)
-    branch = thread_branch(engine, mine, actor.id)
-    out, plan = _enqueue(conn, engine, mine, actor, content, branch, key=f"channel:{row['id']}")
+    key = f"channel:{row['id']}"
+    # Already queued on an earlier pass (whose bookkeeping then failed): the
+    # same message, never a second one, and its files aren't fetched again.
+    done = engine.queued_by_key(mine, actor, key) if not first else None
+    if done is not None:
+        out, plan = done, None
+    else:
+        content = _content(conn, event, person, chat, mine, first=first)
+        branch = thread_branch(engine, mine, actor.id)
+        out, plan = _enqueue(conn, engine, mine, actor, content, branch, key=key)
     _record_origin(hub_dir, conn, event, mine, person.email, first=first)
     body = out.body if isinstance(out.body, dict) else {}
     _finish(hub_dir, row["id"], "routed", None, target="chat", conversation_id=mine, account=person.email,
@@ -861,7 +868,9 @@ def _enqueue(conn, engine, conversation_id: str, actor, content: list[dict], bra
             kept.insert(0, {"type": "text", "text": ""})
         note = f"({len(files)} attachment{'s' if len(files) != 1 else ''} not added: {_error_message(exc)})"
         kept[0]["text"] = (kept[0]["text"] + "\n\n" + note).strip()
-        return engine.enqueue(conversation_id, actor, {**body, "content": kept}, key=key + ":no-files")
+        # The same key: the refused form stored nothing, so at most one of the
+        # two forms is ever queued for this delivery.
+        return engine.enqueue(conversation_id, actor, {**body, "content": kept}, key=key)
 
 
 def _ingest_file(conn, event: InboundEvent, ref: dict, person, chat, conversation_id: str) -> str:

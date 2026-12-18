@@ -1292,6 +1292,12 @@ class ChatEngine:
         self.notify(conversation_id)
         return out, (plan_box[0] if plan_box and not out.replayed else None)
 
+    def queued_by_key(self, conversation_id: str, actor: Actor, key: str) -> idempotency.Outcome | None:
+        """What `enqueue` already committed under this key, as a replay, or None."""
+        return idempotency.stored(self.engine, deployment_id=self.deployment_id, actor_id=actor.id,
+                                  route=f"POST /api/conversations/{conversation_id}/queue", key=key,
+                                  hub_id=self.hub)
+
     def queue_list(self, conversation_id: str, actor: Actor) -> list[dict]:
         with self.engine.connect() as conn:
             self._readable(conn, conversation_id, actor)

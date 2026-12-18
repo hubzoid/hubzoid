@@ -175,7 +175,7 @@ def build_router(hub_dir: Path, inflight=None):
     hub_dir = Path(hub_dir)
     router = hub_routes.router(hub_dir, tags=["hub operations"])
     evals = _EvalRuns()
-    reloading = {"at": 0.0}
+    reloading = {"at": 0.0, "checking": False}
 
     @router.get("/status")
     def status(request: Request):
@@ -206,18 +206,16 @@ def build_router(hub_dir: Path, inflight=None):
 
         if state is None or not sup_lib.control_file(state).is_file():
             raise _not_supervised()
-        if time.monotonic() - reloading["at"] < 5.0:
+        if reloading["checking"] or time.monotonic() - reloading["at"] < 5.0:
             raise error(409, "reload_running", "A reload of this hub has just started. Poll its status.")
-        # Taken before the folder check yields, so a second reload sent
-        # meanwhile gets 409 instead of a second restart.
-        before, reloading["at"] = reloading["at"], time.monotonic()
+        # Taken before the folder check yields, however long it runs, so a
+        # second reload sent meanwhile gets 409 instead of a second restart.
+        reloading["checking"] = True
         try:
             problems = await run_in_threadpool(check_folder, hub_dir)
-        except BaseException:
-            reloading["at"] = before
-            raise
+        finally:
+            reloading["checking"] = False
         if problems:
-            reloading["at"] = before
             raise error(422, "hub_has_problems", "The hub's folder has problems, so it was not restarted. "
                                                  "Fix them and reload again.", problems=problems)
         reloading["at"] = time.monotonic()
@@ -290,8 +288,14 @@ def build_router(hub_dir: Path, inflight=None):
 
         # Running work, like a chat answer: a stop or reload drains it
         # (`server._busy`) before the process ends, so its results are saved.
-        if inflight is not None:
+        held = [inflight is not None]
+        if held[0]:
             inflight.enter()
+
+        def release() -> None:
+            if held[0]:
+                held[0] = False
+                inflight.leave()
 
         async def run() -> None:
             try:
@@ -311,12 +315,20 @@ def build_router(hub_dir: Path, inflight=None):
                 log.warning("hubs: eval run %s failed", run_id, exc_info=True)
                 evals.finish(run_id, status="error", error=scrub_error(exc, limit=500))
             finally:
-                if inflight is not None:
-                    inflight.leave()
+                release()
 
         task = asyncio.get_running_loop().create_task(run())
         request.app.state.__dict__.setdefault("hz_eval_tasks", set()).add(task)
         task.add_done_callback(lambda t: request.app.state.__dict__.get("hz_eval_tasks", set()).discard(t))
+
+        def never_ran(t) -> None:
+            # Cancelled before its first step, the run's own finally never ran.
+            if held[0]:
+                release()
+                if (evals.get(run_id) or {}).get("status") == "running":
+                    evals.finish(run_id, status="cancelled")
+
+        task.add_done_callback(never_ran)
         return JSONResponse(_run_body(row, hub_key(hub_dir)), status_code=202,
                             headers={**_NO_STORE, "Location": f"/api/hubs/{hub_key(hub_dir)}/evals/runs/{run_id}"})
 

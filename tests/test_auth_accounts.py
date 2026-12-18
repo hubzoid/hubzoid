@@ -480,6 +480,30 @@ def test_a_switch_to_google_only_during_a_switch_to_password_stays_enforced(hub,
     assert oidc.google_only(hub, ed)
 
 
+def test_one_sign_in_change_per_account_at_a_time(hub, owner, monkeypatch):
+    """Codex round 6: overlapping switches are refused while one runs (a
+    lease in the access store, across processes), and a holder that died
+    is taken over once its lease lapses."""
+    from hubzoid.access.service import SIGN_IN_LEASE_PREFIX
+
+    service = AccessService(hub)
+    _google(monkeypatch)
+    service.create_account(actor(), email="ed@example.com", name="Ed", grants=[])
+    ed = users.find_by_email(hub, "ed@example.com")
+    gs = store_for(hub)
+    held = gs.take_lease(SIGN_IN_LEASE_PREFIX + ed["id"], seconds=60)
+    assert held and gs.take_lease(SIGN_IN_LEASE_PREFIX + ed["id"], seconds=60) is None
+    with pytest.raises(Denied) as exc:
+        service.set_sign_in(actor(), "ed@example.com", "google")
+    assert exc.value.status == 409 and exc.value.code == "sign_in_change_running"
+    assert users.get(hub, ed["id"])["password_enabled"]
+    gs.release_lease(SIGN_IN_LEASE_PREFIX + ed["id"], held)
+    assert service.set_sign_in(actor(), "ed@example.com", "google")["changed"]
+    assert gs.metadata(SIGN_IN_LEASE_PREFIX + ed["id"]) is None          # released after the change
+    gs.take_lease(SIGN_IN_LEASE_PREFIX + ed["id"], seconds=-1)            # a holder that died
+    assert service.set_sign_in(actor(), "ed@example.com", "password")["changed"]
+
+
 def test_approve_role_and_delete(hub, owner):
     service = AccessService(hub)
     waiting = users.create(hub, email="w@example.com", name="W", status="pending",

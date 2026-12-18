@@ -32,8 +32,8 @@ reference. No database change.
   set, another provider can't sign the account in or be linked to it. The
   setting belongs to the account id, not the email, is saved before the
   account is created or switched, and a sign-in that can't read it is refused.
-  A switch back to password never removes the setting saved by a switch to
-  Google only made at the same time.
+  One change to an account's sign-in runs at a time; another sent meanwhile
+  answers `409 sign_in_change_running`.
   `hubzoid admin create --google-only` records it too. An account made Google
   only before 2.2.5 is restricted once it is switched again.
 - **Run a hub over the API.** Four routes for a program or an AI agent with no

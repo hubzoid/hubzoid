@@ -122,3 +122,18 @@ def test_a_passing_refusal_still_sends_the_delivery_back(client, monkeypatch):
     with pytest.raises(Exception) as err:
         router._enqueue(SimpleNamespace(id="slack-main"), chat.engine, cid, actor, parts, branch["id"], key="k")
     assert getattr(err.value, "status", None) == 429
+
+
+def test_a_delivery_routed_again_replays_what_was_queued(client):
+    # Codex round 6: once a delivery's message is queued, a later pass (after
+    # its bookkeeping failed) finds it by key instead of storing the files
+    # again and queueing a second message, or looping on a changed body.
+    chat = client.app.state.chat
+    person = PEOPLE["ana"]
+    actor = chat.engine.actor(person)
+    cid, branch = new_conv(client, {**ORIGIN, "X-Test-User": "ana"})
+    assert chat.engine.queued_by_key(cid, actor, "channel:d3") is None
+    first, _ = chat.engine.enqueue(cid, actor, {"content": [{"type": "text", "text": "hi"}], "lane": "queue",
+                                               "branch_id": branch["id"]}, key="channel:d3")
+    again = chat.engine.queued_by_key(cid, actor, "channel:d3")
+    assert again.replayed and again.body == first.body and again.status == first.status
