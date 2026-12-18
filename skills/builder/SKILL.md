@@ -226,6 +226,8 @@ answered, which can take a minute. If the process exited, read the end of the
 log (and `<hub>-run.err` on Windows): it says the fix, such as installing
 Claude Code and running `claude auth login`.
 
+As soon as it is ready, open the browser. Don't ask the question yourself
+first, in the console or anywhere else: the person sees the first answer.
 Open the web app with the sharp question already typed in the chat box: the
 address `run` printed, plus `?share_text=` and the URL-encoded question. For
 the starter:
