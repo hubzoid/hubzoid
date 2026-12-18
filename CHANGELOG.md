@@ -5,9 +5,21 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+## [2.2.6]
+
+Email without a stored password, a shorter setup path, and an easier way to
+contribute. Workflow, list and alert email can go out through Amazon SES with
+the server's AWS role, or from a Gmail or Microsoft 365 mailbox connected with
+OAuth, so no IAM user key or SMTP password is needed. Thanks to Thangaraj for
+the proposal ([#218](https://github.com/hubzoid/hubzoid/pull/218)). The
+builder skill now shows a first answer in the web app before asking anything,
+and a contribution is sent as code, with a short proposal on top only for a
+bigger change. No database change.
+
 ### Added
 
-- **Email without a stored password.** `HUBZOID_EMAIL_DELIVERY=ses` sends
+- **Email without a stored password**
+  ([#217](https://github.com/hubzoid/hubzoid/pull/217)). `HUBZOID_EMAIL_DELIVERY=ses` sends
   workflow, list and alert email through the Amazon SES v2 API with the
   server's AWS role (ECS task role, EC2 instance role, EKS pod identity), so no
   IAM user or SMTP password is needed. `HUBZOID_EMAIL_DELIVERY=mailbox` sends
@@ -36,6 +48,22 @@ All notable changes to Hubzoid. Versions follow the package version in
   sends separately.
 - A replayed email step returns its recorded outcome even after the email
   settings changed.
+
+### Changed
+
+- **One setup path, first answer before any question**
+  ([#219](https://github.com/hubzoid/hubzoid/pull/219)). The copy prompt in
+  the README, the website and the Quickstart is one sentence that points at
+  the builder skill. The skill installs Hubzoid, checks the model, builds the
+  first agent from what it already knows about the person's work, and opens
+  the web app with a question already typed. It doesn't scan home or
+  Downloads folders, skips secrets, and never overwrites a hub. `hubzoid
+  doctor` runs only when a step fails. See [Quickstart](docs/quickstart.md).
+- **Contributing: send code as code**
+  ([#220](https://github.com/hubzoid/hubzoid/pull/220)). A small fix or a clear
+  feature is a PR with the code. A bigger change is one draft PR with a short
+  proposal at the top. A `proposals/` file alone is only for an idea to agree
+  on before writing code. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## [2.2.5]
 
