@@ -818,6 +818,9 @@ def _content(conn, event: InboundEvent, person, chat, conversation_id: str, *, f
             parts.append({"type": "file", "file_id": file_id})
         except ChannelError as exc:
             notes.append(f"(The attachment {ref.get('name') or ''} was not added: {exc.message})")
+        except Exception:  # noqa: BLE001 - a broken attachment never holds the message back
+            log.exception("channel %s: could not bring in the attachment %s", conn.id, ref.get("name") or "")
+            notes.append(f"(The attachment {ref.get('name') or ''} was not added: it could not be stored)")
     if notes:
         parts[0]["text"] += "\n\n" + "\n".join(notes)
     return parts
@@ -829,15 +832,11 @@ def _ingest_file(conn, event: InboundEvent, ref: dict, person, chat, conversatio
     if fetch is None or files is None:
         raise ChannelError("attachment_unsupported", "this channel does not bring files in", status=422)
     name, mime, data = fetch(conn, event, ref)
+    # The stored file's record (``FileService.describe``) names it ``file_id``.
+    # The chat engine attaches it to the conversation when it saves the message
+    # (the part validator, ``attachments.attach``), so nothing is attached here.
     rec = files.register_bytes(person.id, name, mime, data, origin="channel")
-    file_id = rec["id"] if isinstance(rec, dict) else rec
-    try:
-        from ..chat.engine import Actor
-
-        files.attach(Actor(id=person.id, email=person.email), file_id, conversation_id)
-    except Exception:  # noqa: BLE001 - the part validator reports a file it cannot use
-        log.warning("channel %s: could not attach %s", conn.id, name, exc_info=True)
-    return file_id
+    return rec["file_id"] if isinstance(rec, dict) else rec
 
 
 def _acknowledge(conn, thread: dict, event: InboundEvent, row: dict) -> None:
