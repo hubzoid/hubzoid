@@ -223,8 +223,10 @@ def public(hub_dir: Path, ch: dict, *, viewer: str = "", full: bool = True) -> d
                                   "conversation_id", "decided_by", "decided_at", "note", "end_date", "undoes",
                                   "joined_into", "dream_run", "created_at", "updated_at")}
     out["flags"] = ch.get("flags") or []
-    # The title keeps its "Retire: " / "Edit: " prefix (approval reads it); a row shows a tag and the rest.
-    out["change"], out["label"] = checks.change_of(ch.get("title") or "")
+    # The title keeps its "Retire: " / "Edit: " prefix (approval reads it); a row shows a tag and the rest,
+    # as a short plain headline (an older title that is the start of its text is made again from the text).
+    out["change"], rest = checks.change_of(ch.get("title") or "")
+    out["label"] = checks.display_title(rest, ch.get("new_text") or ch.get("find_text"))
     out.update(status_line(hub_dir, ch))
     if viewer:
         # Pending: approve or reject. Approved: stop using it. The level rule is the same.

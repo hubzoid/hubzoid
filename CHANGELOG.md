@@ -5,6 +5,42 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+### Changed
+
+- **The Learnings page reads like the Agents list** (HUB-216). A find box,
+  filter tabs with counts (In use is the default), and one row per learning
+  with its note, who suggested it and a coloured status: Waiting for review,
+  In use, Stopped or Rejected. An edit or a stop waiting on a learning shows
+  as a strip on its row instead of a second "Retire:" or "Edit:" learning.
+  To review, Dreaming and History are tabs.
+- **Titles are short and plain.** A learning saved from a chat or an offer
+  takes the first heading or line of its text as its title, not its first
+  300 characters, with no Markdown marks and nothing cut mid-word. Older
+  titles are cleaned when shown, so nothing is migrated.
+- **Stop using and Edit** on a learning's page. Stop using (no longer
+  "Retire") asks first and, for a reviewer, applies at once, but only to the
+  version on screen (`revision` and `digest` are required with `"now": true`;
+  an older one is refused with 409). Stopping an instruction or skill this way
+  reloads the agent like any approval. Edit sends the new text for review
+  while the current text stays in use. A learning's page lists what became of
+  earlier edits and stops (approved, rejected, withdrawn).
+- **Dreaming says what it did.** The status card holds the weekly switch and
+  says in one sentence whether weekly runs are on and whether a run is going;
+  Run now gives way to Stop while one is. Each run says what it read, what
+  it found and whether anything was suggested or changed, and opens to its
+  topics as progress bars (corrections and people against the bar) with
+  Suggest on each, and its own notes under Details (why a ready topic got no
+  suggestion). A run that stopped part way never claims nothing was
+  suggested. "Open the chat" goes through Review conversations, so a
+  teammate's chat is read in the logged view. Runs carry their kind (preview, manual, weekly) and each
+  topic's numbers (`summary.topics`); the sentences in `summary.progress`
+  stay for the CLI.
+- **Clearer lines in chat**: "Correction sent to reviewers. They use it to
+  improve <agent>." with Undo, and "Learning suggested: <title> · Waiting for
+  review", "Learning added: <title> · In use". A stop or an edit asked in
+  chat says so ("Stop using suggested", "Learning stopped"), and Open goes to
+  the learning on the same agent.
+
 ## [2.2.6]
 
 Email without a stored password, a shorter setup path, and an easier way to

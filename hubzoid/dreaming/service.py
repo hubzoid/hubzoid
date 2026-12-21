@@ -389,8 +389,11 @@ def _people(n: int) -> str:
     return f"{n} {'person' if n == 1 else 'people'}"
 
 
-def gate(hub_dir: Path, topic: str, incs: list[dict]) -> tuple[bool, str]:
-    """Enough independent evidence to propose a shared change?"""
+def readiness(hub_dir: Path, topic: str, incs: list[dict]) -> dict:
+    """How close a topic is to a suggestion, as numbers the page draws as bars:
+    corrections seen and people, against the bar (``min_incidents`` from
+    ``min_people``; twice from one person on a one-person hub). ``chat`` is the
+    latest chat it came up in."""
     from ..learnings import settings as switches
 
     lim = switches.limits(hub_dir)
@@ -398,16 +401,30 @@ def gate(hub_dir: Path, topic: str, incs: list[dict]) -> tuple[bool, str]:
     recent = [i for i in incs if float(i["at"] or 0) >= cutoff]
     people = set().union(*(i["accounts"] for i in recent)) if recent else set()
     people.discard(None)
+    latest = max(recent, key=lambda i: float(i["at"] or 0), default=None)
+    out = {"topic": topic, "seen": len(recent), "people": len(people),
+           "need_seen": lim.min_incidents, "need_people": lim.min_people,
+           "chat": latest.get("conversation_id") if latest else None}
     if topic == "unknown":
-        n = len(recent)
+        out.update(ready=False, need_seen=0, need_people=0)
+    elif _one_person_hub(hub_dir, people):
+        out.update(need_seen=2, need_people=1, ready=len(recent) >= 2, one_person=True)
+    else:
+        out["ready"] = len(recent) >= lim.min_incidents and len(people) >= lim.min_people
+    return out
+
+
+def gate(hub_dir: Path, topic: str, incs: list[dict]) -> tuple[bool, str]:
+    """Enough independent evidence to propose a shared change? With the same
+    line in words, for the CLI and older pages (``readiness`` has the numbers)."""
+    r = readiness(hub_dir, topic, incs)
+    if topic == "unknown":
+        n = r["seen"]
         return False, f"No clear subject yet ({n} {'chat' if n == 1 else 'chats'})"
-    if _one_person_hub(hub_dir, people):
-        need = 2
-        ok = len(recent) >= need
-        return ok, f"{topic}: seen {_times(len(recent))}, needs {_times(need)}"
-    ok = len(recent) >= lim.min_incidents and len(people) >= lim.min_people
-    return ok, (f"{topic}: seen {_times(len(recent))} by {_people(len(people))}, "
-                f"needs {_times(lim.min_incidents)} by {_people(lim.min_people)}")
+    if r.get("one_person"):   # the one-person rule applied (not merely a 2-from-1 setting)
+        return r["ready"], f"{topic}: seen {_times(r['seen'])}, needs {_times(2)}"
+    return r["ready"], (f"{topic}: seen {_times(r['seen'])} by {_people(r['people'])}, "
+                        f"needs {_times(r['need_seen'])} by {_people(r['need_people'])}")
 
 
 # -- topics ------------------------------------------------------------------------------------
@@ -610,8 +627,18 @@ def last_run(hub_dir: Path) -> dict | None:
     return _run_public(r) if r else None
 
 
+def run_kind(dry_run, scope: str | None, requested_by: str | None) -> str:
+    """preview | weekly | chat | manual: what started the run, for the page."""
+    if dry_run:
+        return "preview"
+    if scope == "own_chat":
+        return "chat"
+    return "weekly" if requested_by == ACTOR else "manual"
+
+
 def _run_public(r) -> dict:
     return {"id": r.id, "state": r.state, "dry_run": bool(r.dry_run), "scope": r.scope,
+            "kind": run_kind(r.dry_run, r.scope, r.requested_by),
             "conversation_id": r.conversation_id, "focus": r.focus, "requested_by": r.requested_by,
             "since": r.since, "chats_read": r.chats_read, "model_calls": r.model_calls,
             "summary": json.loads(r.summary_json) if r.summary_json else None, "problem": r.problem,
@@ -814,18 +841,19 @@ def _do(hub_dir: Path, r: dict, run: dict, since: float, lim) -> dict:
     new = {"signals": len(sigs), "chats": len(chats)}
     if not sigs and not chats:
         return {"result": "nothing new", "new": new, "proposed": [], "questions": [], "themes": {},
-                "progress": [], **report_extras(hub_dir)}
+                "progress": [], "topics": [], **report_extras(hub_dir)}
     batches = [chats[i:i + BATCH_CHATS] for i in range(0, len(chats), BATCH_CHATS)]
     if r["dry_run"]:
         # No model calls: what a run would read and how many calls it would make.
         groups = incidents(hub_dir, sigs, [])
         progress = [gate(hub_dir, t, incs)[1] for t, incs in groups.items()]
-        ready = [t for t, incs in groups.items() if gate(hub_dir, t, incs)[0]
-                 and topic_state(hub_dir, t)["state"] not in ("proposed",)]
+        topics = [readiness(hub_dir, t, incs) for t, incs in groups.items()]
+        ready = [r["topic"] for r in topics if r["ready"]
+                 and topic_state(hub_dir, r["topic"])["state"] not in ("proposed",)]
         calls = len(batches) + len(ready)
         return {"result": "dry run", "new": new, "would_read_chats": len(chats),
                 "would_make_model_calls": min(calls, lim.max_model_calls), "topics_ready": ready,
-                "progress": progress, "proposed": [], "questions": [], "themes": {}}
+                "progress": progress, "topics": topics, "proposed": [], "questions": [], "themes": {}}
     findings: list[dict] = []
     for b in batches:
         if _cancelled(hub_dir, r["id"]):
@@ -842,20 +870,24 @@ def _do(hub_dir: Path, r: dict, run: dict, since: float, lim) -> dict:
     if r.get("focus"):
         ft = _topic(r["focus"])
         groups = {t: v for t, v in groups.items() if ft in t or t in ft}
-    proposed, questions, progress = [], [], []
+    proposed, questions, progress, topics = [], [], [], []
     pending = _pending_dreams(hub_dir)
     for topic, incs in sorted(groups.items(), key=lambda kv: -len(kv[1])):
         if _cancelled(hub_dir, r["id"]):
             break
         ok, line = gate(hub_dir, topic, incs)
         progress.append(line)
+        topics.append(readiness(hub_dir, topic, incs))
         if not ok:
             continue
         st = topic_state(hub_dir, topic)
         if st["state"] in ("proposed", "question"):
-            continue                        # one topic, one waiting proposal
+            # One topic, one waiting proposal. Say so, so a ready topic with no suggestion is explained.
+            progress.append(f"{topic}: a suggestion or question about it is already waiting")
+            continue
         if st["state"] == "rejected" and not any(float(i["at"] or 0) > float(st["updated_at"] or 0) for i in incs):
-            continue                        # a rejected topic needs new evidence
+            progress.append(f"{topic}: the last suggestion was rejected; waiting for new corrections")
+            continue
         if pending >= lim.max_pending:
             progress.append(f"{topic}: paused. {lim.max_pending} suggestions are still waiting for review")
             continue
@@ -872,7 +904,7 @@ def _do(hub_dir: Path, r: dict, run: dict, since: float, lim) -> dict:
             questions.append(res)
     return {"result": "proposed" if proposed else ("questions" if questions else "not enough evidence"),
             "new": new, "proposed": proposed, "questions": questions, "themes": themes,
-            "failed_tools": failed_tools, "findings": len(findings), "progress": progress,
+            "failed_tools": failed_tools, "findings": len(findings), "progress": progress, "topics": topics,
             **report_extras(hub_dir)}
 
 

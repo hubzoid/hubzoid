@@ -20,10 +20,14 @@ Dreaming spends model calls, so it is **off** until the owner turns it on.
    ```
 
 4. Tap **Preview** first, in the **Dreaming** tab. It says how many model
-   calls a run would use, and makes none.
+   calls a run would use, and makes none. The **Run weekly** switch on the
+   same card turns the weekly run on or off (administrators).
 5. **Run now**, or wait for the weekly run. Its suggestions wait in
-   **To review**, with their evidence. Under **All**, show **From Dreaming**
-   to see only these.
+   **To review**, with their evidence. On **Learnings**, the **From Dreaming**
+   filter shows only these.
+6. **Open** a past run to see what it read, what it found and what it did,
+   with each topic's corrections and people against the bar, and a link to
+   the chat. **Suggest** on a topic starts a learning about it yourself.
 
 ## What one run does
 

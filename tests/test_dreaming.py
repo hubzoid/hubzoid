@@ -81,6 +81,7 @@ def test_nothing_new_makes_no_call_and_dry_run_counts(hub, monkeypatch):
     dry = dream.run_now(hub, requested_by="admin@localhost", dry_run=True)
     assert dry["summary"]["result"] == "dry run" and dry["summary"]["topics_ready"] == ["pricing"]
     assert dry["summary"]["would_make_model_calls"] == 1 and fake.calls == []
+    assert dry["kind"] == "preview" and dry["summary"]["topics"][0]["ready"] is True
     assert ls.list_(hub, status="pending") == []
 
 
@@ -91,6 +92,11 @@ def test_gate_then_one_proposal_and_never_twice(hub, monkeypatch):
     low = dream.run_now(hub, requested_by="admin@localhost")
     assert low["summary"]["result"] == "not enough evidence"
     assert any("seen twice" in p and "needs 3 times" in p for p in low["summary"]["progress"]) and fake.calls == []
+    # HUB-216: the same as numbers for the page's bars, and the kind of run.
+    [topic] = low["summary"]["topics"]
+    assert {k: topic[k] for k in ("topic", "seen", "people", "need_seen", "need_people", "ready")} == \
+        {"topic": "pricing", "seen": 2, "people": 2, "need_seen": 3, "need_people": 2, "ready": False}
+    assert low["kind"] == "manual" and low["chats_read"] == 0
     _corrections(hub, 1, ["ana"], start=10)
     out = dream.run_now(hub, requested_by="admin@localhost", since_days=30)
     assert out["state"] == "done", out
@@ -238,3 +244,19 @@ def test_chat_review_findings_checked_and_private(hub, monkeypatch):
         assert st["on"] is False and st["last_run"]["scope"] == "own_chat"
         dry = client.post("/api/dreaming/run", headers=ORIGIN, json={"dry_run": True}).json()
         assert dry["dry_run"] is True and dry["model_calls"] == 0
+
+
+def test_gate_sentence_names_people_for_a_two_from_one_setting(hub, monkeypatch):
+    """A hub set to 2 corrections from 1 person keeps the full sentence: the short
+    one is only for the one-person rule (Codex review of HUB-216)."""
+    import dataclasses
+
+    from hubzoid.learnings import settings as switches
+
+    real = switches.limits
+    monkeypatch.setattr(switches, "limits", lambda h: dataclasses.replace(real(h), min_incidents=2, min_people=1))
+    _corrections(hub, 2, ["ana", "ben"])
+    incs = [{"at": time.time(), "accounts": {"ana"}, "conversation_id": None},
+            {"at": time.time(), "accounts": {"ben"}, "conversation_id": None}]
+    ok, line = dream.gate(hub, "pricing", incs)
+    assert ok and line == "pricing: seen twice by 2 people, needs twice by 1 person"

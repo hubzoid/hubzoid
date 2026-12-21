@@ -227,6 +227,40 @@ def test_long_titles_are_cut_at_a_word():
     assert checks.change_of("Retire: Edit: Prices") == ("retire", "Prices")
 
 
+def test_titles_are_short_plain_headlines():
+    """HUB-216: a learning saved without a title takes the first heading or
+    line of its text, and an older title that is the start of the text is
+    shown made again from it. Nothing stored changes."""
+    from hubzoid.learnings import checks
+
+    text = ("Some context first.\n\n## Reporting a price: 0 is not the same as not set\n\n"
+            "The `price` field on an **event.inventory** reads 0.0 when nobody filled it in.")
+    assert checks.title_from(text) == "Reporting a price: 0 is not the same as not set"
+    assert checks.title_from("- **Use** [the form](https://x.example) for refunds\nmore") == "Use the form for refunds"
+    long = checks.title_from("word " * 40)
+    assert len(long) <= checks.SHORT_TITLE and long.endswith("word…")
+    old = checks.clip("## Reporting a price: 0 is not the same as not set\nThe `price` field reads 0.0.")
+    assert checks.display_title(old, "## Reporting a price: 0 is not the same as not set\nThe `price` field reads 0.0.") \
+        == "Reporting a price: 0 is not the same as not set"
+    assert checks.display_title("Second check for **big** orders") == "Second check for big orders"
+    # Never half a word, even with no space where the cut falls; markdown fully gone; never empty.
+    ident = "Use the " + "very_long_identifier_" + "a" * 70 + " for exports"
+    assert checks.title_from(ident).rstrip("…").split()[-1] in ident.split()
+    assert checks.title_from("Use " + "x" * 120) == "Use " + "x" * 120
+    assert checks.title_from("## Pricing ##") == "Pricing"
+    assert checks.title_from("See [the form][refunds] now") == "See the form now"
+    assert checks.title_from("Use [the form](https://x.example/a_(b)) here") == "Use the form here"
+    assert checks.display_title("**", "## Refunds\n\nWithin 7 days.") == "Refunds"
+    assert checks.display_title("**") == "Learning"
+
+
+def test_old_raw_title_is_shown_clean(hub):
+    text = "## Pricing rule\n\nOrders over 5,000 need a second check by finance."
+    ch = _suggest(hub, kind="add", title=text[:300], find_text=None, new_text=text)
+    shown = ls.public(hub, ch, full=False)
+    assert shown["title"].startswith("## Pricing rule") and shown["label"] == "Pricing rule"
+
+
 def test_expiry_after_the_limit(hub, monkeypatch):
     ch = _suggest(hub)
     import hubzoid.learnings.service as mod

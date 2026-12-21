@@ -84,6 +84,82 @@ def clip(text: str, limit: int = MAX_TITLE) -> str:
     return cut.rstrip(" ,.;:-") + "…"
 
 
+#: A title made from a learning's text: a short headline, never a paragraph.
+SHORT_TITLE = 80
+_MD_LINE = re.compile(r"^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)+")
+_MD_LINK = re.compile(r"!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)")   # [text](url), parentheses in the url too
+_MD_REF = re.compile(r"!?\[([^\]]*)\]\[[^\]]*\]")                      # [text][ref] and [text][]
+_MD_AUTO = re.compile(r"<((?:https?|mailto):[^>\s]+)>")
+_MD_CLOSE = re.compile(r"\s+#+\s*$")                                         # "## Pricing ##"
+_MD_MARKS = re.compile(r"(\*\*|__|\*|`+|~~|(?<!\w)_(?=\S)|(?<=\S)_(?!\w))")
+
+
+def plain(text: str | None) -> str:
+    """One line of Markdown as plain words: no heading, list or quote marks,
+    no bold, code or link syntax."""
+    raw = str(text or "")
+    t = _MD_LINE.sub("", raw)
+    if t != raw:
+        t = _MD_CLOSE.sub("", t)
+    t = _MD_LINK.sub(r"\1", t)
+    t = _MD_REF.sub(r"\1", t)
+    t = _MD_AUTO.sub(r"\1", t)
+    t = _MD_MARKS.sub("", t)
+    return " ".join(t.split()).strip()
+
+
+def clip_words(text: str, limit: int = SHORT_TITLE) -> str:
+    """Like ``clip``, but never cuts a word: it ends at the last space that
+    fits. A first word longer than the limit (a long name or address) is kept
+    whole, up to ``MAX_TITLE``."""
+    text = " ".join(str(text or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]          # the character after it is checked too: a space there ends a word
+    if text[limit] == " ":
+        return cut.rstrip(" ,.;:-") + "…"
+    if " " in cut and cut.rindex(" ") >= limit // 2:
+        return cut[:cut.rindex(" ")].rstrip(" ,.;:-") + "…"
+    # A long word early on (a name, a path, an address): keep it whole rather
+    # than leave a stub like "Use…". Past MAX_TITLE there is no word left to save.
+    end = text.find(" ", limit)
+    head = text if end < 0 else text[:end]
+    if len(head) > MAX_TITLE:
+        return head[:MAX_TITLE - 1] + "…"
+    return head if end < 0 else head.rstrip(" ,.;:-") + "…"
+
+
+def title_from(text: str | None, limit: int = SHORT_TITLE) -> str:
+    """A title for a learning saved without one: the text's first heading, or
+    else its first line, in plain words and cut at a word."""
+    lines = [ln for ln in str(text or "").replace("\r", "").split("\n") if ln.strip()]
+    heading = next((ln for ln in lines if re.match(r"^\s*#{1,6}\s+\S", ln)), None)
+    for ln in ([heading] if heading else []) + lines:
+        t = plain(ln)
+        if t:
+            return clip_words(t, limit)
+    return ""
+
+
+def display_title(title: str | None, text: str | None = None, limit: int = SHORT_TITLE) -> str:
+    """The title to show. Older learnings saved from chat took the first 300
+    characters of their text as the title ("## Reporting a price… The `price`
+    field…"): when the title is the start of the text, it is made again from
+    the text. Any other title only loses its Markdown marks, and a long one is
+    cut at a word. Nothing stored changes."""
+    t = " ".join(str(title or "").split())
+    body = " ".join(str(text or "").split())
+    stem = t.rstrip("…").rstrip()
+    if body and len(stem) >= 20 and body.startswith(stem):
+        made = title_from(text, limit)
+        if made:
+            return made
+    if not t:
+        return ""
+    # A title made only of marks ("**") falls back to the text, then to a word.
+    return clip_words(plain(t), limit) or title_from(text, limit) or "Learning"
+
+
 #: a change to another learning is filed with its kind before the title (``service.change``)
 CHANGE_PREFIXES = {"Retire: ": "retire", "Edit: ": "edit"}
 

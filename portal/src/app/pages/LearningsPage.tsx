@@ -1,49 +1,57 @@
-// Settings > Learnings: what the team taught this agent. Reviewers land on
-// To review. Each learning reads as a summary line with Now and After, then
-// Approve or Reject. Settings sit folded at the bottom, for admins only. The
-// same API as `hubzoid learnings` and `hubzoid dreaming`.
-import { useCallback, useEffect, useState } from "react";
+// Settings > Learnings: what the team taught this agent, built like the
+// Agents list: a find box, filter tabs with counts and one row per learning.
+// An edit or a stop waiting on a learning sits on its row, never as a second
+// learning. To review, Dreaming and History are tabs. Settings sit folded at
+// the bottom, for admins only. The same API as `hubzoid learnings` and
+// `hubzoid dreaming`.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Search } from "lucide-react";
 import { enc, get, hubUrl, post, put } from "../lib/api";
 import { t } from "../i18n/en";
 import { Button, Notice, cx } from "../components/ui";
-import { Select } from "../components/Select";
 import { Fold } from "../components/Fold";
 import { toast } from "../components/toast";
-import { ChangeView, LearningDecide, errText, learningStatus, useLearning, useLearningUndo } from "../chat/LearningChange";
+import { ChangeView, LearningDecide, errText, fileName, learningStatus, useLearning, useLearningUndo } from "../chat/LearningChange";
 import { MarkdownBlock } from "../chat/Markdown";
 import { useAgentChoice } from "./MemoryPage";
 import { DreamingPanel } from "./DreamingPanel";
-import { clip, flagText, shortName, when, whenAt, whenFull, type HistoryRow, type InboxItem, type Learning, type LearningSettings, type Publish, type TryResult } from "../lib/learning";
+import { displayName } from "../lib/format";
+import { clip, flagText, foldChanges, shortName, shownStatus, statusTone, waitingOn, decidedOn, when, whenAt, whenFull, type HistoryRow, type InboxItem, type Learning, type LearningRow, type LearningSettings, type Publish, type TryResult } from "../lib/learning";
 
 const L = t.learning;
-const TABS = ["inbox", "all", "dreamingRuns"] as const;
-const FILTERS = ["all", "pending", "approved", "mine", "dreaming"] as const;
-type Tab = (typeof TABS)[number] | "history";
+const TABS = ["all", "inbox", "dreamingRuns", "history"] as const;
+const FILTERS = ["approved", "pending", "retired", "dreaming", "all"] as const;
+type Tab = (typeof TABS)[number];
 type Filter = (typeof FILTERS)[number];
 const HERE = "/settings#/me/learnings";
 
 type Route = { id: number | null; tab: Tab | null; filter: Filter | null };
 
-/** Reads ?id, ?tab and ?filter. Old tab names still land somewhere sensible. */
+/** Reads ?id, ?tab and ?filter (and ?agent, read once by the agent choice). Old tab and filter names still land somewhere sensible. */
 function fromHash(): Route {
   const q = new URLSearchParams(location.hash.split("?")[1] ?? "");
   const id = q.get("id");
   const raw = q.get("tab");
-  const old: Record<string, Filter> = { pending: "pending", approved: "approved", dreaming: "dreaming", mine: "mine" };
-  const tab: Tab | null = raw && (TABS as readonly string[]).includes(raw) ? (raw as Tab) : raw === "history" ? "history" : raw && old[raw] ? "all" : null;
+  const old: Record<string, Filter> = { pending: "pending", approved: "approved", dreaming: "dreaming", mine: "all" };
+  const tab: Tab | null = raw && (TABS as readonly string[]).includes(raw) ? (raw as Tab) : raw && old[raw] ? "all" : null;
   const f = q.get("filter") ?? (raw ? old[raw] : null);
-  return { id: id && /^\d+$/.test(id) ? Number(id) : null, tab, filter: f && (FILTERS as readonly string[]).includes(f) ? (f as Filter) : null };
+  return { id: id && /^\d+$/.test(id) ? Number(id) : null, tab, filter: f && (FILTERS as readonly string[]).includes(f) ? (f as Filter) : f === "mine" ? "all" : null };
 }
 
+type List = { items: Learning[]; can_review: boolean; can_suggest: boolean; on: boolean };
+
 export default function LearningsPage() {
-  const { agent, base, picker } = useAgentChoice();
+  const { agent, base, picker } = useAgentChoice(undefined, new URLSearchParams(location.hash.split("?")[1] ?? "").get("agent"));
+  const agentName = agent ? displayName(agent.name) : L.thisAgent;
   const [settings, setSettings] = useState<LearningSettings | null>(null);
-  const [list, setList] = useState<{ items: Learning[]; can_review: boolean; can_suggest: boolean; on: boolean } | null>(null);
+  const [list, setList] = useState<List | null>(null);
   const [inbox, setInbox] = useState<InboxItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [route, setRoute] = useState(fromHash);
-  const [tab, setTab] = useState<Tab>(route.tab ?? "inbox");
-  const [filter, setFilter] = useState<Filter>(route.filter ?? "all");
+  const [tab, setTab] = useState<Tab>(route.tab ?? "all");
+  const [filter, setFilter] = useState<Filter>(route.filter ?? "approved");
+  const [find, setFind] = useState("");
+  const [suggest, setSuggest] = useState<{ title: string } | null>(null);
 
   useEffect(() => {
     const on = () => setRoute(fromHash());
@@ -60,7 +68,7 @@ export default function LearningsPage() {
     try {
       const [s, l, i] = await Promise.all([
         get<LearningSettings>(hubUrl(base, "/api/learning/settings")),
-        get<{ items: Learning[]; can_review: boolean; can_suggest: boolean; on: boolean }>(hubUrl(base, "/api/learnings")),
+        get<List>(hubUrl(base, "/api/learnings")),
         get<{ items: InboxItem[] }>(hubUrl(base, "/api/learnings/inbox")),
       ]);
       setSettings(s);
@@ -81,81 +89,113 @@ export default function LearningsPage() {
   const show = (id: number | null, next?: Tab, f?: Filter) => {
     const t2 = next ?? tab;
     const f2 = f ?? filter;
-    history.replaceState(null, "", `${HERE}?${id ? `id=${id}&` : ""}tab=${t2}${t2 === "all" && f2 !== "all" ? `&filter=${f2}` : ""}`);
+    history.replaceState(null, "", `${HERE}?${id ? `id=${id}&` : ""}tab=${t2}${t2 === "all" && f2 !== "approved" ? `&filter=${f2}` : ""}`);
     setRoute({ id, tab: t2, filter: f2 });
+    if (next) setTab(next);
+    // Another tab: read the lists again, so counts are current.
+    if (next && next !== tab) void load();
   };
 
   const reviewer = !!list?.can_review;
-  const current: Tab = !reviewer ? "all" : tab;
-  const rows = (list?.items ?? []).filter((c) =>
-    !reviewer ? c.mine
-      : filter === "pending" ? c.status === "pending"
-        : filter === "approved" ? c.status === "approved"
-          : filter === "dreaming" ? c.source === "dreaming"
-            : filter === "mine" ? c.mine
-              : true,
+  const current: Tab = !reviewer && tab !== "all" ? "all" : tab;
+  const rows = useMemo(() => foldChanges(list?.items ?? []), [list]);
+  const counts = useMemo(() => {
+    const n: Record<Filter, number> = { approved: 0, pending: 0, retired: 0, dreaming: 0, all: rows.length };
+    for (const c of rows) {
+      const st = shownStatus(c);
+      if (st === "approved") n.approved++;
+      if (st === "pending") n.pending++;
+      if (st === "retired") n.retired++;
+      if (c.source === "dreaming") n.dreaming++;
+    }
+    return n;
+  }, [rows]);
+  const q = find.trim().toLowerCase();
+  const shown = rows.filter((c) =>
+    (filter === "all" || (filter === "dreaming" ? c.source === "dreaming" : shownStatus(c) === filter))
+    && (!q || `${labelOf(c)} ${c.new_text ?? ""} ${c.path} ${c.proposed_by}`.toLowerCase().includes(q)),
   );
   const dreamingOn = settings?.switches.find((s) => s.key === "dreaming")?.on;
   const nudge = settings?.can_change && !dreamingOn ? settings.dreaming_nudge : null;
+  const canSuggest = !!list?.on && !!list?.can_suggest;
+  const openSuggest = (title = "") => {
+    setSuggest({ title });
+    if (current !== "all") show(null, "all");
+  };
 
   return (
     <div className="flex flex-col gap-4" data-testid="learnings">
-      {picker}
+      <div className="flex flex-wrap items-center gap-3">
+        {picker}
+        {canSuggest && !route.id && (
+          <Button size="sm" variant="primary" onClick={() => openSuggest()} data-testid="learning-suggest-open">
+            + {L.suggest}
+          </Button>
+        )}
+      </div>
       {error && <Notice tone="error">{error}</Notice>}
       {!list && !error && <p className="text-mute">{L.loading}</p>}
       {list && !list.on && <p className="m-0 text-[13px] text-mute">{L.off}</p>}
-      {nudge && !route.id && <DreamingNudge base={base} text={nudge.text} onDone={load} />}
+      {nudge && !route.id && current === "all" && <DreamingNudge base={base} text={nudge.text} onDone={load} />}
       {route.id ? (
-        <LearningDetail base={base} id={route.id} onBack={() => (show(null), void load())} />
+        <LearningDetail key={route.id} base={base} id={route.id} items={list?.items ?? []} canSuggest={canSuggest} agentName={agentName}
+          onOpen={(id) => show(id)} onBack={() => (show(null), void load())} onChanged={() => void load()} />
       ) : (
         list && (
           <>
-            {reviewer ? (
-              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={L.title}>
+            {reviewer && (
+              <div className="hz-learn-tabs" role="tablist" aria-label={L.title}>
                 {TABS.map((k) => (
-                  <button key={k} type="button" aria-pressed={current === k} className="hz-chip" onClick={() => (setTab(k), show(null, k))} data-testid={`learnings-tab-${k}`}>
+                  <button key={k} type="button" role="tab" aria-selected={current === k} onClick={() => show(null, k)} data-testid={`learnings-tab-${k}`}>
                     {L.tabs[k]}
-                    {k === "inbox" && inbox && inbox.length > 0 ? ` (${inbox.length})` : ""}
+                    {k === "inbox" && inbox && inbox.length > 0 ? <span className="hz-learn-count">{inbox.length}</span> : null}
                   </button>
                 ))}
-                {current === "all" && (
-                  <label className="ml-auto flex items-center gap-2 text-[13px] text-mute">
-                    {L.filterLabel}
-                    <Select className="!w-auto" aria-label={L.filterLabel} value={filter} data-testid="learnings-filter"
-                      onValueChange={(v) => {
-                        setFilter(v as Filter);
-                        show(null, "all", v as Filter);
-                      }}
-                      options={FILTERS.map((f) => ({ value: f, label: L.filter[f] }))} />
-                  </label>
-                )}
               </div>
-            ) : (
-              <h3 className="m-0 text-[14px] font-medium text-ink">{L.mineTitle}</h3>
+            )}
+            {suggest && current === "all" && (
+              <SuggestForm key={suggest.title} base={base} initialTitle={suggest.title} onClose={() => setSuggest(null)} onDone={() => (setSuggest(null), void load())} />
             )}
             {current === "inbox" ? (
               <InboxList items={inbox ?? []} hub={agent?.hub} onOpen={(id) => show(id)} />
             ) : current === "history" ? (
-              <HistoryList base={base} items={list.items} onBack={() => (setTab("all"), show(null, "all"))} onOpen={(id) => show(id)} />
+              <HistoryList base={base} items={list.items} onOpen={(id) => show(id)} />
             ) : current === "dreamingRuns" ? (
-              <DreamingPanel base={base} onOpenLearning={(id) => show(id)} onOpenInbox={() => (setTab("inbox"), show(null, "inbox"))} />
-            ) : rows.length === 0 ? (
-              <p className="m-0 text-mute">{L.empty}</p>
+              <DreamingPanel base={base} agentName={agentName} canChange={!!settings?.can_change} onChanged={load}
+                onOpenLearning={(id) => show(id)} onOpenInbox={() => show(null, "inbox")} onSuggest={canSuggest ? openSuggest : undefined} />
             ) : (
-              <ul className="m-0 flex list-none flex-col p-0" data-testid="learning-list">
-                {rows.map((c) => (
-                  <li key={c.id} className="border-b border-line last:border-0">
-                    <LearningRow c={c} onOpen={() => show(c.id)} />
-                  </li>
-                ))}
-              </ul>
+              <>
+                <div className="hz-agents-bar !mb-0">
+                  <label className="hz-set-find hz-agents-find">
+                    <Search size={14} aria-hidden className="text-mute" />
+                    <input aria-label={L.find} placeholder={L.find} value={find} onChange={(e) => setFind(e.target.value)} data-testid="learnings-find" />
+                  </label>
+                  <div className="hz-agents-filters" role="group" aria-label={L.filterLabel}>
+                    {FILTERS.filter((k) => k === "approved" || k === "all" || counts[k] > 0 || filter === k).map((k) => (
+                      <button key={k} type="button" aria-pressed={filter === k} onClick={() => (setFilter(k), show(null, "all", k))} data-testid={`learnings-filter-${k}`}>
+                        {L.filter[k]} <span>{counts[k]}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {shown.length === 0 ? (
+                  <div className="hz-inbox-none" data-testid="learnings-empty">
+                    <strong>{q ? L.noMatch(find.trim()) : L.noneHere}</strong>
+                  </div>
+                ) : (
+                  <div className="hz-learn-list" role="table" aria-label={L.title} data-testid="learning-list">
+                    <div className="hz-learn-grid is-head" role="row">
+                      <span role="columnheader">{L.cols.learning}</span>
+                      <span role="columnheader">{L.cols.by}</span>
+                      <span role="columnheader">{L.cols.status}</span>
+                    </div>
+                    {shown.map((c) => (
+                      <LearningListRow key={c.id} c={c} onOpen={show} />
+                    ))}
+                  </div>
+                )}
+              </>
             )}
-            {current === "all" && reviewer && (
-              <button type="button" className="hz-link-btn" onClick={() => (setTab("history"), show(null, "history"))} data-testid="learnings-history">
-                {L.history}
-              </button>
-            )}
-            {list.on && list.can_suggest && current !== "history" && current !== "dreamingRuns" && <SuggestForm base={base} onDone={load} />}
           </>
         )
       )}
@@ -164,17 +204,31 @@ export default function LearningsPage() {
   );
 }
 
+const capital = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
+
 const who = (c: Learning) => (c.source === "dreaming" ? L.source.dreaming : shortName(c.proposed_by));
 
-/** One line under the title, each fact once: "Waiting for review · Ana · today",
- *  or once decided "Approved by Rev · today · from Ana". */
-function rowMeta(c: Learning): string {
-  if (c.status !== "pending" && c.decided_by) return `${learningStatus(c)} · ${L.fromWho(who(c))}`;
-  return `${c.status === "pending" ? L.status.pending : learningStatus(c)} · ${who(c)} · ${when(c.created_at)}`;
-}
-
-/** The title to show: without a "Retire: " / "Edit: " prefix, which becomes a tag. */
+/** The title to show: short and plain, without a "Retire: " / "Edit: " prefix, which becomes a tag. */
 const labelOf = (c: Learning) => c.label || c.title || L.cardTitle(c.id);
+
+/** The first line of the text, plain, for under the title. */
+const previewOf = (c: Learning) => {
+  const title = labelOf(c).replace(/…$/, "").toLowerCase();
+  return (c.new_text ?? c.find_text ?? "").split("\n")
+    .filter((ln) => !/^\s*#{1,6}\s/.test(ln))
+    .join(" ").replace(/[#*_`>]+/g, " ").replace(/\s+/g, " ").trim()
+    .replace(new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*`, "i"), "");
+};
+
+/** A coloured dot and the status word. */
+export function StatusDot({ status, label }: { status: string; label?: string }) {
+  return (
+    <span className={cx("hz-status", `is-${statusTone(status)}`)} data-testid="learning-status-word">
+      <i aria-hidden />
+      {label ?? L.status[status] ?? status}
+    </span>
+  );
+}
 
 /** A small tag for a change to another learning (stop using it, edit it). */
 function ChangeTag({ c }: { c: Learning }) {
@@ -186,19 +240,55 @@ function ChangeTag({ c }: { c: Learning }) {
   );
 }
 
-function LearningRow({ c, onOpen }: { c: Learning; onOpen: () => void }) {
+/** One row: title and a preview line, who suggested it, its status and when it changed.
+ *  An edit or stop waiting on it shows as a strip under it. */
+function LearningListRow({ c, onOpen }: { c: LearningRow; onOpen: (id: number) => void }) {
   const label = labelOf(c);
+  const changed = c.decided_at ?? c.updated_at ?? c.created_at;
   return (
-    <button type="button" className="hz-learn-row" onClick={onOpen} data-testid="learning-row">
-      <span className="flex items-center gap-1.5 text-[13.5px] text-ink">
-        <ChangeTag c={c} />
-        <span title={label}>{clip(label)}</span>
+    <div className="hz-learn-item" role="row" data-testid="learning-row" data-status={shownStatus(c)}>
+      <div className="hz-learn-grid">
+        <button type="button" className="hz-learn-link" aria-label={label} onClick={() => onOpen(c.id)} />
+        <span role="cell" className="min-w-0">
+          <span className="hz-learn-title">
+            <ChangeTag c={c} />
+            <span title={label}>{label}</span>
+          </span>
+          <span className="hz-learn-preview" title={previewOf(c)}>
+            {/* A note made for this learning is named after it: say the name once. */}
+            {[fileName(c.path).toLowerCase() === label.toLowerCase() ? "" : fileName(c.path), previewOf(c)].filter(Boolean).join(" · ")}
+          </span>
+        </span>
+        <span role="cell" className="hz-learn-who">
+          <span className="text-ink">{who(c)}</span>
+          {c.conversation_id && c.source !== "dreaming" && <span className="text-mute">{L.fromChat}</span>}
+        </span>
+        <span role="cell" className="hz-learn-who" title={whenFull(changed)}>
+          <StatusDot status={shownStatus(c)} />
+          <span className="text-mute">
+            {when(changed)}
+            {c.flags.length > 0 && c.status === "pending" ? <span className="text-danger"> · {L.flags}</span> : null}
+          </span>
+        </span>
+      </div>
+      {c.waiting?.map((w) => <WaitingStrip key={w.id} change={w} onOpen={() => onOpen(w.id)} />)}
+    </div>
+  );
+}
+
+/** "Change waiting · Stop using it · asked by ana, today [Review]". */
+function WaitingStrip({ change, onOpen }: { change: Learning; onOpen: () => void }) {
+  const kind = change.change ?? "edit";
+  return (
+    <div className="hz-learn-waiting" data-testid="learning-waiting">
+      <span className="hz-learn-waiting-tag">{L.changeWaiting}</span>
+      <span className="min-w-0 flex-1">
+        {L.changeLine[kind]} · {L.askedBy(who(change), when(change.created_at))}
       </span>
-      <span className="hz-learn-meta" title={whenFull(c.created_at)}>
-        {rowMeta(c)}
-        {c.flags.length > 0 && c.status === "pending" ? <span className="text-danger"> · {L.flags}</span> : null}
-      </span>
-    </button>
+      <Button size="sm" variant="ghost" onClick={onOpen} data-testid="learning-waiting-open">
+        {L.review}
+      </Button>
+    </div>
   );
 }
 
@@ -209,14 +299,26 @@ function InboxList({ items, hub, onOpen }: { items: InboxItem[]; hub?: string; o
       {items.map((c) =>
         c.type === "learning" ? (
           <li key={`l${c.id}`} className="border-b border-line last:border-0">
-            <LearningRow c={c} onOpen={() => onOpen(c.id)} />
+            <button type="button" className="hz-learn-row" onClick={() => onOpen(c.id)} data-testid="learning-row">
+              <span className="flex items-center gap-1.5 text-[13.5px] text-ink">
+                <span className="hz-tag is-quiet">{c.change ? L.change[c.change] : L.newTag}</span>
+                <span title={labelOf(c)}>{labelOf(c)}</span>
+              </span>
+              <span className="hz-learn-meta" title={whenFull(c.created_at)}>
+                {fileName(c.path)} · {who(c)} · {when(c.created_at)}
+                {c.flags.length > 0 ? <span className="text-danger"> · {L.flags}</span> : null}
+              </span>
+            </button>
           </li>
         ) : (
           <li key={`h${c.id}`} className="border-b border-line last:border-0">
             <a className="hz-learn-row" href={hub ? `/settings#/agents/${enc(hub)}/changes?id=${c.id}` : `/settings#/me/proposals?id=${c.id}`} data-testid="inbox-hub-change">
-              <span className="text-[13.5px] text-ink">{c.title}</span>
+              <span className="flex items-center gap-1.5 text-[13.5px] text-ink">
+                <span className="hz-tag is-quiet">{L.hubChange(c.id)}</span>
+                <span>{c.title}</span>
+              </span>
               <span className="hz-learn-meta">
-                {L.hubChange(c.id)} · {shortName(c.proposed_by)} · {when(c.created_at)}
+                {shortName(c.proposed_by)} · {when(c.created_at)}
               </span>
             </a>
           </li>
@@ -339,20 +441,19 @@ function PublishLine({ base, publish }: { base: string; publish: Publish }) {
   );
 }
 
-function SuggestForm({ base, onDone }: { base: string; onDone: () => void }) {
-  const [open, setOpen] = useState(false);
+/** Suggest a learning: a short title, the text, optionally the note it goes in.
+ *  Opened from the header, or from a Dreaming topic with its name filled in. */
+function SuggestForm({ base, initialTitle = "", onClose, onDone }: { base: string; initialTitle?: string; onClose: () => void; onDone: () => void }) {
   const [more, setMore] = useState(false);
-  const [f, setF] = useState({ title: "", text: "", file: "", replace: "" });
+  const [f, setF] = useState({ title: initialTitle, text: "", file: "", replace: "", why: "" });
   const [busy, setBusy] = useState(false);
   const send = async () => {
     setBusy(true);
     try {
       await post(hubUrl(base, "/api/learnings"), {
-        title: f.title, text: f.text, file: f.file || undefined, topic: f.file ? undefined : f.title, replace: f.replace || undefined,
+        title: f.title, text: f.text, file: f.file || undefined, topic: f.file ? undefined : f.title, replace: f.replace || undefined, why: f.why || undefined,
       });
       toast(L.suggested);
-      setF({ title: "", text: "", file: "", replace: "" });
-      setOpen(false);
       onDone();
     } catch (e) {
       toast(errText(e, L.unknownOutcome), "error");
@@ -360,16 +461,13 @@ function SuggestForm({ base, onDone }: { base: string; onDone: () => void }) {
       setBusy(false);
     }
   };
-  if (!open)
-    return (
-      <Button size="sm" variant="ghost" className="self-start" onClick={() => setOpen(true)} data-testid="learning-suggest-open">
-        {L.suggest}
-      </Button>
-    );
   return (
-    <div className="flex flex-col gap-2" data-testid="learning-suggest">
-      <input className="hz-input text-[13.5px]" placeholder={L.suggestTitle} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} aria-label={L.suggestTitle} data-testid="suggest-title" />
+    <div className="hz-learn-panel flex flex-col gap-2" data-testid="learning-suggest">
+      <h3 className="m-0 text-[14px] font-medium text-ink">{L.suggest}</h3>
+      <input className="hz-input text-[13.5px]" placeholder={L.suggestTitle} maxLength={80} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} aria-label={L.suggestTitle} data-testid="suggest-title" />
+      <span className="text-[12px] text-mute">{L.suggestTitleHint(f.title.length)}</span>
       <textarea className="hz-input min-h-[96px] text-[13.5px]" maxLength={2000} placeholder={L.suggestText} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} aria-label={L.suggestText} data-testid="suggest-text" />
+      <input className="hz-input text-[13px]" placeholder={L.suggestWhy} value={f.why} onChange={(e) => setF({ ...f, why: e.target.value })} aria-label={L.suggestWhy} data-testid="suggest-why" />
       {more ? (
         <>
           <input className="hz-input font-mono text-[12.5px]" placeholder={L.suggestFile} value={f.file} onChange={(e) => setF({ ...f, file: e.target.value })} aria-label={L.suggestFile} data-testid="suggest-file" />
@@ -378,15 +476,15 @@ function SuggestForm({ base, onDone }: { base: string; onDone: () => void }) {
           )}
         </>
       ) : (
-        <button type="button" className="hz-link-btn" onClick={() => setMore(true)} data-testid="suggest-more">
+        <button type="button" className="hz-link-btn self-start" onClick={() => setMore(true)} data-testid="suggest-more">
           {L.suggestMore}
         </button>
       )}
       <div className="flex gap-2">
         <Button size="sm" variant="primary" loading={busy} disabled={!f.title.trim() || !f.text.trim()} onClick={send} data-testid="suggest-send">
-          {L.suggestSend}
+          {L.editSend}
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
+        <Button size="sm" variant="ghost" onClick={onClose}>
           {t.memory.cancel}
         </Button>
       </div>
@@ -394,22 +492,37 @@ function SuggestForm({ base, onDone }: { base: string; onDone: () => void }) {
   );
 }
 
-function LearningDetail({ base, id, onBack }: { base: string; id: number; onBack: () => void }) {
+type DetailProps = {
+  base: string;
+  id: number;
+  items: Learning[];
+  canSuggest: boolean;
+  agentName: string;
+  onOpen: (id: number) => void;
+  onBack: () => void;
+  onChanged: () => void;
+};
+
+/** One learning. In use: Edit and Stop using, unless a change already waits on
+ *  it, which the page says instead. Waiting: what it changes, Try it, Approve
+ *  or Reject. An edit or a stop names the learning it changes. */
+function LearningDetail({ base, id, items, canSuggest, agentName, onOpen, onBack, onChanged }: DetailProps) {
   const { item, setItem, error, load, url } = useLearning(base, id);
   const undo = useLearningUndo(item, url, setItem);
-  const [busy, setBusy] = useState(false);
-  const retire = async () => {
-    setBusy(true);
-    try {
-      setItem(await post<Learning>(`${url}/change`, { action: "retire" }));
-    } catch (e) {
-      toast(errText(e, L.unknownOutcome), "error");
-    } finally {
-      setBusy(false);
-    }
-  };
+  const [mode, setMode] = useState<"edit" | "stop" | null>(null);
   const pending = item?.status === "pending";
   const worse = item?.eval_check?.summary?.worse ?? 0;
+  // A change already waiting on this learning, from the list the page has.
+  const waitingAll = waitingOn(items, id);
+  const waiting = waitingAll[0];
+  const earlier = decidedOn(items, id);
+  const target = item?.undoes ? items.find((c) => c.id === item.undoes) : undefined;
+  const after = (next: Learning | null) => {
+    setMode(null);
+    if (next) setItem(next);
+    void load();
+    onChanged();
+  };
   return (
     <div className="flex flex-col gap-3" data-testid="learning-detail">
       <button type="button" className="self-start text-[13px] text-secondary hover:text-ink" onClick={onBack} data-testid="learning-back">
@@ -418,24 +531,74 @@ function LearningDetail({ base, id, onBack }: { base: string; id: number; onBack
       {error && <Notice tone="error">{error}</Notice>}
       {item && (
         <>
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <h3 className="m-0 flex items-center gap-1.5 text-[15px] font-medium text-ink">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <h3 className="m-0 flex min-w-0 items-center gap-1.5 text-[16px] font-medium text-ink">
               <ChangeTag c={item} />
               <span>{labelOf(item)}</span>
             </h3>
-            <span className="text-[13px] text-secondary" data-testid="learning-status">
-              {pending ? L.status.pending : learningStatus(item)}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusDot status={shownStatus(item)} />
+              {/* Edit and Stop using act on a learning, never on a change row (it names its learning below). */}
+              {item.status === "approved" && !item.undoes && canSuggest && !waiting && !mode && (
+                <>
+                  <Button size="sm" variant="ghost" onClick={() => setMode("edit")} data-testid="learning-edit">
+                    {L.edit}
+                  </Button>
+                  <Button size="sm" variant="ghost" className="text-danger" onClick={() => setMode("stop")} data-testid="learning-retire">
+                    {L.retire}
+                  </Button>
+                </>
+              )}
+            </div>
           </div>
           <p className="hz-learn-meta m-0" title={whenFull(item.created_at)}>
-            {who(item)} · {when(item.created_at)}
+            {[fileName(item.path).toLowerCase() === labelOf(item).toLowerCase() ? "" : fileName(item.path), who(item), when(item.created_at)].filter(Boolean).join(" · ")}
             {item.conversation_id && (
               <>
                 {" · "}
                 <a href={`/c/${item.conversation_id}`}>{t.memory.fromChat}</a>
               </>
             )}
+            {item.files === "in_files" ? <span className="hz-tag is-quiet ml-2">{L.files.in_files}</span> : null}
           </p>
+          {item.status !== "pending" && item.decided_by && (
+            <p className="m-0 text-[13px] text-secondary" data-testid="learning-status">{learningStatus(item)}</p>
+          )}
+          {item.undoes && (
+            <p className="m-0 text-[13px] text-secondary" data-testid="learning-target">
+              {L.changeOf[item.change ?? "edit"]}{" "}
+              <button type="button" className="hz-link-btn !p-0" onClick={() => onOpen(item.undoes!)}>
+                {target ? labelOf(target) : L.openTarget}
+              </button>
+            </p>
+          )}
+          {waitingAll.map((w) => (
+            <div key={w.id} className="hz-learn-waiting" data-testid="learning-waiting">
+              <span className="hz-learn-waiting-tag">{L.changeWaits[w.change ?? "edit"]}</span>
+              <span className="min-w-0 flex-1 text-secondary">
+                {L.changeWaitsNote[w.change ?? "edit"]} {capital(L.askedBy(who(w), when(w.created_at)))}.
+              </span>
+              <Button size="sm" variant="ghost" onClick={() => onOpen(w.id)} data-testid="learning-waiting-open">
+                {L.review}
+              </Button>
+            </div>
+          ))}
+          {/* What became of earlier edits and stops, so a refused or withdrawn one isn't simply gone. */}
+          {earlier.length > 0 && (
+            <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13px] text-secondary" data-testid="learning-earlier">
+              {earlier.map((w) => (
+                <li key={w.id}>
+                  <button type="button" className="hz-link-btn !p-0" onClick={() => onOpen(w.id)}>
+                    {L.changeLine[w.change ?? "edit"]}
+                  </button>
+                  {" · "}
+                  {learningStatus(w)}
+                </li>
+              ))}
+            </ul>
+          )}
+          {mode === "stop" && <StopUsing url={url} item={item} agentName={agentName} onCancel={() => setMode(null)} onDone={after} />}
+          {mode === "edit" && <EditLearning url={url} item={item} onCancel={() => setMode(null)} onDone={after} />}
           {item.why && (
             <p className="m-0 text-[13px] text-secondary">
               <span className="text-mute">{L.why}: </span>
@@ -448,30 +611,93 @@ function LearningDetail({ base, id, onBack }: { base: string; id: number; onBack
             </p>
           )}
           {item.flags.length > 0 && pending && <Notice tone="warning">{`${L.flags}: ${flagText(item.flags)}`}</Notice>}
-          <ChangeView base={base} item={item} />
+          {mode !== "edit" && <ChangeView base={base} item={item} />}
           {worse > 0 && (
             <p className="m-0 text-[13px] text-danger" data-testid="learning-eval-worse">
               {L.checkWorse(worse)}
             </p>
           )}
           {pending && item.can_review && <TryIt url={url} />}
-          {pending && item.can_review && <LearningDecide item={item} url={url} onDone={setItem} onStale={() => void load()} />}
+          {pending && item.can_review && <LearningDecide item={item} url={url} onDone={(c) => (setItem(c), onChanged())} onStale={() => void load()} />}
           {pending && !item.can_review && <p className="m-0 text-[12.5px] text-mute">{L.level[item.level] ?? L.level.knowledge}</p>}
-          <div className="flex flex-wrap gap-2">
-            {pending && item.mine && (
-              <Button size="sm" variant="ghost" loading={undo.busy} onClick={undo.run} data-testid="learning-undo">
-                {L.withdraw}
-              </Button>
-            )}
-            {item.status === "approved" && item.can_review && (
-              <Button size="sm" variant="ghost" loading={busy} onClick={retire} data-testid="learning-retire">
-                {L.retire}
-              </Button>
-            )}
-          </div>
+          {pending && item.mine && (
+            <Button size="sm" variant="ghost" className="self-start" loading={undo.busy} onClick={undo.run} data-testid="learning-undo">
+              {L.withdraw}
+            </Button>
+          )}
           {undo.failure && <p className="m-0 text-[12.5px] text-danger">{undo.failure}</p>}
         </>
       )}
+    </div>
+  );
+}
+
+/** Stop using, with a confirm step that says what happens. A reviewer's stop
+ *  applies now; anyone else's waits for review, on the same learning. */
+function StopUsing({ url, item, agentName, onCancel, onDone }: { url: string; item: Learning; agentName: string; onCancel: () => void; onDone: (c: Learning | null) => void }) {
+  const [why, setWhy] = useState("");
+  const [busy, setBusy] = useState(false);
+  const now = !!item.can_review;
+  const stop = async () => {
+    setBusy(true);
+    try {
+      const out = await post<Learning>(`${url}/change`, { action: "retire", why: why.trim() || undefined, now, revision: item.revision, digest: item.digest });
+      toast(out.status === "approved" ? L.stopped : L.stopSent);
+      onDone(null);
+    } catch (e) {
+      toast(errText(e, L.unknownOutcome), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="hz-learn-panel flex flex-col gap-2" role="dialog" aria-label={L.stopTitle} data-testid="learning-stop">
+      <h4 className="m-0 text-[14px] font-medium text-ink">{L.stopTitle}</h4>
+      <p className="m-0 text-[13px] text-secondary">{now ? L.stopNow(agentName) : L.stopAsk}</p>
+      <input className="hz-input text-[13px]" placeholder={L.stopReason} value={why} onChange={(e) => setWhy(e.target.value)} aria-label={L.stopReason} data-testid="learning-stop-why" />
+      <div className="flex gap-2">
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          {t.memory.cancel}
+        </Button>
+        <Button size="sm" variant="danger" loading={busy} onClick={stop} data-testid="learning-stop-confirm">
+          {L.retire}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Edit: the text, filled in. It goes to review; the learning stays in use meanwhile. */
+function EditLearning({ url, item, onCancel, onDone }: { url: string; item: Learning; onCancel: () => void; onDone: (c: Learning | null) => void }) {
+  const [text, setText] = useState(item.new_text ?? "");
+  const [why, setWhy] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    setBusy(true);
+    try {
+      await post<Learning>(`${url}/change`, { action: "edit", text, why: why.trim() || undefined });
+      toast(L.editSent);
+      onDone(null);
+    } catch (e) {
+      toast(errText(e, L.unknownOutcome), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="hz-learn-panel flex flex-col gap-2" data-testid="learning-edit-panel">
+      <h4 className="m-0 text-[14px] font-medium text-ink">{L.editTitle}</h4>
+      <textarea className="hz-input min-h-[140px] text-[13.5px]" maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} aria-label={L.suggestText} data-testid="learning-edit-text" />
+      <input className="hz-input text-[13px]" placeholder={L.editWhy} value={why} onChange={(e) => setWhy(e.target.value)} aria-label={L.editWhy} data-testid="learning-edit-why" />
+      <p className="m-0 text-[12.5px] text-mute">{L.changeWaitsNote.edit}</p>
+      <div className="flex gap-2">
+        <Button size="sm" variant="primary" loading={busy} disabled={!text.trim() || text.trim() === (item.new_text ?? "").trim()} onClick={send} data-testid="learning-edit-send">
+          {L.editSend}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          {t.memory.cancel}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -520,7 +746,7 @@ function historyAction(r: HistoryRow): string {
   return L.actions[r.action] ?? L.actions.other;
 }
 
-function HistoryList({ base, items, onBack, onOpen }: { base: string; items: Learning[]; onBack: () => void; onOpen: (id: number) => void }) {
+function HistoryList({ base, items, onOpen }: { base: string; items: Learning[]; onOpen: (id: number) => void }) {
   const [rows, setRows] = useState<HistoryRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -532,10 +758,6 @@ function HistoryList({ base, items, onBack, onOpen }: { base: string; items: Lea
   };
   return (
     <div className="flex flex-col gap-2" data-testid="learning-history">
-      <button type="button" className="self-start text-[13px] text-secondary hover:text-ink" onClick={onBack}>
-        ← {L.tabs.all}
-      </button>
-      <h3 className="m-0 text-[14px] font-medium text-ink">{L.history}</h3>
       {error && <Notice tone="error">{error}</Notice>}
       {!rows && !error && <p className="text-mute">{L.loading}</p>}
       {rows && rows.length === 0 && <p className="m-0 text-mute">{L.historyEmpty}</p>}

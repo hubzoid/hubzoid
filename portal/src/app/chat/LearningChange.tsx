@@ -8,7 +8,7 @@ import { t } from "../i18n/en";
 import { Button, cx } from "../components/ui";
 import { DiffView } from "./HubChangeCard";
 import { MarkdownBlock } from "./Markdown";
-import { shortName, when, type Learning } from "../lib/learning";
+import { shortName, when, type Learning, shownStatus } from "../lib/learning";
 
 const L = t.learning;
 
@@ -37,10 +37,11 @@ export function useLearning(base: string, id: number) {
   return { item, setItem, error, load, url };
 }
 
-/** "Waiting for review", or "Approved by Ravi · 5 Dec". The files state only when it is a problem. */
+/** "Waiting for review", or "In use · approved by Ravi, 5 Dec". The files state only when it is a problem. */
 export function learningStatus(c: Learning, nameOf: (who: string) => string = shortName): string {
-  const decision = L.status[c.status] ?? c.status;
-  const decided = c.decided_by && c.status !== "pending" ? L.decidedBy(decision, nameOf(c.decided_by), when(c.decided_at)) : decision;
+  const word = L.status[shownStatus(c)] ?? c.status;   // an approved stop reads "Stopped"
+  const verb = L.decidedVerb[c.status];
+  const decided = c.decided_by && c.status !== "pending" && verb ? L.decidedBy(word, `${verb} by ${nameOf(c.decided_by)}`, when(c.decided_at)) : word;
   const files = c.files === "blocked" || c.files === "needs_review" ? ` · ${L.files[c.files]}` : "";
   return `${decided}${files}`;
 }

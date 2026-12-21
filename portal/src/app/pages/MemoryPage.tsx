@@ -23,11 +23,13 @@ type Read = { at: number; reviewer: string; action: string; via: string; chats: 
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError && e.hasServerMessage ? e.message : fallback);
 
 /** The agent picker shared by the Memory, Learnings and Conversations pages. */
-export function useAgentChoice(fixedHub?: string) {
+export function useAgentChoice(fixedHub?: string, initial?: string | null) {
   const app = useApp();
   const agents = app.agents.list;
   const fixed = fixedHub ? agents.find((a) => a.hub === fixedHub || a.id === fixedHub) : undefined;
-  const [agentId, setAgentId] = useState<string | null>(fixed?.id ?? agents[0]?.id ?? null);
+  // A link from a chat names its agent (id, hub or API address): start there, still free to switch.
+  const start = initial ? agents.find((a) => a.id === initial || a.hub === initial || a.api_base === initial) : undefined;
+  const [agentId, setAgentId] = useState<string | null>(fixed?.id ?? start?.id ?? agents[0]?.id ?? null);
   const agent = fixed ?? agents.find((a) => a.id === agentId) ?? agents[0];
   const picker =
     agents.length > 1 && !fixed ? (

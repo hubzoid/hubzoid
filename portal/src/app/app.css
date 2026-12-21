@@ -3871,6 +3871,59 @@ button.hz-line-main:focus-visible { outline: 2px solid var(--hz-accent); outline
 .hz-learn-card { border: 1px solid var(--hz-line); border-radius: 12px; padding: 4px 16px; }
 .hz-learn-row { display: flex; width: 100%; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 4px; text-align: left; border-radius: 8px; }
 .hz-learn-row:hover { background: var(--hz-hover); }
+/* Learnings (HUB-216): tabs, then a list built like Agents: a find box, filter
+   tabs with counts, one row per learning with a status dot. A change waiting
+   on a learning is a yellow strip under its row. */
+.hz-learn-tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--hz-line-soft, var(--hz-line)); }
+.hz-learn-tabs button { position: relative; padding: 8px 0 10px; font-size: .9643rem; color: var(--hz-mute); }
+.hz-learn-tabs button:hover { color: var(--hz-ink); }
+.hz-learn-tabs button[aria-selected="true"] { color: var(--hz-ink); font-weight: 500; }
+.hz-learn-tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--hz-ink); }
+.hz-learn-count { margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: .7857rem; background: var(--hz-active); color: var(--hz-ink); font-variant-numeric: tabular-nums; }
+.hz-learn-list { border-top: 1px solid var(--hz-line); container-type: inline-size; }
+.hz-learn-item { border-bottom: 1px solid var(--hz-line-soft, var(--hz-line)); padding-bottom: 2px; }
+.hz-learn-grid { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 160px 150px; gap: 20px; align-items: center; padding: 12px; border-radius: 10px; }
+.hz-learn-grid:not(.is-head):hover { background: var(--hz-hover); }
+.hz-learn-grid.is-head { padding-block: 8px; font-size: .8214rem; font-weight: 500; color: var(--hz-mute); }
+.hz-learn-link { position: absolute; inset: 0; border-radius: 10px; }
+.hz-learn-link:focus-visible { outline: 2px solid var(--hz-focus); outline-offset: -2px; }
+.hz-learn-title { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 1rem; font-weight: 600; color: var(--hz-ink); }
+.hz-learn-title > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hz-learn-preview { display: block; margin-top: 2px; font-size: .8571rem; color: var(--hz-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hz-learn-who { display: flex; flex-direction: column; gap: 2px; font-size: .8929rem; min-width: 0; }
+.hz-learn-waiting { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 12px 10px; padding: 8px 12px; border: 1px dashed color-mix(in srgb, var(--hz-warning) 55%, transparent); border-radius: 10px; background: var(--hz-warning-soft, color-mix(in srgb, var(--hz-warning) 10%, transparent)); font-size: .8929rem; color: var(--hz-ink); }
+.hz-learn-waiting-tag { color: var(--hz-warning); font-weight: 500; }
+.hz-learn-panel { padding: 14px 16px; border: 1px solid var(--hz-line); border-radius: 12px; background: var(--hz-raised, transparent); }
+@container (max-width: 640px) {
+  .hz-learn-grid { grid-template-columns: minmax(0, 1fr) auto; }
+  .hz-learn-grid > :nth-child(3), .hz-learn-grid.is-head > :nth-child(2) { display: none; }
+}
+.hz-line-status { margin-left: 8px; font-size: .8214rem; }
+/* Dreaming: one status card with the weekly switch, numbers, past runs, a run's topics as bars. */
+.hz-dream-card { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 14px 18px; border: 1px solid var(--hz-line); border-radius: 12px; background: var(--hz-raised, transparent); }
+.hz-dream-badge { padding: 1px 8px; border-radius: 6px; font-size: .8214rem; font-weight: 400; color: var(--hz-info, var(--hz-accent-text)); background: var(--hz-info-soft, var(--hz-hover)); }
+.hz-dream-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 720px) { .hz-dream-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.hz-dream-stat { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--hz-line); border-radius: 12px; text-align: left; }
+.hz-dream-stat.is-link:hover { background: var(--hz-hover); }
+.hz-dream-stat-n { font-size: 1.5rem; font-weight: 600; color: var(--hz-ink); font-variant-numeric: tabular-nums; }
+.hz-dream-stat-l { font-size: .8571rem; color: var(--hz-mute); }
+.hz-dream-note { display: flex; gap: 10px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--hz-info, var(--hz-accent)) 40%, transparent); border-radius: 12px; background: var(--hz-info-soft, transparent); font-size: .8929rem; color: var(--hz-secondary); }
+.hz-dream-runs, .hz-dream-topics { border-top: 1px solid var(--hz-line); }
+.hz-dream-run { display: grid; grid-template-columns: 150px 110px minmax(0, 1fr) 80px; gap: 16px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--hz-line-soft, var(--hz-line)); font-size: .9286rem; }
+.hz-dream-topic { display: grid; grid-template-columns: minmax(0, 1fr) 170px 170px 150px; gap: 16px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--hz-line-soft, var(--hz-line)); font-size: .9286rem; }
+.hz-dream-run.is-head, .hz-dream-topic.is-head { padding-block: 8px; font-size: .8214rem; font-weight: 500; color: var(--hz-mute); }
+.hz-dream-bar { display: flex; align-items: center; gap: 10px; font-size: .8571rem; color: var(--hz-secondary); }
+.hz-dream-bar-track { flex: 1; height: 6px; border-radius: 999px; background: var(--hz-viz-track, var(--hz-active)); overflow: hidden; }
+.hz-dream-bar-track > span { display: block; height: 100%; border-radius: 999px; background: var(--hz-accent); }
+@media (max-width: 860px) {
+  .hz-dream-run { grid-template-columns: 110px minmax(0, 1fr) 70px; }
+  .hz-dream-run > :nth-child(2) { display: none; }
+  .hz-dream-topic { grid-template-columns: minmax(0, 1fr) 120px 120px; }
+  /* The action moves to its own line under the bars, never hidden. */
+  .hz-dream-topic > :nth-child(4) { grid-column: 1 / -1; justify-content: flex-start; }
+  .hz-dream-topic.is-head > :nth-child(4) { display: none; }
+}
 .hz-review-msg { border-left: 2px solid var(--hz-line); padding: 6px 0 6px 12px; }
 .hz-review-msg[data-role="assistant"] { border-left-color: var(--hz-accent); }
 /* A section that starts closed (Settings on Learnings, Privacy on Memory, Try it). */

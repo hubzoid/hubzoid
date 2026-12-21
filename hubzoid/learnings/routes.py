@@ -40,12 +40,10 @@ logger = logging.getLogger(__name__)
 
 
 def _first_line(text) -> str:
-    """A title when none was given: the text's first line, without Markdown marks."""
-    for line in str(text or "").splitlines():
-        line = line.strip().lstrip("#-*0123456789. ").strip()
-        if line:
-            return clip(line, 80)
-    return ""
+    """A title when none was given: the text's first heading or line, in plain words."""
+    from .checks import title_from
+
+    return title_from(text)
 
 
 def _err(exc):
@@ -246,6 +244,12 @@ def mount(app: FastAPI, ctx) -> None:
         user, email = await who(request, mutation=True)
         body = await read_json(request)
         before = await db(service.get, hub_dir, lid)
+        if body.get("now") and before is not None and (
+                body.get("revision") is None or not body.get("digest")
+                or str(body.get("revision")) != str(before.get("revision"))
+                or body.get("digest") != before.get("digest")):
+            # Stop now applies at once, so it must name exactly the version that was on screen.
+            raise error(409, "revision_conflict", "This changed since you opened it. Read it again.")
         try:
             ch = await db(service.change, hub_dir, lid, actor=email, action=str(body.get("action") or ""),
                           new_text=body.get("text"), why=body.get("why"), via="app",
@@ -260,8 +264,22 @@ def mount(app: FastAPI, ctx) -> None:
                 ch = await db(service.decide, hub_dir, ch["id"], actor=email, decision="approve",
                               revision=ch["revision"], digest=ch["digest"], via="app", credential=_cred(user),
                               human=True, note="Undone on the chat card.")
+            # Stop using, asked on the Learnings page by a reviewer of this learning
+            # who confirmed it there: it stops now. Anyone else's stop waits for review.
+            elif (body.get("now") and str(body.get("action")) in ("retire", "reverse") and _human(request, user)
+                    and ch.get("status") == "pending" and ch.get("undoes") == lid
+                    and await db(service.can_review, hub_dir, email, ch["level"])):
+                ch = await db(service.decide, hub_dir, ch["id"], actor=email, decision="approve",
+                              revision=ch["revision"], digest=ch["digest"], note=body.get("why") or None,
+                              via="app", credential=_cred(user), human=True)
         except service.LearningError as exc:
             raise _err(exc)
+        out = await db(service.public, hub_dir, ch, viewer=email)
+        if ch["status"] == "approved" and ch["level"] == "manager":
+            # Approved here (Undo or Stop now): reload like a normal approval does.
+            from ..chat.authoring_routes import _reload_runtime
+
+            out["runtime_reloaded"] = await _reload_runtime(ctx)
         if body.get("undo") and str(body.get("action")) in ("withdraw", "retire", "reverse"):
             # Undo on the chat card right after it was kept: a hint the keep was wrong.
             from ..signals import hooks
@@ -269,7 +287,7 @@ def mount(app: FastAPI, ctx) -> None:
             await db(hooks.event, hub_dir, "undo", account_id=user.id, email=email,
                      conversation_id=ch.get("conversation_id"), message_id=ch.get("message_id"),
                      note=f"learning #{lid} undone")
-        return await db(service.public, hub_dir, ch, viewer=email)
+        return out
 
     @app.post("/api/learnings/{lid}/try")
     async def try_it(lid: int, request: Request):

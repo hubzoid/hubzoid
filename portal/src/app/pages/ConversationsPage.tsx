@@ -57,7 +57,8 @@ function Chats({ base }: { base: string }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<{ chats: ReviewChat[]; next_before: number | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  // ?id= opens one chat straight away (a link from a Dreaming topic), through the same audited view.
+  const [open, setOpen] = useState<string | null>(() => new URLSearchParams(location.hash.split("?")[1] ?? "").get("id"));
 
   const load = useCallback(
     async (before?: number) => {

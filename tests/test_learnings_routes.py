@@ -167,3 +167,28 @@ def test_suggesting_needs_the_grant_unless_the_hub_opens_it(client):
     yaml = client.hub / "hubzoid.yaml"
     yaml.write_text((yaml.read_text() if yaml.exists() else "") + "\nlearning:\n  suggest: everyone\n")
     assert _suggest(client, ben).status_code == 200
+
+
+def test_stop_using_from_the_page(client):
+    """HUB-216: a reviewer who confirms Stop using on the page stops it at once;
+    someone without review rights files a stop that waits on the same learning."""
+    ana, rev = who("ana"), who("rev")
+    made = _suggest(client, ana).json()
+    client.post(f"/api/learnings/{made['id']}/decision", headers=rev,
+                json={"decision": "approve", "revision": made["revision"], "digest": made["digest"]})
+    cur = client.get(f"/api/learnings/{made['id']}", headers=rev).json()
+    bind = {"revision": cur["revision"], "digest": cur["digest"]}
+    asked = client.post(f"/api/learnings/{made['id']}/change", headers=ana,
+                        json={"action": "retire", "now": True, **bind}).json()
+    assert asked["status"] == "pending" and asked["undoes"] == made["id"] and asked["change"] == "retire"
+    assert client.get(f"/api/learnings/{made['id']}", headers=rev).json()["status"] == "approved"
+    client.post(f"/api/learnings/{asked['id']}/change", headers=ana, json={"action": "withdraw"})
+    # Stop now names the version on screen: none, or an older one, is refused and nothing is filed.
+    for stale in ({}, {"revision": cur["revision"], "digest": "0" * 64}):
+        r = client.post(f"/api/learnings/{made['id']}/change", headers=rev, json={"action": "retire", "now": True, **stale})
+        assert r.status_code == 409, r.text
+    assert client.get(f"/api/learnings/{made['id']}", headers=rev).json()["status"] == "approved"
+    done = client.post(f"/api/learnings/{made['id']}/change", headers=rev,
+                       json={"action": "retire", "now": True, "why": "Prices moved to the ERP", **bind}).json()
+    assert done["status"] == "approved" and done["note"] == "Prices moved to the ERP"
+    assert client.get(f"/api/learnings/{made['id']}", headers=rev).json()["status"] == "retired"

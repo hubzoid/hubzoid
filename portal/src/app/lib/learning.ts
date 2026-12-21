@@ -151,10 +151,17 @@ export type DreamStatus = {
   limits: { max_chats: number; max_model_calls: number; min_incidents: number; min_people: number; evidence_days: number };
 };
 
+export type DreamTopic = { topic: string; seen: number; people: number; need_seen: number; need_people: number; ready: boolean; chat?: string | null };
+
 export type DreamRun = {
   id: number;
   state: string;
   scope?: string;
+  /** preview | manual | weekly | chat. An older server sends none: read it from dry_run. */
+  kind?: string;
+  dry_run?: boolean;
+  chats_read?: number;
+  model_calls?: number;
   requested_by?: string;
   started_at?: number | null;
   finished_at?: number | null;
@@ -167,7 +174,11 @@ export type DreamRun = {
     progress?: string[];
     topics_ready?: string[];
     would_make_model_calls?: number;
+    would_read_chats?: number;
     model_calls?: number;
+    new?: { signals?: number; chats?: number };
+    /** Each topic's corrections and people against the bar. An older run has only `progress`. */
+    topics?: DreamTopic[];
   } | null;
 };
 
@@ -214,6 +225,69 @@ export function clip(text: string, max = 90): string {
   if (space > max / 2) cut = cut.slice(0, space);
   return `${cut.replace(/[\s,.;:-]+$/, "")}…`;
 }
+
+/** A learning as one row of the list: every edit or stop waiting on it sits
+ *  on the row, never as a second learning. A change of a change counts for the
+ *  learning at the end of the chain. A decided edit or stop is history of the
+ *  learning it changed, which already shows the result. A change whose
+ *  learning isn't in the list (someone else's, for a person who sees only
+ *  their own) stays its own row, decided or not, so its outcome isn't lost. */
+export type LearningRow = Learning & { waiting?: Learning[] };
+
+/** The learning in ``items`` that a change finally changes (itself when it changes nothing listed). */
+function rootIn(byId: Map<number, Learning>, c: Learning): number {
+  let cur = c;
+  const seen = new Set<number>();
+  while (cur.undoes && byId.has(cur.undoes) && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    cur = byId.get(cur.undoes)!;
+  }
+  return cur.id;
+}
+
+/** Every change waiting on learning ``id``, oldest first. */
+export function waitingOn(items: Learning[], id: number): Learning[] {
+  const byId = new Map(items.map((c) => [c.id, c]));
+  return items.filter((c) => c.undoes && c.status === "pending" && c.id !== id && rootIn(byId, c) === id);
+}
+
+/** Edits and stops of learning ``id`` already decided (approved, rejected, withdrawn), newest first. */
+export function decidedOn(items: Learning[], id: number): Learning[] {
+  const byId = new Map(items.map((c) => [c.id, c]));
+  return items
+    .filter((c) => c.undoes && c.status !== "pending" && c.id !== id && rootIn(byId, c) === id)
+    .sort((a, b) => b.id - a.id);
+}
+
+export function foldChanges(items: Learning[]): LearningRow[] {
+  const byId = new Map(items.map((c) => [c.id, c]));
+  const waiting = new Map<number, Learning[]>();
+  const out: LearningRow[] = [];
+  for (const c of items) {
+    if (c.undoes && byId.has(c.undoes)) {
+      if (c.status === "pending") {
+        const root = rootIn(byId, c);
+        waiting.set(root, [...(waiting.get(root) ?? []), c]);
+      }
+      continue;
+    }
+    out.push(c);
+  }
+  return out.map((c) => (waiting.has(c.id) ? { ...c, waiting: waiting.get(c.id) } : c));
+}
+
+/** What a row's status means for the learning: an approved stop has stopped it. */
+export function shownStatus(c: Pick<Learning, "status" | "change">): string {
+  return c.change === "retire" && c.status === "approved" ? "retired" : c.status;
+}
+
+/** The status word and its colour, the same on the list, a learning, chat lines and History. */
+export function statusTone(status: string): "ok" | "warn" | "bad" | "muted" {
+  return status === "approved" ? "ok" : status === "pending" ? "warn" : status === "rejected" ? "bad" : "muted";
+}
+
+/** What Dreaming run this was: an older server sends no kind. */
+export const runKind = (r: DreamRun) => r.kind ?? (r.dry_run || r.summary?.result === "dry run" ? "preview" : r.requested_by === "hubzoid-dreaming" ? "weekly" : "manual");
 
 /** "ana@example.org" reads as "ana". A name stays a name. */
 export function shortName(who: string | null | undefined): string {

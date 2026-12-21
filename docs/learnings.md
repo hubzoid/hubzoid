@@ -103,8 +103,12 @@ managers. A hub can open suggesting to everyone who uses it
 
 ### Undo and "This is wrong"
 
-Every approved learning has **Stop using**, which suggests retiring it.
-**Undo** right after your own **Add** takes effect at once. Under any answer,
+Every learning in use has **Edit** and **Stop using** on its page. Stop
+using asks first. A reviewer's stop applies at once; anyone else's waits for
+review. An edit always waits for review, and the current text stays in use
+until it is approved. Either one shows as a strip on the learning's row in
+the list, never as a second learning. **Undo** right after your own **Add**
+takes effect at once. Under any answer,
 **Report as wrong** records a correction and, if the answer was based on a
 learning, a reviewer sees it there and can retire it.
 
@@ -353,7 +357,7 @@ their own browser or terminal.
 | `GET /api/learnings/{id}` | One learning with its diff, origin and signals |
 | `POST /api/learnings` | Suggest: `file`, `text`, and `replace` (the passage it replaces) or `kind`, plus `title` and `why`. Give `topic` instead of `file` for a new note under `knowledge/_learned/` |
 | `POST /api/learnings/{id}/decision` | `{"decision": "approve", "revision": 1, "digest": "..."}`, or `reject` with a `note` |
-| `POST /api/learnings/{id}/change` | `edit`, `withdraw`, `retire` (Undo) |
+| `POST /api/learnings/{id}/change` | `edit` (with `text`), `withdraw`, `retire` (Stop using, Undo). With `"now": true` plus the `revision` and `digest` shown, a reviewer's `retire` is approved at once (409 when they are not current) |
 | `POST /api/learnings/{id}/try` | One preview answer with it applied |
 | `POST /api/learnings/{id}/check` | Run the hub's evals with it applied |
 | `GET`/`POST /api/learnings/publish` | Publishing status, or publish now |
