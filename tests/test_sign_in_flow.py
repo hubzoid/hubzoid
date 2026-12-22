@@ -213,7 +213,8 @@ def _start(hub, work):  # noqa: F811
     return thread, outcome
 
 
-both_databases = pytest.mark.parametrize("hub", ["sqlite", "postgres"], indirect=True)
+both_databases = pytest.mark.parametrize(
+    "hub", ["sqlite", pytest.param("postgres", marks=pytest.mark.slow)], indirect=True)
 
 
 @both_databases
