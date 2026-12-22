@@ -289,6 +289,7 @@ same step. Sign-up settings stay with the operator (see
 |---|---|---|
 | Create a user (role `user`) with initial access | Org admins, and delegates within their ceiling | Agent, Access, Add user, or People, Add user |
 | Change an existing user's access | Org admins, and delegates within their ceiling | Agent, Access, Edit access, or People, the user, Edit access or Add an agent |
+| Make a new sign-in link for someone who never signed in | Org admins, and the delegate who invited them | Add user, with their email |
 | Approve a pending signup | Org admins | People, the user, Role |
 | Issue a one-time password-reset link | Org admins | People, the user, Reset password |
 | Make someone an Administrator, or a User again | Org admins | People, the user, Role |
@@ -296,11 +297,12 @@ same step. Sign-up settings stay with the operator (see
 | Reactivate a blocked user | Org admins | People, the user, **...**, Reactivate |
 
 - Every action is recorded in **Activity**, **Access changes**
-  (`account_create`, `account_approve`, `account_password_reset`,
-  `account_role`, `account_delete`), without the password.
+  (`account_create`, `account_invitation_renewed`, `account_approve`,
+  `account_password_reset`, `account_role`, `account_delete`), without the password.
 - Changing an account's email is not offered. Grants are keyed on the email,
   so create a new account instead.
-- A duplicate email changes nothing: Settings links to the existing user. If
+- Adding an email that has an account gives that account the access. The
+  account and how the person signs in stay as they are. If
   granting fails after the account exists, **Try again** grants to that
   account and never creates a second one. See
   [access management](access-management.md#add-a-user-implemented).

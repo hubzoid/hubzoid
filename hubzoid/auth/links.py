@@ -22,7 +22,7 @@ from pathlib import Path
 import sqlalchemy as sa
 
 from . import sessions as sessionlib
-from .schema import engine_for, links, sessions, users
+from .schema import engine_for, identities, links, sessions, users
 
 PURPOSES = ("set_password", "reset_password")
 PATH = "/auth/set-password"
@@ -51,10 +51,42 @@ def url(token: str, base: str = "") -> str:
     return f"{origin}{PATH}?token={token}"
 
 
+class AccountUsed(Exception):
+    """The account has been used, so it is no longer an open invitation."""
+
+
+def _open_invitation(conn, user_id: str) -> bool:
+    """Whether nobody has used this account yet: an active, ordinary account
+    with password sign-in on and no password, sign-in, provider or used link."""
+    m = conn.execute(sa.select(users).where(users.c.id == str(user_id))).first()
+    if m is None:
+        return False
+    m = m._mapping
+    if (m["status"] != "active" or m["role"] != "user" or m["managed_by"] or not m["password_enabled"]
+            or m["password_hash"] or m["last_login_at"] is not None):
+        return False
+    if conn.execute(sa.select(identities.c.user_id).where(identities.c.user_id == str(user_id))).first():
+        return False
+    return conn.execute(sa.select(links.c.user_id).where(
+        links.c.user_id == str(user_id), links.c.used_at.is_not(None))).first() is None
+
+
+def invitation(hub_dir: Path, user_id: str) -> dict:
+    """``{"open", "invited_by"}``: whether the account is an invitation nobody
+    has used, and who made its latest link (None when unknown)."""
+    with engine_for(Path(hub_dir)).connect() as conn:
+        if not _open_invitation(conn, user_id):
+            return {"open": False, "invited_by": None}
+        row = conn.execute(sa.select(links.c.created_by).where(links.c.user_id == str(user_id))
+                           .order_by(links.c.created_at.desc()).limit(1)).first()
+        return {"open": True, "invited_by": row[0] if row else None}
+
+
 def create(hub_dir: Path, user_id: str, *, purpose: str = "set_password",
-           created_by: str | None = None) -> tuple[str, float]:
+           created_by: str | None = None, only_unused: bool = False) -> tuple[str, float]:
     """Issue a link for an account. Returns (token, expires_at). Earlier
-    unused links for the same account stop working."""
+    unused links for the same account stop working. ``only_unused`` raises
+    AccountUsed, in the same transaction, once the account has been used."""
     if purpose not in PURPOSES:
         raise ValueError("unknown link purpose")
     token = sessionlib.new_token()
@@ -71,6 +103,8 @@ def create(hub_dir: Path, user_id: str, *, purpose: str = "set_password",
             raise KeyError(user_id)
         if is_local_address(row[1]):
             raise ValueError("the local owner has no password to set")
+        if only_unused and not _open_invitation(conn, user_id):
+            raise AccountUsed()
         conn.execute(links.delete().where(links.c.user_id == str(user_id),
                                           links.c.used_at.is_(None)))
         conn.execute(links.insert().values(

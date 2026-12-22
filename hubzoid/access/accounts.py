@@ -250,6 +250,28 @@ class HubzoidAccounts:
                                                    "sign-in. It has no password to set.")
         return {"link": links.url(token, appmode.public_url()), "expires_at": expires}
 
+    def invitation(self, account_id: str) -> dict:
+        """``{"open", "invited_by"}`` (``auth.links.invitation``)."""
+        from ..auth import links
+
+        return self._run(links.invitation, self.hub_dir, account_id)
+
+    def renew_invitation(self, account_id: str, *, created_by: str | None = None) -> dict:
+        """A new one-time link for an account nobody has used yet. Unlike
+        ``reset_with_link`` it never touches an account in use (409 ``account_used``)."""
+        from .. import appmode
+        from ..auth import links
+
+        try:
+            token, expires = self._run(links.create, self.hub_dir, account_id,
+                                       created_by=created_by, only_unused=True)
+        except links.AccountUsed:
+            raise AccountError(409, "account_used", "This person has already used their account, "
+                                                    "so there is no invitation to renew.")
+        except (KeyError, ValueError):
+            raise AccountError(409, "not_found", "The account no longer exists.")
+        return {"link": links.url(token, appmode.public_url()), "expires_at": expires}
+
     def reset_with_link(self, account_id: str, *, created_by: str | None = None) -> dict:
         """Reset a password: the current one stops working and every session
         ends now; the returned link sets a new one."""

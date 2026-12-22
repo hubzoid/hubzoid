@@ -1039,22 +1039,64 @@ class AccessService:
             # Whoever sets the password can use every grant already waiting for
             # this email, so a delegate may create it only when all of those are
             # within their own ceiling.
-            ceilings: dict[str, frozenset[str]] = {}
-            for _s, hub, perm in (g for g in gs.list_grants() if g[0] == email):
-                if hub == ORG or hub not in scope.hubs:
-                    beyond = True
-                else:
-                    if hub not in ceilings:
-                        ceilings[hub] = self._ceiling(actor, scope, hub)
-                    beyond = perm not in ceilings[hub]
-                if beyond:
-                    raise Denied(403, "outside_ceiling",
-                                 "This email already holds access you don't manage. Ask an "
-                                 "organization administrator to create the account.")
+            if self._holds_beyond(actor, scope, email):
+                raise Denied(403, "outside_ceiling",
+                             "This email already holds access you don't manage. Ask an "
+                             "organization administrator to create the account.")
         for hub, perms in by_hub.items():
             self._check_ops(actor, scope, email, hub, [("grant", p) for p in sorted(perms)],
                             new_account=True)
         return scope, replace
+
+    def _holds_beyond(self, actor: Actor, scope: Scope, email: str) -> bool:
+        """Whether `email` holds any access a delegate could not give themselves."""
+        ceilings: dict[str, frozenset[str]] = {}
+        for _s, hub, perm in (g for g in self.store.list_grants() if g[0] == email):
+            if hub == ORG or hub not in scope.hubs:
+                return True
+            if hub not in ceilings:
+                ceilings[hub] = self._ceiling(actor, scope, hub)
+            if perm not in ceilings[hub]:
+                return True
+        return False
+
+    def _may_renew(self, actor: Actor, scope: Scope, email: str, identity: dict) -> bool:
+        """Whether `actor` may make a new link for this open invitation. A link
+        signs in as that person, so apart from organization administrators only
+        the manager who made the latest one may, and only while everything the
+        account holds is access they could give, in an agent they manage."""
+        if email == normalize(actor.subject) or not identity.get("owui_id"):
+            return False
+        directory = self.accounts()
+        if not callable(getattr(directory, "renew_invitation", None)):
+            return False
+        state = self._directory_call(directory.invitation, identity["owui_id"])
+        if not state["open"] or self.store.is_suspended(email):
+            return False
+        if scope.org_admin:
+            return True
+        return (normalize(state["invited_by"] or "") == normalize(actor.subject)
+                and any(s == email and h in scope.hubs for s, h, _p in self.store.list_grants())
+                and not self._holds_beyond(actor, scope, email))
+
+    def renew_invitation(self, actor: Actor, subject: str) -> dict:
+        """A new one-time link for someone who was invited and never signed in:
+        ``{"link", "expires_at"}``. The earlier link stops working. Never for an
+        account in use: that is Reset password, for organization administrators."""
+        scope = self._require_scope(actor)
+        email = normalize(subject)
+        identity = self.store.identity(email) or {}
+        if not self._may_renew(actor, scope, email, identity):
+            # One answer for every reason, so it tells nothing about the account.
+            raise Denied(403, "cannot_renew",
+                         "You can't make a new sign-in link for this person. Ask an organization "
+                         "administrator, or whoever invited them.")
+        directory = self.accounts()
+        self._live_account(directory, identity)
+        result = self._directory_call(directory.renew_invitation, identity["owui_id"],
+                                      created_by=actor.subject)
+        self._audit(actor, "account_invitation_renewed", subject=email, hub=ORG)
+        return result
 
     def _account_gone(self, account_id: str) -> bool:
         """Whether the directory no longer has this account (default mode)."""
@@ -1158,7 +1200,13 @@ class AccessService:
                 )
             granted[hub] = sorted(by_hub[hub])
         self._teammate_added()
-        return dict(subject=email, name=identity.get("display") or None, grants=granted)
+        out = dict(subject=email, name=identity.get("display") or None, grants=granted)
+        try:
+            out["can_renew_invitation"] = self._may_renew(actor, scope, email, identity)
+        except Exception:  # noqa: BLE001 - the access is given; a new link is only an extra
+            log.warning("account grant: whether the invitation is still open could not be read")
+            out["can_renew_invitation"] = False
+        return out
 
     def _teammate_added(self) -> None:
         """Another person now has usable access: the once-per-install

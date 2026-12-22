@@ -600,14 +600,14 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
                 continue
             rows.append(person)
         page = rows[offset : offset + limit]
-        if admin.is_org_admin:
-            _sign_in_facts(page)
+        _sign_in_facts(page, full=admin.is_org_admin)
         return {"people": page, "total": len(rows)}
 
-    def _sign_in_facts(people: list[dict]) -> None:
-        """When each person last signed in, and whether two-step sign-in is
-        on, from their account. Organization administrators only; ``None``
-        where there is no account (local mode, or never signed up)."""
+    def _sign_in_facts(people: list[dict], *, full: bool) -> None:
+        """How each person signs in, from their account; ``None`` where there
+        is no account (local mode, or never signed up). ``full`` (organization
+        administrators only) adds when they last signed in and whether two-step
+        sign-in is on."""
         from .auth import mfa
         from .auth import users as userlib
 
@@ -619,6 +619,11 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
             accounts = {}
         mine = {userlib.normalize_email(p["subject"]): accounts.get(userlib.normalize_email(p["subject"]))
                 for p in people}
+        for person in people:
+            account = mine.get(userlib.normalize_email(person["subject"]))
+            person["sign_in"] = userlib.sign_in_of(account) if account else None
+        if not full:
+            return
         try:
             on = mfa.enrolled_many(hub_dir, [a["id"] for a in mine.values() if a])
         except Exception as exc:  # noqa: BLE001 — two-step state is extra too
@@ -1337,6 +1342,15 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
             payload.password.get_secret_value() if payload.password else None)
         # Default mode without a password: the one-time link, shown once.
         return dict(ok=True, subject=normalize(subject), **(result or {}))
+
+    @router.post("/accounts/{subject}/invitation")
+    @_denied
+    def renew_invitation(subject: str, request: Request, admin=Depends(require_admin)):
+        """A new one-time link for someone invited who never signed in, shown
+        once: organization administrators, or the manager who invited them."""
+        _check_mutation(request, admin)
+        return dict(ok=True, subject=normalize(subject),
+                    **service.renew_invitation(admin.actor(), subject))
 
     @router.post("/accounts/{subject}/sign-in")
     @_denied

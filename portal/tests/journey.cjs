@@ -506,27 +506,66 @@ function step(name) {
     await drawer().waitFor({ state: "hidden" });
     state.mutations.length = 0;
 
-    step("A duplicate email changes nothing and points to editing that user; there is no Grant access button");
+    step("A duplicate email gets the access just reviewed; if that is refused, nothing changed and their editor is the way on");
     state.chatOnly.set("sam.okoro@addusers.local", "Sam Okoro"); // in the chat app, not yet recorded here
-    await addUser();
-    await newAccount({ name: "Sam Okoro", email: "sam.okoro@addusers.local", password: TYPED_PASSWORD });
-    await expand("Restricted tools");
-    await drawer().getByRole("checkbox", { name: /Read ledger/ }).check();
-    await drawer().getByRole("button", { name: "Review changes" }).click();
-    await drawer().getByRole("button", { name: "Create account" }).click();
+    const addSam = async () => {
+      await addUser();
+      await newAccount({ name: "Someone Else", email: "sam.okoro@addusers.local", password: TYPED_PASSWORD });
+      await expand("Restricted tools");
+      await drawer().getByRole("checkbox", { name: /Read ledger/ }).check();
+      await drawer().getByRole("button", { name: "Review changes" }).click();
+      await drawer().getByRole("button", { name: "Create account" }).click();
+    };
+    state.grantFault = "refused";
+    await addSam();
     await drawer().getByText("Nothing was changed", { exact: false }).waitFor();
-    assert.equal(await drawer().getByRole("button", { name: "Grant access instead" }).count(), 0);
+    await drawer().getByText("Access wasn’t granted", { exact: true }).waitFor();
     assert.equal(await page.locator("#one-time-password").count(), 0, "no password is shown for an account made elsewhere");
-    assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts"], "only the refused create; nothing else is written");
-    assert.ok(!state.accountsCreated.includes("sam.okoro@addusers.local"));
+    assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts", "/accounts/grant"]);
     await drawer().getByRole("button", { name: "Edit their access" }).click();
     await page.getByRole("dialog", { name: "Give access" }).waitFor();
     await drawer().getByText("sam.okoro@addusers.local").first().waitFor();
     assert.equal(await drawer().getByText("Not signed up yet").count(), 0, "no account state is guessed");
     assert.equal(await drawer().getByRole("checkbox", { name: /Read ledger/ }).isChecked(), true, "the choices made are kept");
-    assert.equal(state.mutations.length, 1, "switching to their editor writes nothing");
+    assert.equal(state.mutations.length, 2, "switching to their editor writes nothing");
     await drawer().getByRole("button", { name: "Cancel" }).click();
     await answer("Discard");
+    await drawer().waitFor({ state: "hidden" });
+    // A lost answer is never called "nothing changed".
+    state.grantFault = "lost";
+    await addSam();
+    await drawer().getByText("Check their access before trying again", { exact: false }).waitFor();
+    assert.equal(await drawer().getByText("Nothing was changed", { exact: false }).count(), 0);
+    await drawer().getByRole("button", { name: "Cancel" }).click();
+    await drawer().waitFor({ state: "hidden" });
+    // The usual case: one Add gives the access and leaves the account alone.
+    state.mutations.length = 0;
+    await addSam();
+    await drawer().getByText("Sam Okoro already had an account and now has access").waitFor();
+    await drawer().getByText("They sign in as they did before.", { exact: false }).waitFor();
+    assert.equal(await page.locator("#one-time-password").count(), 0, "the password typed was not used, so it isn't shown");
+    assert.equal(await drawer().getByRole("button", { name: "Make a new sign-in link" }).count(), 0, "not an unused invitation");
+    assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts", "/accounts/grant"]);
+    assert.ok(!state.accountsCreated.includes("sam.okoro@addusers.local"), "no second account");
+    await drawer().getByRole("button", { name: "Done" }).click();
+    await drawer().waitFor({ state: "hidden" });
+    await rows().filter({ hasText: "Sam Okoro" }).getByText("Read ledger").waitFor();
+    state.mutations.length = 0;
+
+    step("Someone invited who never signed in can get a new link, only when asked for");
+    state.identities["ines.costa@addusers.local"] = { display: "Ines Costa", owui_id: "u_ines", pending: 0 };
+    state.invited.set("ines.costa@addusers.local", "fin.admin@example.org");
+    await addUser();
+    await newAccount({ name: "Ines", email: "ines.costa@addusers.local", password: TYPED_PASSWORD });
+    await drawer().getByRole("button", { name: "Review changes" }).click();
+    await drawer().getByRole("button", { name: "Create account" }).click();
+    await drawer().getByText("They haven’t signed in yet.", { exact: false }).waitFor();
+    assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts", "/accounts/grant"], "the link they have still works");
+    await drawer().getByRole("button", { name: "Make a new sign-in link" }).click();
+    assert.match(await page.locator("#one-time-link").inputValue(), /\/auth\/set-password\?token=fixture-link$/);
+    assert.equal(state.mutations.length, 3);
+    await page.screenshot({ path: path.join(shots, "hubzoid-portal-add-user-new-link.png"), fullPage: true });
+    await drawer().getByRole("button", { name: "Done" }).click();
     await drawer().waitFor({ state: "hidden" });
     state.mutations.length = 0;
 
@@ -560,16 +599,15 @@ function step(name) {
     await drawer().getByRole("button", { name: "Create account" }).click();
     await drawer().getByText("Couldn’t confirm whether the account was created").waitFor();
     await drawer().getByRole("button", { name: "Try again" }).click();
-    await drawer().getByText("Nothing was changed", { exact: false }).waitFor();
+    await drawer().getByText("Ada Chen already had an account and now has access").waitFor();
     await drawer().getByText("It may be the account your earlier attempt created", { exact: false }).waitFor();
+    assert.equal(await drawer().getByText("They sign in as they did before", { exact: false }).count(), 0, "it may be new");
     assert.equal(await page.locator("#one-time-password").inputValue(), TYPED_PASSWORD);
     assert.equal(state.accountsCreated.filter((e) => e === "ada.chen@addusers.local").length, 1, "created once");
-    assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts", "/accounts"]);
-    await drawer().getByRole("button", { name: "Edit their access" }).click();
-    await drawer().getByRole("button", { name: "Review changes" }).click();
-    await drawer().getByRole("button", { name: "Save change" }).click();
-    await saved();
-    assert.equal(lastMutation().endpoint, "/access/apply", "access goes to the existing account through the editor");
+    assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts", "/accounts", "/accounts/grant"]);
+    await drawer().getByRole("button", { name: "Done" }).click();
+    await drawer().waitFor({ state: "hidden" });
+    await rows().filter({ hasText: "Ada Chen" }).waitFor();
     state.mutations.length = 0;
 
     step("Google sign-in only appears when the chat app can attach it, and sets no password anyone knows");
@@ -1148,9 +1186,10 @@ function step(name) {
 
     // ---- activity -----------------------------------------------------------------------
     step("Activity reads as sentences with names, capabilities and agents; filters work");
-    await go("/agents/finance/activity");
+    // One person's changes: the unfiltered page holds only the newest 20.
+    await go(`/activity?agent=finance&person=${encodeURIComponent(PRIYA)}`);
     await page.getByText("allowed").first().waitFor();
-    const change = rows().filter({ hasText: "Aisha Rahman" }).filter({ hasText: "Read ledger" }).first();
+    const change = rows().filter({ hasText: "Aisha Rahman" }).filter({ hasText: "Read ledger" }).filter({ hasText: "Priya Natarajan" }).first();
     await change.getByText("Priya Natarajan").waitFor();
     // The agent's activity is the shared page filtered to it, so the agent shows in the sentence and its column.
     await change.getByText("Finance Assistant").first().waitFor();
@@ -1158,6 +1197,8 @@ function step(name) {
     await change.getByText("allowed", { exact: true }).waitFor();
     // The saves made earlier in this run are recorded with the viewer as actor.
     await rows().filter({ hasText: "Sam Whitfield" }).filter({ hasText: "Run payroll" }).first().waitFor();
+    await go("/agents/finance/activity");
+    await page.getByText("allowed").first().waitFor();
     await page.getByRole("combobox", { name: "Action" }).click();
     await page.locator(".ant-select-item-option").filter({ hasText: "Started a workflow" }).click();
     await page.waitForFunction(() => {
@@ -1596,7 +1637,7 @@ function step(name) {
     await drawer().waitFor({ state: "hidden" });
     state.mutations.length = 0;
 
-    step("On People, a duplicate changes nothing and offers Give access in the agent chosen, never People");
+    step("On People, a duplicate gets the access chosen, and an agent administrator can open their profile");
     state.chatOnly.set("ravi.menon@example.org", "Ravi Menon"); // already in the chat app
     await page.getByRole("button", { name: "Add user" }).click();
     await drawer().getByRole("textbox", { name: "Email address" }).fill("ravi.menon@example.org");
@@ -1606,25 +1647,45 @@ function step(name) {
     await drawer().getByRole("checkbox", { name: /Use this agent/ }).check();
     await drawer().getByRole("button", { name: "Review" }).click();
     await drawer().getByRole("button", { name: "Create account" }).click();
-    await drawer().getByText("ravi.menon@example.org already has an account").waitFor();
-    await drawer().getByText("Nothing was changed.", { exact: true }).waitFor();
-    assert.equal(await drawer().getByRole("button", { name: "Grant access instead" }).count(), 0);
-    assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts"], "nothing but the refused create");
+    await drawer().getByText("Ravi Menon already had an account and now has access").waitFor();
+    await drawer().getByText("Access: Finance Assistant.", { exact: false }).waitFor();
+    assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts", "/accounts/grant"]);
+    assert.deepEqual(state.mutations[1].grants, [{ hub: "finance", permission: USE_HUB_PERM }], "exactly the access reviewed");
     assert.ok(!state.accountsCreated.includes("ravi.menon@example.org"));
-    // People lists only people in their agents, so nothing points there.
-    assert.equal(await drawer().getByRole("link", { name: "View user" }).count(), 0);
-    assert.equal(await drawer().getByRole("link", { name: "Edit this user" }).count(), 0);
-    await drawer().getByRole("link", { name: "Give access in Finance Assistant" }).click();
-    assert.equal(await hash(), "#/agents/finance/access?edit=ravi.menon%40example.org");
-    await page.getByRole("dialog", { name: "Give access" }).waitFor();
-    await drawer().getByText("ravi.menon@example.org").first().waitFor();
-    assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts"], "opening Give access writes nothing");
-    // …and they can finish there: the access is given in their agent.
-    await drawer().getByRole("checkbox", { name: /Use this agent/ }).check();
-    await drawer().getByRole("button", { name: "Review changes" }).click();
-    await drawer().getByRole("button", { name: /^Save/ }).click();
+    // They now hold access in the manager's agent, so the profile opens.
+    await drawer().getByRole("link", { name: "View profile" }).click();
+    assert.equal(await hash(), "#/people/ravi.menon%40example.org");
+    await drawer().getByText("Access by agent").waitFor();
+    // And so does the profile link in the agent's own access list.
+    await go("/agents/finance/access");
+    await page.getByRole("button", { name: "Edit access for Ravi Menon" }).click();
+    assert.equal(await drawer().getByRole("link", { name: "View profile" }).getAttribute("href"), "#/people/ravi.menon%40example.org");
+    await drawer().getByRole("button", { name: "Cancel" }).click();
     await drawer().waitFor({ state: "hidden" });
-    assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts", "/access/apply"]);
+    state.mutations.length = 0;
+
+    step("Access saved in one agent but not another says which, and offers only the rest");
+    state.role = "org";
+    await page.reload();
+    await go("/people");
+    state.chatOnly.set("ola.berg@example.org", "Ola Berg");
+    state.grantFault = "partial";
+    await page.getByRole("button", { name: "Add user" }).click();
+    await drawer().getByRole("textbox", { name: "Email address" }).fill("ola.berg@example.org");
+    await drawer().getByRole("textbox", { name: "Name" }).fill("Ola");
+    await page.locator("#account-password").fill(TYPED_PASSWORD);
+    for (const agent of ["Finance Assistant", "Support Assistant"]) {
+      await expand(agent);
+      await (await controlled(group(agent))).getByRole("checkbox", { name: /Use this agent/ }).check();
+    }
+    await drawer().getByRole("button", { name: "Review" }).click();
+    await drawer().getByRole("button", { name: "Create account" }).click();
+    await drawer().getByText("Access wasn’t granted everywhere").waitFor();
+    assert.equal(await drawer().getByText("Nothing was changed", { exact: false }).count(), 0);
+    assert.equal(await drawer().getByRole("link", { name: "Give access in Finance Assistant" }).count(), 0, "already given");
+    await drawer().getByRole("link", { name: "Give access in Support Assistant" }).waitFor();
+    await drawer().getByRole("button", { name: "Cancel" }).click();
+    await drawer().waitFor({ state: "hidden" });
     state.mutations.length = 0;
 
     step("As an administrator, a duplicate names the person, says why and opens their details");

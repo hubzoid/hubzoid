@@ -188,7 +188,7 @@ echo a value.
 
 | Status and code | Meaning |
 |---|---|
-| 409 `account_exists` | The email already has an account. Nothing was created or changed. The body carries `subject`; edit that user's access instead. |
+| 409 `account_exists` | The email already has an account. Nothing was created or changed. The body carries `subject`. Settings then gives the reviewed access with `POST /accounts/grant`. |
 | 409 `pending` | The email signed up and is awaiting approval. Nothing was created. The body carries `subject`. An organization administrator approves the account (`POST /accounts/{subject}/approve`), then gives access with `POST /accounts/grant`. |
 | 409 `account_replaced` | The email belonged to a deleted account. Only an organization administrator can re-create it. |
 | 409 `blocked` | The email is blocked. Nothing was created. |
@@ -203,10 +203,25 @@ account is found by email.
 ### `POST /portal/api/accounts/grant`
 
 `{email, grants}` gives access to an existing account: Add user's **Try again**
-after a `partial` create, and API callers. It returns 404 `no_account` when the
+after a `partial` create, an Add user whose email already has an account, and
+API callers. It returns 404 `no_account` when the
 email has no account, and never creates an account or an email-only grant.
-There is no account search endpoint: Add user only creates new users, and
-existing users' access is changed with `POST /access/apply`.
+There is no account search endpoint for people who manage only some agents.
+
+The result carries `can_renew_invitation`: true when nobody has used the
+account yet and the caller may make it a new link. When a later agent fails,
+the refusal is `partial_access`, with `granted` and `failed`.
+
+### `POST /portal/api/accounts/{subject}/invitation`
+
+Body `{}`. A new one-time link (`{ok, subject, link, expires_at}`) for an
+account nobody has used: active, role `user`, no password, no sign-in, no
+linked provider and no used link. The earlier link stops working.
+Organization administrators may call it, and so may the manager who made the
+latest link while the account holds access in an agent they manage and nothing
+beyond what they could give. Everyone else, and every other account, gets the
+same 403 `cannot_renew`, so the answer tells nothing about the account. 409
+`account_used` when the person signs in at the same moment.
 
 ### Account actions (organization administrators)
 

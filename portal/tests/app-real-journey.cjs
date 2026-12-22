@@ -1291,6 +1291,81 @@ journey("people", "Console People: Add user with a one-time link, access, Reset 
 });
 
 
+journey("manager", "An agent manager adds people: a new account, an unused invitation and an account in use", async (ctx) => {
+  const mira = { email: "mira@example.com", name: "Mira Rao", password: dummyPassword("mira") };
+  const theo = { email: "theo@example.com", name: "Theo Lind", password: dummyPassword("theo") };
+  const uma = { email: "uma@example.com", name: "Uma Reyes", password: dummyPassword("uma") };
+  const setup = await ctx.admin();
+  const hub = (await (await setup.get("/portal/api/hubs")).json()).hubs[0].key;
+  await createMember(ctx, mira, [{ hub, permission: "use_hub" }, { hub, permission: "manage_access" }]);
+  await createMember(ctx, uma, []); // has used their account; no access here yet
+
+  const manager = await ctx.signedIn(mira);
+  ctx.setDiagnostic(manager.page);
+  const page = manager.page;
+  const drawer = () => page.locator(".ant-drawer-section[role=dialog]");
+  const add = async (who) => {
+    await page.getByRole("button", { name: "Add user" }).click();
+    await drawer().getByLabel("Name").fill(who.name);
+    await drawer().getByLabel("Email address").fill(who.email);
+    await drawer().getByRole("button", { name: AGENT_NAME }).first().click();
+    await drawer().getByRole("checkbox", { name: /Use this agent/ }).check();
+    await drawer().getByRole("button", { name: "Review" }).click();
+    await drawer().getByRole("button", { name: "Create account" }).click();
+  };
+
+  step("An agent manager finds People in Settings and adds a new person");
+  await page.goto(`${ctx.BASE}/settings`);
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "People", exact: true }).click();
+  await add(theo);
+  const first = await drawer().locator("#one-time-link").inputValue();
+  await drawer().getByRole("button", { name: "Done" }).click();
+  await drawer().waitFor({ state: "hidden" });
+
+  step("Adding them again before they sign in offers a new link, which replaces the first");
+  await add(theo);
+  await drawer().getByText("Theo Lind already had an account and now has access").waitFor();
+  await ctx.shot(page, "45-add-invited-again");
+  await drawer().getByRole("button", { name: "Make a new sign-in link" }).click();
+  const second = await drawer().locator("#one-time-link").inputValue();
+  assert.notEqual(second, first);
+  await ctx.shot(page, "46-new-sign-in-link");
+  await drawer().getByRole("button", { name: "Done" }).click();
+  await drawer().waitFor({ state: "hidden" });
+  const invited = await ctx.open();
+  await invited.page.goto(first);
+  await invited.page.getByRole("heading", { name: "This link can't be used" }).waitFor();
+  await invited.page.getByText("Ask the person who sent it to you for a new one", { exact: false }).waitFor();
+  await invited.page.goto(second);
+  await invited.page.getByLabel("New password").fill(theo.password);
+  await invited.page.getByLabel("Confirm password").fill(theo.password);
+  await invited.page.getByRole("button", { name: "Save password and sign in" }).click();
+  await invited.page.waitForURL(`${ctx.BASE}/`);
+  await invited.page.getByRole("heading", { name: "What would you like to work on?" }).waitFor();
+
+  step("Someone who uses their account gets the access, stays signed in, and gets no new link");
+  const working = await ctx.signedIn(uma);
+  assert.equal((await ctx.apiGet(working.context, "/api/agents")).json.agents.length, 0);
+  await add(uma);
+  await drawer().getByText("They sign in as they did before.", { exact: false }).waitFor();
+  assert.equal(await drawer().getByRole("button", { name: "Make a new sign-in link" }).count(), 0);
+  await ctx.shot(page, "47-add-existing-account");
+  assert.equal((await ctx.apiGet(working.context, "/api/agents")).json.agents.length, 1, "the same session has the access");
+
+  step("The manager opens their profile, and sees how they sign in");
+  await drawer().getByRole("link", { name: "View profile" }).click();
+  await drawer().getByText("Signs in with").waitFor();
+  await drawer().getByText("A password", { exact: true }).waitFor();
+  assert.equal(await drawer().getByRole("button", { name: "Reset password" }).count(), 0, "administrators only");
+  await ctx.shot(page, "48-manager-person");
+  await page.goto(`${ctx.BASE}/settings#/agents/${encodeURIComponent(hub)}/access`);
+  await page.getByRole("button", { name: "Edit access for Uma Reyes" }).click();
+  await drawer().getByRole("link", { name: "View profile" }).waitFor();
+  await working.context.close();
+  await invited.context.close();
+  await manager.context.close();
+});
+
 journey("console", "Settings: team sections for administrators only; the old Console address leads there", async (ctx) => {
   step("A member's Settings has no team sections, and /portal/ shows only their own");
   const sam = await ctx.signedIn(SAM);

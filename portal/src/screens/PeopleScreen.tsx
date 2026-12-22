@@ -354,6 +354,8 @@ type AccountInfo = {
   administrator?: string;
 };
 
+const SIGN_IN_WORDS = { password: "A password", google: "Google or single sign-on", directory: "Your company directory" };
+
 const MISMATCH: Record<string, string> = {
   console_only: "Their administrator role is only partly set. Choose a role to fix it.",
   chat_only: "Their administrator role is only partly set. Choose a role to fix it.",
@@ -839,6 +841,10 @@ function PersonDrawer({
               items={[
                 { key: "role", label: "Role", children: roleControl() },
                 { key: "status", label: "Status", children: <AccountTag status={person.status} /> },
+                // Administrators have the Sign-in section below, with its actions.
+                ...(!manageAccount && person.sign_in
+                  ? [{ key: "sign_in", label: "Signs in with", children: SIGN_IN_WORDS[person.sign_in] }]
+                  : []),
                 ...(person.two_step != null
                   ? [{ key: "two_step", label: "Two-step", children: person.two_step
                       ? <StatusDot color="green" label="On" /> : <StatusDot color="gold" label="Off" /> }]

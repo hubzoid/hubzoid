@@ -201,7 +201,8 @@ export default function SignInPage({ redirect, error, step }: { redirect: string
       setMessage({ tone: "success", text: t.auth.signupPending });
     } catch (err) {
       const tone = err instanceof ApiError && err.code === "pending" ? "warning" : "error";
-      setMessage({ tone, text: authErrorText(err) });
+      const wrong = mode === "signin" && err instanceof ApiError && err.status === 401 && providers.length > 0;
+      setMessage({ tone, text: wrong ? t.auth.codes.invalid_credentials_providers : authErrorText(err) });
     } finally {
       setBusy(false);
     }

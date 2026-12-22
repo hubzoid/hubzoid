@@ -111,6 +111,11 @@ function createFixture() {
     // One-shot faults for POST /accounts: "partial" (created, access not
     // saved) or "lost" (created, but the answer never arrived).
     accountFault: null,
+    // One-shot faults for POST /accounts/grant: "refused", "lost" (saved, but
+    // the answer never arrived) or "partial" (the first agent only).
+    grantFault: null,
+    // Invitations nobody has used yet: email -> who made the latest link.
+    invited: new Map(),
     revision: 0, // policy revision; every grant/revoke/block bumps it
     grants: [
       ["admin@example.org", ORG, MANAGE_ACCESS],
@@ -456,6 +461,14 @@ function createFixture() {
         return { ok: true };
       }
     }
+    // A new one-time link for an invitation nobody has used.
+    const invitation = endpoint.match(/^\/accounts\/([^/]+)\/invitation$/);
+    if (invitation && method === "POST") {
+      const email = decodeURIComponent(invitation[1]);
+      if (!state.invited.has(email) || !(a.org || state.invited.get(email) === a.subject))
+        throw error(403, "You can't make a new sign-in link for this person. Ask an organization administrator, or whoever invited them.", "cannot_renew");
+      return { ok: true, subject: email, link: "/auth/set-password?token=fixture-link", expires_at: Math.floor(Date.now() / 1000) + 72 * 3600 };
+    }
     const budgets = endpoint.match(/^\/hubs\/([^/]+)\/budgets$/);
     if (budgets && method === "GET") {
       requireHub(a, budgets[1]);
@@ -556,12 +569,19 @@ function createFixture() {
         }
         if (state.suspended.has(email)) throw error(409, "This person is blocked, so they can't be given access.", "blocked");
         if (state.unavailable.has(email)) throw error(409, "This account is unavailable in the chat app.", "unavailable");
+        const fault = state.grantFault;
+        state.grantFault = null;
+        if (fault === "refused") throw error(409, "This person's access changed while you were editing. Try again.", "conflict");
         const out = {};
         for (const g of grants) {
+          if (fault === "partial" && Object.keys(out).length && !out[g.hub])
+            throw error(503, `Access was granted in ${Object.keys(out).join(", ")}, but not in ${g.hub}. Access could not be saved.`, "partial_access", { granted: out, failed: [g.hub] });
           gs.grant(email, g.hub, g.permission, a.subject);
           (out[g.hub] ??= []).push(g.permission);
         }
-        return { ok: true, subject: email, name: id.display, grants: out };
+        if (fault === "lost") throw error(503, "Access could not be confirmed.", "unavailable");
+        const renew = state.invited.has(email) && (a.org || state.invited.get(email) === a.subject);
+        return { ok: true, subject: email, name: id.display, grants: out, can_renew_invitation: renew };
       }
       case "/hubs":
         return { hubs: allowedHubs(a) };

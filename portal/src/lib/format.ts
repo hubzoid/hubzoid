@@ -570,6 +570,12 @@ export function describeAccessChange(row: AuditRow, ctx: ActivityContext): Sente
         parts: [actor(who), text(" reset the password for "), person(subjectName)],
         detail: "Their existing chat sessions were signed out.",
       };
+    case "account_invitation_renewed":
+      return {
+        tone: "neutral",
+        parts: [actor(who), text(" made a new sign-in link for "), person(subjectName)],
+        detail: "They hadn’t signed in yet. The earlier link stopped working.",
+      };
     case "account_role":
       // The new chat-app role is kept in the permission column.
       return {

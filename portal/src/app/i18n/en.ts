@@ -102,6 +102,9 @@ export const en = {
     passwordTooShort: "Use at least 8 characters for your password.",
     codes: {
       invalid_credentials: "That email and password don't match. Check them and try again.",
+      // Said to everyone when a provider is offered, so it never tells whether an email has an account.
+      invalid_credentials_providers:
+        "That email and password don't match. Check them and try again. If you don't use a password here, choose one of the buttons below.",
       pending:
         "Your account is waiting for an administrator to approve it. You can sign in once it's approved.",
       suspended: "Your account is blocked. Ask an administrator.",
@@ -148,7 +151,7 @@ export const en = {
     } as Record<string, string>,
     oauthFallback: "Sign-in didn't complete. Try again, or use another way to sign in.",
     forgot: "Forgot password?",
-    forgotHelp: "Ask your administrator to send you a link to set a new password.",
+    forgotHelp: "Ask an administrator to send you a link to set a new password.",
     codeTitle: "Enter your code",
     codeSubtitle: (email: string) => `Open your authenticator app and enter the 6-digit code for ${email}.`,
     code: "6-digit code",
@@ -346,7 +349,7 @@ export const en = {
     mismatch: "The two passwords don't match.",
     invalidTitle: "This link can't be used",
     invalid:
-      "This link has expired or was already used. Ask your administrator for a new one, or sign in if you already set a password.",
+      "This link has expired or was already used. Ask the person who sent it to you for a new one, or sign in if you already set a password.",
     missingToken: "This page needs the link from your invitation or reset email.",
     toSignIn: "Go to sign in",
   },

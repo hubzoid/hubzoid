@@ -66,11 +66,11 @@ import {
   LegacyServiceTag,
 } from "./AccessParts";
 import { editDraft, loadAccessRow } from "./load";
-import { NewUserSignIn, OneTimePassword, SignInDetails } from "../people/AccountDrawer";
-import { asApiError, emailProblem, googleDomainProblem, partialDetail } from "../people/accountRules";
+import { AccessGiven, AttemptPassword, NewUserSignIn, SignInDetails } from "../people/AccountDrawer";
+import { asApiError, emailProblem, googleDomainProblem, partialDetail, unchangedText } from "../people/accountRules";
 import { passwordProblem } from "../people/password";
 
-const { Text, Title, Paragraph } = Typography;
+const { Text, Title } = Typography;
 
 /** Groups that are always open: entry ("Use this agent") and removable leftovers. */
 const ALWAYS_OPEN = new Set(["hub", "obsolete"]);
@@ -81,6 +81,7 @@ const ALWAYS_OPEN = new Set(["hub", "obsolete"]);
  *  as exactly that, and every retry reuses the account. */
 type Outcome =
   | { type: "created"; created: AccountCreatedWithLink }
+  | { type: "granted"; granted: AccountGranted }
   | { type: "exists" | "pending" | "partial" | "uncertain" | "failed"; error: ApiError };
 
 
@@ -208,11 +209,13 @@ export function AccessDrawer({
   const { modal } = App.useApp();
   // Where a person's profile opens: their page in People (organization
   // administrators, sign-in on), or your own Account when it is you (on a
-  // laptop that is the local owner). Anyone else has no page to open.
+  // laptop that is the local owner). Someone who manages this agent opens the
+  // people who hold access here themselves, the ones People lists for them.
   const local = useContext(AppContext)?.isLocal ?? false;
-  const profileOf = (subject: string) =>
-    me?.org_admin && !local ? personHref(subject)
-      : me && normalizeSubject(subject) === normalizeSubject(me.subject) ? href("/me/profile") : undefined;
+  const profileOf = (row: AccessRow) =>
+    me?.org_admin && !local ? personHref(row.subject)
+      : me && normalizeSubject(row.subject) === normalizeSubject(me.subject) ? href("/me/profile")
+        : me && !local && row.perms.length ? personHref(row.subject) : undefined;
   const [touched, setTouched] = useState(false);
   const [checking, setChecking] = useState(false);
   // Open groups and pre-review problems belong to one drawer session: they
@@ -401,6 +404,11 @@ export function AccessDrawer({
       onSaved(`${outcome.created.name} was added`);
       return;
     }
+    if (outcome?.type === "granted") {
+      finish();
+      onSaved(`Access given to ${outcome.granted.name || subject}`);
+      return;
+    }
     if (!dirty) {
       finish();
       return;
@@ -491,6 +499,20 @@ export function AccessDrawer({
       setOutcome({ type: "created", created });
     } catch (e) {
       const error = asApiError(e);
+      // They already have an account: give it the access just reviewed. Their
+      // account and how they sign in stay as they are.
+      const grants = accountGrants(d);
+      if (error.code === "account_exists" && grants.length) {
+        try {
+          const granted = await request<AccountGranted>("/accounts/grant", { email: subject, grants });
+          setOutcome({ type: "granted", granted });
+          setDraft({ ...d, step: "review" });
+          onReload();
+          return;
+        } catch (e2) {
+          setRetryError(asApiError(e2));
+        }
+      }
       const type =
         error.code === "account_exists"
           ? "exists"
@@ -607,6 +629,7 @@ export function AccessDrawer({
   const name = draft ? personName(subject || draft.subject, draft.row.display) : "";
   const outcomeTitle: Record<Outcome["type"], string> = {
     created: "User added",
+    granted: "Access given",
     exists: "This user already exists",
     pending: "Awaiting approval",
     partial: "Account created, access not granted",
@@ -642,7 +665,7 @@ export function AccessDrawer({
     if (!draft) return null;
     if (outcome) {
       const saving = draft.step === "saving";
-      if (outcome.type === "created")
+      if (outcome.type === "created" || outcome.type === "granted")
         return (
           <Space className="drawer-actions">
             <Button type="primary" onClick={close}>
@@ -939,7 +962,7 @@ export function AccessDrawer({
                 </>
               ) : (
                 <>
-                  <Identity row={draft.row} name={name} profile={profileOf(draft.row.subject)} />
+                  <Identity row={draft.row} name={name} profile={profileOf(draft.row)} />
                   {!draft.row.perms.length && !draft.row.inherited.length && !access.public && (
                     <Text type="secondary">No access to {hub.name} yet. Choose what they can do.</Text>
                   )}
@@ -1270,7 +1293,7 @@ function ReviewList({
           description={
             keepsAccess
               ? "Access held through organization administrator rights or “Everyone signed in” still applies."
-              : undefined
+              : "Their account stays, so you can add them again later."
           }
         />
       )}
@@ -1341,6 +1364,15 @@ function NewAccountOutcome({
       </>
     );
   }
+  if (outcome.type === "granted")
+    return (
+      <AccessGiven
+        granted={outcome.granted}
+        access={`Access to ${hubName}: ${Object.values(outcome.granted.grants).flat().map((p) => capabilityLabel(p, catalog)).join(", ")}.`}
+        attempt={afterUncertain && signIn === "password" ? (links ? "" : password) : undefined}
+        onOpen={onDone}
+      />
+    );
   if (outcome.type === "exists")
     return (
       <>
@@ -1348,16 +1380,9 @@ function NewAccountOutcome({
           type="info"
           showIcon
           title={`${email} already has an account`}
-          description={`Nothing was changed. Edit their access to ${hubName} instead.`}
+          description={`${unchangedText(retryError)} You can edit their access to ${hubName}.`}
         />
-        {afterUncertain && signIn === "password" && !links && (
-          <>
-            <Paragraph style={{ margin: 0 }}>
-              It may be the account your earlier attempt created. If so, it signs in with the password you set:
-            </Paragraph>
-            <OneTimePassword password={password} />
-          </>
-        )}
+        {afterUncertain && signIn === "password" && !links && <AttemptPassword password={password} />}
         {retry}
       </>
     );
@@ -1480,7 +1505,7 @@ function PickPerson({
         </div>
         <Text type="secondary" className="field-help">
           {canCreate
-            ? "A new email creates their account. People who have one appear as you type."
+            ? "Type their full email. If they already have an account, it gets the access."
             : "People who have an account appear as you type."}
         </Text>
       </div>

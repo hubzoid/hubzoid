@@ -123,6 +123,9 @@ person sets a password and is signed in.
 
 - A link lasts 72 hours (`HUBZOID_LINK_HOURS`) and works once.
 - A newer link for the same person, or any password change, cancels it.
+- If it expires unused, add the person again with the same email and choose
+  **Make a new sign-in link**
+  ([access management](access-management.md#add-a-user-implemented)).
 - Using it ends the person's other sessions.
 - Only a SHA-256 digest of the token is stored.
 - Settings builds the link on `HUBZOID_PUBLIC_URL` when it is set, else on

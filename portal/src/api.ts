@@ -258,6 +258,8 @@ export type Person = {
    *  and whether two-step sign-in is on; null without an account. */
   last_sign_in?: number | null;
   two_step?: boolean | null;
+  /** How they sign in; null without an account. */
+  sign_in?: SignIn | null;
 };
 
 // The /people/block response carries the resulting state and a plain-language
@@ -456,6 +458,9 @@ export type AccountGranted = {
   subject: string;
   name: string | null;
   grants: Record<string, string[]>;
+  /** They were invited and never signed in, and this viewer may make them a
+   *  new one-time link (`POST /accounts/{subject}/invitation`). */
+  can_renew_invitation?: boolean;
 };
 
 export async function request<T>(
