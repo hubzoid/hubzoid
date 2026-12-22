@@ -5,8 +5,11 @@ import { errorText, useData } from "../hooks/useData";
 import { href, hrefWith, personHref } from "../hooks/useRoute";
 import { LoadState, PageHeader } from "../components/common";
 import { capabilityLabel, formatTime, humanize, relativeTime } from "../lib/format";
-import { OneTimePassword, PasswordField } from "./people/AccountDrawer";
+import { OneTimePassword, PasswordField, SignInDetails } from "./people/AccountDrawer";
 import { passwordProblem } from "./people/password";
+
+/** The one-time link a confirmed account came with, when it has no password. */
+type SignInLink = { link?: string | null; expires_at?: number; link_error?: string };
 
 const { Text, Paragraph } = Typography;
 
@@ -34,6 +37,9 @@ export function ConfirmScreen({ id, hubs, me }: { id: string; hubs: Hub[]; me: M
   const [error, setError] = useState<ApiError | null>(null);
   const [done, setDone] = useState<"confirmed" | "rejected" | null>(null);
   const [shownPassword, setShownPassword] = useState("");
+  const [made, setMade] = useState<SignInLink>({});
+  // Google sign-in was turned on after this page was opened.
+  const [nowGoogle, setNowGoogle] = useState(false);
 
   const cr = data.data;
   if (!cr)
@@ -55,10 +61,13 @@ export function ConfirmScreen({ id, hubs, me }: { id: string; hubs: Hub[]; me: M
   const plan = cr.plan;
   const account = plan.kind === "account";
   // Everyone here signs in with Google: there is no password to set.
-  const google = me.sign_in?.method === "google" && newUserUsesGoogle(me.sign_in, "google");
+  const google = nowGoogle || (me.sign_in?.method === "google" && newUserUsesGoogle(me.sign_in, "google"));
   const setsPassword = account && !google;
   const hubName = cr.hub_name || hubs.find((h) => h.key === cr.hub)?.name || cr.hub;
   const label = (p: string) => capabilityLabel(p, cr.labels);
+  // The answer decides, not the setting this page was opened with: a link means
+  // Google sign-in was turned off meanwhile and they set a password instead.
+  const hasLink = made.link !== undefined || !!made.link_error;
   const person = plan.kind === "account" ? plan.email : plan.subject;
   const status = done ?? cr.status;
   const pending = status === "pending";
@@ -72,14 +81,20 @@ export function ConfirmScreen({ id, hubs, me }: { id: string; hubs: Hub[]; me: M
     setBusy(true);
     setError(null);
     try {
-      await request(`/change-requests/${encodeURIComponent(cr.id)}/confirm`, {
+      const result = await request<SignInLink>(`/change-requests/${encodeURIComponent(cr.id)}/confirm`, {
         plan_hash: cr.plan_hash,
         ...(setsPassword ? { password } : {}),
       });
       if (setsPassword) setShownPassword(password);
+      setMade(result ?? {});
       setPassword("");
       setDone("confirmed");
     } catch (e) {
+      if (setsPassword && e instanceof ApiError && e.code === "google_sign_in") {
+        setPassword("");
+        setNowGoogle(true);
+        return;
+      }
       setError(e instanceof ApiError ? e : new ApiError(errorText(e), 0));
       data.reload();
     } finally {
@@ -124,10 +139,21 @@ export function ConfirmScreen({ id, hubs, me }: { id: string; hubs: Hub[]; me: M
             title={account ? "Account created" : "Access updated"}
             description={
               <>
-                {account ? `${plan.kind === "account" ? plan.name : person} can now sign in${google ? ` with Google as ${person}` : ""}.` : `The change for ${person} is in effect.`}{" "}
+                {account ? (hasLink ? `${plan.kind === "account" ? plan.name : person} needs the link below to sign in.` : `${plan.kind === "account" ? plan.name : person} can now sign in${google ? ` with Google as ${person}` : ""}.`) : `The change for ${person} is in effect.`}{" "}
                 <a href={personHref(person)}>Open their details</a>
               </>
             }
+          />
+        )}
+        {status === "confirmed" && hasLink && (
+          <SignInDetails email={person} password="" signIn="password" link={made.link ?? null} expiresAt={made.expires_at} linkError={made.link_error} />
+        )}
+        {pending && nowGoogle && (
+          <Alert
+            type="info"
+            showIcon
+            title="Not created yet"
+            description="People here sign in with Google now, so this account needs no password. Choose Create account again."
           />
         )}
         {status === "confirmed" && shownPassword && <OneTimePassword password={shownPassword} />}

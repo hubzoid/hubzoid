@@ -1754,12 +1754,14 @@ function step(name) {
       current: [USE_HUB_PERM, "ledger"],
     };
     const confirmCalls = [];
+    let confirmAnswer = null; // set: what the server answers instead
     const changeRoute = async (route) => {
       const u = new URL(route.request().url());
       if (route.request().method() === "GET") return route.fulfill({ json: changeRequest });
       confirmCalls.push({ path: u.pathname, body: route.request().postDataJSON() });
+      if (confirmAnswer?.status) return route.fulfill(confirmAnswer);
       changeRequest.status = u.pathname.endsWith("/confirm") ? "confirmed" : "rejected";
-      return route.fulfill({ json: { id: changeRequest.id, status: changeRequest.status, result: {} } });
+      return route.fulfill(confirmAnswer ?? { json: { id: changeRequest.id, status: changeRequest.status, result: {} } });
     };
     await context.route(`${ORIGIN}/portal/api/change-requests/**`, changeRoute);
     await go(`/confirm/${changeRequest.id}`);
@@ -1788,6 +1790,29 @@ function step(name) {
     await page.getByRole("button", { name: "Create account" }).click();
     await page.getByText("Kai Moreno can now sign in with Google as kai@example.org.", { exact: false }).waitFor();
     assert.deepEqual(confirmCalls[1].body, { plan_hash: "plan-hash-2" });
+
+    step("The confirm page follows the sign-in setting when it changes while the page is open");
+    // Turned off after the page was opened: the account came with a link to share.
+    changeRequest.status = "pending";
+    confirmAnswer = { json: { status: "confirmed", result: {}, link: "/auth/link/late-token", expires_at: now + 3600 } };
+    await page.reload();
+    await page.getByRole("button", { name: "Create account" }).click();
+    await page.getByText("Kai Moreno needs the link below to sign in.", { exact: false }).waitFor();
+    assert.match(await page.locator("#one-time-link").inputValue(), /late-token$/);
+    assert.equal(await page.getByText("can now sign in with Google", { exact: false }).count(), 0);
+    // Turned on after the page was opened: refused, and the page moves to Google.
+    changeRequest.status = "pending";
+    state.signIn = { password: true, google: true };
+    confirmAnswer = { status: 409, json: { code: "google_sign_in", detail: "People here sign in with Google." } };
+    await page.reload();
+    await page.locator("#confirm-password").fill("a long enough password");
+    await page.getByRole("button", { name: "Create account" }).click();
+    await page.getByText("so this account needs no password", { exact: false }).waitFor();
+    assert.equal(await page.locator("#confirm-password").count(), 0);
+    confirmAnswer = null;
+    await page.getByRole("button", { name: "Create account" }).click();
+    await page.getByText("Kai Moreno can now sign in with Google as kai@example.org.", { exact: false }).waitFor();
+    assert.deepEqual(confirmCalls.at(-1).body, { plan_hash: "plan-hash-2" });
     state.signIn = { password: true, google: false };
     await context.unroute(`${ORIGIN}/portal/api/change-requests/**`, changeRoute);
     state.mutations.length = 0;

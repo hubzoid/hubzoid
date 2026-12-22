@@ -266,6 +266,12 @@ def test_an_account_proposed_in_chat_is_confirmed_without_a_password(org):
     done = svc.confirm(boss, asked["id"], plan_hash=plan_hash)
     assert done["status"] == "confirmed" and "link" not in done
     assert not users.store(org).find_by_email("kai@example.com")["password_enabled"]
+    # Turned off while the page was open: the answer carries a link to share.
+    asked = svc.propose(boss, {"kind": "account", "email": "lee@example.com", "name": "Lee",
+                               "hub": "sales", "grant": ["use_hub"]})
+    auth_settings.set_sign_in_method(org, "any", actor="test")
+    plan_hash = svc.get_request(boss, asked["id"])["plan_hash"]
+    assert svc.confirm(boss, asked["id"], plan_hash=plan_hash)["link"]
 
 
 # ---- the switch -------------------------------------------------------------------
