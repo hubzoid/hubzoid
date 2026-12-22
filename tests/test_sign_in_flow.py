@@ -11,7 +11,8 @@ from hubzoid.access import store_for
 from hubzoid.access.service import AccessService, Actor, Denied
 from hubzoid.auth import links, users
 from tests import _dummy
-from tests.test_auth_accounts import ORIGIN, OWNER, hub, owner  # noqa: F401 - fixtures
+from tests.test_auth_accounts import ORIGIN, OWNER, owner  # noqa: F401 - fixture
+from tests.test_auth_accounts import hub as sqlite_hub  # noqa: F401 - fixture
 
 MANAGER, OTHER = "mgr@example.com", "other@example.com"
 
@@ -22,6 +23,14 @@ def who(email: str) -> Actor:
 
 def token(out: dict) -> str:
     return out["link"].split("token=", 1)[1]
+
+
+@pytest.fixture
+def hub(sqlite_hub, request, monkeypatch):  # noqa: F811
+    """A hub on SQLite, or on PostgreSQL where a test asks for it."""
+    if getattr(request, "param", None) == "postgres":
+        monkeypatch.setenv("HUBZOID_OPERATIONAL_DB", request.getfixturevalue("fresh_postgres_url"))
+    return sqlite_hub
 
 
 @pytest.fixture
@@ -166,36 +175,110 @@ def test_an_unrelated_change_while_renewing_is_checked_again(hub, svc, monkeypat
     assert links.inspect(hub, token(svc.renew_invitation(who(MANAGER), "priya@example.com")))["valid"]
 
 
-def test_the_first_link_cannot_be_used_while_it_is_replaced(hub, svc, monkeypatch):  # noqa: F811
-    """Two connections: once the account is found unused, using the first link
-    has to wait for the new link, and then it no longer works."""
+def _start(hub, work):  # noqa: F811
+    """Run `work` on another connection and return (thread, outcome) once it has
+    sent its first write and is waiting for the lock this transaction holds."""
     import threading
 
-    first, outcome = invite(svc), {}
+    from sqlalchemy import event
+
+    from hubzoid.auth.schema import engine_for
+
+    writing, outcome = threading.Event(), {}
+
+    def run():
+        try:
+            outcome["result"] = work()
+        except Exception as exc:  # noqa: BLE001 - each test asserts the kind
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=run, daemon=True)
+
+    def seen(_conn, _cursor, statement, *_rest):
+        writes = statement.lstrip()[:6].upper() in ("UPDATE", "INSERT", "DELETE")
+        if threading.current_thread() is thread and (writes or "FOR UPDATE" in statement):
+            writing.set()
+
+    engines = {engine_for(hub), store_for(hub)._engine}
+    for engine in engines:
+        event.listen(engine, "before_cursor_execute", seen)
+    try:
+        thread.start()
+        assert writing.wait(20), outcome
+        thread.join(0.5)
+        assert thread.is_alive(), f"nothing made it wait: {outcome}"
+    finally:
+        for engine in engines:
+            event.remove(engine, "before_cursor_execute", seen)
+    return thread, outcome
+
+
+both_databases = pytest.mark.parametrize("hub", ["sqlite", "postgres"], indirect=True)
+
+
+@both_databases
+def test_the_first_link_cannot_be_used_while_it_is_replaced(hub, svc, monkeypatch):  # noqa: F811
+    first, waiting = invite(svc), []
     account = users.find_by_email(hub, "priya@example.com")
     real = links._open_invitation
 
-    def use():
-        try:
-            links.consume(hub, token(first), password=_dummy.password("p"))
-            outcome["used"] = True
-        except Exception as exc:  # noqa: BLE001 - the kind is asserted below
-            outcome["used"] = exc
-
     def checked(conn, user_id):
-        answer = real(conn, user_id)
-        outcome["thread"] = threading.Thread(target=use)
-        outcome["thread"].start()
-        outcome["thread"].join(1.5)  # with no lock held it would finish in here
-        return answer
+        waiting.append(_start(hub, lambda: links.consume(hub, token(first), password=_dummy.password("p"))))
+        return real(conn, user_id)
 
     monkeypatch.setattr(links, "_open_invitation", checked)
     second, _ = links.create(hub, account["id"], only_unused=True)
-    outcome["thread"].join(30)
-    assert outcome["used"] is not True
     monkeypatch.setattr(links, "_open_invitation", real)
+    thread, outcome = waiting[0]
+    thread.join(30)
+    assert isinstance(outcome.get("error"), links.LinkInvalid), outcome
     assert links.invitation(hub, account["id"])["open"]  # no password was set
     assert links.inspect(hub, second)["valid"]
+
+
+@both_databases
+def test_a_link_being_used_is_not_replaced(hub, svc, monkeypatch):  # noqa: F811
+    first, waiting, calls = invite(svc), [], []
+    account = users.find_by_email(hub, "priya@example.com")
+    real = links._usable
+
+    def usable(*args):
+        calls.append(1)
+        if len(calls) == 2:  # the check inside the transaction that uses the link
+            waiting.append(_start(hub, lambda: links.create(hub, account["id"], only_unused=True)))
+        return real(*args)
+
+    monkeypatch.setattr(links, "_usable", usable)
+    assert links.consume(hub, token(first), password=_dummy.password("p"))["user_id"] == account["id"]
+    thread, outcome = waiting[0]
+    thread.join(30)
+    assert isinstance(outcome.get("error"), links.AccountUsed), outcome
+
+
+@both_databases
+def test_access_cannot_change_between_the_check_and_the_link(hub, svc, monkeypatch):  # noqa: F811
+    invite(svc)
+    gs, waiting, real = store_for(hub), [], links._latest_by
+
+    def latest(conn, user_id):  # read after the access check, in the same transaction
+        if conn.in_transaction() and not waiting and checking:
+            waiting.append(_start(hub, lambda: gs.grant(
+                "priya@example.com", "sales", "manage_access", actor="test")))
+        return real(conn, user_id)
+
+    checking, create = [], links.create
+
+    def creating(*args, **kwargs):
+        checking.append(True)
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(links, "create", creating)
+    monkeypatch.setattr(links, "_latest_by", latest)
+    made = svc.renew_invitation(who(MANAGER), "priya@example.com")
+    thread, outcome = waiting[0]
+    thread.join(30)
+    assert "error" not in outcome
+    assert links.inspect(hub, token(made))["valid"]  # decided and written before the change
 
 
 def test_the_inviter_can_renew_long_after_the_link_expired(hub, svc):  # noqa: F811

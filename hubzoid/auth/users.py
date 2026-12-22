@@ -54,7 +54,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
 from . import LOCAL_OWNER_EMAIL, passwords
-from .schema import engine_for, identities, links, ready, sessions, users
+from .schema import engine_for, identities, links, lock_account, ready, sessions, users
 
 log = logging.getLogger("hubzoid.auth")
 
@@ -413,6 +413,7 @@ class UserStore:
         user_id = str(user_id)
         now = time.time()
         with self.engine.begin() as conn:
+            lock_account(conn, user_id)
             row = conn.execute(sa.select(users.c.status).where(users.c.id == user_id)).first()
             if row is None or row[0] == DELETED:
                 return False
@@ -443,6 +444,7 @@ class UserStore:
 
         user_id = str(user_id)
         with self.engine.begin() as conn:
+            lock_account(conn, user_id)
             if conn.execute(sa.select(conversations.c.id).where(
                     conversations.c.owner_id == user_id).limit(1)).first():
                 return False

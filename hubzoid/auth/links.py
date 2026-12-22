@@ -22,7 +22,7 @@ from pathlib import Path
 import sqlalchemy as sa
 
 from . import sessions as sessionlib
-from .schema import engine_for, identities, links, sessions, users
+from .schema import engine_for, identities, links, lock_account, sessions, users
 
 PURPOSES = ("set_password", "reset_password")
 PATH = "/auth/set-password"
@@ -110,10 +110,8 @@ def create(hub_dir: Path, user_id: str, *, purpose: str = "set_password",
     with engine_for(Path(hub_dir)).begin() as conn:
         if check is not None:
             check(conn)
-        # Writing the account row, unchanged, before reading it locks it on
-        # PostgreSQL and takes SQLite's write lock (which FOR UPDATE doesn't).
-        # So no other link is issued or used between the checks and the write.
-        conn.execute(users.update().where(users.c.id == str(user_id)).values(id=users.c.id))
+        # No other link is issued or used between the checks and the write.
+        lock_account(conn, user_id)
         row = conn.execute(sa.select(users.c.id, users.c.email)
                            .where(users.c.id == str(user_id))).first()
         if row is None:
@@ -191,6 +189,7 @@ def consume(hub_dir: Path, token: str, *, password: str) -> dict:
     now = time.time()
     digest = sessionlib.digest(token)
     with engine_for(Path(hub_dir)).begin() as conn:
+        lock_account(conn, row._mapping["user_id"])  # as create does, then read again
         row = _row(conn, token)
         if row is None or not _usable(hub_dir, row._mapping, now):
             raise LinkInvalid()
