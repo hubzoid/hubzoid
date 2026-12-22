@@ -60,6 +60,19 @@ def signup_enabled() -> bool:
     return _truthy(os.environ.get("ENABLE_SIGNUP"))
 
 
+def password_login_open(hub_dir: Path) -> bool:
+    """Password sign-in here, unless this organization signs in with Google."""
+    from . import settings as auth_settings
+
+    return password_login_enabled() and not auth_settings.google_sign_in(hub_dir)
+
+
+def signup_open(hub_dir: Path) -> bool:
+    from . import settings as auth_settings
+
+    return signup_enabled() and not auth_settings.google_sign_in(hub_dir)
+
+
 def error(status: int, code: str, message: str, headers: dict | None = None,
           **extra) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message, **extra},
@@ -355,10 +368,13 @@ def build_router(hub_dir: Path) -> APIRouter:
             raise _unavailable()
         from .directory.routes import public_providers
 
+        try:
+            password, signup = password_login_open(hub_dir), signup_open(hub_dir)
+        except SQLAlchemyError:
+            raise _unavailable()
         body = {"authenticated": user is not None, "mode": "accounts",
                 "providers": oidc.public_list() + public_providers(hub_dir),
-                "password": password_login_enabled(),
-                "signup": signup_enabled(), "branding_name": name,
+                "password": password, "signup": signup, "branding_name": name,
                 # Where callbacks go: `hubzoid deploy verify` compares it.
                 "public_origin": _public_origin()}
         if view is not None:
@@ -373,7 +389,11 @@ def build_router(hub_dir: Path) -> APIRouter:
     def login(request: Request, body: Any = Body(None)):
         _same_origin(request)
         require_accounts()
-        if not password_login_enabled():
+        try:
+            allowed = password_login_open(hub_dir)
+        except SQLAlchemyError:
+            raise _unavailable()
+        if not allowed:
             raise error(403, "password_disabled",
                         "Password sign-in is off here. Use another way to sign in.")
         f = _fields(body, email=_EMAIL_MAX, password=_SECRET_MAX)
@@ -444,7 +464,11 @@ def build_router(hub_dir: Path) -> APIRouter:
     def signup(request: Request, body: Any = Body(None)):
         _same_origin(request)
         require_accounts()
-        if not signup_enabled():
+        try:
+            allowed = signup_open(hub_dir)
+        except SQLAlchemyError:
+            raise _unavailable()
+        if not allowed:
             raise error(403, "signup_disabled",
                         "Sign-up is off here. Ask an administrator for an account.")
         f = _fields(body, email=_EMAIL_MAX, name=200, password=_SECRET_MAX)
@@ -487,7 +511,13 @@ def build_router(hub_dir: Path) -> APIRouter:
 
     @router.get("/api/auth/link/{token}")
     def link_info(token: str):
+        from . import settings as auth_settings
+
         try:
+            if auth_settings.google_sign_in(hub_dir):
+                # Said for every link, real or not: it tells nothing about one.
+                return JSONResponse({"valid": False, "purpose": None, "email": None,
+                                     "sign_in": "google"}, headers=_LINK_HEADERS)
             info = links.inspect(hub_dir, token)
         except SQLAlchemyError:
             raise _unavailable()
@@ -497,7 +527,12 @@ def build_router(hub_dir: Path) -> APIRouter:
     def link_use(token: str, request: Request, body: Any = Body(None)):
         _same_origin(request)
         f = _fields(body, password=_SECRET_MAX)
+        from . import settings as auth_settings
+
         try:
+            if auth_settings.google_sign_in(hub_dir):
+                raise error(409, "google_sign_in", "People here sign in with Google. Go to sign-in "
+                                                   "and choose Google.")
             used = links.consume(hub_dir, token, password=f["password"])
         except passwords.PasswordRejected as exc:
             raise error(422, "invalid_password", exc.message)
@@ -966,6 +1001,61 @@ def build_router(hub_dir: Path) -> APIRouter:
             raise error(422, "invalid_policy", str(exc))
         _audit(hub_dir, user.email, "mfa_policy_changed", detail=policy)
         return JSONResponse({"policy": policy}, headers=_NO_STORE)
+
+    def _sign_in_method(user: AuthUser) -> dict:
+        """The setting, and what turning Google on needs or would mean."""
+        from . import settings as auth_settings
+
+        domains = oidc.allowed_domains()
+        st = users.store(hub_dir)
+        affected = [u for u in st.list() if u["status"] in ("active", "pending")
+                    and not u["managed_by"] and not users.is_local_address(u["email"])
+                    and (u["password_enabled"] or u["has_password"])]
+        outside = [u for u in affected if domains is not None
+                   and u["email"].rsplit("@", 1)[-1] not in domains]
+        return {"method": "google" if auth_settings.google_sign_in(hub_dir) else "any",
+                "choices": list(auth_settings.SIGN_IN_METHODS),
+                "google": oidc.provider("google") is not None,
+                "linked": any(i["provider"] == "google" for i in st.identities_for(user.id)),
+                "signed_in_with_google": user.method == "google",
+                "people": len(affected), "outside_domains": len(outside)}
+
+    @router.get("/api/auth/sign-in-method")
+    def get_sign_in_method(request: Request, user: AuthUser = Depends(signed_in)):
+        if user.role != "admin":
+            raise error(403, "forbidden", "Only administrators can see this.")
+        try:
+            return JSONResponse(_sign_in_method(user), headers=_NO_STORE)
+        except SQLAlchemyError:
+            raise _unavailable()
+
+    @router.put("/api/auth/sign-in-method")
+    def put_sign_in_method(request: Request, body: Any = Body(None),
+                           user: AuthUser = Depends(same_site_admin)):
+        """Google for everyone who would use a password, or each their own way.
+        Turning it on needs an administrator signed in with Google right now,
+        so at least one is known to get back in."""
+        from . import settings as auth_settings
+
+        f = _fields(body, method=16)
+        require_accounts()
+        need_recent(request)
+        try:
+            if f["method"] == "google":
+                if oidc.provider("google") is None:
+                    raise error(409, "google_unavailable",
+                                "Google sign-in isn't set up on this server.")
+                if user.method != "google":
+                    raise error(409, "google_first",
+                                "Sign in with Google yourself first, so you can't be locked out.")
+            try:
+                auth_settings.set_sign_in_method(hub_dir, f["method"], actor=user.email)
+            except ValueError as exc:
+                raise error(422, "invalid_method", str(exc))
+            _audit(hub_dir, user.email, "sign_in_method_changed", detail=f["method"])
+            return JSONResponse(_sign_in_method(user), headers=_NO_STORE)
+        except SQLAlchemyError:
+            raise _unavailable()
 
     @router.post("/api/people/{account_id}/reset-mfa")
     def admin_reset_mfa(account_id: str, request: Request, admin: AuthUser = Depends(same_site_admin)):

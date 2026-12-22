@@ -631,6 +631,11 @@ export function describeAccessChange(row: AuditRow, ctx: ActivityContext): Sente
         parts: [actor(who), text(" set two-step sign-in to "),
           text(row.permission === "all" ? "required for everyone" : row.permission === "none" ? "optional" : "required for administrators")],
       };
+    case "sign_in_method_changed":
+      return {
+        tone: "neutral", tag: "Security",
+        parts: [actor(who), text(row.permission === "google" ? " moved everyone to Google sign-in" : " let people sign in each their own way")],
+      };
     case "session_ended":
       return { tone: "neutral", tag: "Signed out", parts: [person(subjectName), text(" signed out a device")] };
     case "sessions_ended":

@@ -106,6 +106,10 @@ through Google, and Settings does not reset it. Adding a user never changes
 sign-in policy: merging, sign-up and domains stay operator settings (see
 [authentication](auth.md)).
 
+When [everyone signs in with Google](auth.md#everyone-signs-in-with-google), Add
+user shows no choice: every new account is Google only, and
+`OAUTH_MERGE_ACCOUNTS_BY_EMAIL` is not needed.
+
 A gateway records these facts in its deployment manifest as flags, for example
 `"sign_in": {"google": true, "merge_by_email": true}` plus any allowed domains,
 never a client id or secret. Bridges started separately (`gateway

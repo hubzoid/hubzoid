@@ -173,7 +173,10 @@ Rules:
  "grants": [{"hub": "finance", "permission": "ledger"}]}
 ```
 
-`sign_in` is `password` (the default) or `google`. A `password` account is
+`sign_in` is `password` or `google`. Left out, it is `password`, or `google`
+when [everyone signs in with Google](auth.md#everyone-signs-in-with-google);
+then `/me` reports `sign_in.method: "google"` and asking for a password, a reset
+or a sign-in link answers 409 `google_sign_in`. A `password` account is
 created without a password and the result carries a one-time sign-in link
 (`link`, `expires_at`) for the person to set one; an API caller may send
 `password` instead. `google` is accepted only when `/me` reports Google sign-in

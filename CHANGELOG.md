@@ -20,6 +20,12 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ### Added
 
+- **How people sign in**, one setting for the organization (Settings,
+  Organization, Sign-in). Off by default. On, everyone who would use a password
+  signs in with Google: no password form, links or sign-up. Existing people
+  move over at their next sign-in and keep their account, chats and access. An
+  administrator must be signed in with Google to turn it on, and `hubzoid admin
+  sign-in-method any` turns it off from the server.
 - **Make a new sign-in link** for someone who was invited and never signed in,
   from Add user or `POST /portal/api/accounts/{email}/invitation`. The earlier
   link stops working. Organization administrators can use it, and so can the

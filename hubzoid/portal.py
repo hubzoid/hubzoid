@@ -195,9 +195,10 @@ class AccountCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: str = Field(min_length=3, max_length=320)
     name: str = Field(min_length=1, max_length=200)
-    # "password" (the default) needs `password`; "google" (Google sign-in only)
-    # takes none: the server sets a random one nobody is told.
-    sign_in: Literal["password", "google"] = "password"
+    # "password" needs `password`; "google" (Google sign-in only) takes none: the
+    # server sets a random one nobody is told. Left out: "google" when the
+    # organization signs in with Google, else "password".
+    sign_in: Literal["password", "google"] | None = None
     password: SecretStr | None = None
     grants: list[AccountGrant] = Field(default_factory=list, max_length=200)
     # For WhatsApp and Telegram (optional): the number their messages come from.

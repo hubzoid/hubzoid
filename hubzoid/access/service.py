@@ -613,9 +613,10 @@ class AccessService:
         if not self.links_mode():
             return False
         from ..auth import oidc
-        from ..auth.routes import signup_enabled
+        from ..auth.routes import signup_open
 
-        if signup_enabled() or oidc.signup_enabled():
+        if signup_open(self.hub_dir) or oidc.joins_at_sign_in(
+                subject, google_org=self._google_organization()):
             return False
         from .accounts import AccountError
 
@@ -804,6 +805,17 @@ class AccessService:
 
         return accountlib.sign_in_options(self.hub_dir)
 
+    def _google_organization(self) -> bool:
+        """Whether everyone here who would use a password signs in with Google."""
+        return self.sign_in_options().get("method") == "google"
+
+    def _refuse_password_sign_in(self) -> None:
+        if self._google_organization():
+            raise Denied(409, "google_sign_in",
+                         "People here sign in with Google, so there is no password or sign-in "
+                         "link to make. An administrator can change that in Settings, "
+                         "Organization, Sign-in.")
+
     def _new_password(self, email: str, password: str | None, sign_in: str) -> str | None:
         """The password to create the account with, checked before anything is
         created. Google sign-in only: a random one nobody is told.
@@ -813,6 +825,7 @@ class AccessService:
         sign-in only account has no password at all."""
         links = self.links_mode()
         if sign_in == "password":
+            self._refuse_password_sign_in()
             if links:
                 return check_hubzoid_password(password) if password else None
             return check_password(password)
@@ -843,13 +856,13 @@ class AccessService:
                          f"Google sign-in here accepts only these domains: {allowed}.")
 
     def create_account(self, actor: Actor, *, email: str, name: str, password: str | None = None,
-                       grants: list[tuple[str, str]], sign_in: str = "password",
+                       grants: list[tuple[str, str]], sign_in: str | None = None,
                        request_id: str | None = None) -> dict:
         """Create a chat login (role `user`), bind it and apply initial grants.
 
         `sign_in` is "password" (the caller's password) or "google" (Google
-        sign-in only; see `_new_password`). Everything that can be checked is
-        checked before the chat app is called. Binding and grants then commit
+        sign-in only; see `_new_password`); None is the organization's way.
+        Everything that can be checked is checked before the chat app is called. Binding and grants then commit
         in one store transaction. If that fails the account still exists: it is
         bound on its own when possible and the refusal says the account was
         created without access (`partial`), so a retry grants access to it
@@ -866,6 +879,8 @@ class AccessService:
         if not name or len(name) > 200:
             raise Denied(422, "invalid_name", "Enter the person's name.")
         links = self.links_mode()
+        if sign_in is None:
+            sign_in = "google" if not password and self._google_organization() else "password"
         secret = self._new_password(email, password, sign_in)
         wants_link = links and sign_in == "password" and not secret
         by_hub = self._group_grants(grants)
@@ -1068,7 +1083,7 @@ class AccessService:
         if email == normalize(actor.subject) or not identity.get("owui_id"):
             return False
         directory = self.accounts()
-        if not callable(getattr(directory, "renew_invitation", None)):
+        if not callable(getattr(directory, "renew_invitation", None)) or self._google_organization():
             return False
         state = self._directory_call(directory.invitation, identity["owui_id"])
         if not state["open"] or self.store.is_suspended(email):
@@ -1359,7 +1374,9 @@ class AccessService:
             return dict(subject=email, sign_in=sign_in, changed=False)
         if sign_in == "google":
             self._check_google(email)
-        elif not self.sign_in_options().get("password"):
+        else:
+            self._refuse_password_sign_in()
+        if sign_in == "password" and not self.sign_in_options().get("password"):
             raise Denied(409, "password_sign_in_off",
                          "Password sign-in is turned off on this deployment (ENABLE_LOGIN_FORM or "
                          "ENABLE_PASSWORD_AUTH), so a password link would not work. Turn it on first.")
@@ -1402,6 +1419,7 @@ class AccessService:
                          "Security first.")
 
     def _reset_with_link(self, actor: Actor, identity: dict, password: str | None) -> dict:
+        self._refuse_password_sign_in()
         if password:
             check_hubzoid_password(password)
         directory = self.accounts()

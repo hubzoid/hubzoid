@@ -63,13 +63,19 @@ def sign_in_options(hub_dir: Path) -> dict:
     Google sign-in is limited to some domains. A new account (and a password
     reset) gets a one-time sign-in link. "google" is true when Google is
     configured and ``OAUTH_MERGE_ACCOUNTS_BY_EMAIL`` lets a Google sign-in
-    attach to the account by its verified email."""
+    attach to the account by its verified email. "method" is "google" when the
+    whole organization signs in with Google (``auth.settings.google_sign_in``)."""
     from ..auth import oidc
+    from ..auth import settings as auth_settings
     from ..auth.routes import password_login_enabled
 
     env = _env(hub_dir)
-    google = oidc.provider("google", env) is not None and oidc.merge_by_email(env)
-    out: dict = {"password": password_login_enabled(), "google": google, "links": True}
+    everyone = auth_settings.google_sign_in(hub_dir, env)
+    google = everyone or (oidc.provider("google", env) is not None and oidc.merge_by_email(env))
+    out: dict = {"password": password_login_enabled() and not everyone, "google": google,
+                 "links": True}
+    if everyone:
+        out["method"] = "google"  # the organization's one way: nothing to choose
     domains = oidc.allowed_domains(env)
     if google and domains is not None:
         out["google_domains"] = domains

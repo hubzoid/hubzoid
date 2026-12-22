@@ -523,6 +523,38 @@ class UserStore:
         except IntegrityError as exc:
             raise AccountExists("This sign-in is already linked to an account.") from exc
 
+    def connect_provider(self, user_id: str, *, provider: str, issuer: str, subject: str,
+                         email: str) -> dict | None:
+        """Make this external sign-in the account's way in, in one transaction:
+        linked, password off, and every session, key and unused link ended.
+        None, changing nothing, when the account is gone, managed by a company
+        directory, has another email now or already has an external sign-in.
+        Raises AccountExists when the sign-in belongs to someone."""
+        try:
+            with self.engine.begin() as conn:
+                lock_account(conn, user_id)
+                row = conn.execute(sa.select(users).where(users.c.id == str(user_id))).first()
+                m = row._mapping if row else None
+                if (m is None or m["status"] == DELETED or m["managed_by"]
+                        or m["email"] != normalize_email(email)
+                        or conn.execute(sa.select(identities.c.user_id).where(
+                            identities.c.user_id == str(user_id))).first()):
+                    if m is not None and conn.execute(sa.select(identities.c.user_id).where(
+                            identities.c.issuer == issuer, identities.c.subject == subject)).first():
+                        raise AccountExists("This sign-in is already linked to an account.")
+                    return None
+                now = time.time()
+                conn.execute(identities.insert().values(
+                    provider=provider, issuer=issuer, subject=subject, user_id=str(user_id),
+                    email=normalize_email(email), created_at=now, last_login_at=now))
+                self._update(conn, user_id, password_hash=None, password_enabled=0)
+                self._revoke(conn, user_id, now, credentials=True)
+                conn.execute(links.delete().where(links.c.user_id == str(user_id),
+                                                  links.c.used_at.is_(None)))
+        except IntegrityError as exc:
+            raise AccountExists("This sign-in is already linked to an account.") from exc
+        return self.get(user_id)
+
     def touch_identity(self, issuer: str, subject: str, email: str | None) -> None:
         with self.engine.begin() as conn:
             conn.execute(identities.update().where(

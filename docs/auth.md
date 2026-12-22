@@ -164,6 +164,39 @@ time and stays linked. A Google Workspace domain listed in
 claim), so a personal Google account registered with a work address is
 refused. `gmail.com` addresses pass only when you list `gmail.com`.
 
+### Everyone signs in with Google
+
+By default each person signs in their own way. An organization administrator
+can move everyone who would use a password to Google in **Settings →
+Organization → Sign-in → How people sign in**. It is off until someone turns
+it on. It needs the client ID and secret above, but not
+`OAUTH_MERGE_ACCOUNTS_BY_EMAIL`. The administrator must be signed in with
+Google themselves at that moment, so at least one is known to get back in.
+
+While it is on:
+
+- The sign-in page has no password form and no **Create an account**. One-time
+  links stop working, and Add user makes accounts that sign in with Google.
+- Nobody is signed out when it is turned on. At their next sign-in, people use
+  the Google account with the same email and land in the account they already
+  have, with their chats and access. From then on that account's password, API
+  keys, assistant connections and older sessions no longer work.
+- An account that has been used opens this way only for an address Google
+  manages: a Google Workspace account or a `gmail.com` address. Anyone else
+  sees `google_not_confirmed`. They can link Google first, while signed in,
+  under **Settings → Security → Link**.
+- Nobody gets an account by signing in, even with `ENABLE_OAUTH_SIGNUP=true`,
+  except readers of [company report links](reports-and-email.md#company-links),
+  who can only read reports until someone gives them access. Accounts already
+  waiting for approval can still be approved.
+- Microsoft, OpenID Connect and company sign-in (SAML) work as before.
+
+To go back, choose **Each person their own way**. People who already moved keep
+using Google, or get a password with **Switch back to password**. If Google
+sign-in stops working and no administrator can get in, run `hubzoid admin
+sign-in-method any` on the server. Removing `GOOGLE_CLIENT_ID` or
+`GOOGLE_CLIENT_SECRET` and restarting has the same effect.
+
 ## Microsoft (Entra ID)
 
 1. Register an application in Microsoft Entra ID with the **Web** platform and
@@ -232,7 +265,9 @@ expiry and nonce. Then, in order:
    already in use is never taken over by email: its owner signs in the usual
    way and adds the provider under **Settings → Security → Link**. Otherwise
    the person sees `email_not_verified` or `not_linked`. Hubzoid never links on
-   an unverified email.
+   an unverified email. When [everyone signs in with
+   Google](#everyone-signs-in-with-google), a Google sign-in also connects to an
+   account already in use, once.
 3. **No account.** With `ENABLE_OAUTH_SIGNUP=true` a new account is created
    (see [self sign-up](#self-sign-up-and-approval)). Without it the person
    sees "There's no account for that email yet" (`no_account`).
@@ -502,6 +537,7 @@ never printed.
 | `hubzoid admin reset-password <email> [hub] [--password]` | Ends the current password and the person's sessions, then prints a link (or sets the password you type) |
 | `hubzoid admin list [hub]` | Every account: role, status, how they sign in, last sign-in |
 | `hubzoid admin set-sign-in <email> [hub] --google-only\|--password` | Switches an existing account to Google sign-in only (clears the password, signs them out everywhere), or back to a password with a one-time link. See [Google sign-in only](access-management.md#google-sign-in-only-implemented) |
+| `hubzoid admin sign-in-method [any\|google] [hub]` | Shows or sets how people sign in: each their own way, or [everyone with Google](#everyone-signs-in-with-google). `any` is the way back in if Google sign-in stops working |
 | `hubzoid admin set-role <email> admin\|user [hub]` | Sets the Administrator role in Hubzoid and in the web app together, and approves an account that was waiting. Refuses to demote the last administrator |
 
 `--google-only` creates an account with no password. It can sign in only when
@@ -523,6 +559,8 @@ you set `HUBZOID_WORKFLOW_USER` or `run_as` to a real account (see
 | `/auth?error=sign_in_off` | Sign-in is off. Set `HUBZOID_AUTH=true` and restart |
 | `/auth?error=not_configured` | The provider's client ID or secret is missing in the environment of the process that serves the web app |
 | `/auth?error=not_linked` | The email has an account, but `OAUTH_MERGE_ACCOUNTS_BY_EMAIL` is not true |
+| `/auth?error=google_not_confirmed` | Everyone signs in with Google, and this used account's address is not a Google Workspace or `gmail.com` one. See [Everyone signs in with Google](#everyone-signs-in-with-google) |
+| `/auth?error=google_not_connected` | The account already signs in with another provider. Use that button |
 | `/auth?error=email_not_verified` | The provider did not vouch for the email. For Microsoft, add the `xms_edov` claim |
 | `/auth?error=domain_not_allowed` | The email's domain is not in `OAUTH_ALLOWED_DOMAINS`, or a Google Workspace domain does not match |
 | `/auth?error=state_mismatch` | The sign-in took longer than 10 minutes, or started on another address. Start again from the sign-in page |

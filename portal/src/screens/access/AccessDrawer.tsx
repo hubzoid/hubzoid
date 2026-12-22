@@ -19,6 +19,7 @@ import {
   type Access,
   type AccessRow,
   type AccountCreatedWithLink,
+  newUserUsesGoogle,
   usesSignInLinks,
   type AccountGranted,
   type Hub,
@@ -256,7 +257,7 @@ export function AccessDrawer({
       : me && !me.can_create_accounts
         ? "You can’t create accounts here."
         : undefined;
-  const google = isNew && signIn === "google" && !!me?.sign_in?.google;
+  const google = isNew && newUserUsesGoogle(me?.sign_in, signIn);
   // As in People: a new account gets a one-time link to set their own
   // password, so nobody else ever knows it (founder review).
   const links = usesSignInLinks(me);

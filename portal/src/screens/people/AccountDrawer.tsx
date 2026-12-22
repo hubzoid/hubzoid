@@ -23,6 +23,7 @@ import {
   type SignInLink,
   type SignInOptions,
   shareableLink,
+  newUserUsesGoogle,
   usesSignInLinks,
 } from "../../api";
 import { useCatalogs } from "../../hooks/useCatalogs";
@@ -158,9 +159,19 @@ export function NewUserSignIn({
   links?: boolean;
 }) {
   const available = !!options?.google;
-  const google = available && signIn === "google";
+  const google = newUserUsesGoogle(options, signIn);
   const domains = options?.google_domains?.filter(Boolean) ?? [];
   const problem = touched && !google && !links ? passwordProblem(password) : null;
+  if (options?.method === "google") {
+    return (
+      <div className="field">
+        <div className="field-label">Sign-in</div>
+        <Text type="secondary" className="field-help" id={id}>
+          They sign in with Google using this email{domains.length ? ` (${domains.join(", ")} only)` : ""}. Nothing to share.
+        </Text>
+      </div>
+    );
+  }
   const choice = (
     <Checkbox
       checked={google}
@@ -420,7 +431,7 @@ export function AccountDrawer({
 
   const grantable = me.grantable ?? {};
   const options = me.sign_in;
-  const google = signIn === "google" && !!options?.google;
+  const google = newUserUsesGoogle(options, signIn);
   // Hubzoid accounts: no password is set here; they get a one-time link.
   const links = usesSignInLinks(me);
   // Agents this viewer manages, in the Console's order.

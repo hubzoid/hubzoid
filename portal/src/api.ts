@@ -21,6 +21,8 @@ export type SignInOptions = {
   google: boolean;
   /** Only these email domains may sign in with Google (absent: any). */
   google_domains?: string[];
+  /** The whole organization signs in with Google: there is nothing to choose. */
+  method?: "google";
 };
 export type SignIn = "password" | "google" | "directory";
 /** What the hub folder holds, counted without loading it (GET /hubs). */
@@ -776,6 +778,11 @@ export type SignInLink = {
   link_error?: string;
 };
 export type AccountCreatedWithLink = AccountCreated & SignInLink;
+
+/** Whether a new account signs in with Google: the organization's way, or the choice made. */
+export function newUserUsesGoogle(options: SignInOptions | undefined, chosen: SignIn): boolean {
+  return !!options?.google && (options.method === "google" || chosen === "google");
+}
 
 /** Whether this deployment hands out one-time sign-in links. */
 export function usesSignInLinks(me?: Me | null): boolean {

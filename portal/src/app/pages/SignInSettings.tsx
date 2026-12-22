@@ -1,5 +1,5 @@
-// Workspace settings > Sign-in (administrators): who must use two-step
-// sign-in, and company sign-in through a SAML identity provider with SCIM.
+// Workspace settings > Sign-in (administrators): how people sign in, who must
+// use two-step sign-in, and company sign-in through a SAML identity provider with SCIM.
 import { useEffect, useState, type FormEvent } from "react";
 import { Building2, Copy, KeyRound } from "lucide-react";
 import { t } from "../i18n/en";
@@ -13,6 +13,9 @@ import { Section } from "./SettingsFrame";
 const D = t.directory;
 const SAML_DOCS = "https://github.com/hubzoid/hubzoid/blob/main/docs/auth.md#company-sign-in-saml-and-scim";
 const P = t.peopleSecurity;
+const M = t.signInMethod;
+const GOOGLE_DOCS = "https://github.com/hubzoid/hubzoid/blob/main/docs/auth.md#google";
+const BACK = encodeURIComponent("/settings#/settings/sign-in");
 
 type Provider = {
   id: string;
@@ -29,6 +32,9 @@ export default function SignInSettings() {
   return (
     <div data-testid="sign-in-settings">
       {reauth.dialog}
+      <Section title={M.title} description={M.help}>
+        <Method run={reauth.run} />
+      </Section>
       <Section title={P.mfaRule} description={P.mfaRuleHelp}>
         <MfaRule run={reauth.run} />
       </Section>
@@ -41,6 +47,98 @@ export default function SignInSettings() {
 
 type Run = <T>(action: () => Promise<T>) => Promise<T>;
 const cancelled = (e: unknown) => (e as { code?: string })?.code === "reauth_cancelled";
+
+type MethodInfo = {
+  method: "any" | "google";
+  google: boolean;
+  linked: boolean;
+  signed_in_with_google: boolean;
+  people: number;
+  outside_domains: number;
+};
+
+/** One way in for everyone. Turning Google on needs an administrator signed in
+ *  with Google right now, so the steps to get there are offered one at a time. */
+function Method({ run }: { run: Run }) {
+  const [info, setInfo] = useState<MethodInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    get<MethodInfo>("/api/auth/sign-in-method").then(setInfo).catch((e) => setError(describeError(e)));
+  }, []);
+  if (error) return <Notice tone="error">{error}</Notice>;
+  if (!info) return <PageSpinner />;
+  const save = async (method: MethodInfo["method"]) => {
+    setBusy(true);
+    try {
+      setInfo(await run(() => put<MethodInfo>("/api/auth/sign-in-method", { method })));
+      setAsking(false);
+      toast(M.done);
+    } catch (e) {
+      if (!cancelled(e)) toast(describeError(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const link = () =>
+    void run(() => post("/api/me/identity-links/check"))
+      .then(() => location.assign(`/oauth/google/login?link=1&redirect=${BACK}`))
+      .catch((e) => !cancelled(e) && toast(describeError(e), "error"));
+  const chosen = asking ? "google" : info.method;
+  return (
+    <div className="space-y-3 text-[13.5px]" data-testid="sign-in-method">
+      <div role="radiogroup" aria-label={M.title} className="space-y-2">
+        {(["any", "google"] as const).map((m) => (
+          <label key={m} className="flex items-start gap-2">
+            <input type="radio" name="sign-in-method" className="mt-1" checked={chosen === m}
+              disabled={busy || (m === "google" && !info.google)}
+              onChange={() => {
+                if (m === "google") setAsking(info.method !== "google");
+                else if (info.method === "any") setAsking(false);
+                else void save("any");
+              }} />
+            <span>
+              <span className="text-ink">{M[m]}</span>
+              <span className="block text-mute">{m === "any" ? M.anyHelp : M.googleHelp}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {!info.google && (
+        <p className="m-0 text-mute">
+          {M.unavailable}{" "}
+          <a href={GOOGLE_DOCS} target="_blank" rel="noopener noreferrer" className="underline">{M.unavailableHow}</a>
+        </p>
+      )}
+      {asking && !info.signed_in_with_google && (
+        <Notice tone="info">
+          <p className="m-0">{info.linked ? M.signInFirst : M.linkFirst}</p>
+          <div className="mt-2">
+            {info.linked ? (
+              <a className="hz-btn hz-btn-secondary hz-btn-sm no-underline" href={`/oauth/google/login?redirect=${BACK}`}>
+                {M.signIn}
+              </a>
+            ) : (
+              <Button size="sm" onClick={link}>{M.link}</Button>
+            )}
+          </div>
+        </Notice>
+      )}
+      {asking && info.signed_in_with_google && (
+        <Notice tone="info" title={M.confirmTitle}>
+          <p className="m-0">{M.confirm(info.people)}</p>
+          {info.outside_domains > 0 && <p className="m-0 mt-1.5 text-danger">{M.outside(info.outside_domains)}</p>}
+          <p className="m-0 mt-1.5">{M.personal}</p>
+          <div className="mt-2 flex gap-2">
+            <Button size="sm" variant="primary" loading={busy} onClick={() => void save("google")}>{M.turnOn}</Button>
+            <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>{t.cancel}</Button>
+          </div>
+        </Notice>
+      )}
+    </div>
+  );
+}
 
 function MfaRule({ run }: { run: Run }) {
   const [policy, setPolicy] = useState<string | null>(null);
