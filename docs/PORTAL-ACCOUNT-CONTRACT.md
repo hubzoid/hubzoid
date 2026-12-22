@@ -221,7 +221,9 @@ Organization administrators may call it, and so may the manager who made the
 latest link while the account holds access in an agent they manage and nothing
 beyond what they could give. Everyone else, and every other account, gets the
 same 403 `cannot_renew`, so the answer tells nothing about the account. 409
-`account_used` when the person signs in at the same moment.
+`account_used` when the person signs in at the same moment, 409 `conflict` when
+someone else has just made them a link or access kept changing. After a 503 the
+new link may have been made and the earlier one stopped: call it again.
 
 ### Account actions (organization administrators)
 

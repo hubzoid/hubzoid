@@ -256,19 +256,25 @@ class HubzoidAccounts:
 
         return self._run(links.invitation, self.hub_dir, account_id)
 
-    def renew_invitation(self, account_id: str, *, created_by: str | None = None) -> dict:
+    def renew_invitation(self, account_id: str, *, created_by: str | None = None,
+                         latest_by: str | None = None, check=None) -> dict:
         """A new one-time link for an account nobody has used yet. Unlike
-        ``reset_with_link`` it never touches an account in use (409 ``account_used``)."""
+        ``reset_with_link`` it never touches an account in use (409 ``account_used``).
+        ``latest_by`` and ``check`` as in ``auth.links.create``."""
         from .. import appmode
         from ..auth import links
 
         try:
             token, expires = self._run(links.create, self.hub_dir, account_id,
-                                       created_by=created_by, only_unused=True)
+                                       created_by=created_by, only_unused=True,
+                                       latest_by=latest_by, check=check)
         except links.AccountUsed:
             raise AccountError(409, "account_used", "This person has already used their account, "
                                                     "so there is no invitation to renew.")
-        except (KeyError, ValueError):
+        except links.InviterChanged:
+            raise AccountError(409, "conflict", "Someone else has just made this person a new "
+                                                "link. Nothing was changed.")
+        except KeyError:
             raise AccountError(409, "not_found", "The account no longer exists.")
         return {"link": links.url(token, appmode.public_url()), "expires_at": expires}
 

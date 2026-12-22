@@ -252,15 +252,19 @@ export function AccessGiven({
 }) {
   const [link, setLink] = useState<SignInLink | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ApiError | null>(null);
+  // A lost answer: the link may have been made, and the one before it stopped.
+  const [unsure, setUnsure] = useState(false);
   const name = granted.name || granted.subject;
   async function renew() {
     setBusy(true);
-    setError("");
+    setError(null);
     try {
       setLink(await request<SignInLink>(`/accounts/${encodeURIComponent(granted.subject)}/invitation`, {}));
     } catch (e) {
-      setError(asApiError(e).message);
+      const err = asApiError(e);
+      setError(err);
+      if (!err.certain) setUnsure(true);
     } finally {
       setBusy(false);
     }
@@ -271,7 +275,7 @@ export function AccessGiven({
         type="success"
         showIcon
         title={`${name} already had an account and now has access`}
-        description={`${access}${granted.can_renew_invitation || attempt !== undefined ? "" : " They sign in as they did before."}`}
+        description={`${access}${granted.can_renew_invitation || attempt !== undefined ? "" : " How they sign in hasn’t changed."}`}
       />
       {!!attempt && <AttemptPassword password={attempt} />}
       {granted.can_renew_invitation && (link?.link ? (
@@ -282,8 +286,9 @@ export function AccessGiven({
       ) : (
         <>
           <Paragraph style={{ margin: 0 }}>
-            They haven’t signed in yet. An earlier link still works until it expires.
-            A new link replaces it.
+            {unsure
+              ? "The earlier link may have stopped working. Make a new one to send them."
+              : "They haven’t signed in yet. An earlier link still works until it expires. A new link replaces it."}
           </Paragraph>
           <div>
             <Button icon={<Link2 size={16} />} loading={busy} onClick={() => void renew()}>
@@ -292,7 +297,9 @@ export function AccessGiven({
           </div>
         </>
       ))}
-      {error && <Alert type="error" showIcon title={error} />}
+      {error && (
+        <Alert type="error" showIcon title={unsure ? "Couldn’t confirm the new link" : "No new link was made"} description={error.message} />
+      )}
       <a href={personHref(granted.subject)} onClick={onOpen}>
         View profile
       </a>

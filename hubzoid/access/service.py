@@ -1083,20 +1083,31 @@ class AccessService:
         """A new one-time link for someone who was invited and never signed in:
         ``{"link", "expires_at"}``. The earlier link stops working. Never for an
         account in use: that is Reset password, for organization administrators."""
-        scope = self._require_scope(actor)
-        email = normalize(subject)
-        identity = self.store.identity(email) or {}
-        if not self._may_renew(actor, scope, email, identity):
-            # One answer for every reason, so it tells nothing about the account.
-            raise Denied(403, "cannot_renew",
-                         "You can't make a new sign-in link for this person. Ask an organization "
-                         "administrator, or whoever invited them.")
-        directory = self.accounts()
-        self._live_account(directory, identity)
-        result = self._directory_call(directory.renew_invitation, identity["owui_id"],
-                                      created_by=actor.subject)
-        self._audit(actor, "account_invitation_renewed", subject=email, hub=ORG)
-        return result
+        from .. import read_once
+
+        gs, email = self.store, normalize(subject)
+        for _ in range(3):  # access changed while checking: check again
+            read_once.forget()  # nothing this request read before the revision
+            revision = gs.revision()
+            scope = self._require_scope(actor)
+            identity = gs.identity(email) or {}
+            if not self._may_renew(actor, scope, email, identity):
+                # One answer for every reason, so it tells nothing about the account.
+                raise Denied(403, "cannot_renew",
+                             "You can't make a new sign-in link for this person. Ask an "
+                             "organization administrator, or whoever invited them.")
+            directory = self.accounts()
+            self._live_account(directory, identity)
+            try:
+                result = self._directory_call(
+                    directory.renew_invitation, identity["owui_id"], created_by=actor.subject,
+                    latest_by=None if scope.org_admin else actor.subject,
+                    check=lambda conn: gs.require_revision(conn, revision))
+            except RevisionConflict:
+                continue
+            self._audit(actor, "account_invitation_renewed", subject=email, hub=ORG)
+            return result
+        raise Denied(409, "conflict", "Access kept changing, so no link was made. Try again.")
 
     def _account_gone(self, account_id: str) -> bool:
         """Whether the directory no longer has this account (default mode)."""

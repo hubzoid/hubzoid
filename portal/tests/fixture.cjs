@@ -114,6 +114,8 @@ function createFixture() {
     // One-shot faults for POST /accounts/grant: "refused", "lost" (saved, but
     // the answer never arrived) or "partial" (the first agent only).
     grantFault: null,
+    // One-shot: a new sign-in link is made, but the answer is lost.
+    linkFault: false,
     // Invitations nobody has used yet: email -> who made the latest link.
     invited: new Map(),
     revision: 0, // policy revision; every grant/revoke/block bumps it
@@ -467,6 +469,10 @@ function createFixture() {
       const email = decodeURIComponent(invitation[1]);
       if (!state.invited.has(email) || !(a.org || state.invited.get(email) === a.subject))
         throw error(403, "You can't make a new sign-in link for this person. Ask an organization administrator, or whoever invited them.", "cannot_renew");
+      if (state.linkFault) {
+        state.linkFault = false;
+        throw error(503, "The account store didn't answer.", "accounts_unavailable");
+      }
       return { ok: true, subject: email, link: "/auth/set-password?token=fixture-link", expires_at: Math.floor(Date.now() / 1000) + 72 * 3600 };
     }
     const budgets = endpoint.match(/^\/hubs\/([^/]+)\/budgets$/);

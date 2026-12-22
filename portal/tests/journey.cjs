@@ -542,7 +542,7 @@ function step(name) {
     state.mutations.length = 0;
     await addSam();
     await drawer().getByText("Sam Okoro already had an account and now has access").waitFor();
-    await drawer().getByText("They sign in as they did before.", { exact: false }).waitFor();
+    await drawer().getByText("How they sign in hasn’t changed.", { exact: false }).waitFor();
     assert.equal(await page.locator("#one-time-password").count(), 0, "the password typed was not used, so it isn't shown");
     assert.equal(await drawer().getByRole("button", { name: "Make a new sign-in link" }).count(), 0, "not an unused invitation");
     assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts", "/accounts/grant"]);
@@ -561,9 +561,15 @@ function step(name) {
     await drawer().getByRole("button", { name: "Create account" }).click();
     await drawer().getByText("They haven’t signed in yet.", { exact: false }).waitFor();
     assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts", "/accounts/grant"], "the link they have still works");
+    // An answer that is lost never leaves "the earlier link still works" on screen.
+    state.linkFault = true;
+    await drawer().getByRole("button", { name: "Make a new sign-in link" }).click();
+    await drawer().getByText("Couldn’t confirm the new link").waitFor();
+    await drawer().getByText("The earlier link may have stopped working.", { exact: false }).waitFor();
+    assert.equal(await drawer().getByText("still works until it expires", { exact: false }).count(), 0);
     await drawer().getByRole("button", { name: "Make a new sign-in link" }).click();
     assert.match(await page.locator("#one-time-link").inputValue(), /\/auth\/set-password\?token=fixture-link$/);
-    assert.equal(state.mutations.length, 3);
+    assert.equal(state.mutations.length, 4);
     await page.screenshot({ path: path.join(shots, "hubzoid-portal-add-user-new-link.png"), fullPage: true });
     await drawer().getByRole("button", { name: "Done" }).click();
     await drawer().waitFor({ state: "hidden" });
@@ -601,7 +607,7 @@ function step(name) {
     await drawer().getByRole("button", { name: "Try again" }).click();
     await drawer().getByText("Ada Chen already had an account and now has access").waitFor();
     await drawer().getByText("It may be the account your earlier attempt created", { exact: false }).waitFor();
-    assert.equal(await drawer().getByText("They sign in as they did before", { exact: false }).count(), 0, "it may be new");
+    assert.equal(await drawer().getByText("How they sign in hasn’t changed", { exact: false }).count(), 0, "it may be new");
     assert.equal(await page.locator("#one-time-password").inputValue(), TYPED_PASSWORD);
     assert.equal(state.accountsCreated.filter((e) => e === "ada.chen@addusers.local").length, 1, "created once");
     assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts", "/accounts", "/accounts/grant"]);

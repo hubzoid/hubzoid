@@ -126,6 +126,95 @@ def test_the_inviter_loses_it_once_the_account_holds_more_than_they_can_give(hub
         svc.renew_invitation(who(MANAGER), "priya@example.com")
 
 
+def _between_check_and_link(monkeypatch, change):
+    """Run `change` once, after the checks pass and before the link is written."""
+    real, done = links.create, []
+
+    def create(*args, **kwargs):
+        if not done:
+            done.append(True)
+            change()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(links, "create", create)
+
+
+@pytest.mark.parametrize("change", ["more_access", "manager_removed", "admin_link"])
+def test_a_change_made_while_renewing_is_not_missed(hub, svc, monkeypatch, change):  # noqa: F811
+    first, gs, made = invite(svc), store_for(hub), {}
+    account = users.find_by_email(hub, "priya@example.com")
+
+    def apply():
+        if change == "more_access":
+            gs.grant("priya@example.com", "sales", "manage_access", actor="test")
+        elif change == "manager_removed":
+            gs.revoke(MANAGER, "sales", "manage_access", actor="test")
+        else:
+            made["token"], _ = links.create(hub, account["id"], created_by=OWNER)
+
+    _between_check_and_link(monkeypatch, apply)
+    with pytest.raises(Denied):
+        svc.renew_invitation(who(MANAGER), "priya@example.com")
+    # Nothing was replaced: the last link made by someone allowed to still works.
+    assert links.inspect(hub, made.get("token") or token(first))["valid"]
+
+
+def test_an_unrelated_change_while_renewing_is_checked_again(hub, svc, monkeypatch):  # noqa: F811
+    invite(svc)
+    _between_check_and_link(monkeypatch, lambda: store_for(hub).grant(
+        "someone@example.com", "sales", "use_hub", actor="test"))
+    assert links.inspect(hub, token(svc.renew_invitation(who(MANAGER), "priya@example.com")))["valid"]
+
+
+def test_the_first_link_cannot_be_used_while_it_is_replaced(hub, svc, monkeypatch):  # noqa: F811
+    """Two connections: once the account is found unused, using the first link
+    has to wait for the new link, and then it no longer works."""
+    import threading
+
+    first, outcome = invite(svc), {}
+    account = users.find_by_email(hub, "priya@example.com")
+    real = links._open_invitation
+
+    def use():
+        try:
+            links.consume(hub, token(first), password=_dummy.password("p"))
+            outcome["used"] = True
+        except Exception as exc:  # noqa: BLE001 - the kind is asserted below
+            outcome["used"] = exc
+
+    def checked(conn, user_id):
+        answer = real(conn, user_id)
+        outcome["thread"] = threading.Thread(target=use)
+        outcome["thread"].start()
+        outcome["thread"].join(1.5)  # with no lock held it would finish in here
+        return answer
+
+    monkeypatch.setattr(links, "_open_invitation", checked)
+    second, _ = links.create(hub, account["id"], only_unused=True)
+    outcome["thread"].join(30)
+    assert outcome["used"] is not True
+    monkeypatch.setattr(links, "_open_invitation", real)
+    assert links.invitation(hub, account["id"])["open"]  # no password was set
+    assert links.inspect(hub, second)["valid"]
+
+
+def test_the_inviter_can_renew_long_after_the_link_expired(hub, svc):  # noqa: F811
+    import time
+
+    from hubzoid.auth import sessions
+    from hubzoid.auth.schema import engine_for
+
+    invite(svc)
+    used = invite(svc, email="used@example.com")
+    links.consume(hub, token(used), password=_dummy.password("p"))
+    sessions._sweeps.clear()
+    sessions._sweep(engine_for(hub), time.time() + 60 * 86400)
+    sessions._sweeps.clear()
+    with engine_for(hub).connect() as conn:
+        assert links._latest_by(conn, users.find_by_email(hub, "used@example.com")["id"]) is None
+    assert svc.renew_invitation(who(MANAGER), "priya@example.com")["link"]
+
+
 def test_a_manager_lists_their_people_and_how_they_sign_in_only(hub, svc):  # noqa: F811
     invite(svc)
     svc.create_account(who(OWNER), email="outside@example.com", name="Outside", grants=[])

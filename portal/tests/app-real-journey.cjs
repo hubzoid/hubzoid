@@ -1347,7 +1347,7 @@ journey("manager", "An agent manager adds people: a new account, an unused invit
   const working = await ctx.signedIn(uma);
   assert.equal((await ctx.apiGet(working.context, "/api/agents")).json.agents.length, 0);
   await add(uma);
-  await drawer().getByText("They sign in as they did before.", { exact: false }).waitFor();
+  await drawer().getByText("How they sign in hasn’t changed.", { exact: false }).waitFor();
   assert.equal(await drawer().getByRole("button", { name: "Make a new sign-in link" }).count(), 0);
   await ctx.shot(page, "47-add-existing-account");
   assert.equal((await ctx.apiGet(working.context, "/api/agents")).json.agents.length, 1, "the same session has the access");
