@@ -524,11 +524,12 @@ class UserStore:
             raise AccountExists("This sign-in is already linked to an account.") from exc
 
     def connect_provider(self, user_id: str, *, provider: str, issuer: str, subject: str,
-                         email: str) -> dict | None:
+                         email: str, only_unused: bool = False) -> dict | None:
         """Make this external sign-in the account's way in, in one transaction:
         linked, password off, and every session, key and unused link ended.
         None, changing nothing, when the account is gone, managed by a company
-        directory, has another email now or already has an external sign-in.
+        directory, has another email now or already has an external sign-in,
+        or, with ``only_unused``, was signed in to or given a password.
         Raises AccountExists when the sign-in belongs to someone."""
         try:
             with self.engine.begin() as conn:
@@ -537,6 +538,7 @@ class UserStore:
                 m = row._mapping if row else None
                 if (m is None or m["status"] == DELETED or m["managed_by"]
                         or m["email"] != normalize_email(email)
+                        or (only_unused and (m["last_login_at"] is not None or m["password_hash"]))
                         or conn.execute(sa.select(identities.c.user_id).where(
                             identities.c.user_id == str(user_id))).first()):
                     if m is not None and conn.execute(sa.select(identities.c.user_id).where(

@@ -687,11 +687,12 @@ def _connect_google(hub_dir: Path, st, p: Provider, issuer: str, subject: str, u
     if store_for(hub_dir).is_suspended(email):
         raise SignInRefused("suspended")
     used = user.get("last_login_at") is not None or user.get("has_password")
-    if used and not google_vouches(email, claims):
+    vouched = google_vouches(email, claims)
+    if used and not vouched:
         raise SignInRefused("google_not_confirmed")
     try:
         connected = st.connect_provider(user["id"], provider=p.id, issuer=issuer,
-                                        subject=subject, email=email)
+                                        subject=subject, email=email, only_unused=not vouched)
     except users.AccountExists:
         linked = st.find_identity(issuer, subject)  # the same sign-in, finished in another tab
         connected = st.get(linked["user_id"]) if linked else None

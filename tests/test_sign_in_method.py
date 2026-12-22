@@ -133,6 +133,10 @@ def test_only_an_address_google_manages_opens_a_used_account(org, idp):  # noqa:
     del idp.claims["hd"]  # a personal Google account opened with the work address
     assert error_of(sign_in(client(org), provider="google")) == "google_not_confirmed"
     assert users.store(org).get(user["id"])["has_password"], "nothing changed"
+    # Checked again as it is written: the account may have been used meanwhile.
+    assert users.store(org).connect_provider(
+        user["id"], provider="google", issuer="i", subject="s", email="ana@example.com",
+        only_unused=True) is None
     # An invitation nobody used has nothing in it to take over.
     users.create(org, email="new@example.com", name="New", password_enabled=False)
     idp.claims = claims("new@example.com", "g2")
