@@ -180,21 +180,24 @@ While it is on:
 - Nobody is signed out when it is turned on. At their next sign-in, people use
   the Google account with the same email and land in the account they already
   have, with their chats and access. From then on that account's password, API
-  keys, assistant connections and older sessions no longer work.
+  keys, assistant connections and older sessions no longer work. This also
+  happens, once, to someone who had linked Google before.
 - An account that has been used opens this way only for an address Google
   manages: a Google Workspace account or a `gmail.com` address. Anyone else
   sees `google_not_confirmed`. They can link Google first, while signed in,
   under **Settings → Security → Link**.
-- Nobody gets an account by signing in, even with `ENABLE_OAUTH_SIGNUP=true`,
-  except readers of [company report links](reports-and-email.md#company-links),
+- Nobody gets an account by signing in with any provider, even with
+  `ENABLE_OAUTH_SIGNUP=true`, except readers of [company report links](reports-and-email.md#company-links),
   who can only read reports until someone gives them access. Accounts already
   waiting for approval can still be approved.
-- Microsoft, OpenID Connect and company sign-in (SAML) work as before.
+- People who already sign in with Microsoft, OpenID Connect or company sign-in
+  (SAML) keep doing so.
 
 To go back, choose **Each person their own way**. People who already moved keep
 using Google, or get a password with **Switch back to password**. If Google
 sign-in stops working and no administrator can get in, run `hubzoid admin
-sign-in-method any` on the server. Removing `GOOGLE_CLIENT_ID` or
+sign-in-method any` on the server. The same command with `google` works only
+after an administrator has signed in with Google. Removing `GOOGLE_CLIENT_ID` or
 `GOOGLE_CLIENT_SECRET` and restarting has the same effect.
 
 ## Microsoft (Entra ID)

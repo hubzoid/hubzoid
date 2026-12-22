@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Alert, App, Button, Descriptions, Space, Tag, Typography } from "antd";
-import { ApiError, request, type ChangeRequest, type Hub } from "../api";
+import { ApiError, newUserUsesGoogle, request, type ChangeRequest, type Hub, type Me } from "../api";
 import { errorText, useData } from "../hooks/useData";
 import { href, hrefWith, personHref } from "../hooks/useRoute";
 import { LoadState, PageHeader } from "../components/common";
@@ -25,7 +25,7 @@ const SURFACES: Record<string, string> = {
  * shows it only to the person who proposed it, applies it only with the plan
  * hash shown here, and checks your access again when you confirm.
  */
-export function ConfirmScreen({ id, hubs }: { id: string; hubs: Hub[] }) {
+export function ConfirmScreen({ id, hubs, me }: { id: string; hubs: Hub[]; me: Me }) {
   const { modal } = App.useApp();
   const data = useData<ChangeRequest>(`/change-requests/${encodeURIComponent(id)}`);
   const [password, setPassword] = useState("");
@@ -54,6 +54,9 @@ export function ConfirmScreen({ id, hubs }: { id: string; hubs: Hub[] }) {
 
   const plan = cr.plan;
   const account = plan.kind === "account";
+  // Everyone here signs in with Google: there is no password to set.
+  const google = me.sign_in?.method === "google" && newUserUsesGoogle(me.sign_in, "google");
+  const setsPassword = account && !google;
   const hubName = cr.hub_name || hubs.find((h) => h.key === cr.hub)?.name || cr.hub;
   const label = (p: string) => capabilityLabel(p, cr.labels);
   const person = plan.kind === "account" ? plan.email : plan.subject;
@@ -65,15 +68,15 @@ export function ConfirmScreen({ id, hubs }: { id: string; hubs: Hub[] }) {
   async function confirm() {
     if (!cr) return;
     setTouched(true);
-    if (account && passwordProblem(password)) return;
+    if (setsPassword && passwordProblem(password)) return;
     setBusy(true);
     setError(null);
     try {
       await request(`/change-requests/${encodeURIComponent(cr.id)}/confirm`, {
         plan_hash: cr.plan_hash,
-        ...(account ? { password } : {}),
+        ...(setsPassword ? { password } : {}),
       });
-      if (account) setShownPassword(password);
+      if (setsPassword) setShownPassword(password);
       setPassword("");
       setDone("confirmed");
     } catch (e) {
@@ -121,7 +124,7 @@ export function ConfirmScreen({ id, hubs }: { id: string; hubs: Hub[] }) {
             title={account ? "Account created" : "Access updated"}
             description={
               <>
-                {account ? `${plan.kind === "account" ? plan.name : person} can now sign in.` : `The change for ${person} is in effect.`}{" "}
+                {account ? `${plan.kind === "account" ? plan.name : person} can now sign in${google ? ` with Google as ${person}` : ""}.` : `The change for ${person} is in effect.`}{" "}
                 <a href={personHref(person)}>Open their details</a>
               </>
             }
@@ -228,7 +231,12 @@ export function ConfirmScreen({ id, hubs }: { id: string; hubs: Hub[] }) {
 
         {pending && !expired && (
           <div className="section" style={{ marginTop: 16 }}>
-            {account && (
+            {account && google && (
+              <Paragraph type="secondary" style={{ marginBottom: 8 }}>
+                They sign in with Google as {person}. There is no password to set or share.
+              </Paragraph>
+            )}
+            {setsPassword && (
               <>
                 <Paragraph type="secondary" style={{ marginBottom: 8 }}>
                   Set their password here. The agent never sees it. It is shown once after the account is created.

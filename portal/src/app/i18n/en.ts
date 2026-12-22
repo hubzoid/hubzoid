@@ -330,7 +330,7 @@ export const en = {
 
   signInMethod: {
     title: "How people sign in",
-    help: "Microsoft, single sign-on and company sign-in keep working either way.",
+    help: "People who already use Microsoft, single sign-on or company sign-in keep it either way.",
     any: "Each person their own way",
     anyHelp: "A password, or another sign-in that is set up here.",
     google: "Everyone with Google",

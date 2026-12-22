@@ -35,7 +35,8 @@ Who signs in (contract 6.1):
     has been used, once: its password, sessions and keys end
     (``_connect_google``). Only for an address Google itself vouches for
     (Gmail, or a Google Workspace account), and never onto an account that
-    already has another provider.
+    already has another provider. An account that had linked Google before loses
+    its password, sessions and keys the same way, at its next Google sign-in.
   * ``OAUTH_ALLOWED_DOMAINS`` (``*`` or unset: any) limits every external
     sign-in to those email domains, judged on a verified email only (a linked
     sign-in whose current email is unverified is judged on its account's
@@ -588,6 +589,12 @@ def account_for(hub_dir: Path, p: Provider, claims: Mapping,
                 if user is None:
                     raise SignInRefused("unavailable")
         st.touch_identity(issuer, subject, email or user["email"])
+        if p.id == "google" and (user["password_enabled"] or user["has_password"]):
+            from . import settings as auth_settings
+
+            if user["status"] == "active" and auth_settings.google_sign_in(Path(hub_dir), env):
+                # Linked while passwords still worked: the password goes now.
+                user = st.end_password_sign_in(user["id"]) or user
         return user
     if not email:
         raise SignInRefused("no_email")
@@ -653,8 +660,8 @@ def account_for(hub_dir: Path, p: Provider, claims: Mapping,
 def joins_at_sign_in(email: str, env: Mapping[str, str] | None = None, *,
                      google_org: bool = False) -> bool:
     """Whether someone with no account gets one by signing in with a provider.
-    In an organization that signs in with Google nobody joins that way; only
-    the people company report links are for still do, to read them."""
+    In an organization that signs in with Google nobody joins that way, with
+    any provider; only the people company report links are for still do, to read them."""
     if not signup_enabled(env):
         return False
     if not google_org:

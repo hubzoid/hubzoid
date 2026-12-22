@@ -102,7 +102,7 @@ INTERRUPTED = ("This change was interrupted while it was being applied. Check th
                "Settings, then ask again if it is not there.")
 # Refusals that happen before anything is written; a confirmation that hits one
 # leaves its request pending so the manager can correct the input.
-_RETRYABLE = frozenset({"rejected", "invalid_password"})
+_RETRYABLE = frozenset({"rejected", "invalid_password", "google_sign_in"})
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 _EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 

@@ -378,13 +378,21 @@ def sign_in_method(
         return
     if method == "google" and oidc.provider("google") is None:
         _fail("Google sign-in isn't set up here (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).")
+    if method == "google":
+        from . import users
+
+        gs = store_for(hub)
+        if all(gs.is_suspended(email) for email in users.store(hub).google_administrators()):
+            _fail("No administrator has signed in with Google yet, so everyone could be locked "
+                  "out. An administrator links Google in Settings, Security, signs in with it "
+                  "once, and then you can run this again.")
     operator = _operator()
     auth_settings.set_sign_in_method(hub, method, actor=operator)
     store_for(hub).audit_event(operator, "sign_in_method_changed", hub=ORG,
                                permission=method)
     if method == "google":
-        console.print("[green]People now sign in with Google.[/green] Check that an administrator "
-                      "can, and run `hubzoid admin sign-in-method any` if not.")
+        console.print("[green]People now sign in with Google.[/green] To go back, run "
+                      "`hubzoid admin sign-in-method any`.")
     else:
         console.print("[green]People sign in each their own way again.[/green] Someone who already "
                       "moved to Google keeps using it, or gets a password with "

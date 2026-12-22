@@ -1773,6 +1773,22 @@ function step(name) {
       body: { plan_hash: "plan-hash-1" },
     });
     assert.equal(await page.getByRole("button", { name: "Apply change" }).count(), 0);
+
+    step("A new user proposed from chat needs no password where everyone signs in with Google");
+    Object.assign(changeRequest, {
+      id: "req_bcdefghijklmnopqrstuv", status: "pending", kind: "account", target: "kai@example.org",
+      plan_hash: "plan-hash-2", current: [], summary: "Create kai@example.org.",
+      plan: { kind: "account", hub: "finance", email: "kai@example.org", name: "Kai Moreno", grant: ["invoices"] },
+    });
+    state.signIn = { password: false, google: true, method: "google" };
+    await go(`/confirm/${changeRequest.id}`);
+    await page.reload();
+    await page.getByText("There is no password to set or share", { exact: false }).waitFor();
+    assert.equal(await page.locator("#confirm-password").count(), 0);
+    await page.getByRole("button", { name: "Create account" }).click();
+    await page.getByText("Kai Moreno can now sign in with Google as kai@example.org.", { exact: false }).waitFor();
+    assert.deepEqual(confirmCalls[1].body, { plan_hash: "plan-hash-2" });
+    state.signIn = { password: true, google: false };
     await context.unroute(`${ORIGIN}/portal/api/change-requests/**`, changeRoute);
     state.mutations.length = 0;
 

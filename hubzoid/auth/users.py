@@ -549,13 +549,36 @@ class UserStore:
                 conn.execute(identities.insert().values(
                     provider=provider, issuer=issuer, subject=subject, user_id=str(user_id),
                     email=normalize_email(email), created_at=now, last_login_at=now))
-                self._update(conn, user_id, password_hash=None, password_enabled=0)
-                self._revoke(conn, user_id, now, credentials=True)
-                conn.execute(links.delete().where(links.c.user_id == str(user_id),
-                                                  links.c.used_at.is_(None)))
+                self._end_password(conn, user_id, now)
         except IntegrityError as exc:
             raise AccountExists("This sign-in is already linked to an account.") from exc
         return self.get(user_id)
+
+    def _end_password(self, conn, user_id: str, now: float) -> None:
+        """Password off, and every session, key and unused link ended."""
+        self._update(conn, user_id, password_hash=None, password_enabled=0)
+        self._revoke(conn, user_id, now, credentials=True)
+        conn.execute(links.delete().where(links.c.user_id == str(user_id),
+                                          links.c.used_at.is_(None)))
+
+    def end_password_sign_in(self, user_id: str) -> dict | None:
+        """The same for an account that already has its external sign-in. Does
+        nothing once its password is off, so later sign-ins end no session."""
+        with self.engine.begin() as conn:
+            lock_account(conn, user_id)
+            row = conn.execute(sa.select(users.c.password_hash, users.c.password_enabled)
+                               .where(users.c.id == str(user_id))).first()
+            if row is not None and (row[0] or row[1]):
+                self._end_password(conn, user_id, time.time())
+        return self.get(user_id)
+
+    def google_administrators(self) -> list[str]:
+        """The emails of active administrators who have signed in with Google."""
+        with self.engine.connect() as conn:
+            return list(conn.execute(sa.select(users.c.email).where(
+                users.c.role == "admin", users.c.status == "active",
+                identities.c.user_id == users.c.id, identities.c.provider == "google",
+                identities.c.last_login_at.is_not(None)).distinct()).scalars())
 
     def touch_identity(self, issuer: str, subject: str, email: str | None) -> None:
         with self.engine.begin() as conn:

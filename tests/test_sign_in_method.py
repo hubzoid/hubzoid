@@ -126,6 +126,38 @@ def test_an_existing_person_moves_over_once_and_keeps_their_account(org, idp):  
     assert links.inspect(org, token)["valid"] is False
 
 
+def test_someone_who_linked_google_before_loses_their_password_once(org, idp):  # noqa: F811
+    user = account(org)
+    st = users.store(org)
+    st.link_identity(provider="google", issuer=idp.issuer, subject="g1",
+                     user_id=user["id"], email="ana@example.com")
+    idp.claims = claims()
+    c = client(org)
+    sign_in(c, provider="google")
+    assert st.get(user["id"])["has_password"], "off, linking Google keeps the password"
+    for turn in range(2):  # on, off, given a password again, on
+        old = client(org)
+        assert login(old).status_code == 200
+        token, _ = links.create(org, user["id"], purpose="reset_password", created_by="x")
+        turn_on(org)
+        c = client(org)
+        sign_in(c, provider="google")
+        now = st.get(user["id"])
+        assert signed_in(c) == "ana@example.com"
+        assert not now["has_password"] and not now["password_enabled"]
+        sessions.reset_cache()
+        assert signed_in(old) is None, "whoever held the password is out"
+        again = client(org)
+        sign_in(again, provider="google")
+        sessions.reset_cache()
+        assert signed_in(again) == signed_in(c) == "ana@example.com", "only once"
+        auth_settings.set_sign_in_method(org, "any", actor="test")
+        assert links.inspect(org, token)["valid"] is False
+        assert login(client(org)).status_code != 200
+        st.set_password_enabled(user["id"], True)
+        st.set_password(user["id"], PASSWORD)
+
+
 def test_only_an_address_google_manages_opens_a_used_account(org, idp):  # noqa: F811
     user = account(org)
     turn_on(org)
@@ -182,6 +214,24 @@ def test_nobody_joins_except_a_reader_of_company_reports(org, idp, monkeypatch):
     assert store_for(org).is_reader("new@example.com")
 
 
+def test_no_provider_adds_anyone_but_a_linked_one_still_works(org, idp, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("ENABLE_OAUTH_SIGNUP", "true")
+    monkeypatch.setenv("OPENID_PROVIDER_URL", idp.discovery_url)
+    monkeypatch.setenv("OAUTH_CLIENT_ID", idp.client_id)
+    monkeypatch.setenv("OAUTH_CLIENT_SECRET", idp.client_secret)
+    turn_on(org)
+    user = account(org)
+    users.store(org).link_identity(provider="oidc", issuer=idp.issuer, subject="o1",
+                                   user_id=user["id"], email="ana@example.com")
+    idp.claims = claims(sub="o1")
+    c = client(org)
+    sign_in(c, provider="oidc")
+    assert signed_in(c) == "ana@example.com"
+    idp.claims = claims("new@example.com", "o2")
+    assert error_of(sign_in(client(org), provider="oidc")) == "no_account"
+    assert users.store(org).find_by_email("new@example.com") is None
+
+
 # ---- adding people ----------------------------------------------------------------
 
 def test_a_new_person_gets_google_without_a_choice(org):
@@ -200,6 +250,22 @@ def test_a_new_person_gets_google_without_a_choice(org):
             svc.create_account(boss, email="lee@example.com", name="Lee", grants=[], **kw)
         assert e.value.code == "google_sign_in"
     assert users.store(org).find_by_email("lee@example.com") is None
+
+
+def test_an_account_proposed_in_chat_is_confirmed_without_a_password(org):
+    account(org, "boss@example.com", role="admin")
+    svc = AccessService(org)
+    boss = Actor(subject="boss@example.com", surface="web", via="session")
+    asked = svc.propose(boss, {"kind": "account", "email": "kai@example.com", "name": "Kai",
+                               "hub": "sales", "grant": ["use_hub"]})
+    turn_on(org)
+    plan_hash = svc.get_request(boss, asked["id"])["plan_hash"]
+    with pytest.raises(Denied) as e:  # a page opened before the setting changed
+        svc.confirm(boss, asked["id"], plan_hash=plan_hash, password=PASSWORD)
+    assert e.value.code == "google_sign_in"
+    done = svc.confirm(boss, asked["id"], plan_hash=plan_hash)
+    assert done["status"] == "confirmed" and "link" not in done
+    assert not users.store(org).find_by_email("kai@example.com")["password_enabled"]
 
 
 # ---- the switch -------------------------------------------------------------------
@@ -248,3 +314,28 @@ def test_the_server_command_brings_passwords_back(org):
     assert r.exit_code == 0, r.output
     auth_settings.clear_cache()
     assert login(client(org)).status_code == 200
+
+
+def test_the_server_command_needs_an_admin_who_signed_in_with_google(org):
+    from hubzoid.auth.cli import admin_app
+
+    st = users.store(org)
+    run = CliRunner()
+
+    def command():
+        r = run.invoke(admin_app, ["sign-in-method", "google", str(org)])
+        auth_settings.clear_cache()
+        return r.exit_code, auth_settings.google_sign_in(org)
+
+    ana, boss = account(org), account(org, "boss@example.com", role="admin")
+    for user, sub in ((ana, "g1"), (boss, "g2")):
+        st.link_identity(provider="google", issuer="i", subject=sub, user_id=user["id"],
+                         email=user["email"])
+    st.touch_identity("i", "g1", "ana@example.com")
+    assert command() == (1, False), "a member, and an admin who only linked it"
+    st.touch_identity("i", "g2", "boss@example.com")
+    account(org, "other@example.com", role="admin")
+    store_for(org).suspend("boss@example.com", actor="test")
+    assert command() == (1, False), "a blocked admin can't get in"
+    store_for(org).suspend("boss@example.com", actor="test", suspended=False)
+    assert command() == (0, True)

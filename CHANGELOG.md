@@ -25,7 +25,9 @@ All notable changes to Hubzoid. Versions follow the package version in
   signs in with Google: no password form, links or sign-up. Existing people
   move over at their next sign-in and keep their account, chats and access. An
   administrator must be signed in with Google to turn it on, and `hubzoid admin
-  sign-in-method any` turns it off from the server.
+  sign-in-method any` turns it off from the server. Nobody joins by signing
+  in with any provider, and people who already use Microsoft or single sign-on
+  keep doing so.
 - **Make a new sign-in link** for someone who was invited and never signed in,
   from Add user or `POST /portal/api/accounts/{email}/invitation`. The earlier
   link stops working. Organization administrators can use it, and so can the
