@@ -1,1 +1,0 @@
-export{a as copyText}from"./App-Bp_8fAMj.js";
