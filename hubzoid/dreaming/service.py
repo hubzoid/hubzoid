@@ -645,13 +645,47 @@ def _run_public(r) -> dict:
             "started_at": r.started_at, "finished_at": r.finished_at, "created_at": r.created_at}
 
 
+def _with_outcomes(hub_dir: Path, runs: list[dict]) -> list[dict]:
+    """What became of each run's suggestions and topics since, read live: a run
+    is a record of its day, and the page must not offer a topic again once a
+    learning about it was approved. Adds ``status`` to each entry of
+    ``summary.proposed``, and ``state`` (proposed, approved or rejected) with
+    ``learning_id`` to each topic decided after the run started. Corrections
+    after an approval count afresh, so a later run's topic has no ``state``."""
+    from ..learnings.store import dream_topics, ensure, hub_id, learnings
+
+    if not any((r.get("summary") or {}).get("proposed") or (r.get("summary") or {}).get("topics") for r in runs):
+        return runs
+    ids = {p.get("learning_id") for r in runs for p in (r.get("summary") or {}).get("proposed") or []} - {None}
+    with ensure(hub_dir).connect() as c:
+        linked = {r.topic: r.learning_id for r in c.execute(
+            sa.select(dream_topics.c.topic, dream_topics.c.learning_id).where(
+                dream_topics.c.hub_id == hub_id(hub_dir), dream_topics.c.learning_id.is_not(None)))}
+        ids |= set(linked.values())
+        found = {r.id: r for r in c.execute(
+            sa.select(learnings.c.id, learnings.c.title, learnings.c.status, learnings.c.decided_at)
+            .where(learnings.c.hub_id == hub_id(hub_dir), learnings.c.id.in_(ids)))} if ids else {}
+    states = {"pending": "proposed", "approved": "approved", "rejected": "rejected"}
+    for r in runs:
+        summary = r.get("summary") or {}
+        for p in summary.get("proposed") or []:
+            ch = found.get(p.get("learning_id"))
+            p["status"] = ch.status if ch else None
+        for t in summary.get("topics") or []:
+            ch = found.get(linked.get(t["topic"]))
+            state = states.get(ch.status) if ch else None
+            if state and (state == "proposed" or float(ch.decided_at or 0) >= float(r["started_at"] or r["created_at"] or 0)):
+                t.update(state=state, learning_id=ch.id, learning=ch.title)
+    return runs
+
+
 def get_run(hub_dir: Path, rid: int) -> dict | None:
     from ..learnings.store import dream_runs, ensure, hub_id
 
     with ensure(hub_dir).connect() as c:
         r = c.execute(sa.select(dream_runs).where(dream_runs.c.hub_id == hub_id(hub_dir),
                                                   dream_runs.c.id == int(rid))).first()
-    return _run_public(r) if r else None
+    return _with_outcomes(hub_dir, [_run_public(r)])[0] if r else None
 
 
 def list_runs(hub_dir: Path, limit: int = 20) -> list[dict]:
@@ -662,7 +696,7 @@ def list_runs(hub_dir: Path, limit: int = 20) -> list[dict]:
     with ensure(hub_dir).connect() as c:
         rows = c.execute(sa.select(dream_runs).where(dream_runs.c.hub_id == hub_id(hub_dir))
                          .order_by(dream_runs.c.id.desc()).limit(max(1, min(limit, 200)))).all()
-    return [_run_public(r) for r in rows]
+    return _with_outcomes(hub_dir, [_run_public(r) for r in rows])
 
 
 #: a queued or running row older than this was cut off (a restart, a crash): a
@@ -834,6 +868,22 @@ def _focused(groups: dict[str, list[dict]], focus: str | None) -> dict[str, list
     return {t: v for t, v in groups.items() if ft in t or t in ft}
 
 
+def _open_groups(hub_dir: Path, groups: dict[str, list[dict]]) -> tuple[dict[str, list[dict]], list[str]]:
+    """The topics still worth watching, and those already learned. Once a
+    learning about a topic is approved, only corrections made after that say
+    something is still wrong."""
+    out, learned = {}, []
+    for topic, incs in groups.items():
+        st = topic_state(hub_dir, topic)
+        if st["state"] == "approved":
+            incs = [i for i in incs if float(i["at"] or 0) > float(st["updated_at"] or 0)]
+        if incs:
+            out[topic] = incs
+        else:
+            learned.append(topic)
+    return out, learned
+
+
 def _do(hub_dir: Path, r: dict, run: dict, since: float, lim) -> dict:
     # New chats since the last run are read; evidence is weighed over the whole
     # window (evidence_days), so incidents from earlier weeks still count.
@@ -849,14 +899,14 @@ def _do(hub_dir: Path, r: dict, run: dict, since: float, lim) -> dict:
     if not sigs and not chats:
         # Nothing to read, but what earlier runs found still counts toward a topic.
         kept = {} if r["conversation_id"] else incidents(hub_dir, [], _stored_findings(hub_dir, window, r["id"]))
-        kept = _focused(kept, r.get("focus"))
+        kept = _open_groups(hub_dir, _focused(kept, r.get("focus")))[0]
         return {"result": "nothing new", "new": new, "proposed": [], "questions": [], "themes": {},
                 "progress": [gate(hub_dir, t, incs)[1] for t, incs in kept.items()],
                 "topics": [readiness(hub_dir, t, incs) for t, incs in kept.items()], **report_extras(hub_dir)}
     batches = [chats[i:i + BATCH_CHATS] for i in range(0, len(chats), BATCH_CHATS)]
     if r["dry_run"]:
         # No model calls: what a run would read and how many calls it would make.
-        groups = incidents(hub_dir, sigs, [])
+        groups = _open_groups(hub_dir, incidents(hub_dir, sigs, []))[0]
         progress = [gate(hub_dir, t, incs)[1] for t, incs in groups.items()]
         topics = [readiness(hub_dir, t, incs) for t, incs in groups.items()]
         ready = [r["topic"] for r in topics if r["ready"]
@@ -877,8 +927,9 @@ def _do(hub_dir: Path, r: dict, run: dict, since: float, lim) -> dict:
         failed_tools += f["kind"] == "failed_tool"
     if not r["conversation_id"]:
         findings += _stored_findings(hub_dir, window, r["id"])
-    groups = _focused(incidents(hub_dir, sigs, findings), r.get("focus"))
-    proposed, questions, progress, topics = [], [], [], []
+    groups, learned = _open_groups(hub_dir, _focused(incidents(hub_dir, sigs, findings), r.get("focus")))
+    proposed, questions, topics = [], [], []
+    progress = [f"{t}: a learning about it is in use" for t in learned]
     pending = _pending_dreams(hub_dir)
     for topic, incs in sorted(groups.items(), key=lambda kv: -len(kv[1])):
         if _cancelled(hub_dir, r["id"]):
@@ -1039,7 +1090,9 @@ def explain(hub_dir: Path, topic: str, *, viewer: str) -> dict:
         if not i["team_words"]:
             left_out.append("An incident with no team member's own words can show a problem, never supply a fact.")
     why_not = None
-    if not ok:
+    if st["state"] == "approved" and not any(float(i["at"] or 0) > float(st["updated_at"] or 0) for i in incs):
+        why_not = f"Learning #{st['learning_id']} about it is in use. New corrections count afresh."
+    elif not ok:
         why_not = "Not enough independent evidence yet. " + line
     elif st["state"] == "proposed":
         why_not = f"Already proposed as learning #{st['learning_id']}."

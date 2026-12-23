@@ -118,6 +118,32 @@ def test_gate_then_one_proposal_and_never_twice(hub, monkeypatch):
     assert ex["ready"] and "rejected" in ex["why_not"]
 
 
+def test_an_approved_topic_is_no_longer_watched(hub, monkeypatch):
+    """Once its learning is approved, a topic leaves the run that suggested it
+    and later runs. Only corrections made after that count, from zero."""
+    fake = FakeModel(plan=PLAN)
+    monkeypatch.setattr(runtime, "complete_once", fake)
+    _corrections(hub, 3, ["ana", "ben"])
+    rid = dream.run_now(hub, requested_by="admin@localhost", since_days=30)["id"]
+    [p], [topic] = (dream.get_run(hub, rid)["summary"][k] for k in ("proposed", "topics"))
+    assert (p["status"], topic["state"], topic["learning_id"]) == ("pending", "proposed", p["learning_id"])
+    ch = ls.get(hub, p["learning_id"])
+    ls.decide(hub, ch["id"], actor="admin@localhost", decision="approve", revision=ch["revision"],
+              digest=ch["digest"], via="app", human=True)
+    [p], [topic] = (dream.list_runs(hub)[0]["summary"][k] for k in ("proposed", "topics"))
+    assert (p["status"], topic["state"], topic["learning"]) == ("approved", "approved", ch["title"])
+    n = len(fake.calls)
+    again = dream.run_now(hub, requested_by="admin@localhost", since_days=30)["summary"]
+    assert again["topics"] == [] and again["proposed"] == [] and len(fake.calls) == n
+    assert "pricing: a learning about it is in use" in again["progress"]
+    assert dream.run_now(hub, requested_by="admin@localhost", since_days=30, dry_run=True)["summary"]["topics_ready"] == []
+    assert "in use" in dream.explain(hub, "pricing", viewer="admin@localhost")["why_not"]
+    time.sleep(0.01)
+    _corrections(hub, 1, ["ben"], start=20)
+    [topic] = dream.run_now(hub, requested_by="admin@localhost", since_days=30)["summary"]["topics"]
+    assert (topic["seen"], topic["ready"], topic.get("state")) == (1, False, None)
+
+
 def test_no_fact_becomes_a_question_and_the_answer_a_card(hub, monkeypatch):
     fake = FakeModel(plan={"edit": {"kind": "none"}, "question": "What is the new limit?"})
     monkeypatch.setattr(runtime, "complete_once", fake)

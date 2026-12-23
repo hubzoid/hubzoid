@@ -36,15 +36,45 @@ export type Learning = {
   updated_at?: number | string;
   flags: Flag[];
   decision: string;
-  files: "in_files" | "waiting" | "blocked" | "needs_review" | null;
+  files: "in_files" | "waiting" | "blocked" | "needs_review" | "kept" | null;
   can_review?: boolean;
   mine?: boolean;
   reaches?: string;
   eval_checks?: string;
   eval_check?: EvalCheck | null;
   diff?: string;
+  changes?: Changes;
   revisions?: { revision: number; new_text?: string | null; at?: number; by?: string }[];
 };
+
+/** One line of a change: gone, new, around it, or "@" for lines left out. */
+export type ChangeRow = { sign: "+" | "-" | " " | "@"; line: number | null; text: string };
+export type Changes = {
+  path: string;
+  rows: ChangeRow[];
+  added: number;
+  removed: number;
+  /** False: the file has changed, so the learning no longer applies. */
+  fits: boolean;
+  /** False: the note exists only as learnings, not in the agent's folder. */
+  on_disk: boolean;
+  file: "same" | "new" | "removed";
+};
+
+/** The same change taken back: what stopping a learning in use does. */
+export function undoOf(c: Changes): Changes {
+  const rows: ChangeRow[] = [];
+  for (let i = 0; i < c.rows.length; ) {
+    let j = i;
+    while (c.rows[j]?.sign === "-" || c.rows[j]?.sign === "+") j++;
+    const block = c.rows.slice(i, j);
+    rows.push(...block.filter((r) => r.sign === "+").map((r) => ({ ...r, sign: "-" as const })));
+    rows.push(...block.filter((r) => r.sign === "-").map((r) => ({ ...r, sign: "+" as const })));
+    if (j < c.rows.length) rows.push(c.rows[j]);
+    i = j + 1;
+  }
+  return { ...c, rows, added: c.removed, removed: c.added, file: c.file === "new" ? "removed" : c.file === "removed" ? "new" : "same" };
+}
 
 export type EvalCheck = {
   revision?: number;
@@ -135,8 +165,12 @@ export type HistoryRow = {
   target: string | null;
   refused: boolean;
   detail: Record<string, unknown> | null;
-  /** An agent change's title (kind "hub_change"). */
+  /** The learning's, setting's or agent change's name as it was then. */
   title?: string | null;
+  /** A learning's file, and the lines this took out and put in, as they stood then. */
+  path?: string;
+  change?: "edit" | "retire" | null;
+  lines?: ChangeRow[];
 };
 
 export type DreamStatus = {
@@ -153,7 +187,9 @@ export type DreamStatus = {
   limits: { max_chats: number; max_model_calls: number; min_incidents: number; min_people: number; evidence_days: number };
 };
 
-export type DreamTopic = { topic: string; seen: number; people: number; need_seen: number; need_people: number; ready: boolean; chat?: string | null };
+export type DreamTopic = { topic: string; seen: number; people: number; need_seen: number; need_people: number; ready: boolean; chat?: string | null;
+  /** What became of the learning about it since the run. None: still open. */
+  state?: "proposed" | "approved" | "rejected"; learning_id?: number; learning?: string };
 
 export type DreamRun = {
   id: number;
@@ -173,7 +209,8 @@ export type DreamRun = {
   problem?: string | null;
   summary?: {
     result?: string;
-    proposed?: { learning_id: number; topic?: string; title?: string }[];
+    /** `status` is the learning's status now, not on the day of the run. */
+    proposed?: { learning_id: number; topic?: string; title?: string; status?: Learning["status"] | null }[];
     questions?: { topic: string; question: string }[];
     progress?: string[];
     topics_ready?: string[];

@@ -23,8 +23,24 @@ made again, and an organization can have everyone sign in with Google
   In use, Stopped or Rejected. An edit or a stop is no longer a second
   "Retire:" or "Edit:" learning. To review, Dreaming and History are tabs.
 - **Everything to review is in To review**, and only there. Each item is
-  marked New learning, Edit or Stop using in its own colour, shows its text
-  and the reason, and has Review and Reject.
+  marked New learning, Edit or Stop using in its own colour, shows the lines
+  that come and go and the reason, and has Review and Reject.
+- **A change reads like a Git change**, on its page and in chat: the file's
+  path, the lines around it with their numbers, a red minus for what goes and a
+  green plus for what comes, and New note or Note removed when that happens. It
+  is worked out from the text the agent reads now, so an edit is compared with
+  the text in use, and a stop shows only what it takes out or brings back
+  (it used to say "Adds 1 line"). Try it, Reject and Approve sit in one bar.
+  `GET /api/learnings/{id}` and the inbox carry it as `changes`.
+- **Suggested by stands out and opens.** Learnings, To review and History
+  name the person, with their initials, or Dreaming, with its own mark. A
+  person links to them in People, or to what they suggested; Dreaming links to
+  the run.
+- **History is a table by day**: who, what happened, the learning, its file and
+  the lines that step took out and put in as they stood then, and View. A
+  setting says what was turned on or off. `GET /api/learnings/history` carries
+  `title`, `path`, `change` and `lines`.
+- **Conversations** lists chats, and who read them, the same way.
 - **Titles are short and plain.** A learning saved from a chat or an offer
   takes the first heading or line of its text as its title, not its first
   300 characters, with no Markdown marks and nothing cut mid-word. Code, file
@@ -37,6 +53,10 @@ made again, and an organization can have everyone sign in with Google
   reloads the agent like any approval. Edit sends the new text for review
   while the current text stays in use. A learning's page lists what became of
   earlier edits and stops (approved, rejected, withdrawn).
+- **A topic Dreaming got approved is done.** It leaves the topics being
+  watched, its run says Suggestion approved, and Dreaming only looks at the
+  topic again after a new correction. The rule for a suggestion is a hover on
+  Close to a suggestion.
 - **Dreaming says what it did.** The status card holds the weekly switch and
   says in one sentence whether weekly runs are on and whether a run is going;
   Run now gives way to Stop while one is. Each run says what it read, what
@@ -83,6 +103,15 @@ made again, and an organization can have everyone sign in with Google
   from Add user or `POST /portal/api/accounts/{email}/invitation`. The earlier
   link stops working. Organization administrators can use it, and so can the
   manager who invited them.
+
+### Fixed
+
+- A Dreaming run on Claude could stop with `error_max_turns` when the model
+  wrote something before its structured result, or had to correct it.
+- Try it on a stop answers without the learning, as an approval would.
+- An edited learning no longer keeps a title that says what the edit took out
+  ("Quotes are valid for 30 days" over a text that says 45).
+- The password fields on the set-password page have a visible border.
 
 ## [2.2.6]
 

@@ -1,17 +1,17 @@
 // Dreaming on the Learnings page. One status card that always reads as one
 // true sentence, with the weekly switch in it and Stop while a run is going.
-// Then the last run in numbers, the bar a topic must reach, questions waiting,
+// Then the last run in numbers (with the bar a topic must reach on hover), questions waiting,
 // and past runs that each say what kind of run it was and what came of it.
 // Open a run to see what it read, what it found and what it did, with each
 // topic's progress toward a suggestion. Dreaming never decides.
 import { useCallback, useEffect, useState } from "react";
-import { Info, Sparkles } from "lucide-react";
+import { CalendarClock, Eye, Info, MessageSquare, Play, Sparkles, Square } from "lucide-react";
 import { ApiError, enc, get, hubUrl, post, put } from "../lib/api";
 import { t } from "../i18n/en";
-import { Button, Notice, cx } from "../components/ui";
+import { Button, Notice, Tip, cx } from "../components/ui";
 import { toast } from "../components/toast";
 import { useApp } from "../lib/app-context";
-import { runKind, shortName, when, whenAt, whenFull, type DreamRun, type DreamStatus, type DreamTopic } from "../lib/learning";
+import { runKind, shortName, statusTone, when, whenAt, whenFull, type DreamRun, type DreamStatus, type DreamTopic } from "../lib/learning";
 
 const D = t.dreaming;
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError && e.hasServerMessage ? e.message : fallback);
@@ -20,7 +20,13 @@ const ts = (v: number | null | undefined) => (v ? v * 1000 : Date.now());
 const minutes = (r: DreamRun) => Math.max(0, Math.floor((Date.now() - ts(r.started_at ?? r.created_at)) / 60_000));
 
 /** A topic one correction or one person short of the bar. */
-const close = (x: DreamTopic) => !x.ready && x.need_seen > 0 && x.seen + 1 >= x.need_seen && x.people + 1 >= x.need_people;
+const close = (x: DreamTopic) => !x.state && !x.ready && x.need_seen > 0 && x.seen + 1 >= x.need_seen && x.people + 1 >= x.need_people;
+
+/** The topics still worth watching: one whose learning was approved since is done. */
+const watchedTopics = (r?: DreamRun) => (r?.summary?.topics ?? []).filter((x) => x.state !== "approved");
+/** Suggestions a reviewer still has to decide, and those approved. A server before 2.2.7 doesn't say. */
+const approvedCount = (r: DreamRun) => (r.summary?.proposed ?? []).filter((p) => p.status === "approved").length;
+const allDecided = (r: DreamRun) => (r.summary?.proposed ?? []).every((p) => p.status && p.status !== "pending");
 
 /** The run's short result, for its row and its page. */
 function runHeadline(r: DreamRun): { text: string; tone: "ok" | "info" | "muted" | "bad" } {
@@ -29,7 +35,7 @@ function runHeadline(r: DreamRun): { text: string; tone: "ok" | "info" | "muted"
   if (r.state === "failed" || r.state === "cancelled") return { text: D.headline.stopped, tone: r.state === "failed" ? "bad" : "muted" };
   if (runKind(r) === "preview") return { text: D.headline.preview, tone: "muted" };
   const n = s?.proposed?.length ?? 0;
-  if (n) return { text: D.headline.proposed(n), tone: "ok" };
+  if (n) return { text: approvedCount(r) === n ? D.headline.approved(n) : D.headline.proposed(n), tone: "ok" };
   if (s?.questions?.length) return { text: D.headline.questions, tone: "info" };
   if (s?.result === "nothing new") return { text: D.headline.nothing, tone: "muted" };
   return { text: D.headline.none, tone: "muted" };
@@ -54,7 +60,7 @@ function runSentence(r: DreamRun, agent: string): string {
   const questions = s.questions?.length ?? 0;
   const ready = (s.topics ?? []).filter((x) => x.ready).length;
   return S.read(r.chats_read ?? s.new?.chats ?? 0, s.new?.signals ?? 0) + S.found(topics, agent)
-    + (proposed ? S.proposed(proposed) : questions ? S.questions(questions)
+    + (proposed ? (allDecided(r) ? S.decided(proposed, approvedCount(r)) : S.proposed(proposed)) : questions ? S.questions(questions)
       : ready ? S.readyNone(ready) : S.none);
 }
 
@@ -68,15 +74,19 @@ type Props = {
   onOpenLearning: (id: number) => void;
   onOpenInbox?: () => void;
   onSuggest?: (title: string) => void;
+  /** The run the address names, and opening or closing one. */
+  openRun: number | null;
+  onOpenRun: (id: number | null) => void;
 };
 
-export function DreamingPanel({ base, agent, agentName, canChange, onChanged, onOpenLearning, onOpenInbox, onSuggest }: Props) {
+export function DreamingPanel({ base, agent, agentName, canChange, onChanged, onOpenLearning, onOpenInbox, onSuggest, openRun: open, onOpenRun: setOpen }: Props) {
   const app = useApp();
   const [status, setStatus] = useState<DreamStatus | null>(null);
   const [runs, setRuns] = useState<DreamRun[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
+  // A run a link names may be older than the list.
+  const [older, setOlder] = useState<DreamRun | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -94,6 +104,10 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    if (open === null || !runs || runs.some((r) => r.id === open) || older?.id === open) return;
+    get<DreamRun>(hubUrl(base, `/api/dreaming/runs/${open}`)).then(setOlder, () => setOpen(null));
+  }, [base, open, runs]); // eslint-disable-line react-hooks/exhaustive-deps
   // While a run is going, keep the card and the list current.
   useEffect(() => {
     if (!status?.running && !runs?.some(going)) return;
@@ -140,7 +154,7 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
   if (error) return <Notice tone="error">{error}</Notice>;
   if (!status || !runs) return <p className="text-mute">{t.learning.loading}</p>;
 
-  const opened = open !== null ? runs.find((r) => r.id === open) : undefined;
+  const opened = open !== null ? runs.find((r) => r.id === open) ?? (older?.id === open ? older : undefined) : undefined;
   if (opened) return <RunPage run={opened} agent={agent} agentName={agentName} onBack={() => setOpen(null)} onOpenLearning={onOpenLearning} onSuggest={onSuggest} />;
 
   const now = status.running ?? runs.find(going) ?? null;
@@ -154,7 +168,7 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
     : null;
   // The last finished run over the team's chats gives the numbers: not a preview, one chat or one subject.
   const last = runs.find((r) => r.state === "done" && runKind(r) !== "preview" && runKind(r) !== "chat" && !r.focus);
-  const topics = last?.summary?.topics ?? [];
+  const topics = watchedTopics(last);
   // A run from before 2.2.7 counted topics only in words, or not at all: never show that as "none".
   const counted = !last || !!last.summary?.topics;
   const watched = counted ? topics.length : last.summary?.progress?.length || null;
@@ -165,7 +179,7 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
   return (
     <div className="flex flex-col gap-4" data-testid="dreaming">
       <section className="hz-dream-card" data-testid="dreaming-card">
-        <div className="min-w-0 flex-1">
+        <div className="hz-dream-say min-w-0">
           <p className="m-0 flex flex-wrap items-center gap-2 text-[15px] font-medium text-ink" data-testid="dreaming-state">
             <Sparkles size={15} aria-hidden className="text-accent" />
             {status.on ? D.weeklyOn : D.weeklyOff}
@@ -177,10 +191,10 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
           </p>
           {status.paused_until && <p className="m-0 mt-1 text-[13px] text-danger">{D.paused(when(status.paused_until))}</p>}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="hz-dream-acts flex flex-wrap items-center gap-2">
           {/* Only for people who may change it; the sentence above already says whether weekly runs are on. */}
           {canChange && (
-            <label className="flex items-center gap-2 text-[13px] text-ink">
+            <label className="mr-2 flex items-center gap-2 text-[13px] text-ink">
               <button type="button" role="switch" aria-checked={status.on} aria-label={D.runWeekly} className="hz-switch-btn"
                 disabled={busy === "switch"} onClick={() => weekly(!status.on)} data-testid="dreaming-weekly">
                 <span className={cx("hz-switch", status.on && "is-on")} aria-hidden />
@@ -189,15 +203,15 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
             </label>
           )}
           {now ? (
-            <Button size="sm" variant="secondary" loading={busy === "stop"} onClick={() => cancel(now.id)} data-testid="dreaming-cancel">
+            <Button size="sm" icon={<Square size={13} aria-hidden />} loading={busy === "stop"} onClick={() => cancel(now.id)} data-testid="dreaming-cancel">
               {D.stopRun}
             </Button>
           ) : (
             <>
-              <Button size="sm" variant="secondary" loading={busy === "run"} disabled={!!busy} onClick={() => run(false)} data-testid="dreaming-run">
+              <Button size="sm" variant="primary" icon={<Play size={14} aria-hidden />} loading={busy === "run"} disabled={!!busy} onClick={() => run(false)} data-testid="dreaming-run">
                 {D.runNow}
               </Button>
-              <Button size="sm" variant="ghost" loading={busy === "dry"} disabled={!!busy} onClick={() => run(true)} title={D.dryRunNote} data-testid="dreaming-dry">
+              <Button size="sm" icon={<Eye size={14} aria-hidden />} loading={busy === "dry"} disabled={!!busy} onClick={() => run(true)} title={D.dryRunNote} data-testid="dreaming-dry">
                 {D.dryRun}
               </Button>
             </>
@@ -205,21 +219,14 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
         </div>
       </section>
 
-      <div className="hz-dream-stats" data-testid="dreaming-stats">
+      {/* The same strip of numbers as Usage. The rule for a suggestion is a hover on the number it explains. */}
+      <ul className="hz-usage-stats is-four !mb-0" data-testid="dreaming-stats">
         <Stat n={last?.summary?.proposed?.length ?? 0} label={D.stats.suggested} />
         <Stat n={watched} label={D.stats.watching} />
-        <Stat n={counted ? topics.filter(close).length : null} label={D.stats.close} />
+        <Stat n={counted ? topics.filter(close).length : null} label={D.stats.close}
+          hint={`${D.bar(bar.need_people, bar.need_seen)}${onSuggest ? D.barHint : ""}`} />
         <Stat n={status.waiting_proposals} label={D.stats.waiting} onClick={status.waiting_proposals > 0 ? onOpenInbox : undefined} />
-      </div>
-
-      <p className="hz-dream-note m-0" data-testid="dreaming-bar">
-        <Info size={14} aria-hidden className="mt-[2px] shrink-0" />
-        <span>
-          <strong className="font-medium text-ink">{D.bar(bar.need_people, bar.need_seen)}</strong>
-          {last && counted ? D.barNow(topics.filter(close).length) : ""}
-          {onSuggest ? D.barHint : ""}
-        </span>
-      </p>
+      </ul>
 
       {questions.size > 0 && (
         <section className="flex flex-col gap-2" data-testid="dreaming-questions">
@@ -246,21 +253,22 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
               const h = runHeadline(r);
               const proposed = r.summary?.proposed ?? [];
               return (
-                <div key={r.id} className="hz-dream-run" role="row" data-testid="dreaming-run-row" data-kind={runKind(r)}>
-                  <span role="cell" className="text-ink" title={whenFull(r.started_at ?? r.created_at)}>{whenAt(r.started_at ?? r.created_at)}</span>
-                  <span role="cell" className="text-secondary">{D.kinds[runKind(r)] ?? runKind(r)}</span>
+                <div key={r.id} className={cx("hz-dream-run", !going(r) && "is-link")} role="row" data-testid="dreaming-run-row" data-kind={runKind(r)}
+                  onClick={(e) => !going(r) && !(e.target as Element).closest("button") && setOpen(r.id)}>
+                  <span role="cell" className="font-semibold text-ink" title={whenFull(r.started_at ?? r.created_at)}>{whenAt(r.started_at ?? r.created_at)}</span>
+                  <span role="cell"><RunKindBadge run={r} /></span>
                   <span role="cell" className="min-w-0">
                     <span className={cx("hz-status", `is-${h.tone}`)}><i aria-hidden />{h.text}</span>
-                    <span className="block text-[12.5px] text-mute">
+                    <span className="mt-0.5 block text-[13px] text-secondary">
                       {proposed.length ? proposed.map((p) => p.title || p.topic).filter(Boolean).join(" · ") : runSentence(r, agentName)}
                     </span>
-                    {r.problem && !r.problem.startsWith("Interrupted") && <span className="block text-[12.5px] text-danger">{r.problem}</span>}
+                    {plainProblem(r) && <span className="block text-[13px] text-danger">{plainProblem(r)}</span>}
                   </span>
                   <span role="cell" className="hz-dream-topic-act flex items-center justify-end gap-2">
                     {going(r) ? (
-                      <Button size="sm" variant="ghost" loading={busy === "stop"} onClick={() => cancel(r.id)}>{D.stop}</Button>
+                      <Button size="sm" loading={busy === "stop"} onClick={() => cancel(r.id)}>{D.stop}</Button>
                     ) : (
-                      <Button size="sm" variant="ghost" onClick={() => setOpen(r.id)} data-testid="dreaming-run-open">{D.open}</Button>
+                      <Button size="sm" onClick={() => setOpen(r.id)} data-testid="dreaming-run-open">{D.open}</Button>
                     )}
                   </span>
                 </div>
@@ -273,19 +281,44 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
   );
 }
 
-function Stat({ n, label, onClick }: { n: number | null; label: string; onClick?: () => void }) {
-  const body = (
-    <>
-      <span className="hz-dream-stat-n" title={n === null ? D.stats.unknown : undefined}>{n ?? "–"}</span>
-      <span className="hz-dream-stat-l">{label}</span>
-    </>
-  );
-  return onClick ? (
-    <button type="button" className="hz-dream-stat is-link" onClick={onClick}>{body}</button>
-  ) : (
-    <div className="hz-dream-stat">{body}</div>
+function Stat({ n, label, hint, onClick }: { n: number | null; label: string; hint?: string; onClick?: () => void }) {
+  const value = <span className="hz-usage-stat-value" title={n === null ? D.stats.unknown : undefined}>{n ?? "–"}</span>;
+  if (hint) {
+    return (
+      <Tip label={hint}>
+        <li tabIndex={0} aria-label={`${label}: ${n ?? D.stats.unknown}. ${hint}`} data-testid="dreaming-bar">
+          <span className="hz-usage-stat-label flex items-center gap-1.5">{label} <Info size={13} aria-hidden /></span>
+          {value}
+        </li>
+      </Tip>
+    );
+  }
+  return (
+    <li>
+      <span className="hz-usage-stat-label">{label}</span>
+      <span className="hz-usage-stat-row !items-center">
+        {value}
+        {onClick && <Button size="sm" onClick={onClick} data-testid="dreaming-waiting">{t.learning.review}</Button>}
+      </span>
+    </li>
   );
 }
+
+const KIND_ICONS = { weekly: CalendarClock, manual: Play, preview: Eye, chat: MessageSquare } as const;
+
+/** What kind of run it was, as the same badge To review uses. Weekly runs, the ones Dreaming starts itself, stand out. */
+function RunKindBadge({ run: r }: { run: DreamRun }) {
+  const kind = runKind(r);
+  const Icon = KIND_ICONS[kind as keyof typeof KIND_ICONS] ?? Play;
+  return (
+    <span className={cx("hz-kind", kind === "weekly" ? "is-weekly" : "is-agent")} data-testid="dreaming-kind">
+      <Icon size={14} aria-hidden /> {D.kinds[kind] ?? kind}
+    </span>
+  );
+}
+
+/** A run's own reason in words. A raw program error stays on the run's page, under its sentence. */
+const plainProblem = (r: DreamRun) => (r.problem && !/^(Interrupted|\w*(Error|Exception):)/.test(r.problem) ? r.problem : null);
 
 /** One run: what it read, what it found, what it did, and each topic's progress. */
 function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }: { run: DreamRun; agent?: string; agentName: string; onBack: () => void; onOpenLearning: (id: number) => void; onSuggest?: (title: string) => void }) {
@@ -293,7 +326,7 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
   const s = r.summary ?? {};
   const h = runHeadline(r);
   const kind = runKind(r);
-  const topics = s.topics ?? [];
+  const topics = watchedTopics(r);
   const took = r.finished_at && r.started_at ? Math.round((r.finished_at - r.started_at) / 60) : null;
   // One bar for the whole table only when every topic has the same one (a topic only one person
   // raised on a hub one person uses needs fewer: its own row says so).
@@ -308,9 +341,9 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
       </button>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="m-0 text-[16px] font-medium text-ink">{D.runOn(whenFull(r.started_at ?? r.created_at))}</h3>
-          <p className="m-0 text-[13px] text-mute">
-            {[kind === "weekly" ? D.startedWeekly : D.startedBy(shortName(r.requested_by) || "—"), D.kinds[kind],
+          <h3 className="m-0 flex flex-wrap items-center gap-2.5 text-[16px] font-medium text-ink"><RunKindBadge run={r} />{D.runOn(whenFull(r.started_at ?? r.created_at))}</h3>
+          <p className="m-0 mt-1.5 text-[13px] text-mute">
+            {[kind === "weekly" ? D.startedWeekly : D.startedBy(shortName(r.requested_by) || "—"),
               took !== null ? D.took(took) : null, kind !== "preview" ? D.calls(r.model_calls ?? s.model_calls ?? 0) : null].filter(Boolean).join(" · ")}
           </p>
         </div>
@@ -319,22 +352,21 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
       <div className="hz-dream-card flex-col !items-start" data-testid="dreaming-run-summary">
         <p className="m-0 text-[14px] leading-relaxed text-ink">{runSentence(r, agentName)}</p>
         {r.problem && <p className="m-0 text-[12.5px] text-danger">{r.problem}</p>}
-        {kind !== "preview" && !going(r) && (
-          <div className="flex flex-wrap gap-1.5">
-            <span className="hz-tag is-quiet">{D.chips.suggested(s.proposed?.length ?? 0)}</span>
-            <span className="hz-tag is-quiet">{D.chips.questions(s.questions?.length ?? 0)}</span>
-            <span className="hz-tag is-quiet">{D.chips.watching(topics.length || s.progress?.length || 0)}</span>
-          </div>
-        )}
       </div>
       {(s.proposed ?? []).length > 0 && (
         <section className="flex flex-col gap-1">
           <h4 className="m-0 text-[13.5px] font-medium text-ink">{D.proposedTitle}</h4>
-          {s.proposed!.map((p) => (
-            <button key={p.learning_id} type="button" className="hz-link-btn self-start" onClick={() => onOpenLearning(p.learning_id)}>
-              {p.title || p.topic || t.learning.cardTitle(p.learning_id)}
-            </button>
-          ))}
+          <ul className="hz-dream-runs m-0 list-none p-0">
+            {s.proposed!.map((p) => (
+              <li key={p.learning_id} className="flex items-center justify-between gap-4 border-b border-line px-3 py-2.5">
+                <span className="min-w-0 font-semibold text-ink">{p.title || p.topic || t.learning.cardTitle(p.learning_id)}</span>
+                <span className="flex flex-none items-center gap-4">
+                  {p.status && <span className={cx("hz-status", `is-${statusTone(p.status)}`)} data-testid="dreaming-proposed-status"><i aria-hidden />{p.status === "approved" ? t.learning.approvedWord : t.learning.status[p.status] ?? p.status}</span>}
+                  <Button size="sm" variant={p.status === "pending" ? "primary" : "secondary"} onClick={() => onOpenLearning(p.learning_id)} data-testid="dreaming-proposed-open">{p.status === "pending" ? t.learning.review : D.open}</Button>
+                </span>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
       {topics.length > 0 ? (
@@ -353,16 +385,19 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
             {shown.map((x) => (
               <div key={x.topic} className="hz-dream-topic" role="row" data-testid="dreaming-topic">
                 <span role="cell" className="min-w-0">
-                  <span className="block text-ink">{cap(x.topic)}</span>
+                  <span className="block font-semibold text-ink">{cap(x.topic)}</span>
                   {/* A teammate's chat is read through Review conversations (logged), never as a member. */}
                   {x.chat && <a className="text-[12.5px]" href={`/settings#/me/conversations?${agent ? `agent=${enc(agent)}&` : ""}id=${enc(x.chat)}`}>{D.openChat}</a>}
                 </span>
                 <Bar n={x.seen} of={x.need_seen} />
                 <Bar n={x.people} of={x.need_people} />
-                <span role="cell" className="flex justify-end">
-                  {x.ready && <span className="hz-status is-ok"><i aria-hidden />{D.ready}</span>}
-                  {onSuggest && (
-                    <Button size="sm" variant="ghost" onClick={() => onSuggest(cap(x.topic))} data-testid="dreaming-topic-suggest">{D.suggest}</Button>
+                <span role="cell" className="flex items-center justify-end gap-3">
+                  {x.state ? <span className={cx("hz-status", x.state === "rejected" ? "is-bad" : "is-warn")}><i aria-hidden />{D.state[x.state]}</span>
+                    : x.ready && <span className="hz-status is-ok"><i aria-hidden />{D.ready}</span>}
+                  {/* One learning a topic: Suggest only while nothing about it is waiting or decided. */}
+                  {x.state && x.learning_id && <Button size="sm" onClick={() => onOpenLearning(x.learning_id!)} data-testid="dreaming-topic-open">{D.open}</Button>}
+                  {!x.state && onSuggest && (
+                    <Button size="sm" onClick={() => onSuggest(cap(x.topic))} data-testid="dreaming-topic-suggest">{D.suggest}</Button>
                   )}
                 </span>
               </div>
@@ -375,11 +410,13 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
             </p>
           )}
         </section>
+      ) : (s.topics ?? []).length > 0 ? (
+        <p className="m-0 text-[13px] text-secondary" data-testid="dreaming-learned">{D.learned}</p>
       ) : null}
       {(s.progress ?? []).length > 0 && (
         // The run's own notes: why a ready topic got no suggestion (a limit, one
         // already waiting). A run from before 2.2.7 has only these.
-        <details className="text-[12.5px] text-mute" open={topics.length === 0} data-testid="dreaming-details">
+        <details className="text-[12.5px] text-mute" open={!s.topics?.length} data-testid="dreaming-details">
           <summary className="cursor-pointer">{D.oldDetails}</summary>
           <ul className="m-0 pl-5">{s.progress!.map((p) => <li key={p}>{p}</li>)}</ul>
         </details>

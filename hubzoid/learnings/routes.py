@@ -157,6 +157,7 @@ def mount(app: FastAPI, ctx) -> None:
         if not await db(service.can_review_any, hub_dir, email):
             raise error(403, "permission_denied", "Only reviewers and managers can see the history.")
         items = await db(activity.history, hub_dir, kind=kind or None, target=target, before_id=before)
+        items = await db(service.with_lines, hub_dir, items)
         # Agent changes are named, not shown as a bare "approved".
         ids = [r["target"] for r in items if r.get("kind") == "hub_change" and r.get("target")]
         if ids:

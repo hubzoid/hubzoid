@@ -4,19 +4,20 @@
 // Dreaming and History are tabs. Settings sit folded at
 // the bottom, for admins only. The same API as `hubzoid learnings` and
 // `hubzoid dreaming`.
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { CircleStop, FilePen, Pencil, Plus, Search } from "lucide-react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Check, CircleStop, Download, FilePen, FileText, FlaskConical, Pencil, Plus, Search, Settings2, Sparkles, X } from "lucide-react";
 import { enc, get, hubUrl, post, put } from "../lib/api";
 import { t } from "../i18n/en";
+import { By, ByAgent, DREAMING_ACTOR } from "../components/By";
 import { Button, Notice, cx } from "../components/ui";
 import { Fold } from "../components/Fold";
 import { toast } from "../components/toast";
-import { ChangeView, LearningDecide, RejectForm, errText, fileName, learningStatus, useLearning, useLearningDecision, useLearningUndo } from "../chat/LearningChange";
+import { ChangeDiff, ChangeRows, ChangeView, LearningDecide, RejectForm, errText, learningStatus, useLearning, useLearningDecision, useLearningUndo } from "../chat/LearningChange";
 import { MarkdownBlock } from "../chat/Markdown";
 import { hashQuery, useAgentChoice, useAgentsLoading } from "./MemoryPage";
 import { DreamingPanel } from "./DreamingPanel";
 import { displayName } from "../lib/format";
-import { changedAt, clip, flagText, listRows, plainLine, shortName, shownStatus, statusTone, waitingOn, decidedOn, when, whenAt, whenFull, type HistoryRow, type InboxItem, type Learning, type LearningSettings, type Publish, type TryResult } from "../lib/learning";
+import { changedAt, undoOf, flagText, listRows, plainLine, shortName, shownStatus, statusTone, waitingOn, decidedOn, when, whenAt, whenFull, type HistoryRow, type InboxItem, type Learning, type LearningSettings, type Publish, type TryResult } from "../lib/learning";
 
 const L = t.learning;
 const TABS = ["all", "inbox", "dreamingRuns", "history"] as const;
@@ -25,9 +26,9 @@ type Tab = (typeof TABS)[number];
 type Filter = (typeof FILTERS)[number];
 const HERE = "/settings#/me/learnings";
 
-type Route = { agent: string | null; id: number | null; tab: Tab | null; filter: Filter | null };
+type Route = { agent: string | null; id: number | null; tab: Tab | null; filter: Filter | null; run?: number | null; find?: string | null };
 
-/** Reads ?agent, ?id, ?tab and ?filter. Old tab and filter names still land somewhere sensible. */
+/** Reads ?agent, ?id, ?tab, ?filter, ?run (a Dreaming run) and ?find. Old tab and filter names still land somewhere sensible. */
 function fromHash(): Route {
   const q = hashQuery();
   const id = q.get("id");
@@ -35,7 +36,8 @@ function fromHash(): Route {
   const old: Record<string, Filter> = { pending: "pending", approved: "approved", dreaming: "dreaming", mine: "all" };
   const tab: Tab | null = raw && (TABS as readonly string[]).includes(raw) ? (raw as Tab) : raw && old[raw] ? "all" : null;
   const f = q.get("filter") ?? (raw ? old[raw] : null);
-  return { agent: q.get("agent"), id: id && /^\d+$/.test(id) ? Number(id) : null, tab, filter: f && (FILTERS as readonly string[]).includes(f) ? (f as Filter) : f === "mine" ? "all" : null };
+  const run = q.get("run");
+  return { agent: q.get("agent"), id: id && /^\d+$/.test(id) ? Number(id) : null, run: run && /^\d+$/.test(run) ? Number(run) : null, find: q.get("find"), tab, filter: f && (FILTERS as readonly string[]).includes(f) ? (f as Filter) : f === "mine" ? "all" : null };
 }
 
 type List = { items: Learning[]; can_review: boolean; can_suggest: boolean; on: boolean };
@@ -67,7 +69,8 @@ function Learnings() {
   useEffect(() => {
     if (route.tab) setTab(route.tab);
     if (route.filter) setFilter(route.filter);
-  }, [route.tab, route.filter]);
+    if (route.find) setFind(route.find);
+  }, [route.tab, route.filter, route.find]);
 
   const load = useCallback(async () => {
     setError(null);
@@ -92,11 +95,11 @@ function Learnings() {
     void load();
   }, [load]);
 
-  const show = (id: number | null, next?: Tab, f?: Filter, on = ref) => {
+  const show = (id: number | null, next?: Tab, f?: Filter, on = ref, run?: number | null) => {
     const t2 = next ?? tab;
     const f2 = f ?? filter;
-    history.replaceState(null, "", `${HERE}?${on ? `agent=${enc(on)}&` : ""}${id ? `id=${id}&` : ""}tab=${t2}${t2 === "all" && f2 !== "approved" ? `&filter=${f2}` : ""}`);
-    setRoute({ agent: on ?? null, id, tab: t2, filter: f2 });
+    history.replaceState(null, "", `${HERE}?${on ? `agent=${enc(on)}&` : ""}${id ? `id=${id}&` : ""}tab=${t2}${t2 === "all" && f2 !== "approved" ? `&filter=${f2}` : ""}${run ? `&run=${run}` : ""}`);
+    setRoute({ agent: on ?? null, id, tab: t2, filter: f2, run });
     if (next) setTab(next);
     // Another tab: read the lists again, so counts are current.
     if (next && next !== tab) void load();
@@ -130,7 +133,8 @@ function Learnings() {
   };
 
   return (
-    <div className="flex flex-col gap-4" data-testid="learnings">
+    <ByAgent.Provider value={ref}>
+    <div className="hz-learnings flex flex-col gap-4" data-testid="learnings">
       <div className="flex flex-wrap items-center gap-3">
         {picker}
         {canSuggest && !openId && (
@@ -165,9 +169,10 @@ function Learnings() {
             {current === "inbox" ? (
               <InboxList base={base} items={inbox ?? []} hub={agent?.hub} onOpen={(id) => show(id)} onChanged={() => void load()} />
             ) : current === "history" ? (
-              <HistoryList base={base} items={list.items} onOpen={(id) => show(id)} />
+              <HistoryList base={base} items={list.items} onOpen={(id) => show(id)} onOpenRun={(run) => show(null, "dreamingRuns", undefined, undefined, run)} />
             ) : current === "dreamingRuns" ? (
               <DreamingPanel key={base} base={base} agent={ref} agentName={agentName} canChange={!!settings?.can_change} onChanged={load}
+                openRun={route.run ?? null} onOpenRun={(run) => show(null, "dreamingRuns", undefined, undefined, run)}
                 onOpenLearning={(id) => show(id)} onOpenInbox={() => show(null, "inbox")} onSuggest={canSuggest ? openSuggest : undefined} />
             ) : (
               <>
@@ -205,8 +210,9 @@ function Learnings() {
           </>
         )
       )}
-      {settings?.can_change && !openId && <SettingsFold base={base} settings={settings} onChange={load} />}
+      {settings?.can_change && !openId && !route.run && <SettingsFold base={base} settings={settings} onChange={load} />}
     </div>
+    </ByAgent.Provider>
   );
 }
 
@@ -249,6 +255,26 @@ function KindBadge({ kind, label }: { kind: keyof typeof KINDS; label?: string }
 /** The badge of a change to another learning (stop using it, edit it). */
 const ChangeTag = ({ c }: { c: Learning }) => (c.change ? <KindBadge kind={c.change} /> : null);
 
+/** "Suggested by" (or who asked for the edit or stop), and when. */
+function ByLine({ c }: { c: Learning }) {
+  return (
+    <p className="hz-byline m-0" title={whenFull(c.created_at)}>
+      {L.by[c.change ?? "new"]} <By actor={c.source === "dreaming" ? DREAMING_ACTOR : c.proposed_by} run={c.dream_run} /> <span>{when(c.created_at)}</span>
+    </p>
+  );
+}
+
+/** The file a learning is in, by its real path. */
+function FilePath({ path, note }: { path: string; note?: string }) {
+  return (
+    <span className="hz-learn-file">
+      <FileText size={12} aria-hidden />
+      <span>{path}</span>
+      {note && <em>{note}</em>}
+    </span>
+  );
+}
+
 /** One row: title and a preview line, who suggested it, its status and when it changed. */
 function LearningListRow({ c, onOpen }: { c: Learning; onOpen: (id: number) => void }) {
   const label = labelOf(c);
@@ -263,12 +289,12 @@ function LearningListRow({ c, onOpen }: { c: Learning; onOpen: (id: number) => v
             <span title={label}>{label}</span>
           </span>
           <span className="hz-learn-preview" title={previewOf(c)}>
-            {/* A note made for this learning is named after it: say the name once. */}
-            {[fileName(c.path).toLowerCase() === label.toLowerCase() ? "" : fileName(c.path), previewOf(c)].filter(Boolean).join(" · ")}
+            {previewOf(c)}
           </span>
+          <FilePath path={c.path} />
         </span>
         <span role="cell" className="hz-learn-who">
-          <span className="text-ink">{who(c)}</span>
+          <By actor={c.source === "dreaming" ? DREAMING_ACTOR : c.proposed_by} run={c.dream_run} />
           {c.conversation_id && c.source !== "dreaming" && <span className="text-mute">{L.fromChat}</span>}
         </span>
         <span role="cell" className="hz-learn-who" title={whenFull(changed)}>
@@ -303,8 +329,8 @@ function InboxList({ base, items, hub, onOpen, onChanged }: { base: string; item
             <KindBadge kind="agent" label={L.hubChange(c.id)} />
             <div className="hz-review-main">
               <p className="hz-review-title">{c.title}</p>
-              <p className="hz-learn-meta m-0">
-                {shortName(c.proposed_by)} · {when(c.created_at)}
+              <p className="hz-byline m-0" title={whenFull(c.created_at)}>
+                {L.by.agent} <By actor={c.proposed_by} /> <span>{when(c.created_at)}</span>
               </p>
             </div>
             <div className="hz-review-acts">
@@ -324,21 +350,21 @@ function InboxRow({ base, c, onOpen, onChanged }: { base: string; c: Learning; o
   const [rejecting, setRejecting] = useState(false);
   const decision = useLearningDecision(c, hubUrl(base, `/api/learnings/${c.id}`), () => (toast(L.rejectedNamed(labelOf(c))), onChanged()), onChanged);
   const label = labelOf(c);
-  // The whole text, not the list's preview, which leaves out words the title has. Only a heading that is the title goes.
-  const text = plainLine((c.new_text ?? c.find_text ?? "").split("\n").map((ln) => ln.replace(/^\s*#{1,6}\s+/, ""))
-    .filter((ln, i) => i > 0 || plainLine(ln) !== label).join("\n"));
-  const note = fileName(c.path);
+  const lines = c.changes?.rows.filter((r) => (r.sign === "+" || r.sign === "-") && r.text.trim()) ?? [];
   return (
     <li className="hz-review-row" data-testid="inbox-row">
       <KindBadge kind={c.change ?? "new"} />
       <div className="hz-review-main">
         <p className="hz-review-title">{label}</p>
-        {text && text !== label && <p className="hz-review-text" title={text}>{text}</p>}
-        <p className="hz-learn-meta m-0" title={whenFull(c.created_at)}>
-          {[note.toLowerCase() === label.toLowerCase() ? "" : note, who(c), when(c.created_at)].filter(Boolean).join(" · ")}
-          {c.why ? ` · ${L.why}: ${c.why}` : ""}
-          {c.flags.length > 0 ? <span className="text-danger"> · {L.flags}</span> : null}
-        </p>
+        <ByLine c={c} />
+        <FilePath path={c.path} note={c.changes?.file === "new" ? L.fileNew : c.changes?.file === "removed" ? L.fileGone : undefined} />
+        {lines.length > 0 && <ChangeRows rows={lines} limit={4} numbers={false} />}
+        {(c.why || c.flags.length > 0) && (
+          <p className="m-0 mt-1 text-[13px] text-secondary">
+            {c.why && <><span className="text-mute">{L.why}: </span>{c.why}</>}
+            {c.flags.length > 0 && <span className="text-danger">{c.why ? " · " : ""}{L.flags}</span>}
+          </p>
+        )}
       </div>
       {!rejecting && (
         <div className="hz-review-acts">
@@ -516,12 +542,12 @@ function SuggestForm({ base, initialTitle = "", onClose, onDone }: { base: strin
           {L.suggestMore}
         </button>
       )}
-      <div className="flex gap-2">
+      <div className="mt-1 flex justify-end gap-2">
+        <Button size="sm" onClick={onClose}>
+          {t.memory.cancel}
+        </Button>
         <Button size="sm" variant="primary" loading={busy} disabled={!f.title.trim() || !f.text.trim()} onClick={send} data-testid="suggest-send">
           {L.editSend}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onClose}>
-          {t.memory.cancel}
         </Button>
       </div>
     </div>
@@ -548,13 +574,18 @@ function LearningDetail({ base, id, items, canSuggest, agentName, back, onOpen, 
   const { item, setItem, error, load, url } = useLearning(base, id);
   const undo = useLearningUndo(item, url, setItem);
   const [mode, setMode] = useState<"edit" | "stop" | null>(null);
+  const [trying, setTrying] = useState(false);
   const pending = item?.status === "pending";
   const worse = item?.eval_check?.summary?.worse ?? 0;
   // A change already waiting on this learning, from the list the page has.
   const waitingAll = waitingOn(items, id);
   const waiting = waitingAll[0];
   const earlier = decidedOn(items, id);
-  const target = item?.undoes ? items.find((c) => c.id === item.undoes) : undefined;
+  const withdraw = item?.mine && (
+    <Button size="sm" variant="ghost" loading={undo.busy} onClick={undo.run} data-testid="learning-undo">
+      {L.withdraw}
+    </Button>
+  );
   const after = (next: Learning | null) => {
     setMode(null);
     if (next) setItem(next);
@@ -579,37 +610,32 @@ function LearningDetail({ base, id, items, canSuggest, agentName, back, onOpen, 
               {/* Edit and Stop using act on a learning, never on a change row (it names its learning below). */}
               {item.status === "approved" && !item.undoes && canSuggest && !waiting && !mode && (
                 <>
-                  <Button size="sm" variant="ghost" onClick={() => setMode("edit")} data-testid="learning-edit">
+                  <Button size="sm" icon={<Pencil size={14} aria-hidden />} onClick={() => setMode("edit")} data-testid="learning-edit">
                     {L.edit}
                   </Button>
-                  <Button size="sm" variant="ghost" className="text-danger" onClick={() => setMode("stop")} data-testid="learning-retire">
+                  <Button size="sm" className="!text-danger" icon={<CircleStop size={14} aria-hidden />} onClick={() => setMode("stop")} data-testid="learning-retire">
                     {L.retire}
                   </Button>
                 </>
               )}
             </div>
           </div>
-          <p className="hz-learn-meta m-0" title={whenFull(item.created_at)}>
-            {[fileName(item.path).toLowerCase() === labelOf(item).toLowerCase() ? "" : fileName(item.path), who(item), when(item.created_at)].filter(Boolean).join(" · ")}
+          <div className="hz-byline">
+            <ByLine c={item} />
             {item.conversation_id && (
-              <>
-                {" · "}
-                <a href={`/c/${item.conversation_id}`}>{t.memory.fromChat}</a>
-              </>
+              <a href={`/c/${item.conversation_id}`}>{t.memory.fromChat}</a>
             )}
-            {item.files === "in_files" ? <span className="hz-tag is-quiet ml-2">{L.files.in_files}</span> : null}
-          </p>
-          {item.status !== "pending" && item.decided_by && (
-            <p className="m-0 text-[13px] text-secondary" data-testid="learning-status">{learningStatus(item)}</p>
-          )}
-          {item.undoes && (
-            <p className="m-0 text-[13px] text-secondary" data-testid="learning-target">
-              {L.changeOf[item.change ?? "edit"]}{" "}
-              <button type="button" className="hz-link-btn !p-0" onClick={() => onOpen(item.undoes!)}>
-                {target ? labelOf(target) : L.openTarget}
+            {item.undoes && (
+              <button type="button" className="underline underline-offset-2 hover:text-ink" onClick={() => onOpen(item.undoes!)} data-testid="learning-target">
+                {L.openTarget}
               </button>
-            </p>
-          )}
+            )}
+            {item.status !== "pending" && item.decided_by && (
+              <p className="hz-byline m-0" title={whenFull(item.decided_at)} data-testid="learning-status">
+                {L.verbBy(L.decidedVerb[item.status] ?? "")} <By actor={item.decided_by} /> <span>{when(item.decided_at)}</span>
+              </p>
+            )}
+          </div>
           {/* The edits and stops of this learning: the ones still waiting, then what became of earlier
               ones, so a refused or withdrawn one isn't simply gone. */}
           {waitingAll.length + earlier.length > 0 && (
@@ -639,19 +665,35 @@ function LearningDetail({ base, id, items, canSuggest, agentName, back, onOpen, 
             </p>
           )}
           {item.flags.length > 0 && pending && <Notice tone="warning">{`${L.flags}: ${flagText(item.flags)}`}</Notice>}
-          {mode !== "edit" && <ChangeView base={base} item={item} />}
+          {!mode && <ChangeView base={base} item={item} />}
           {worse > 0 && (
             <p className="m-0 text-[13px] text-danger" data-testid="learning-eval-worse">
               {L.checkWorse(worse)}
             </p>
           )}
-          {pending && item.can_review && <TryIt url={url} />}
-          {pending && item.can_review && <LearningDecide item={item} url={url} onDone={(c) => (setItem(c), onChanged())} onStale={() => void load()} />}
-          {pending && !item.can_review && <p className="m-0 text-[12.5px] text-mute">{L.level[item.level] ?? L.level.knowledge}</p>}
-          {pending && item.mine && (
-            <Button size="sm" variant="ghost" className="self-start" loading={undo.busy} onClick={undo.run} data-testid="learning-undo">
-              {L.withdraw}
-            </Button>
+          {pending && trying && <TryIt url={url} onClose={() => setTrying(false)} />}
+          {pending && item.can_review && (
+            <LearningDecide
+              item={item}
+              url={url}
+              onDone={(c) => (setItem(c), onChanged())}
+              onStale={() => void load()}
+              more={
+                <>
+                  <Button size="sm" aria-expanded={trying} onClick={() => setTrying(!trying)} data-testid="learning-try">
+                    <FlaskConical size={14} aria-hidden /> {L.tryIt}
+                  </Button>
+                  {withdraw}
+                </>
+              }
+            />
+          )}
+          {pending && !item.can_review && (
+            <div className="hz-decide-bar">
+              <span className="text-[12.5px] text-mute">{L.level[item.level] ?? L.level.knowledge}</span>
+              <span className="flex-1" />
+              {withdraw}
+            </div>
           )}
           {undo.failure && <p className="m-0 text-[12.5px] text-danger">{undo.failure}</p>}
         </>
@@ -682,8 +724,9 @@ function StopUsing({ url, item, agentName, onCancel, onDone }: { url: string; it
     <div className="hz-learn-panel flex flex-col gap-2" role="dialog" aria-label={L.stopTitle} data-testid="learning-stop">
       <h4 className="m-0 text-[14px] font-medium text-ink">{L.stopTitle}</h4>
       <p className="m-0 text-[13px] text-secondary">{now ? L.stopNow(agentName) : L.stopAsk}</p>
-      <input className="hz-input text-[13px]" placeholder={L.stopReason} value={why} onChange={(e) => setWhy(e.target.value)} aria-label={L.stopReason} data-testid="learning-stop-why" />
-      <div className="flex gap-2">
+      {item.changes && <ChangeDiff changes={undoOf(item.changes)} limit={12} />}
+      <input className="hz-input !max-w-none text-[13px]" placeholder={L.stopReason} value={why} onChange={(e) => setWhy(e.target.value)} aria-label={L.stopReason} data-testid="learning-stop-why" />
+      <div className="flex justify-end gap-2">
         <Button size="sm" variant="ghost" onClick={onCancel}>
           {t.memory.cancel}
         </Button>
@@ -715,15 +758,16 @@ function EditLearning({ url, item, onCancel, onDone }: { url: string; item: Lear
   return (
     <div className="hz-learn-panel flex flex-col gap-2" data-testid="learning-edit-panel">
       <h4 className="m-0 text-[14px] font-medium text-ink">{L.editTitle}</h4>
-      <textarea className="hz-input min-h-[140px] text-[13.5px]" maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} aria-label={L.suggestText} data-testid="learning-edit-text" />
-      <input className="hz-input text-[13px]" placeholder={L.editWhy} value={why} onChange={(e) => setWhy(e.target.value)} aria-label={L.editWhy} data-testid="learning-edit-why" />
+      <FilePath path={item.path} />
+      <textarea className="hz-input !max-w-none min-h-[140px] text-[13.5px]" maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} aria-label={L.suggestText} data-testid="learning-edit-text" />
+      <input className="hz-input !max-w-none text-[13px]" placeholder={L.editWhy} value={why} onChange={(e) => setWhy(e.target.value)} aria-label={L.editWhy} data-testid="learning-edit-why" />
       <p className="m-0 text-[12.5px] text-mute">{L.editNote}</p>
-      <div className="flex gap-2">
-        <Button size="sm" variant="primary" loading={busy} disabled={!text.trim() || text.trim() === (item.new_text ?? "").trim()} onClick={send} data-testid="learning-edit-send">
-          {L.editSend}
-        </Button>
+      <div className="flex justify-end gap-2">
         <Button size="sm" variant="ghost" onClick={onCancel}>
           {t.memory.cancel}
+        </Button>
+        <Button size="sm" variant="primary" loading={busy} disabled={!text.trim() || text.trim() === (item.new_text ?? "").trim()} onClick={send} data-testid="learning-edit-send">
+          {L.editSend}
         </Button>
       </div>
     </div>
@@ -731,7 +775,7 @@ function EditLearning({ url, item, onCancel, onDone }: { url: string; item: Lear
 }
 
 /** Ask one question with the change applied. Nothing is saved. */
-function TryIt({ url }: { url: string }) {
+function TryIt({ url, onClose }: { url: string; onClose: () => void }) {
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
   const [out, setOut] = useState<TryResult | null>(null);
@@ -746,10 +790,18 @@ function TryIt({ url }: { url: string }) {
     }
   };
   return (
-    <Fold title={L.tryIt} testid="learning-try">
+    <section className="hz-learn-panel flex flex-col gap-2.5" aria-label={L.tryTitle} data-testid="learning-try-panel">
+      <div className="flex items-center justify-between gap-3">
+        <h4 className="m-0 text-[14px] font-medium text-ink">
+          {L.tryTitle} <span className="text-[12.5px] font-normal text-mute">{L.tryNote}</span>
+        </h4>
+        <Button size="sm" variant="ghost" onClick={onClose} aria-label={t.close} data-testid="learning-try-close">
+          <X size={15} aria-hidden />
+        </Button>
+      </div>
       <div className="flex gap-2">
-        <input className="hz-input flex-1 text-[13.5px]" value={q} placeholder={L.tryQuestion} onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && q.trim() && void ask()} aria-label={L.tryQuestion} data-testid="learning-try-q" />
+        <input className="hz-input !max-w-none flex-1 text-[13.5px]" autoFocus value={q} placeholder={L.tryQuestion} onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && q.trim() && !busy && void ask()} aria-label={L.tryQuestion} data-testid="learning-try-q" />
         <Button size="sm" loading={busy} disabled={!q.trim()} onClick={ask} data-testid="learning-try-ask">
           {L.tryAsk}
         </Button>
@@ -758,15 +810,22 @@ function TryIt({ url }: { url: string }) {
         <div className="flex flex-col gap-1" data-testid="learning-try-answer">
           <p className="m-0 text-[12px] text-mute">{L.tryAnswer}</p>
           <MarkdownBlock text={out.answer} className="rounded-[8px] bg-[var(--hz-hover)] p-3 text-[13.5px] text-ink" />
-          <p className="m-0 text-[12px] text-mute">{L.tryNote}</p>
         </div>
       )}
-    </Fold>
+    </section>
   );
 }
 
-/** Hubzoid's own work reads as "Hubzoid", a person by their short name. */
-const historyActor = (actor: string) => (!actor || actor === "hubzoid" ? "Hubzoid" : shortName(actor));
+/** Each action's badge, in the colours of To review: green for in use, amber for an edit or a wait, red for refused or stopped. */
+const HISTORY_LOOK: Record<string, [keyof typeof HISTORY_ICONS, string]> = {
+  suggested: ["plus", "is-agent"], suggest: ["plus", "is-agent"], offer_made: ["plus", "is-agent"], offer_accepted: ["check", "is-agent"],
+  approved: ["check", "is-new"], published: ["check", "is-new"], publish_pushed: ["check", "is-new"], publish_committed: ["check", "is-new"],
+  edited: ["pencil", "is-edit"], publish_waiting: ["pencil", "is-edit"], publish_branch: ["pencil", "is-edit"],
+  rejected: ["x", "is-retire"], retired: ["stop", "is-retire"], reversed: ["stop", "is-retire"], publish_failed: ["x", "is-retire"], publish_blocked: ["x", "is-retire"],
+  withdrawn: ["stop", "is-agent"], expired: ["stop", "is-agent"], setting_changed: ["settings", "is-agent"],
+  dreaming_run: ["dream", "is-weekly"], dreaming_cancelled: ["dream", "is-agent"],
+};
+const HISTORY_ICONS = { plus: Plus, check: Check, pencil: Pencil, x: X, stop: CircleStop, settings: Settings2, dream: Sparkles } as const;
 
 /** The action in words. An offer says what was offered. */
 function historyAction(r: HistoryRow): string {
@@ -774,49 +833,85 @@ function historyAction(r: HistoryRow): string {
   return L.actions[r.action] ?? L.actions.other;
 }
 
-function HistoryList({ base, items, onOpen }: { base: string; items: Learning[]; onOpen: (id: number) => void }) {
+/** The day a row belongs under, and its time. */
+const dayOf = (r: HistoryRow) => when(r.at).replace(/^./, (x) => x.toUpperCase());
+const timeOf = (r: HistoryRow) => whenAt(r.at).split(" ").pop();
+
+/** Who did what to which learning, by day. View opens the change itself. */
+function HistoryList({ base, items, onOpen, onOpenRun }: { base: string; items: Learning[]; onOpen: (id: number) => void; onOpenRun: (run: number) => void }) {
   const [rows, setRows] = useState<HistoryRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     get<{ items: HistoryRow[] }>(hubUrl(base, "/api/learnings/history")).then((r) => setRows(r.items), (e) => setError(errText(e, L.loadFailed)));
   }, [base]);
-  const title = (id: string | null) => {
-    const c = id ? items.find((x) => String(x.id) === id) : undefined;
-    return c ? labelOf(c) : undefined;
-  };
+  const exportCsv = (
+    <Button size="sm" icon={<Download size={14} aria-hidden />} onClick={() => window.open(hubUrl(base, "/api/learnings/history/export"), "_blank")} data-testid="history-export">
+      {L.historyExport}
+    </Button>
+  );
   return (
-    <div className="flex flex-col gap-2" data-testid="learning-history">
+    <div className="flex flex-col gap-3" data-testid="learning-history">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="m-0 text-[13px] text-secondary">{L.historyLede}</p>
+        {exportCsv}
+      </div>
       {error && <Notice tone="error">{error}</Notice>}
       {!rows && !error && <p className="text-mute">{L.loading}</p>}
       {rows && rows.length === 0 && <p className="m-0 text-mute">{L.historyEmpty}</p>}
       {rows && rows.length > 0 && (
-        <ul className="m-0 flex list-none flex-col p-0 text-[12.5px]">
-          {rows.map((r) => {
-            const name = r.kind === "learning" ? title(r.target) : undefined;
+        <div className="hz-dream-runs" role="table" aria-label={L.tabs.history}>
+          <div className="hz-hist-row is-head" role="row">
+            <span role="columnheader">{t.dreaming.cols.when}</span>
+            <span role="columnheader">{L.historyCols.who}</span>
+            <span role="columnheader">{t.dreaming.cols.what}</span>
+            <span role="columnheader">{L.cols.learning}</span>
+            <span />
+          </div>
+          {rows.map((r, i) => {
+            const c = r.kind === "learning" && r.target ? items.find((x) => String(x.id) === r.target) : undefined;
+            const [icon, look] = r.refused ? (["x", "is-retire"] as const) : HISTORY_LOOK[r.action] ?? (["plus", "is-agent"] as const);
+            const Icon = HISTORY_ICONS[icon];
+            const label = r.title && r.kind === "learning" ? r.title : c ? labelOf(c) : "";
+            const change = r.change ?? c?.change;
+            const found = r.action === "dreaming_run" && typeof r.detail?.proposed === "number" ? r.detail.proposed : null;
+            const run = r.kind === "dreaming" && r.action === "dreaming_run" && r.target ? Number(r.target) : null;
+            const open = c ? () => onOpen(c.id) : run ? () => onOpenRun(run) : undefined;
+            // "Suggested" on an edit or a stop reads "Edit: suggested", so the row says what was decided.
+            const what = `${historyAction(r)}${r.refused ? ` (${L.refused})` : ""}`;
             return (
-              <li key={r.id} className="flex flex-wrap gap-x-2 border-b border-line py-1.5 last:border-0" data-testid="history-row">
-                <span className="text-mute" title={whenFull(r.at)}>
-                  {whenAt(r.at)}
-                </span>
-                <span className="text-ink">{historyActor(r.actor)}</span>
-                <span className={cx(r.refused ? "text-danger" : "text-secondary")}>
-                  {historyAction(r)}
-                  {r.refused ? ` (${L.refused})` : ""}
-                </span>
-                {name && r.target && (
-                  <button type="button" className="hz-link-btn !p-0" title={name} onClick={() => onOpen(Number(r.target))}>
-                    {clip(name, 70)}
-                  </button>
-                )}
-                {r.kind === "hub_change" && r.title && <span className="text-ink" data-testid="history-change">{L.agentChange(r.title)}</span>}
-              </li>
+              <Fragment key={r.id}>
+                {(i === 0 || dayOf(rows[i - 1]) !== dayOf(r)) && <div className="hz-hist-day" role="row"><span role="cell">{dayOf(r)}</span></div>}
+                <div className={cx("hz-hist-row", open && "is-link")} role="row" data-testid="history-row"
+                  onClick={(e) => open && !(e.target as Element).closest("a, button") && open()}>
+                  <span role="cell" className="tabular-nums text-secondary" title={whenFull(r.at)}>{timeOf(r)}</span>
+                  <span role="cell" className="min-w-0"><By actor={r.actor} run={c?.dream_run ?? run} /></span>
+                  <span role="cell">
+                    <span className={cx("hz-kind is-wrap", look)}>
+                      <Icon size={13} strokeWidth={2.25} aria-hidden />
+                      <span className="hz-cap">{change ? L.historyChange[change](what) : what}</span>
+                    </span>
+                  </span>
+                  <span role="cell" className="min-w-0">
+                    {label && (
+                      <>
+                        <span className="block truncate font-semibold text-ink" title={label}>{label}</span>
+                        <FilePath path={r.path ?? c?.path ?? ""} />
+                      </>
+                    )}
+                    {r.lines && r.lines.length > 0 && <ChangeRows rows={r.lines} limit={4} numbers={false} />}
+                    {r.kind === "setting" && r.title && <span className="text-ink">{L.settingTurned(r.title, r.detail?.after)}</span>}
+                    {found !== null && <span className="text-ink">{r.detail?.dry_run ? t.dreaming.headline.preview : found ? t.dreaming.headline.proposed(found) : t.dreaming.headline.none}</span>}
+                    {r.kind === "hub_change" && r.title && <span className="text-ink" data-testid="history-change">{L.agentChange(r.title)}</span>}
+                  </span>
+                  <span role="cell" className="flex justify-end">
+                    {open && <Button size="sm" onClick={open} aria-label={`${L.view}: ${label || historyAction(r)}`} data-testid="history-view">{L.view}</Button>}
+                  </span>
+                </div>
+              </Fragment>
             );
           })}
-        </ul>
+        </div>
       )}
-      <Button size="sm" variant="ghost" className="self-start" onClick={() => window.open(hubUrl(base, "/api/learnings/history/export"), "_blank")} data-testid="history-export">
-        {L.historyExport}
-      </Button>
     </div>
   );
 }

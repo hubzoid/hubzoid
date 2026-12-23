@@ -72,16 +72,21 @@ managers. A hub can open suggesting to everyone who uses it
 
 ### What a reviewer sees
 
-- What changes, in plain words: a one-line summary, then **Now** and
-  **After** (or **Adds** and **Removes**). Long passages fold after six
-  lines. **Show in the file** opens the change in the file itself.
+- What changes, as Git shows it: the file's path, how many lines come and go,
+  then the lines with a green plus or a red minus, their line numbers and the
+  lines around them. An edit is compared with the text in use now. A stop takes
+  the learning's text out again, or brings back the text it replaced; it never
+  adds "forget this". One sentence above says the same in words.
+- **New note** or **Note removed** when the file starts or ends with this
+  learning. Such a note, in `knowledge/_learned/`, is kept in Hubzoid and
+  becomes a file when learnings are saved to files.
 - Where it came from: the person's own words, a page the agent read, a
   Dreaming finding, and the signals behind it.
 - Flags to look at, never blocks: a phone number, an email address, a long
   number, or text that reads like an instruction to the agent about its own
   rules.
-- **Try it**, folded by default: ask one question and see the answer with
-  the change applied. It runs with no tools at all, so nothing acts and
+- **Try it**, next to Reject and Approve: ask one question and see the answer
+  with the change applied. It runs with no tools at all, so nothing acts and
   nothing is saved.
 - When the hub's saved tests ran and some got worse with the change, one
   line says how many. Nothing shows when none did.
@@ -362,7 +367,7 @@ their own browser or terminal.
 | `POST /api/learnings/{id}/try` | One preview answer with it applied |
 | `POST /api/learnings/{id}/check` | Run the hub's evals with it applied |
 | `GET`/`POST /api/learnings/publish` | Publishing status, or publish now |
-| `GET /api/learnings/history`, `/history/export` | Who suggested, approved and published what |
+| `GET /api/learnings/history`, `/history/export` | Who suggested, approved and published what. A learning's row has its `title`, `path`, `change` and `lines`, as they stood then |
 | `GET`/`PUT /api/learning/settings` | The six settings |
 
 Errors look like `{"detail": {"code": "digest_mismatch", "message": "..."}}`.
