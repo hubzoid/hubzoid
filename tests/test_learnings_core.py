@@ -684,3 +684,16 @@ def test_try_it_on_a_stop_answers_without_the_learning(hub, monkeypatch):
     stop = ls.change(hub, car["id"], actor=ANA, action="retire")
     try_it.preview(hub, stop["id"], "What colour?", viewer=REV)
     assert "The car is red." not in asked["prompt"]
+
+
+def test_changes_never_seem_to_skip_a_line(hub):
+    """Text added at the end of a file goes after a blank line. That line is
+    shown, so the numbers run on; so it is when the text is taken out again."""
+    ch = _suggest(hub, kind="add", find_text=None, new_text="Shipping is free over 75.", title="Shipping")
+    rows = lambda x: [(r["sign"], r["line"], r["text"]) for r in ls.public(hub, x)["changes"]["rows"]]  # noqa: E731
+    around = [(" ", 6, "# Pricing"), (" ", 7, ""), (" ", 8, PRICE), (" ", 9, "")]
+    assert rows(ls.get(hub, ch["id"])) == [*around, ("+", 10, "Shipping is free over 75.")]
+    assert ls.public(hub, ls.get(hub, ch["id"]))["changes"]["added"] == 1
+    ls.decide(hub, ch["id"], actor=REV, decision="approve", revision=ch["revision"], digest=ch["digest"])
+    stop = ls.change(hub, ch["id"], actor=ANA, action="retire")
+    assert rows(stop) == [*around, ("-", 10, "Shipping is free over 75.")]
