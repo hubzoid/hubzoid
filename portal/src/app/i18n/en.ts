@@ -1386,6 +1386,8 @@ export const en = {
     topics: "Topics being watched",
     needs: (times: number, people: number) => `Needs ${times} ${times === 1 ? "correction" : "corrections"} from ${people} ${people === 1 ? "person" : "people"}`,
     needsScore: (n: number) => `Needs strength ${n}`,
+    needsFloor: (seen: number, people: number) => [seen > 0 ? `needs ${seen === 1 ? "1 more time" : `${seen} more times`}` : "",
+      people > 0 ? `needs ${people} more ${people === 1 ? "person" : "people"}` : ""].filter(Boolean).join(", "),
     seenBy: (times: number, people: number) => `${times === 1 ? "Once" : times === 2 ? "Twice" : `${times} times`} · ${people} ${people === 1 ? "person" : "people"}`,
     topicCols: { topic: "Topic", corrections: "Corrections", people: "People", strength: "Strength", seen: "Seen" },
     of: (a: number, b: number) => `${a} of ${b}`,

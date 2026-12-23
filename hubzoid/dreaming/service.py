@@ -233,10 +233,20 @@ def eligible_chats(hub_dir: Path, ids: set[str] | None = None) -> dict[str, dict
     lim = switches.limits(hub_dir)
     skip = _excluded_people(hub_dir)
     excluded = set(lim.exclude_channels or ())
-    with_optout = sa.select(g.members.c.conversation_id).where(g.members.c.principal_type == "user",
-                                                                g.members.c.principal_id.in_(list(skip) or [""]))
+    from ..chat.store import messages as msgs
+
+    people = list(skip) or [""]
+    # Anyone in it now, or anyone who ever wrote or edited a line in it (a
+    # removed collaborator keeps their messages).
+    with_optout = sa.union(
+        sa.select(g.members.c.conversation_id).where(g.members.c.principal_type == "user",
+                                                     g.members.c.principal_id.in_(people)),
+        sa.select(msgs.c.conversation_id).where(sa.or_(msgs.c.author_id.in_(people), msgs.c.editor_id.in_(people))))
+    view = sa.select(g.views.c.view_head_id).where(g.views.c.conversation_id == convs.c.id,
+                                                    g.views.c.account_id == convs.c.owner_id).scalar_subquery()
     q = sa.select(convs.c.id, convs.c.owner_id, convs.c.owner_email, convs.c.source, convs.c.updated_at,
-                  convs.c.head_id).where(convs.c.id.in_(_live_chats(hub_dir)), convs.c.id.not_in(with_optout))
+                  convs.c.head_id, view.label("view_head_id")).where(
+        convs.c.id.in_(_live_chats(hub_dir)), convs.c.id.not_in(with_optout))
     if ids is not None:
         if not ids:
             return {}
@@ -244,10 +254,17 @@ def eligible_chats(hub_dir: Path, ids: set[str] | None = None) -> dict[str, dict
     with ensure(hub_dir).connect() as c:
         rows = c.execute(q).all()
     by_channel = _chat_channels(hub_dir) if excluded else {}
+
+    def channel_ok(r) -> bool:
+        if not excluded or r.source != "channel":
+            return r.source not in excluded
+        # A mirrored chat whose connection can't be found is left out while any channel is excluded.
+        return r.id in by_channel and by_channel[r.id] not in excluded
+
     return {r.id: {"owner": r.owner_id, "owner_email": r.owner_email, "updated_at": r.updated_at,
-                   "head_id": r.head_id}
-            for r in rows if r.owner_id not in skip and r.source not in excluded
-            and by_channel.get(r.id) not in excluded}
+                   # the branch the owner last looked at, else the newest
+                   "head_id": r.view_head_id or r.head_id}
+            for r in rows if r.owner_id not in skip and channel_ok(r)}
 
 
 def collect_signals(hub_dir: Path, since: float) -> list[dict]:
@@ -324,9 +341,11 @@ def _chat_lines(c, hub_dir: Path, conv_id: str, head_id: str | None, team: set[s
     from ..chat.store import messages as msgs
     from ..learnings.store import message_origin
 
-    q = sa.select(msgs.c.id, msgs.c.role, msgs.c.text, msgs.c.author_id, msgs.c.status, msgs.c.error,
-                  msgs.c.parent_id, msgs.c.created_at, msgs.c.revises_id).where(
+    q = sa.select(msgs.c.id, msgs.c.role, msgs.c.text, msgs.c.author_id, msgs.c.editor_id, msgs.c.status,
+                  msgs.c.error, msgs.c.parent_id, msgs.c.created_at, msgs.c.revises_id).where(
         msgs.c.conversation_id == conv_id, msgs.c.deleted_at.is_(None), msgs.c.role.in_(("user", "assistant")))
+    if only is not None:
+        q = q.where(msgs.c.id.in_(list(only) or [""]))
     ms = c.execute(q.order_by(msgs.c.created_at)).all()
     if only is None:
         if head_id and any(m.id == head_id for m in ms):
@@ -344,16 +363,18 @@ def _chat_lines(c, hub_dir: Path, conv_id: str, head_id: str | None, team: set[s
         message_origin.c.message_id.in_([m.id for m in ms]))).all()} if ms else {}
     lines = []
     for m in ms:
-        text = _scrub(_clip(m.text or ""))
+        text = _scrub(m.text or "")      # the whole message first, so a secret cut in two is still found
         if text is None:
             continue
+        text = _clip(text)
+        writer = m.editor_id or m.author_id      # whoever last wrote these words
         o = origins.get(m.id)
         # Team: the person's own typed words, nothing from outside, and an account of this hub.
         own = o is not None and o.own_words and not o.outside
         who = "agent" if m.role == "assistant" else (
-            "team" if own and m.author_id and str(m.author_id) in team else ("guest" if own else "unknown"))
+            "team" if own and writer and str(writer) in team else ("guest" if own else "unknown"))
         failed = m.role == "assistant" and (m.status == "failed" or bool(m.error))
-        lines.append({"id": m.id, "who": who, "text": text, "failed": failed, "author": m.author_id,
+        lines.append({"id": m.id, "who": who, "text": text, "failed": failed, "author": writer,
                       "at": float(m.created_at or 0), "edited": bool(m.revises_id)})
     return lines
 
@@ -430,7 +451,8 @@ def _review_prompt(batch: list[dict]) -> str:
             "(1 reusable and actionable, 0 a one-off).\n"
             "- rule: true only when a team member stated a standing rule or policy (we always, our policy is, "
             "from now on).\n"
-            "- topic: 2 to 4 plain words naming the subject, e.g. 'order prices'.\n"
+            "- topic: 2 to 4 plain words naming the subject, e.g. 'order prices'; never a name, number or "
+            "private detail.\n"
             "- summary: one sentence about the problem, no names, no quotes of anyone's words.\n"
             "- message_ids: the [ids] it rests on, from one chat; include the person's lines that show it.\n"
             "- fact_ids: only the [ids] of 'team' lines that themselves state the right answer or rule (not a "
@@ -497,7 +519,7 @@ def review_batch(hub_dir: Path, batch: list[dict], run: dict) -> list[dict]:
     found = data.get("findings") if isinstance(data, dict) else None
     by_id = {ln["id"]: (chat, ln) for chat in batch for ln in chat["lines"] if ln["id"] is not None}
     with ensure(hub_dir).connect() as c:
-        known = {(r.conversation_id, r.kind, (json.loads(r.message_ids_json or "[]") or [""])[0])
+        known = {(r.conversation_id, r.kind, tuple(sorted(json.loads(r.message_ids_json or "[]"))))
                  for r in c.execute(sa.select(dream_findings.c.conversation_id, dream_findings.c.kind,
                                               dream_findings.c.message_ids_json).where(
                      dream_findings.c.hub_id == hub_id(hub_dir),
@@ -536,13 +558,13 @@ def review_batch(hub_dir: Path, batch: list[dict], run: dict) -> list[dict]:
             facts = []
         authors = sorted({str(ln["author"]) for ln in team_lines if ln["author"]})
         people = [_hash(hub_dir, a) for a in authors] or [_hash(hub_dir, chat["owner"])]
-        said = {str(by_id[x][1]["author"]) for x in facts} or ({a for a in authors} if j["evidence"] == "stated"
-                                                                else set())
+        said = {str(by_id[x][1]["author"]) for x in facts if by_id[x][1]["author"]}
         reviewer = int(any(e and ls.can_review_any(hub_dir, e) for e in (email_of(a) for a in said)))
         occurred = max((by_id[i][1].get("at") or 0.0) for i in ids) or time.time()
-        seen_before = (chat["conversation_id"], f["kind"], ids[0]) in known
-        known.add((chat["conversation_id"], f["kind"], ids[0]))
-        row = {"stored": seen_before, "kind": f["kind"], "topic": _topic(f.get("topic")), "summary": summary,
+        same = (chat["conversation_id"], f["kind"], tuple(sorted(ids)))
+        seen_before = same in known
+        known.add(same)
+        row = {"stored": seen_before, "kind": f["kind"], "topic": _topic(_clean_sentence(f.get("topic"), 80)), "summary": summary,
                "conversation_id": chat["conversation_id"], "message_ids": ids, "fact_ids": facts,
                "account_hash": people[0], "people": people, "reviewer": reviewer,
                "incident": int(_is_incident(f["kind"], j)), "at": occurred, **j}
@@ -550,7 +572,7 @@ def review_batch(hub_dir: Path, batch: list[dict], run: dict) -> list[dict]:
     if kept and run.get("id") and not run.get("dry_run"):
         with ensure(hub_dir).begin() as c:
             for row in kept:
-                if row.pop("stored"):
+                if row["stored"]:
                     continue        # an earlier run kept it; counted once (same topic and message)
                 row["id"] = c.execute(dream_findings.insert().values(
                     hub_id=hub_id(hub_dir), run_id=run["id"], kind=row["kind"], topic=row["topic"],
@@ -755,6 +777,13 @@ def incidents(hub_dir: Path, sigs: list[dict], findings: list[dict],
             continue
         topic = f["topic"]
         hit = next((by_key[f"{topic}|{m}"] for m in f["message_ids"] if f"{topic}|{m}" in by_key), None)
+        if hit is None:
+            # A rating with no subject on the same answer is about this problem: it joins it.
+            loose = next((m for m in f["message_ids"] if f"unknown|{m}" in by_key), None)
+            if loose is not None:
+                hit = by_key.pop(f"unknown|{loose}")
+                hit.update(key=f"{topic}|{loose}", topic=topic)
+                by_key[hit["key"]] = hit
         key = f"{topic}|{f['message_ids'][0]}"
         inc = hit or by_key.setdefault(key, _new_incident(key, topic, f.get("at") or time.time(),
                                                           f["conversation_id"]))
@@ -858,7 +887,7 @@ def readiness(hub_dir: Path, topic: str, incs: list[dict]) -> dict:
     s = score(hub_dir, recent)
     out = {"topic": topic, "seen": len(recent), "people": len(people),
            "need_seen": lim.min_incidents, "need_people": lim.min_people,
-           "score": math.floor(s["score"] * 100) / 100, "need_score": round(lim.min_score, 2), "parts": s["parts"],
+           "score": math.floor(s["score"] * 100) / 100, "need_score": math.ceil(round(lim.min_score * 100, 6)) / 100, "parts": s["parts"],
            "reasons": s["reasons"], "chat": latest.get("conversation_id") if latest else None}
     if topic == "unknown":
         out.update(ready=False, need_seen=0, need_people=0)
@@ -876,7 +905,7 @@ def gate(hub_dir: Path, topic: str, incs: list[dict]) -> tuple[bool, str]:
         n = r["seen"]
         return False, f"No clear subject yet ({n} {'chat' if n == 1 else 'chats'})"
     why = ", ".join(r["reasons"]) or "no evidence"
-    line = f"{topic}: strength {int(r['score'] * 100)}, needs {round(r['need_score'] * 100)} ({why})"
+    line = f"{topic}: strength {round(r['score'] * 100)}, needs {round(r['need_score'] * 100)} ({why})"
     floors = []
     if r["need_seen"] > 1 and r["seen"] < r["need_seen"]:
         floors.append(f"seen {_times(r['seen'])}, needs {_times(r['need_seen'])}")
@@ -1430,13 +1459,14 @@ def _do(hub_dir: Path, r: dict, run: dict, since: float, lim) -> dict:
     batches = [chats[i:i + BATCH_CHATS] for i in range(0, len(chats), BATCH_CHATS)]
     if r["dry_run"]:
         # No model calls: what a run would read and how many calls it would make.
-        groups = _open_groups(hub_dir, incidents(hub_dir, sigs, []))[0]
+        kept = _stored_findings(hub_dir, window, None) if lim.review_chats and not r["conversation_id"] else []
+        groups = _open_groups(hub_dir, incidents(hub_dir, sigs, kept))[0]
         progress = [gate(hub_dir, t, incs)[1] for t, incs in groups.items()]
         topics = [readiness(hub_dir, t, incs) for t, incs in groups.items()]
         ready = [r["topic"] for r in topics if r["ready"]
                  and topic_state(hub_dir, r["topic"])["state"] not in ("proposed",)]
         # review batches, grouping (at least what the signals need; chats can add more), a plan per ready topic
-        calls = len(batches) + max(grouping_calls(sigs, []), 1 if batches else 0) + len(ready)
+        calls = len(batches) + max(grouping_calls(sigs, kept), 1 if batches else 0) + len(ready)
         return {"result": "dry run", "new": new, "would_read_chats": len(chats),
                 "would_make_model_calls": min(calls, lim.max_model_calls), "topics_ready": ready,
                 "progress": progress, "topics": topics, "proposed": [], "questions": [], "themes": {}}
@@ -1464,6 +1494,9 @@ def _do(hub_dir: Path, r: dict, run: dict, since: float, lim) -> dict:
         except Exception as exc:  # noqa: BLE001 - grouping helps; a failed call must not fail the run
             log.info("dreaming: grouping skipped: %s", getattr(exc, "message", exc))
     groups, learned = _open_groups(hub_dir, _focused(incidents(hub_dir, sigs, findings, meta), r.get("focus")))
+    # Only evidence inside the window is weighed or planned from (a chat read now can hold older lines).
+    groups = {t: kept for t, incs in groups.items()
+              if (kept := [i for i in incs if float(i["at"] or 0) >= window])}
     proposed, questions, topics = [], [], []
     progress = [f"{t}: a learning about it is in use" for t in learned]
     pending = _pending_dreams(hub_dir)
@@ -1491,7 +1524,8 @@ def _do(hub_dir: Path, r: dict, run: dict, since: float, lim) -> dict:
         if pending >= lim.max_pending:
             progress.append(f"{topic}: paused. {lim.max_pending} suggestions are still waiting for review")
             continue
-        if len(questions) >= MAX_NEW_QUESTIONS:
+        has_fact = any((i["notes"] and i["team_words"]) or i.get("facts_from") for i in incs)
+        if len(questions) >= MAX_NEW_QUESTIONS and not has_fact:
             progress.append(f"{topic}: paused. This run already asked {MAX_NEW_QUESTIONS} questions")
             continue
         try:

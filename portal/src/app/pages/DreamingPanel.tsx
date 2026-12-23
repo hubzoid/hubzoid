@@ -22,7 +22,7 @@ const minutes = (r: DreamRun) => Math.max(0, Math.floor((Date.now() - ts(r.start
 /** A topic close to the bar: within 10 points of strength and at most one short of any floor
  *  (an older run has no strength: one correction or one person short). */
 const nearFloors = (x: DreamTopic) => x.seen + 1 >= x.need_seen && x.people + 1 >= x.need_people;
-const close = (x: DreamTopic) => !x.state && !x.ready && (x.score !== undefined && x.need_score !== undefined
+const close = (x: DreamTopic) => !x.state && !x.ready && x.topic !== "unknown" && (x.score !== undefined && x.need_score !== undefined
   ? x.score + 0.1 >= x.need_score && nearFloors(x)
   : x.need_seen > 0 && nearFloors(x));
 const pts = (v: number) => Math.round(v * 100);
@@ -403,7 +403,11 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
                     <Bar n={pts(x.score)} of={pts(x.need_score)} scale bare />
                     {(x.reasons ?? []).length > 0 && <span className="block truncate text-[12px] text-mute">{x.reasons!.join(", ")}</span>}
                   </span>
-                  <span role="cell" className="tabular-nums text-secondary">{D.seenBy(x.seen, x.people)}</span>
+                  <span role="cell" className="tabular-nums text-secondary">{D.seenBy(x.seen, x.people)}
+                    {/* Strong enough but short of a floor the hub set: say which. */}
+                    {!x.ready && x.topic !== "unknown" && x.score >= x.need_score && (x.seen < x.need_seen || x.people < x.need_people) && (
+                      <span className="block text-[12px] text-mute">{D.needsFloor(Math.max(0, x.need_seen - x.seen), Math.max(0, x.need_people - x.people))}</span>)}
+                  </span>
                 </>) : (<>
                   <Bar n={x.seen} of={x.need_seen} />
                   <Bar n={x.people} of={x.need_people} />

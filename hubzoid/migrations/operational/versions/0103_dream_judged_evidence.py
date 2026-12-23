@@ -39,7 +39,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    with op.batch_alter_table("hz_dream_findings") as b:
-        for c in ("occurred_at", "reviewer", "people_json", "fact_ids_json", "rule", "lesson", "confidence",
-                  "severity", "evidence"):
-            b.drop_column(c)
+    raise NotImplementedError("Hubzoid migrations are forward-only; restore a backup instead")

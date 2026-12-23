@@ -107,7 +107,7 @@ capped at 1:
 | people | .25 | `sat(distinct people affected, 5)`; each person on a shared answer counts |
 | evidence | .25 | `sat(sum of evidence weight x confidence, 6)`; stated 1.0, implied .6, observed .4, bare thumbs down or regenerate .6 |
 | severity | .20 | highest severity / 3 (signals without a finding: 2) |
-| lesson | .10 | the grouping call's lesson value (1 when absent) |
+| lesson | .10 | the grouping call's lesson value, else the average of the findings' values (1 for signals alone) |
 | spread | .10 | `sat(distinct chats, 5)` |
 | recency | .10 | `0.5 ** (days since latest / 14)` |
 | authority | bonus .10 | a reviewer of the agent corrected it, or a team member stated a rule ("we always", "our policy") |
@@ -222,3 +222,45 @@ Deferred, and why:
 * **Deletion linkage** from a question or learning back to the chats behind
   it. Questions now hold no chat wording, and learnings are approved text.
 * **Persisted signal assignments.** Signals are regrouped each run.
+
+## After the code review
+
+Codex reviewed the build (commit 0c65d77). It found the score arithmetic and
+the migration upgrade correct, and 6 High, 11 Medium and 4 Low points. Fixed:
+
+| Point | Change |
+|---|---|
+| A removed collaborator who opted out still read | Eligibility also checks everyone who ever wrote or edited a line in the chat |
+| Slack history entering through a correction note | `note_correction` keeps the note only when the person typed the turn and nothing came in from outside; otherwise the correction counts without words |
+| Excluded channels failed open | A mirrored chat whose connection can't be found is left out while any channel is excluded |
+| Secret cut by clipping | The whole message is masked before it is clipped |
+| Model wording in topics | The review asks for topics with no names, numbers or private details, and the topic goes through the same text check as a summary (see the limit below) |
+| Two problems on one answer stored once; a later correction lost | A stored finding is the same only with the same kind and the same messages |
+| Branch | The branch the owner last looked at (`hz_chat_views`), else the newest |
+| An editor got the author's authority | The editor is who wrote the words |
+| A reviewer asking got the bonus | Only someone whose line states the answer gives authority |
+| A rating with no subject stayed apart | It joins a finding on the same answer |
+| Old evidence supplied facts | Only incidents inside `evidence_days` are planned from |
+| The question cap blocked edits | The cap holds back only topics with no fact |
+| Preview undercounted grouping | The preview counts stored findings too |
+| `min_score: .nan` weakened the bar | A non-finite value keeps the default |
+| Page | An `unknown` topic is never "close"; a missing floor is named |
+| Fact lines | Fetched by id |
+| Downgrade dropped columns | Forward-only, like `op_0100` and `op_0101` |
+| Display | The score shown rounds down and the bar shown rounds up, so a shown pass is a pass |
+
+Kept as is, and why:
+
+* **Asking Dreaming to review your own chat while `review_chats` is off.**
+  This is 2.2.7 behaviour: a person asks for it on their own chat. Turning
+  chat review off stops Dreaming reading chats on its own and stops it using
+  earlier chat findings. A one-line change makes the switch absolute if
+  wanted.
+* **Topics can still carry words from a chat.** The text check removes secrets,
+  not names. Topics already show on the Dreaming page as they did in 2.2.7.
+  A stronger fix is a fixed list of subjects, which is a product change.
+* **Answer and explain don't see this run's grouping** (file hint, lesson).
+  They see stored findings under their grouped topic. Keeping the grouping
+  needs the stable issue ids deferred above.
+* **The planner sees model summaries next to facts.** The prompt says they are
+  never a source of facts, and a person approves every suggestion.

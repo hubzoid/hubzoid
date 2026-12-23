@@ -93,7 +93,8 @@ right. Questions hold counts only, never anyone's words.
 - temporary or deleted chats,
 - people who opted out, even what they recorded before opting out, and
   chats they were in,
-- channels the hub excluded,
+- channels the hub excluded (a mirrored chat whose channel can't be told is
+  left out while any channel is excluded),
 - tool arguments, tool results and attachments.
 
 Secrets are masked before anything reaches the model.
@@ -123,7 +124,7 @@ In the `learning.dreaming` block of `hubzoid.yaml`:
 |---|---|---|
 | `schedule` | `weekly` | `weekly`, `daily` or a cron line. It runs only while the hub is idle |
 | `suggest_after` | 10 | Signals before the owner sees the nudge |
-| `review_chats` | true | Read chats, not only signals |
+| `review_chats` | true | Read chats, not only signals. Off: Dreaming reads no chat on its own and uses no finding from earlier chat reviews; a person can still ask it to review their own chat |
 | `max_chats` | 100 | Chats read per run |
 | `max_pending` | 20 | Waiting suggestions before it stops adding more |
 | `evidence_days` | 30 | How far back the evidence counts |

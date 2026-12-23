@@ -13,6 +13,7 @@ in Git like the rest of the hub.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -236,7 +237,9 @@ def limits(hub_dir: Path) -> Limits:
         lim.evidence_days = num(dr.get("evidence_days"), lim.evidence_days, 1, 365)
         try:
             if dr.get("min_score") is not None and not isinstance(dr.get("min_score"), bool):
-                lim.min_score = min(1.0, max(0.1, float(dr["min_score"])))
+                v = float(dr["min_score"])
+                if math.isfinite(v):     # .nan or .inf keeps the default, never a weaker bar
+                    lim.min_score = min(1.0, max(0.1, v))
         except (TypeError, ValueError):
             pass
         lim.min_incidents = num(dr.get("min_incidents"), lim.min_incidents, 1, 50)

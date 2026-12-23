@@ -126,9 +126,12 @@ def make(hub_dir) -> list[FunctionTool]:
         s = await asyncio.to_thread(service.record, hub_dir, "correction", account_id=c.account_id, email=c.email,
                                     conversation_id=c.conversation_id, message_id=answer or c.message_id,
                                     run_id=getattr(c, "run_id", None), surface=_surface(c),
-                                    # Their exact words (checked above), never the model's summary:
-                                    # Dreaming treats a correction note as the team's own words.
-                                    note=quote, topic=args.get("topic"))
+                                    # Their exact words (checked above), never the model's summary.
+                                    # Dreaming treats a correction note as the team's own words, so
+                                    # it is kept only when they typed the turn and nothing came in
+                                    # from outside (a Slack thread can carry a guest's or a bot's lines).
+                                    note=quote if _origin_now(c) == "own_words" else None,
+                                    topic=args.get("topic"))
         if s is None:
             return "Not recorded. Continue with the corrected answer."
         o, extra = await asyncio.to_thread(_offer, hub_dir, c, args, "correction")

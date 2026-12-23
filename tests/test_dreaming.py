@@ -281,6 +281,10 @@ def test_chat_review_findings_checked_and_private(hub, monkeypatch):
         prompt = fake.calls[0]["spec"]["prompt"]
         assert f"[{uid}]" in prompt and "admin@localhost" not in prompt
         assert "Temporary" not in prompt and (tcid.get("conversation", {}).get("id", "x") not in prompt)
+        # a temporary chat is never read, even by a whole-hub review
+        temp_id = tcid.get("conversation", tcid).get("id")
+        assert temp_id and temp_id not in dream.eligible_chats(hub)
+        assert cid in {c["conversation_id"] for c in dream.chats_to_review(hub, 0, limit=10)}
         # people who opted out are never read
         owner = client.app.state.chat.store.get_conversation(cid)["owner_id"]
         signals.set_optout(hub, owner, "admin@localhost", signals_off=True)
@@ -491,3 +495,96 @@ def test_stored_findings_follow_a_later_opt_out(hub, monkeypatch):
         signals.set_optout(hub, owner, "admin@localhost", signals_off=True)
         assert dream._stored_findings(hub, 0, None) == []
         assert dream._team_lines(hub, [{"facts_from": [(cid, [uid])]}]) == []
+
+
+# -- what the code review asked for ---------------------------------------------------------------
+def test_a_former_collaborator_who_opted_out_takes_the_chat_with_them(hub):
+    """Ben wrote in Ana's chat, was removed, then opted out: the chat is no
+    longer read, and his line is never a fact."""
+    from hubzoid.chat.store import messages as msgs
+    from hubzoid.learnings.store import ensure
+
+    with TestClient(build_app()) as client:
+        cid, b = new_conv(client)
+        out = send(client, cid, "No, the second check starts at 5,000 now.", b)
+        wait_run(client, out["run_id"])
+        uid = out["user_message_id"]
+        assert cid in dream.eligible_chats(hub)
+        with ensure(hub).begin() as c:
+            c.execute(msgs.update().where(msgs.c.id == uid).values(author_id="u_ben"))
+        signals.set_optout(hub, "u_ben", "ben@example.org", signals_off=True)
+        assert cid not in dream.eligible_chats(hub)
+        assert dream._team_lines(hub, [{"facts_from": [(cid, [uid])]}]) == []
+
+
+def test_an_excluded_channel_fails_closed(hub, monkeypatch):
+    """A mirrored chat whose connection can't be found is left out while any channel is excluded."""
+    import dataclasses
+
+    from hubzoid.chat.store import conversations as convs
+    from hubzoid.learnings.store import ensure
+
+    with TestClient(build_app()) as client:
+        cid, _b = new_conv(client)
+        with ensure(hub).begin() as c:
+            c.execute(convs.update().where(convs.c.id == cid).values(source="channel"))
+        assert cid in dream.eligible_chats(hub)
+        real = switches.limits
+        monkeypatch.setattr(switches, "limits", lambda h: dataclasses.replace(real(h), exclude_channels=["conn_x"]))
+        assert cid not in dream.eligible_chats(hub)
+
+
+def test_a_secret_cut_by_clipping_is_still_masked(hub):
+    with TestClient(build_app()) as client:
+        cid, b = new_conv(client)
+        out = send(client, cid, "x " * 500 + "password=" + "Abc123" * 200, b)
+        wait_run(client, out["run_id"])
+        [chat] = dream.chats_to_review(hub, 0, limit=5, conversation_id=cid)
+        assert not any("Abc123Abc123" in ln["text"] for ln in chat["lines"])
+
+
+def test_two_problems_on_one_answer_are_both_kept(hub, monkeypatch):
+    from hubzoid.learnings.store import dream_findings, ensure
+
+    batch = _batch([("q1", "team", "What is the limit, and the refund form?", "u_ana", 100.0),
+                    ("a1", "agent", "10,000, and form B.", None, 101.0),
+                    ("q2", "team", "No, form C.", "u_ana", 102.0)])
+    fake = FakeModel(findings=[{**WRONG, "message_ids": ["a1"]},
+                               {**WRONG, "topic": "refund forms", "message_ids": ["a1", "q2"], "fact_ids": ["q2"]}])
+    monkeypatch.setattr(runtime, "complete_once", fake)
+    run = {"id": 7, "dry_run": False, "model_calls": 0, "chats_read": 0, "started": time.time()}
+    assert len(dream.review_batch(hub, batch, run)) == 2
+    again = dream.review_batch(hub, batch, {**run, "id": 8})
+    assert [f["stored"] for f in again] == [True, True]
+    with ensure(hub).connect() as c:
+        assert c.execute(dream_findings.select()).all().__len__() == 2
+
+
+def test_a_reviewer_asking_is_not_a_reviewer_saying(hub, monkeypatch):
+    monkeypatch.setattr(ls, "can_review_any", lambda h, e: e == "rev@example.org")
+    from hubzoid.auth import users
+
+    monkeypatch.setattr(users, "get", lambda h, a: {"email": "rev@example.org" if a == "u_rev" else "ana@example.org"})
+    batch = _batch([("q1", "team", "What is the limit?", "u_rev", 100.0),
+                    ("a1", "agent", "10,000.", None, 101.0),
+                    ("q2", "team", "That is wrong.", "u_ana", 102.0)])
+    [f] = _review(hub, monkeypatch, batch, {**WRONG, "message_ids": ["q1", "a1", "q2"], "fact_ids": []})
+    assert f["reviewer"] == 0
+    [f] = _review(hub, monkeypatch, batch, {**WRONG, "message_ids": ["q1", "a1", "q2"], "fact_ids": ["q1"]})
+    assert f["reviewer"] == 1
+
+
+def test_a_rating_with_no_subject_joins_the_finding_on_that_answer(hub):
+    signals.record(hub, "rating_down", account_id="u_ana", email="ana@example.org", conversation_id=None,
+                   message_id="a1")
+    finding = {"kind": "wrong_answer", "topic": "pricing", "summary": "Wrong.", "conversation_id": "c1",
+               "message_ids": ["a1"], "account_hash": "h1", "people": ["h1"], "incident": 1, "at": time.time(),
+               "evidence": "stated", "severity": 3, "confidence": 0.9, "lesson": 1.0, "rule": False}
+    groups = dream.incidents(hub, dream.collect_signals(hub, 0), [finding])
+    assert list(groups) == ["pricing"] and len(groups["pricing"]) == 1
+
+
+def test_a_bad_min_score_keeps_the_default(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("---\nname: a\n---\nbody")
+    (tmp_path / "hubzoid.yaml").write_text("version: 1\nlearning:\n  dreaming: {min_score: .nan}\n")
+    assert switches.limits(tmp_path).min_score == 0.70
