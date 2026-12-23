@@ -573,11 +573,13 @@ class UserStore:
         return self.get(user_id)
 
     def google_administrators(self) -> list[str]:
-        """The emails of active administrators who have signed in with Google."""
+        """The emails of active administrators who have signed in with their
+        own Google (a link under another email is someone else's way in)."""
         with self.engine.connect() as conn:
             return list(conn.execute(sa.select(users.c.email).where(
                 users.c.role == "admin", users.c.status == "active",
                 identities.c.user_id == users.c.id, identities.c.provider == "google",
+                sa.func.lower(identities.c.email) == sa.func.lower(users.c.email),
                 identities.c.last_login_at.is_not(None)).distinct()).scalars())
 
     def touch_identity(self, issuer: str, subject: str, email: str | None) -> None:

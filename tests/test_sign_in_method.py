@@ -339,6 +339,8 @@ def test_the_server_command_needs_an_admin_who_signed_in_with_google(org):
                          email=user["email"])
     st.touch_identity("i", "g1", "ana@example.com")
     assert command() == (1, False), "a member, and an admin who only linked it"
+    st.touch_identity("i", "g2", "meera@example.com")  # someone else's Google, linked long ago
+    assert command() == (1, False), "an admin whose Google is someone else's can't get back in"
     st.touch_identity("i", "g2", "boss@example.com")
     account(org, "other@example.com", role="admin")
     store_for(org).suspend("boss@example.com", actor="test")
