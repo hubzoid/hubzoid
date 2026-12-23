@@ -54,6 +54,7 @@ MANAGE_ACCESS = "manage_access"
 WORKFLOW_DEFAULT_KEY = "workflow_default_user"
 # Set (to the account's chat id) when the Console deletes an account;
 # ``access.service.DELETED_PREFIX`` is the same key.
+DELETED_MARKER = "account_deleted:"
 # A manager's number counts only while the person has no confirmed one: an
 # older process during an upgrade sets the confirmed column without knowing
 # about hz_manager_phones, and the confirmed number then wins.
@@ -61,7 +62,6 @@ _MANAGER_PHONE_LIVE = (
     "NOT EXISTS (SELECT 1 FROM hz_identities i WHERE i.subject=m.subject "
     "AND i.phone IS NOT NULL)"
 )
-DELETED_MARKER = "account_deleted:"
 
 
 # Direct-grants model: a request (sub, dom, act) is allowed if any policy row

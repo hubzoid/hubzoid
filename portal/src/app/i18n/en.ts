@@ -1388,6 +1388,8 @@ export const en = {
     },
     topics: "Topics being watched",
     needs: (times: number, people: number) => `Needs ${times} ${times === 1 ? "correction" : "corrections"} from ${people} ${people === 1 ? "person" : "people"}`,
+    noSubject: "No clear subject",
+    noSubjectHint: "Someone wasn't happy, but not with what",
     needsScore: (n: number) => `Needs strength ${n}`,
     needsFloor: (seen: number, people: number) => [seen > 0 ? `needs ${seen === 1 ? "1 more time" : `${seen} more times`}` : "",
       people > 0 ? `needs ${people} more ${people === 1 ? "person" : "people"}` : ""].filter(Boolean).join(", "),

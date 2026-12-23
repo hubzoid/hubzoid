@@ -5,19 +5,6 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
-### Added
-
-- **Agent managers change the name and phone of their own people.** Someone
-  whose access is all in agents the manager manages (and within what the
-  manager could give) can have their name and WhatsApp and Telegram number
-  changed by that manager, on People or when they're added. For anyone who
-  also uses other agents, the details stay with organization administrators.
-  A number a manager records works only in agents they manage until an
-  organization administrator confirms it. Organization administrators can now
-  change anyone's name too. New migration `op_0103` adds one table
-  (`hz_manager_phones`); an older version running during the upgrade never
-  reads it.
-
 ## [2.2.7]
 
 A Learnings page you can read at a glance, and sign-in that is easier to run.
@@ -28,9 +15,11 @@ already has an account gives them the access, an invitation that ran out can be
 made again, and an organization can have everyone sign in with Google
 ([#225](https://github.com/hubzoid/hubzoid/pull/225)). Dreaming weighs how
 strong the evidence is instead of counting corrections
-([#232](https://github.com/hubzoid/hubzoid/pull/232)). The database changes only
-add columns (`op_0101`, `op_0102`), so a 2.2.6 server that is running keeps
-working while others upgrade. It can't start again on the upgraded database.
+([#232](https://github.com/hubzoid/hubzoid/pull/232)), and agent managers keep
+their own people's names and phone numbers up to date. The database changes only
+add columns and one table (`op_0101` to `op_0103`), so a 2.2.6 server that is
+running keeps working while others upgrade. It can't start again on the upgraded
+database.
 
 ### Changed
 
@@ -132,6 +121,14 @@ working while others upgrade. It can't start again on the upgraded database.
 
 ### Added
 
+- **Agent managers change the name and phone of their own people**
+  ([#234](https://github.com/hubzoid/hubzoid/pull/234)). Someone whose access is
+  all in agents the manager manages, and within what the manager could give, can
+  have their name and WhatsApp and Telegram number changed by that manager, on
+  People or when they're added. For anyone who also uses other agents, the
+  details stay with organization administrators, who can now change anyone's
+  name too. A number a manager records works only in agents they manage until an
+  organization administrator confirms it.
 - **How people sign in**, one setting for the organization (Settings,
   Organization, Sign-in). Off by default. On, everyone who would use a password
   signs in with Google: no password form, links or sign-up. Existing people
@@ -170,8 +167,9 @@ working while others upgrade. It can't start again on the upgraded database.
   held by someone whose account is gone (deleted earlier, removed from the
   account directory, or an older record with no email) goes to whoever an
   administrator gives it to. A blocked person, a sign-up awaiting approval, or
-  someone given access by email who has no account yet keeps theirs. When the number really is someone else's, the message
-  says whose, so an administrator can remove it there.
+  someone given access by email who has no account yet keeps theirs. When the
+  number really is someone else's, the message says whose, so an administrator
+  can remove it there.
 - After deleting someone in People, the next person opened no longer shows the
   delete box with the previous email still typed in.
 
