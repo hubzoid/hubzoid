@@ -11,7 +11,7 @@ that a person approves.
 
 1. Call `run_dreaming` with `dry_run: true` first. Tell the person what it
    would read (how many chats and signals) and how many model calls a real run
-   makes. Show the progress lines, such as "prices: 2 of 3 incidents".
+   makes. Show the progress lines, such as "prices: strength 62, needs 70".
 2. If they want to go ahead, call `run_dreaming` with `dry_run: false`. Add
    `focus` when they named a topic.
 3. Report what came back in plain words:

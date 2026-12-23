@@ -131,6 +131,21 @@ const text = async (page, id) => (await page.getByTestId(id).innerText()).replac
       await page.close();
     }
 
+    // A run that weighed evidence shows its strength against the bar and what it rests on.
+    {
+      const scored = { ...topic, seen: 1, people: 1, need_seen: 1, need_people: 1, score: 0.62, need_score: 0.7,
+        reasons: ["1 person", "a wrong fact or rule"] };
+      const { page } = await open(browser, "learnings?agent=alpha&tab=dreamingRuns", { runs: [run(1, { summary: summary({ topics: [scored] }) })] });
+      await page.getByTestId("dreaming-run-open").click();
+      await page.getByTestId("dreaming-topic").waitFor();
+      const row = await text(page, "dreaming-topic");
+      assert.match(row, /62 of 70/);
+      assert.match(row, /a wrong fact or rule/);
+      assert.match(row, /Once · 1 person/);
+      assert.match(await page.getByTestId("dreaming-topics").innerText(), /Strength[\s\S]*Needs strength 70|Needs strength 70[\s\S]*Strength/);
+      await page.close();
+    }
+
     // The card's numbers come from the last run over the team's chats, and never read "0" for one that didn't count.
     const old = run(1, { summary: summary({ progress: ["pricing: seen twice", "refunds: seen once"] }) });
     // A raw program error stays on the run's page; the row says what happened in words. The row opens the run.

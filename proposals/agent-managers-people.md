@@ -27,7 +27,7 @@ which v1 also covered, comes next as its own change (see the end).
   and `create_account` taking a phone from managers too, recorded in the same
   transaction as the binding. A taken number names its holder only to
   organization administrators.
-- Storage: migration `op_0102` adds `hz_manager_phones` (subject, phone unique,
+- Storage: migration `op_0103` adds `hz_manager_phones` (subject, phone unique,
   `set_by` = the manager's account id, created). Kept apart from
   `hz_identities.phone`, so an older process during an upgrade never matches a
   manager's number. Confirm moves it to `hz_identities.phone`. Numbers stay
