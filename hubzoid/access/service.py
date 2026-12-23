@@ -1444,16 +1444,42 @@ class AccessService:
 
     def check_phone(self, subject: str, phone: str | None) -> str:
         """The digits `phone` would be stored as for `subject`, or Denied when
-        it is not a number or someone else has it. A deleted account's number
-        is free (`set_phone` takes it from them). Writes nothing."""
+        it is not a number or someone else has it. A number held by someone
+        whose account is gone is free (`set_phone` takes it from them). The
+        refusal names who has it: only organization administrators ask.
+        Writes nothing."""
         try:
             digits = phone_digits(phone)
         except ValueError as exc:
             raise Denied(422, "invalid_phone", str(exc))
-        owner = self.store.subject_for_phone(digits) if digits else None
-        if owner and owner != normalize(subject) and not self.store.account_removed(owner):
-            raise Denied(409, "phone_taken", "This number already belongs to someone else.")
+        owner = self._phone_holder(subject, digits)
+        if owner and not self._holder_gone(owner):
+            identity = self.store.identity(owner) or {}
+            who = f"{identity['display']} ({owner})" if identity.get("display") else owner
+            raise Denied(409, "phone_taken",
+                         f"This number already belongs to {who}. Remove it there first.",
+                         extra={"holder": owner})
         return digits
+
+    def _phone_holder(self, subject: str, digits: str) -> str | None:
+        """Who else has these digits recorded, if anyone."""
+        owner = self.store.subject_for_phone(digits) if digits else None
+        return owner if owner and owner != normalize(subject) else None
+
+    def _holder_gone(self, owner: str) -> bool:
+        """Whether a number's holder no longer has an account, so the number
+        can go to someone else: deleted (`account_removed`), its chat account
+        gone from the account directory, or a record that was never a
+        person's account (no email). Unknown counts as not gone."""
+        if "@" not in owner or self.store.account_removed(owner):
+            return True
+        identity = self.store.identity(owner) or {}
+        if not identity.get("owui_id"):
+            return False
+        try:
+            return self.accounts().get(identity["owui_id"]) is None
+        except Exception:  # noqa: BLE001 — the directory can't say: keep it theirs
+            return False
 
     def set_phone(self, actor: Actor, subject: str, phone: str | None) -> dict:
         """Record or clear the number a person's WhatsApp and Telegram messages
@@ -1462,10 +1488,11 @@ class AccessService:
         subject = normalize(subject)
         if not subject or subject == EVERYONE or "@" not in subject:
             raise Denied(422, "invalid_subject", "Choose a person's account.")
-        self.check_phone(subject, phone)
+        digits = self.check_phone(subject, phone)
         try:
             digits = self.store.set_phone(subject, phone, actor=actor.subject,
-                                          surface=actor.surface)
+                                          surface=actor.surface,
+                                          release=self._phone_holder(subject, digits))
         except PhoneTaken as exc:
             raise Denied(409, "phone_taken", str(exc))
         except ValueError as exc:
