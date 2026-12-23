@@ -3,7 +3,6 @@ import {
   Alert,
   App,
   Button,
-  Checkbox,
   Drawer,
   Input,
   Space,
@@ -19,6 +18,7 @@ import {
   type Access,
   type AccessRow,
   type AccountCreatedWithLink,
+  newUserUsesGoogle,
   usesSignInLinks,
   type AccountGranted,
   type Hub,
@@ -35,13 +35,11 @@ import {
   EVERYONE,
   USE_HUB,
   capabilityLabel,
-  capabilityNotes,
   groupCapabilities,
   isGrantable,
   isService,
   normalizeSubject,
   personName,
-  splitSections,
   toCatalog,
   type Catalog,
 } from "../../lib/format";
@@ -56,24 +54,16 @@ import {
   planOperations,
   toggle,
   type Draft,
-  type Lock,
 } from "./plan";
-import {
-  CapabilityGroup,
-  CapabilitySection,
-  HelpText,
-  HelpToggle,
-  LegacyServiceTag,
-} from "./AccessParts";
+import { HelpText, HelpToggle, LegacyServiceTag } from "./AccessParts";
+import { CapabilityPicker, EMPTY_VIEW, type PickerView } from "./CapabilityPicker";
 import { editDraft, loadAccessRow } from "./load";
-import { NewUserSignIn, OneTimePassword, SignInDetails } from "../people/AccountDrawer";
-import { asApiError, emailProblem, googleDomainProblem, partialDetail } from "../people/accountRules";
+import { AccessGiven, AttemptPassword, NewUserSignIn, SignInDetails } from "../people/AccountDrawer";
+import { asApiError, emailProblem, googleDomainProblem, partialDetail, unchangedText } from "../people/accountRules";
 import { passwordProblem } from "../people/password";
 
-const { Text, Title, Paragraph } = Typography;
+const { Text, Title } = Typography;
 
-/** Groups that are always open: entry ("Use this agent") and removable leftovers. */
-const ALWAYS_OPEN = new Set(["hub", "obsolete"]);
 
 
 /** What happened to a new account. The account system and the access store
@@ -81,6 +71,7 @@ const ALWAYS_OPEN = new Set(["hub", "obsolete"]);
  *  as exactly that, and every retry reuses the account. */
 type Outcome =
   | { type: "created"; created: AccountCreatedWithLink }
+  | { type: "granted"; granted: AccountGranted }
   | { type: "exists" | "pending" | "partial" | "uncertain" | "failed"; error: ApiError };
 
 
@@ -112,81 +103,6 @@ function selectionProblems(
   return out;
 }
 
-/** A short configuration status next to the label: missing or not checked. */
-function ConfigStatus({ p }: { p?: Permission }) {
-  if (!p || p.obsolete || p.available === true || p.available === undefined) return null;
-  return (
-    <Text type={p.available === false ? "warning" : "secondary"} className="capability-status">
-      {p.status || (p.available === false ? "Not configured" : "Not checked")}
-    </Text>
-  );
-}
-
-function CapabilityRow({
-  p,
-  checked,
-  lock,
-  publicOnly,
-  problem,
-  onChange,
-}: {
-  p: Permission;
-  checked: boolean;
-  lock: Lock;
-  publicOnly: boolean;
-  problem?: string;
-  onChange: (on: boolean) => void;
-}) {
-  const [helpOpen, setHelpOpen] = useState(false);
-  const helpId = useId();
-  const problemId = useId();
-  const quiet = lock?.label === "Included" || lock?.label === "No longer available";
-  const help = [
-    p.description,
-    ...capabilityNotes(p),
-    lock?.reason,
-    !lock && publicOnly ? "Held through “Everyone signed in”. A direct grant keeps access if that is removed." : undefined,
-  ].filter(Boolean).join(" ");
-  return (
-    <div className="capability" data-permission={p.permission}>
-      <div className="capability-row">
-        <Checkbox
-          checked={checked}
-          disabled={!!lock && !problem}
-          aria-invalid={problem ? true : undefined}
-          aria-describedby={problem ? problemId : undefined}
-          onChange={(e) => onChange(e.target.checked)}
-        >
-          <span className="capability-title">
-            <Text strong>{p.label}</Text>
-            {p.sensitive && <Tag color="orange">Sensitive</Tag>}
-            <ConfigStatus p={p} />
-          </span>
-        </Checkbox>
-        {lock && (
-          <Text type={quiet ? "secondary" : "warning"} className="capability-state">
-            {lock.label ?? "Locked"}
-          </Text>
-        )}
-        {!lock && publicOnly && <Text type="secondary" className="capability-state">Public</Text>}
-        {help && (
-          <HelpToggle label={p.label} open={helpOpen} controls={helpId} onToggle={() => setHelpOpen((o) => !o)} />
-        )}
-      </div>
-      {problem && (
-        <Text type="danger" id={problemId} className="capability-problem">
-          {problem}
-        </Text>
-      )}
-      {help && (
-        <HelpText id={helpId} open={helpOpen}>
-          {help}
-        </HelpText>
-      )}
-    </div>
-  );
-}
-
 export function AccessDrawer({
   hub,
   access,
@@ -208,18 +124,19 @@ export function AccessDrawer({
   const { modal } = App.useApp();
   // Where a person's profile opens: their page in People (organization
   // administrators, sign-in on), or your own Account when it is you (on a
-  // laptop that is the local owner). Anyone else has no page to open.
+  // laptop that is the local owner). Someone who manages this agent opens the
+  // people who hold access here themselves, the ones People lists for them.
   const local = useContext(AppContext)?.isLocal ?? false;
-  const profileOf = (subject: string) =>
-    me?.org_admin && !local ? personHref(subject)
-      : me && normalizeSubject(subject) === normalizeSubject(me.subject) ? href("/me/profile") : undefined;
+  const profileOf = (row: AccessRow) =>
+    me?.org_admin && !local ? personHref(row.subject)
+      : me && normalizeSubject(row.subject) === normalizeSubject(me.subject) ? href("/me/profile")
+        : me && !local && row.perms.length ? personHref(row.subject) : undefined;
   const [touched, setTouched] = useState(false);
   const [checking, setChecking] = useState(false);
   // Open groups and pre-review problems belong to one drawer session: they
   // survive Back from review, and reset when the drawer closes.
-  const [expanded, setExpanded] = useState<string[]>([]);
-  // Groups whose capabilities that aren't set up in this agent are shown.
-  const [showUnset, setShowUnset] = useState<string[]>([]);
+  // Open groups, and groups that show what isn't set up in this agent.
+  const [view, setView] = useState<PickerView>(EMPTY_VIEW);
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [aboutOpen, setAboutOpen] = useState(false);
   const [newName, setNewName] = useState("");
@@ -253,7 +170,7 @@ export function AccessDrawer({
       : me && !me.can_create_accounts
         ? "You can’t create accounts here."
         : undefined;
-  const google = isNew && signIn === "google" && !!me?.sign_in?.google;
+  const google = isNew && newUserUsesGoogle(me?.sign_in, signIn);
   // As in People: a new account gets a one-time link to set their own
   // password, so nobody else ever knows it (founder review).
   const links = usesSignInLinks(me);
@@ -346,7 +263,7 @@ export function AccessDrawer({
   /** Close the drawer and forget this session's view state, password included. */
   const finish = useCallback(() => {
     setTouched(false);
-    setExpanded([]);
+    setView(EMPTY_VIEW);
     setProblems({});
     setAboutOpen(false);
     setNewName("");
@@ -401,6 +318,11 @@ export function AccessDrawer({
       onSaved(`${outcome.created.name} was added`);
       return;
     }
+    if (outcome?.type === "granted") {
+      finish();
+      onSaved(`Access given to ${outcome.granted.name || subject}`);
+      return;
+    }
     if (!dirty) {
       finish();
       return;
@@ -421,7 +343,7 @@ export function AccessDrawer({
     const keys = sections
       .filter((g) => g.items.some((p) => found[p.permission]))
       .map((g) => g.key);
-    setExpanded((open) => [...new Set([...open, ...keys])]);
+    setView((v) => ({ ...v, open: [...new Set([...v.open, ...keys])] }));
   }
 
   async function review() {
@@ -485,12 +407,26 @@ export function AccessDrawer({
         name: newName.trim(),
         sign_in: google ? "google" : "password",
         ...(google || links ? {} : { password }),
-        ...(me?.org_admin && newPhone.trim() ? { phone: newPhone.trim() } : {}),
+        ...(newPhone.trim() ? { phone: newPhone.trim() } : {}),
         grants: accountGrants(d),
       });
       setOutcome({ type: "created", created });
     } catch (e) {
       const error = asApiError(e);
+      // They already have an account: give it the access just reviewed. Their
+      // account and how they sign in stay as they are.
+      const grants = accountGrants(d);
+      if (error.code === "account_exists" && grants.length) {
+        try {
+          const granted = await request<AccountGranted>("/accounts/grant", { email: subject, grants });
+          setOutcome({ type: "granted", granted });
+          setDraft({ ...d, step: "review" });
+          onReload();
+          return;
+        } catch (e2) {
+          setRetryError(asApiError(e2));
+        }
+      }
       const type =
         error.code === "account_exists"
           ? "exists"
@@ -607,6 +543,7 @@ export function AccessDrawer({
   const name = draft ? personName(subject || draft.subject, draft.row.display) : "";
   const outcomeTitle: Record<Outcome["type"], string> = {
     created: "User added",
+    granted: "Access given",
     exists: "This user already exists",
     pending: "Awaiting approval",
     partial: "Account created, access not granted",
@@ -642,7 +579,7 @@ export function AccessDrawer({
     if (!draft) return null;
     if (outcome) {
       const saving = draft.step === "saving";
-      if (outcome.type === "created")
+      if (outcome.type === "created" || outcome.type === "granted")
         return (
           <Space className="drawer-actions">
             <Button type="primary" onClick={close}>
@@ -785,13 +722,21 @@ export function AccessDrawer({
           }
           onClick={() => void review()}
         >
-          Review changes
+          {/* As in Add user on People: a new person is reviewed, an existing one's changes. */}
+          {adding ? "Review" : "Review changes"}
         </Button>
       </Space>
     );
   })();
 
   const problemCount = Object.keys(problems).length;
+  // An included capability follows Use this agent, however it is held.
+  const entry = !!draft && (
+    draft.selected.includes(USE_HUB) || draft.row.inherited.includes(USE_HUB) || access.public);
+  const isChecked = (p: Permission) =>
+    p.default === "included"
+      ? entry
+      : !!draft && (draft.selected.includes(p.permission) || draft.row.inherited.includes(p.permission));
 
   return (
     <Drawer
@@ -908,24 +853,22 @@ export function AccessDrawer({
                       </Text>
                     )}
                   </div>
-                  {me?.org_admin && (
-                    <div className="field">
-                      <label className="field-label" htmlFor="new-account-phone">
-                        Phone <Text type="secondary">(optional)</Text>
-                      </label>
-                      <Input
-                        id="new-account-phone"
-                        autoComplete="off"
-                        inputMode="tel"
-                        placeholder="+91 98000 00001"
-                        value={newPhone}
-                        onChange={(e) => setNewPhone(e.target.value)}
-                      />
-                      <Text type="secondary" className="field-help">
-                        With the country code. Their WhatsApp and Telegram messages come from this number.
-                      </Text>
-                    </div>
-                  )}
+                  <div className="field">
+                    <label className="field-label" htmlFor="new-account-phone">
+                      Phone <Text type="secondary">(optional)</Text>
+                    </label>
+                    <Input
+                      id="new-account-phone"
+                      autoComplete="off"
+                      inputMode="tel"
+                      placeholder="+91 98000 00001"
+                      value={newPhone}
+                      onChange={(e) => setNewPhone(e.target.value)}
+                    />
+                    <Text type="secondary" className="field-help">
+                      With the country code. Their WhatsApp and Telegram messages come from this number.
+                    </Text>
+                  </div>
                   <NewUserSignIn
                     id="new-account-password"
                     signIn={signIn}
@@ -939,7 +882,7 @@ export function AccessDrawer({
                 </>
               ) : (
                 <>
-                  <Identity row={draft.row} name={name} profile={profileOf(draft.row.subject)} />
+                  <Identity row={draft.row} name={name} profile={profileOf(draft.row)} />
                   {!draft.row.perms.length && !draft.row.inherited.length && !access.public && (
                     <Text type="secondary">No access to {hub.name} yet. Choose what they can do.</Text>
                   )}
@@ -1004,86 +947,31 @@ export function AccessDrawer({
                 <HelpText id={aboutId} open={aboutOpen}>
                   Choose what this person can do. Changes are saved only after you review and confirm.
                 </HelpText>
-                <div className="capabilities" role="group" aria-label="Capabilities">
-                  {sections.map((g) => {
-                    // An included capability follows Use this agent, however it is held.
-                    const entry =
-                      draft.selected.includes(USE_HUB) ||
-                      draft.row.inherited.includes(USE_HUB) ||
-                      access.public;
-                    const isChecked = (p: Permission) =>
-                      p.default === "included"
-                        ? entry
-                        : draft.selected.includes(p.permission) ||
-                          draft.row.inherited.includes(p.permission);
-                    const collapsible = !ALWAYS_OPEN.has(g.key);
-                    // Not set up in this agent and not held: out of the way until asked
-                    // for, so the list shows what can actually be used (founder review).
-                    const ready = (p: Permission) =>
-                      p.obsolete || p.available !== false || isChecked(p) || !!problems[p.permission];
-                    const unset = g.items.filter((p) => !ready(p));
-                    const items = showUnset.includes(g.key) ? g.items : g.items.filter(ready);
-                    return (
-                      <CapabilityGroup
-                        key={g.key}
-                        id={g.key}
-                        title={g.title}
-                        collapsible={collapsible}
-                        open={expanded.includes(g.key)}
-                        onToggle={() =>
-                          setExpanded((open) =>
-                            open.includes(g.key) ? open.filter((k) => k !== g.key) : [...open, g.key],
-                          )
-                        }
-                        // Held or chosen here; an included one comes with entry and isn't a choice.
-                        selected={g.items.filter((p) => p.default !== "included" && isChecked(p)).length}
-                        // Configuration is separate from permission: held but can't run yet.
-                        unconfigured={g.items.filter((p) => !p.obsolete && p.available === false && isChecked(p)).length}
-                        problems={g.items.filter((p) => problems[p.permission]).length}
-                      >
-                        {/* Sub-headings (From chat, Workflows) only group
-                            rows for reading; counts stay with the group. */}
-                        {splitSections(items).map((s) => (
-                          <CapabilitySection key={s.key} id={`${g.key}-${s.key}`} title={s.title}>
-                            {s.items.map((p) => {
-                              const inherited = draft.row.inherited.includes(p.permission);
-                              return (
-                                <CapabilityRow
-                                  key={p.permission}
-                                  p={p}
-                                  checked={isChecked(p)}
-                                  lock={lockFor(p.permission, draft.row, access, draft.selected, p)}
-                                  publicOnly={
-                                    p.permission === USE_HUB &&
-                                    access.public &&
-                                    !draft.selected.includes(USE_HUB) &&
-                                    !inherited
-                                  }
-                                  problem={problems[p.permission]}
-                                  onChange={(on) => {
-                                    if (problems[p.permission]) {
-                                      const rest = { ...problems };
-                                      delete rest[p.permission];
-                                      setProblems(rest);
-                                    }
-                                    setDraft({ ...draft, selected: toggle(draft.selected, p.permission, on) });
-                                  }}
-                                />
-                              );
-                            })}
-                          </CapabilitySection>
-                        ))}
-                        {unset.length > 0 && (
-                          <button type="button" className="hz-cap-unset"
-                            onClick={() => setShowUnset((s) => (s.includes(g.key) ? s.filter((k) => k !== g.key) : [...s, g.key]))}>
-                            {showUnset.includes(g.key)
-                              ? "Hide what isn’t set up here"
-                              : `${unset.length} more not set up in this agent`}
-                          </button>
-                        )}
-                      </CapabilityGroup>
-                    );
-                  })}
+                <div className="capability-panel">
+                <CapabilityPicker
+                  label="Capabilities"
+                  permissions={access.permissions}
+                  held={draft.row.perms}
+                  isChecked={isChecked}
+                  lockOf={(p) => lockFor(p.permission, draft.row, access, draft.selected, p)}
+                  publicOnly={(p) =>
+                    p.permission === USE_HUB &&
+                    access.public &&
+                    !draft.selected.includes(USE_HUB) &&
+                    !draft.row.inherited.includes(USE_HUB)
+                  }
+                  problems={problems}
+                  onToggle={(p, on) => {
+                    if (problems[p.permission]) {
+                      const rest = { ...problems };
+                      delete rest[p.permission];
+                      setProblems(rest);
+                    }
+                    setDraft({ ...draft, selected: toggle(draft.selected, p.permission, on) });
+                  }}
+                  view={view}
+                  onView={setView}
+                />
                 </div>
               </div>
             </>
@@ -1270,7 +1158,7 @@ function ReviewList({
           description={
             keepsAccess
               ? "Access held through organization administrator rights or “Everyone signed in” still applies."
-              : undefined
+              : "Their account stays, so you can add them again later."
           }
         />
       )}
@@ -1341,6 +1229,15 @@ function NewAccountOutcome({
       </>
     );
   }
+  if (outcome.type === "granted")
+    return (
+      <AccessGiven
+        granted={outcome.granted}
+        access={`Access to ${hubName}: ${Object.values(outcome.granted.grants).flat().map((p) => capabilityLabel(p, catalog)).join(", ")}.`}
+        attempt={afterUncertain && signIn === "password" ? (links ? "" : password) : undefined}
+        onOpen={onDone}
+      />
+    );
   if (outcome.type === "exists")
     return (
       <>
@@ -1348,16 +1245,9 @@ function NewAccountOutcome({
           type="info"
           showIcon
           title={`${email} already has an account`}
-          description={`Nothing was changed. Edit their access to ${hubName} instead.`}
+          description={`${unchangedText(retryError)} You can edit their access to ${hubName}.`}
         />
-        {afterUncertain && signIn === "password" && !links && (
-          <>
-            <Paragraph style={{ margin: 0 }}>
-              It may be the account your earlier attempt created. If so, it signs in with the password you set:
-            </Paragraph>
-            <OneTimePassword password={password} />
-          </>
-        )}
+        {afterUncertain && signIn === "password" && !links && <AttemptPassword password={password} />}
         {retry}
       </>
     );
@@ -1480,7 +1370,7 @@ function PickPerson({
         </div>
         <Text type="secondary" className="field-help">
           {canCreate
-            ? "A new email creates their account. People who have one appear as you type."
+            ? "Type their full email. If they already have an account, it gets the access."
             : "People who have an account appear as you type."}
         </Text>
       </div>

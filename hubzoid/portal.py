@@ -195,9 +195,10 @@ class AccountCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: str = Field(min_length=3, max_length=320)
     name: str = Field(min_length=1, max_length=200)
-    # "password" (the default) needs `password`; "google" (Google sign-in only)
-    # takes none: the server sets a random one nobody is told.
-    sign_in: Literal["password", "google"] = "password"
+    # "password" needs `password`; "google" (Google sign-in only) takes none: the
+    # server sets a random one nobody is told. Left out: "google" when the
+    # organization signs in with Google, else "password".
+    sign_in: Literal["password", "google"] | None = None
     password: SecretStr | None = None
     grants: list[AccountGrant] = Field(default_factory=list, max_length=200)
     # For WhatsApp and Telegram (optional): the number their messages come from.
@@ -236,6 +237,11 @@ class PhoneRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     # Empty clears it. Digits, spaces, dashes, brackets and a leading +.
     phone: str = Field(default="", max_length=32)
+
+
+class NameRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    name: str = Field(min_length=1, max_length=200)
 
 
 class DeleteAccountRequest(BaseModel):
@@ -580,8 +586,6 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
             if q.lower() not in (sub + " " + (person["display"] or "")).lower():
                 continue
             person.update(snap.state(sub, person))
-            if not admin.is_org_admin:
-                person.pop("phone", None)  # personal data: organization administrators
             person["organization_admin"] = snap.can(sub, ORG, MANAGE_ACCESS)
             person["reader"] = snap.is_reader(sub)
             person["access"] = {h: sorted(snap.permissions(sub, h)) for h in scopes}
@@ -600,25 +604,72 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
                 continue
             rows.append(person)
         page = rows[offset : offset + limit]
-        if admin.is_org_admin:
-            _sign_in_facts(page)
+        _details_facts(page, snap, admin.actor(), admin.is_org_admin)
+        _sign_in_facts(page, full=admin.is_org_admin)
         return {"people": page, "total": len(rows)}
 
-    def _sign_in_facts(people: list[dict]) -> None:
-        """When each person last signed in, and whether two-step sign-in is
-        on, from their account. Organization administrators only; ``None``
-        where there is no account (local mode, or never signed up)."""
+    def _details_facts(people: list[dict], snap, viewer: Actor, org_admin: bool) -> None:
+        """Whether the viewer may change each person's name and phone
+        (`can_edit_details`), and their number. A phone is personal data: an
+        agent manager sees it only for people whose details they manage.
+        A fixed number of reads, whatever the page size."""
+        if not people:
+            return
+        editable = service.editable_details(viewer, [p["subject"] for p in people], snap)
+        for person in people:
+            person["can_edit_details"] = person["subject"] in editable
+            phone = person.pop("phone", None)
+            if org_admin or person["can_edit_details"]:
+                person["phone"] = phone
+
+    def _sign_in_facts(people: list[dict], *, full: bool) -> None:
+        """How each person signs in, from their account; ``None`` where there
+        is no account (local mode, or never signed up). ``full`` (organization
+        administrators only) adds when they last signed in and whether two-step
+        sign-in is on."""
         from .auth import mfa
+        from .auth import settings as auth_settings
         from .auth import users as userlib
 
+        def method_of(account) -> str:
+            """What signs them in now: Google while the whole organization uses
+            it; a password only while they have one (one reset or never set
+            isn't, whenever they last signed in); else a sign-in they linked,
+            or nothing yet until they use their link."""
+            how = userlib.sign_in_of(account)
+            if how != "password":
+                return how
+            if google_org:
+                return "google"
+            if account["has_password"]:
+                return "password"
+            return "google" if str(account["id"]) in linked else "invited"
+
+        linked: set[str] = set()
         try:
+            import sqlalchemy as sa
+
+            from .auth.schema import identities
+
+            google_org = auth_settings.google_sign_in(hub_dir)
             accounts = {userlib.normalize_email(u["email"]): u
                         for u in userlib.list_users(hub_dir) if u.get("email") and not u.get("deleted_at")}
+            with userlib.store(hub_dir).engine.connect() as conn:
+                linked = {str(r[0]) for r in conn.execute(sa.select(identities.c.user_id).distinct())}
         except Exception as exc:  # noqa: BLE001 — sign-in facts are extra; the list stands without them
             log.warning("people: could not read accounts for sign-in facts: %s", exc)
             accounts = {}
         mine = {userlib.normalize_email(p["subject"]): accounts.get(userlib.normalize_email(p["subject"]))
                 for p in people}
+        for person in people:
+            account = mine.get(userlib.normalize_email(person["subject"]))
+            person["sign_in"] = method_of(account) if account else None
+            # The name lives on the account; a company directory owns a
+            # directory-managed one.
+            person["can_edit_name"] = bool(person.get("can_edit_details") and account
+                                           and not account.get("managed_by"))
+        if not full:
+            return
         try:
             on = mfa.enrolled_many(hub_dir, [a["id"] for a in mine.values() if a])
         except Exception as exc:  # noqa: BLE001 — two-step state is extra too
@@ -1294,18 +1345,13 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
     def create_account(request: Request, body: Any = Body(None), admin=Depends(require_admin)):
         _check_mutation(request, admin)
         payload = _validated(AccountCreate, body)
-        if payload.phone:
-            service.require_org_admin(admin.actor(), "Only administrators can set a phone number.")
-            service.check_phone(payload.email, payload.phone)
         created = service.create_account(
             admin.actor(), email=payload.email, name=payload.name,
             password=payload.password.get_secret_value() if payload.password else None,
             sign_in=payload.sign_in,
             grants=[(g.hub, g.permission) for g in payload.grants],
+            phone=payload.phone or None,
         )
-        if payload.phone:
-            created.update(phone=service.set_phone(admin.actor(), payload.email,
-                                                   payload.phone)["phone"])
         return dict(ok=True, **created)
 
     @router.post("/accounts/grant")
@@ -1338,6 +1384,15 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
         # Default mode without a password: the one-time link, shown once.
         return dict(ok=True, subject=normalize(subject), **(result or {}))
 
+    @router.post("/accounts/{subject}/invitation")
+    @_denied
+    def renew_invitation(subject: str, request: Request, admin=Depends(require_admin)):
+        """A new one-time link for someone invited who never signed in, shown
+        once: organization administrators, or the manager who invited them."""
+        _check_mutation(request, admin)
+        return dict(ok=True, subject=normalize(subject),
+                    **service.renew_invitation(admin.actor(), subject))
+
     @router.post("/accounts/{subject}/sign-in")
     @_denied
     def set_sign_in(subject: str, request: Request, payload: SignInRequest,
@@ -1351,10 +1406,20 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
     @_denied
     def set_phone(subject: str, request: Request, payload: PhoneRequest,
                   admin=Depends(require_admin)):
-        """The number a person's WhatsApp and Telegram messages come from.
-        Organization administrators; an empty number clears it."""
+        """The number a person's WhatsApp and Telegram messages come from; an
+        empty number clears it. Organization administrators, and agent managers
+        for people whose every agent they manage."""
         _check_mutation(request, admin)
         return dict(ok=True, **service.set_phone(admin.actor(), subject, payload.phone))
+
+    @router.post("/accounts/{subject}/name")
+    @_denied
+    def set_name(subject: str, request: Request, payload: NameRequest,
+                 admin=Depends(require_admin)):
+        """A person's name. Organization administrators, and agent managers for
+        people whose every agent they manage."""
+        _check_mutation(request, admin)
+        return dict(ok=True, **service.set_name(admin.actor(), subject, payload.name))
 
     @router.post("/accounts/{subject}/approve")
     @_denied

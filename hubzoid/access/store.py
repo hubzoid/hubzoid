@@ -52,6 +52,9 @@ USE_HUB = "use_hub"
 MANAGE_ACCESS = "manage_access"
 # hz_meta key holding the account scheduled workflows run as by default.
 WORKFLOW_DEFAULT_KEY = "workflow_default_user"
+# Set (to the account's chat id) when the Console deletes an account;
+# ``access.service.DELETED_PREFIX`` is the same key.
+DELETED_MARKER = "account_deleted:"
 
 
 # Direct-grants model: a request (sub, dom, act) is allowed if any policy row
@@ -213,6 +216,14 @@ class GrantStore:
                 text("SELECT rev FROM hz_policy_revision WHERE id=1 FOR UPDATE")
             ).fetchone()
         return int(row[0]) if row else 0
+
+    def require_revision(self, conn, expected: int) -> None:
+        """Hold the policy write lock for the rest of ``conn``'s transaction, and
+        raise RevisionConflict if access changed since ``expected``: for work
+        outside this store that was decided on what someone may do."""
+        current = self._read_revision_locked(conn)
+        if current != expected:
+            raise RevisionConflict("access changed; reload and try again")
 
     def access_snapshot(self) -> tuple[int, list[tuple[str, str, str]]]:
         """A consistent (revision, every grant) pair, so the portal can hand the
@@ -909,6 +920,9 @@ class GrantStore:
                     conn.execute(
                         text("DELETE FROM hz_grants WHERE subject=:s"), {"s": subject}
                     )
+                    # Nor the earlier person's phone number.
+                    conn.execute(text("UPDATE hz_identities SET phone=NULL WHERE subject=:s"),
+                                 {"s": subject})
                     self._meta_set(conn, "suspended:" + subject, "1")
                     self._audit(
                         conn, "owui-identity", "account_replaced", subject, ORG, None
@@ -950,18 +964,51 @@ class GrantStore:
             raise
         return subject
 
+    @staticmethod
+    def _phone_holders(conn, digits: str) -> set[str]:
+        """Everyone this number is recorded for (``hz_identities.phone``)."""
+        return {r[0] for r in conn.execute(
+            text("SELECT subject FROM hz_identities WHERE phone=:p"), {"p": digits})}
+
+    def phone_holders(self, digits: str) -> set[str]:
+        """Everyone these digits are recorded for (see `_phone_holders`)."""
+        with self._engine.connect() as conn:
+            return self._phone_holders(conn, digits)
+
+    def _take_phone(self, conn, digits: str, subject: str, actor: str,
+                    surface: str | None, request_id: str | None,
+                    release: str | None = None) -> None:
+        """Make `digits` free for `subject`. A deleted account doesn't keep its
+        number: it goes to whoever is given it now (numbers recorded before
+        deletions freed them). So does `release`'s, someone the caller found
+        has no account any more. Anyone else keeps it, and the unique index
+        refuses the write (PhoneTaken)."""
+        for holder in self._phone_holders(conn, digits) - {subject}:
+            if holder == normalize(release or "") or self._account_removed(conn, holder):
+                self._clear_phone(conn, holder, actor, surface, request_id)
+
     def set_phone(self, subject: str, phone: str | None, *, actor: str,
-                  surface: str | None = None, request_id: str | None = None) -> str:
+                  surface: str | None = None, request_id: str | None = None,
+                  release: str | None = None, expected_revision: int | None = None) -> str:
         """Record (or with an empty `phone`, clear) the phone number a person's
         WhatsApp and Telegram messages come from. One number belongs to one
-        person: PhoneTaken when someone else has it. Returns the stored digits."""
+        person: PhoneTaken when someone else has it, unless their account is
+        gone (`_account_removed`) or they are `release`, someone the caller
+        found has no account any more; either gives the number up here.
+        RevisionConflict when access changed since `expected_revision`, the
+        revision the caller's permission check read. Returns the stored digits."""
         subject = normalize(subject)
         if not subject or subject == EVERYONE or "@" not in subject:
             raise ValueError("a person is required")
         digits = phone_digits(phone)
         try:
             with self._engine.begin() as conn:
+                if expected_revision is not None \
+                        and self._read_revision_locked(conn) != expected_revision:
+                    raise RevisionConflict("Access changed while the number was being saved.")
                 self._ensure_identity(conn, subject)
+                if digits:
+                    self._take_phone(conn, digits, subject, actor, surface, request_id, release)
                 conn.execute(text("UPDATE hz_identities SET phone=:p WHERE subject=:s"),
                              {"p": digits or None, "s": subject})
                 self._audit(conn, actor, "phone_set" if digits else "phone_clear", subject, ORG,
@@ -984,6 +1031,40 @@ class GrantStore:
             rows = conn.execute(text("SELECT subject FROM hz_identities WHERE phone=:p"),
                                 {"p": digits}).fetchmany(2)
         return rows[0][0] if len(rows) == 1 else None
+
+    def account_removed(self, subject: str) -> bool:
+        """Whether the subject's account is gone (see `_account_removed`)."""
+        with self._engine.connect() as conn:
+            return self._account_removed(conn, normalize(subject))
+
+    def _account_removed(self, conn, subject: str) -> bool:
+        """Whether the subject's account is gone: deleted from the Console, or
+        no longer in the chat app at all. An account awaiting approval or
+        blocked by an administrator is not gone."""
+        import json
+
+        if self._meta_get(conn, "account_unavailable:" + subject) != "1":
+            return False
+        row = conn.execute(text("SELECT owui_id, pending FROM hz_identities WHERE subject=:s"),
+                           {"s": subject}).fetchone()
+        if not row or not row[0]:
+            return False
+        marker = self._meta_get(conn, DELETED_MARKER + subject)
+        try:
+            if marker and json.loads(marker) == row[0]:
+                return True
+        except ValueError:
+            pass
+        return not int(row[1] or 0)
+
+    def _clear_phone(self, conn, subject, actor, surface=None, request_id=None) -> None:
+        """Forget the subject's phone number, if they have one."""
+        cleared = conn.execute(
+            text("UPDATE hz_identities SET phone=NULL WHERE subject=:s AND phone IS NOT NULL"),
+            {"s": subject},
+        ).rowcount
+        if cleared:
+            self._audit(conn, actor, "phone_clear", subject, ORG, None, surface, request_id)
 
     @per_request(copy=True)
     def identity(self, subject: str) -> dict | None:
@@ -1012,9 +1093,14 @@ class GrantStore:
         replace: bool = False,
         surface: str | None = None,
         request_id: str | None = None,
+        phone: str | None = None,
+        phone_release: str | None = None,
     ) -> int:
         """Bind a just-created chat account to its subject and apply its initial
         grants in ONE transaction, audited as `account_create` plus each grant.
+        An optional `phone` is recorded in the same transaction (`set_phone`'s
+        rules, `phone_release` for a holder found to have no account);
+        PhoneTaken refuses the whole binding.
 
         `grants` maps hub -> (action, permission) operations. An identity already
         bound to a different chat account is the account-replacement case: it is
@@ -1026,6 +1112,7 @@ class GrantStore:
         import time
 
         subject = normalize(subject)
+        digits = phone_digits(phone)
         planned = {
             normalize(h): [(a, normalize(p)) for a, p in ops] for h, ops in grants.items()
         }
@@ -1056,6 +1143,9 @@ class GrantStore:
                         "administrator must re-create it."
                     )
                 conn.execute(text("DELETE FROM hz_grants WHERE subject=:s"), {"s": subject})
+                # The earlier person's phone number isn't the new account's.
+                conn.execute(text("UPDATE hz_identities SET phone=NULL WHERE subject=:s"),
+                             {"s": subject})
                 self._audit(conn, actor, "account_replaced", subject, ORG, None,
                             surface, request_id)
             fields = {"s": subject, "o": owui_id, "d": display or None, "t": time.time()}
@@ -1077,6 +1167,11 @@ class GrantStore:
                 )
             self._meta_set(conn, "account_unavailable:" + subject, "0")
             self._audit(conn, actor, "account_create", subject, ORG, None, surface, request_id)
+            if digits:
+                self._take_phone(conn, digits, subject, actor, surface, request_id, phone_release)
+                conn.execute(text("UPDATE hz_identities SET phone=:p WHERE subject=:s"),
+                             {"p": digits, "s": subject})
+                self._audit(conn, actor, "phone_set", subject, ORG, None, surface, request_id)
             for hub, ops in planned.items():
                 for action, p in ops:
                     if action == "revoke":
@@ -1091,11 +1186,13 @@ class GrantStore:
                              surface: str | None = None,
                              request_id: str | None = None) -> None:
         """Record that the subject's chat account was deleted: it is unavailable
-        until an account is bound to it again. Grants are removed separately
-        (`revoke_all`) before the account itself is deleted."""
+        until an account is bound to it again. Their phone number is freed, so
+        it can be given to someone else (or their next account). Grants are
+        removed separately (`revoke_all`) before the account itself is deleted."""
         subject = normalize(subject)
         with self._engine.begin() as conn:
             self._meta_set(conn, "account_unavailable:" + subject, "1")
+            self._clear_phone(conn, subject, actor, surface, request_id)
             self._audit(conn, actor, "account_delete", subject, ORG, None, surface, request_id)
             self._bump_revision(conn)
         self._refresh_if_stale()

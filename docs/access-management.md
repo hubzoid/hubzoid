@@ -20,7 +20,7 @@ an existing account.
 
 ### Add a user (implemented)
 
-1. Open **Agents → the agent → Access → Add user**, or **People & access →
+1. Open **Agents → the agent → Access → Add user**, or **People →
    Add user**. From an agent, type their email in **Add someone** and choose
    **Continue**: a new email goes on to create their account, and someone who
    already has one opens their access instead.
@@ -32,8 +32,11 @@ an existing account.
    Inside, optional groups start collapsed and show how many are selected.
    Anything you may not give is shown as **Outside your access** or **Admins
    only** and cannot be selected. Capabilities this agent hasn't set up yet
-   sit behind one **more not set up** line. Descriptions are in tooltips.
-4. **Review**, then **Create account**.
+   sit behind one **more not set up** line. Each row's help button says what
+   it allows and, when it is locked, why. A choice that is no longer allowed is
+   marked in place and keeps **Review** off until you change it.
+4. **Review**, then **Create account**. The review warns about sensitive
+   capabilities, as Edit access does.
 5. The one-time sign-in link is shown once, with **Copy**. Share it yourself:
    no invitation or email is sent. The person opens it, sets a password and is
    signed in. It lasts 72 hours and works once ([authentication](auth.md#passwords)).
@@ -45,10 +48,20 @@ Administrator role is set from the person's details once the account exists.
 
 What happens when something goes wrong:
 
-- **The email already has an account.** Nothing is created or changed. Settings
-  says the user already exists and links to them (**Edit this user**, or **Edit
-  their access** on an agent). There is no way to grant from this message:
-  edit their access, review it, and save.
+- **The email already has an account.** The account gets the access you
+  reviewed, and says so. Nothing else about it changes: not its name, not how
+  the person signs in, and no second account is made. This is also how to add
+  back someone whose access you removed.
+  - If they were invited and never signed in, **Make a new sign-in link**
+    replaces the link sent before. Organization administrators can do this, and
+    so can the manager who made the latest link while everything the account
+    holds is access they could give. It is audited as
+    `account_invitation_renewed`. An account someone has used never gets one:
+    that is **Reset password**, for organization administrators.
+  - If the access can't be saved, Settings says what was and wasn't given and
+    links to the person's access.
+- **The email is awaiting approval.** Nothing changes until an organization
+  administrator approves it.
 - **The account was created but access could not be saved.** Hubzoid keeps the
   account, records it without access, and says exactly that. **Try again**
   grants the access to that account. It is never created twice, and nothing is
@@ -69,6 +82,14 @@ use_hub --hub <hub>` or the management API.
   use, with **Edit access**. **Add an agent** opens the editor for an agent
   they can't use yet; choose what they can do, starting with Use this agent.
 
+People who manage an agent have **People** in Settings too. It lists
+the people who hold access to their agents, and opens each one's profile, with
+how they sign in. When they last signed in, two-step sign-in and the account
+actions stay with organization administrators.
+
+Removing someone's access never deletes their account. Add them again with the
+same email.
+
 Either way you review the change before it is saved. A blocked user is shown as
 blocked, and new access for them is refused before saving.
 
@@ -87,6 +108,10 @@ only those domains. The user's details then say their sign-in is managed
 through Google, and Settings does not reset it. Adding a user never changes
 sign-in policy: merging, sign-up and domains stay operator settings (see
 [authentication](auth.md)).
+
+When [everyone signs in with Google](auth.md#everyone-signs-in-with-google), Add
+user shows no choice: every new account is Google only, and
+`OAUTH_MERGE_ACCOUNTS_BY_EMAIL` is not needed.
 
 A gateway records these facts in its deployment manifest as flags, for example
 `"sign_in": {"google": true, "merge_by_email": true}` plus any allowed domains,
@@ -140,12 +165,16 @@ and **Access by agent**. For organization administrators they also show:
   sign-in is managed through Google instead.
 - **Delete user**, in the **…** menu. See below.
 
+**Name** and **Phone** can be changed here by organization administrators, and
+by an agent manager for someone whose details they manage (see [A person's name
+and phone](#a-persons-name-and-phone-implemented)).
+
 You cannot change your own role or account here. Changing an account's email is not offered: grants are keyed on the
 email, so create a new account instead.
 
 ### One Administrator role (implemented)
 
-**Administrator** is organization administration (Manage access for the whole
+**Administrator** is organization administration (`manage_access` for the whole
 deployment) together with the account's `admin` role. **User** clears both.
 They are always set together:
 
@@ -159,7 +188,7 @@ They are always set together:
 - The last administrator can't be made a User or deleted, on either side.
 - Changes are audited as `account_role` plus the grant or revoke.
 
-Delegates (Manage access on specific agents) have no role control.
+Agent managers (**Agent manager** on specific agents) have no role control.
 
 ### Delete a user (implemented)
 
@@ -186,9 +215,12 @@ details and chooses **Reactivate** in the "…" menu (or calls
 false}`), or deletes them. Reactivating does not restore the grants the block
 removed.
 
-The capability picker shows names and compact Inherited, Required or Locked
-labels. Question-mark buttons expose descriptions and restriction details on
-hover, keyboard focus or tap. Review and confirm before changes are saved.
+Add user (from an agent or from People) and Edit access show the same
+capability list: the same groups in the same order, the same labels
+(**Included**, **Required**, **Inherited**, **Outside your access**, **Admins
+only**) and the same help button on each row, which opens the description and,
+for a locked row, who can change it. Review and confirm before changes are
+saved.
 
 ## Agent capabilities
 
@@ -196,7 +228,7 @@ hover, keyboard focus or tap. Review and confirm before changes are saved.
 |---|---|
 | Use this agent (`use_hub`) | Enter the hub through supported authenticated surfaces and use unrestricted tools |
 | A restricted module, such as `erp` | Call that module's tools; agent entry is included |
-| Manage access (`manage_access`) | Review/change access; a direct agent grant includes basic chat, but not restricted tools. Organization-wide admin rights alone do not grant chat |
+| Agent manager (`manage_access`) | Runs this agent: its settings, people, runs and schedules, and changes access to it. A direct agent grant includes basic chat, but not restricted tools. Organization-wide admin rights alone do not grant chat. Called **Manage access** before 2.2.7; the id is unchanged |
 | See workflows and runs (`workflows_view`) | List this agent's workflows and recent runs from chat or an assistant ([workflows.md](workflows.md#from-chat-and-assistants)) |
 | Run and control workflows (`workflows_manage`, sensitive) | Start, pause, resume and cancel this agent's workflows from chat or an assistant. Runs act as the workflow's own account |
 | Schedule reports for themselves (`schedule_reports`) | Save personal schedules of the reports they can run, from chat ([workflows.md](workflows.md#reports-people-run-and-schedule-in-chat-13)) |
@@ -242,6 +274,34 @@ A delegate can create a normal account, but only with at least one grant in an
 agent they manage and within their ceiling, never an administrator. **Try
 again** after a partial create is checked the same way. Organization
 administrators keep their full scope.
+
+### A person's name and phone (implemented)
+
+An agent manager (a delegate) can change the **name** and **phone** of someone
+whose access is all theirs to give: the person has access in at least one agent
+the manager manages, every grant they hold is in an agent the manager manages
+and within the manager's ceiling there, and they are not blocked. That rules
+out organization administrators, other managers and the manager themselves.
+For anyone else, such as a person who also uses an agent this manager doesn't
+manage, the manager changes access in their own agent only: the person's
+details sign them in everywhere, so they stay with organization
+administrators. The server checks this on every change; one refusal,
+`403 cannot_edit_details`, covers every reason.
+
+A phone number is how WhatsApp and Telegram messages are matched to a person.
+A number an agent manager records (on the person, or on **Add user**) is the
+person's number at once, in every agent they use, exactly as if an organization
+administrator had recorded it. It stays theirs if they're later given another
+agent. Activity records who set each number. An agent open to **Everyone signed
+in** counts as one the person uses, so its managers' agreement is needed too:
+only an organization administrator changes the details of someone who can use
+an open agent the manager doesn't manage.
+
+Managers see a phone number only for people whose details they manage. A
+person sees their own number, read only, on **Account > Profile**. Nobody
+changes their own email or phone; email can't be changed here at all (see
+above). A name your company directory manages is changed in the directory.
+Changes are audited as `account_name`, `phone_set` and `phone_clear`.
 
 ## Management API (implemented)
 
@@ -364,7 +424,7 @@ do, in groups. Empty groups are hidden.
 | Restricted tools | The agent's own `restricted/<capability>.py` modules |
 | Connectors | One row per connector this agent offers (`connector_<id>`): **Connect <name>** for a connector each person signs in to, **Use <name>** for a Shared key connector |
 | Workflows | Workflow-only capabilities (none today: the workflow tools live under Built-in tools) |
-| Administration | Manage access (`manage_access`): change access to this agent and create chat accounts for it, within your own access |
+| Administration | Agent manager (`manage_access`): run this agent, change access to it and create chat accounts for it, within your own access |
 | Built-in tools | Hubzoid's own tools that need a grant, under sub-headings: **Chat features** (dictation, read aloud, web search, compare models), **From chat** (Edit this agent from chat, `curator`, and Manage access from chat, `access_tools`), **Sharing** (`share_public_links`, `share_domain_links`), **Assistants** (`jev`, `mcp_delegates`) and **Workflows** (`workflows_view`, `workflows_manage`, `schedule_reports` and one `wf_<workflow>` per report) |
 | No longer available | A grant whose capability no longer exists. Remove it; it can't be granted again |
 
@@ -478,7 +538,7 @@ scheduled run never proposes a hub change. No
 The built-in **Call Jev** capability (`jev`) controls the
 `call_jev` chat tool. It asks Jev typed `noul`, `choice` and `score` questions,
 the same as a workflow's `hub.call_jev` ([workflows.md](workflows.md#decisions-with-jev)).
-Nobody has it by default. Agent entry (`use_hub`) and **Manage access** do not
+Nobody has it by default. Agent entry (`use_hub`) and **Agent manager** do not
 include it. Grant it only to people who need it, because each call is billed to
 the hub's `JEV_OPENROUTER_API_KEY`. Without that key a granted call fails with
 a message that names it.
