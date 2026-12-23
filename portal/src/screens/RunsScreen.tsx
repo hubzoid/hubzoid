@@ -257,18 +257,30 @@ function WorkflowList({ hub, embedded }: { hub: Hub; embedded: boolean }) {
 }
 
 /** "Fri 23 Oct, 19:50" in the viewer's zone; the full time is the title. */
-function shortTime(value: string | number): string {
+/** "Wed 23 Dec, 22:00", in the schedule's own time zone when it has one, so
+ *  "daily at 22:00 (Asia/Kolkata). Next: Wed 23 Dec, 22:00" agrees with itself. */
+function shortTime(value: string | number, timeZone?: string | null): string {
   const d = new Date(typeof value === "number" && value < 1e12 ? value * 1000 : value);
   if (Number.isNaN(d.getTime())) return String(value);
-  const day = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
-  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+  const zone = (() => {
+    try {
+      return timeZone ? (new Intl.DateTimeFormat("en-GB", { timeZone }), timeZone) : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+  const day = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: zone });
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: zone });
   return `${day}, ${time}`;
 }
+
+/** "Daily at 9" reads "daily at 9" mid-sentence; a weekday keeps its capital ("Fridays at 9"). */
+const midSentence = (text: string) => (/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/.test(text) ? text : text.replace(/^./, (c) => c.toLowerCase()));
 
 /** One line that says whether a workflow will run, and what to do if not. */
 function statusLine(w: Workflow): { text: React.ReactNode; tone?: "danger" | "warning" } {
   const when = w.webhook ? "for each webhook event"
-    : w.schedule ? `${(w.schedule_text ?? describeCron(w.schedule)).replace(/^./, (c) => c.toLowerCase())} (${w.timezone})` : "";
+    : w.schedule ? `${midSentence(w.schedule_text ?? describeCron(w.schedule))} (${w.timezone})` : "";
   // The file, setting or command that changes it opens on hover, focus or tap.
   const hint = (text: string, title: string) => (
     <Tooltip title={title} trigger={["hover", "focus", "click"]}>
@@ -292,7 +304,7 @@ function statusLine(w: Workflow): { text: React.ReactNode; tone?: "danger" | "wa
     case "manual":
       return { text: "Runs when started." };
     default:
-      return { text: <>On, {when}.{w.next_run ? <> Next: <span title={formatTime(w.next_run)}>{shortTime(w.next_run)}</span>.</> : null}</> };
+      return { text: <>On, {when}.{w.next_run ? <> Next: <span title={formatTime(w.next_run)}>{shortTime(w.next_run, w.timezone)}</span>.</> : null}</> };
   }
 }
 

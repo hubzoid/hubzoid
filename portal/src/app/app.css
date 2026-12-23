@@ -3960,7 +3960,8 @@ a.hz-by:hover b { text-decoration: underline; text-underline-offset: 3px; }
 /* New, Edit and Stop using say what a reviewer decides: larger and bolder. */
 .hz-kind:is(.is-new, .is-edit, .is-retire) { height: 26px; gap: 6px; padding: 0 10px 0 8px; border-radius: 7px; font-size: .8929rem; font-weight: 600; }
 .hz-kind:is(.is-new, .is-edit, .is-retire) > svg { width: 14px; height: 14px; }
-.hz-kind.is-new { color: var(--hz-success); background: var(--hz-success-soft); border-color: color-mix(in srgb, var(--hz-success) 45%, transparent); }
+/* New is neutral, not green: green reads as approved, and a new learning may remove or change a line. */
+.hz-kind.is-new { color: var(--hz-ink); background: var(--hz-code-bg); border-color: color-mix(in srgb, var(--hz-ink) 28%, transparent); }
 .hz-kind.is-edit { color: var(--hz-warning); background: var(--hz-warning-soft); border-color: color-mix(in srgb, var(--hz-warning) 45%, transparent); }
 .hz-kind.is-retire { color: var(--hz-danger); background: var(--hz-danger-soft); border-color: color-mix(in srgb, var(--hz-danger) 45%, transparent); }
 .hz-kind.is-weekly { color: var(--hz-info); background: var(--hz-info-soft); border-color: color-mix(in srgb, var(--hz-info) 45%, transparent); }
@@ -4078,3 +4079,12 @@ a.hz-by:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .hz-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 /* Deleting someone: a box of its own that reads as a warning, apart from the account's settings. */
 .agent-access.hz-danger-zone { padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--hz-danger) 50%, transparent); border-radius: 10px; background: var(--hz-danger-soft); }
+/* An audit line: its tag keeps its size and the sentence wraps beside it, on a phone too. */
+.hz-audit-what { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.hz-audit-what > .ant-tag { flex: none; margin-inline-end: 0; }
+/* A read-only settings page: values stay readable, not greyed like a form that failed to load. */
+.hz-read-only .ant-select-disabled .ant-select-selector, .hz-read-only .ant-input-disabled, .hz-read-only .ant-input[disabled],
+.hz-read-only .ant-checkbox-wrapper-disabled span, .hz-read-only .ant-select-disabled .ant-select-selection-item { color: var(--hz-ink) !important; }
+.hz-read-only .ant-select-disabled .ant-select-selector, .hz-read-only .ant-input-disabled, .hz-read-only .ant-input[disabled] { background: transparent !important; }
+.hz-read-only .ant-switch-disabled { opacity: .85; }
+.hz-read-only .ant-input-number-disabled, .hz-read-only .ant-input-number-disabled input { color: var(--hz-ink) !important; background: transparent !important; }

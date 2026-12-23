@@ -125,8 +125,13 @@ export function AgentSetup({ hub }: { hub: Hub }) {
               title={`Setup needs attention: ${problems.length} problem${problems.length === 1 ? "" : "s"}`}
               description={<ul style={{ margin: 0, paddingLeft: 18 }}>{problems.map((p, i) => <li key={i}>{p.message}</li>)}</ul>} />
           )}
+          {/* Read-only said first, so the values read as a summary, not a form that failed to load. */}
+          {!editing.editable && (
+            <Alert type="info" showIcon style={{ marginBottom: 16, maxWidth: 640 }} data-testid="setup-read-only"
+              title="Read only here" description={editing.message ?? "These settings are managed in the agent's files."} />
+          )}
           {plain.length > 0 && (
-            <Form form={form} layout="vertical" requiredMark style={{ maxWidth: 640 }} disabled={!editing.editable}>
+            <Form form={form} layout="vertical" requiredMark style={{ maxWidth: 640 }} disabled={!editing.editable} className={editing.editable ? undefined : "hz-read-only"}>
               {plain.map((s) => (
                 <Form.Item
                   key={s.name}
@@ -155,9 +160,7 @@ export function AgentSetup({ hub }: { hub: Hub }) {
                   <Button type="primary" loading={saving} onClick={save}>Save settings</Button>
                   <Text type="secondary" style={{ marginLeft: 12 }}>Applies after a restart.</Text>
                 </>
-              ) : (
-                <Text type="secondary">{editing.message ?? "Read-only here."}</Text>
-              )}
+              ) : null}
             </Form>
           )}
           {secrets.length > 0 && (

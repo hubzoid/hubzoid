@@ -24,3 +24,6 @@ assert.equal(shortRunId('mc-2026-09-01'), 'mc-2026-09-01');
 assert.equal(workflowCommand('run', 'md:weekly', '/srv/hubs/finance'), "hubzoid schedule run '/srv/hubs/finance' 'md:weekly'");
 assert.equal(createWorkflowCommand('/srv/hubs/Finance Hub'), "hubzoid new workflow my-workflow '/srv/hubs/Finance Hub'");
 assert.equal(workflowCommand('run', 'weekly', "/srv/O'Brien"), "hubzoid schedule run '/srv/O'\\''Brien' 'weekly'");
+// More than three values: the first plain ones and how many more, never "4 result fields".
+assert.equal(resultSummary(JSON.stringify({ waiting: 5, oldest_days: 9, items: [1], by: { a: 1 } })), 'waiting: 5 · oldest days: 9 · 2 more');
+assert.equal(resultSummary(JSON.stringify({ items: [1], by: { a: 1 } })), 'Open the run for the result');

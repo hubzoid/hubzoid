@@ -337,7 +337,7 @@ export function AllRunsScreen({ hubs }: { hubs: Hub[] }) {
                 ) : r.output ? (
                   <Text ellipsis>{resultSummary(r.output)}</Text>
                 ) : r.redacted ? (
-                  <Text type="secondary">Private to {r.run_as || "the run's account"}</Text>
+                  <Text type="secondary" title={`Only ${r.run_as || "the run's account"} can see this result.`}>Private</Text>
                 ) : (
                   <Text type="secondary">—</Text>
                 ),

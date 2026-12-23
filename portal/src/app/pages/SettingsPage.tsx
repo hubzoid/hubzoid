@@ -36,7 +36,7 @@ import {
   MessagesSquare,
 } from "lucide-react";
 import { t } from "../i18n/en";
-import { post } from "../lib/api";
+import { get, hubUrl, post } from "../lib/api";
 import { clearDeviceCache } from "../lib/devices";
 import { useApp } from "../lib/app-context";
 import { navigate } from "../lib/router";
@@ -210,14 +210,37 @@ function go(hash: string) {
   location.hash = hash;
 }
 
+/** Whether this person may read chats on any agent, so Conversations shows only for them.
+ *  Asked once per session; until it answers the item stays, so it never flickers away for a reviewer. */
+let readsChats: boolean | undefined;
+function useReadsChats(bases: string[]): boolean | undefined {
+  const [known, setKnown] = useState(readsChats);
+  const key = bases.join(",");
+  useEffect(() => {
+    if (readsChats !== undefined || !key) return;
+    let live = true;
+    void Promise.all(key.split(",").map((b) => get<{ can_review?: boolean; owner?: boolean }>(hubUrl(b, "/api/review/notice")).catch(() => null))).then((all) => {
+      // A failed check keeps the item: hiding it from a reviewer is worse than showing a note.
+      readsChats = all.some((n) => !n || n.can_review || n.owner);
+      if (live) setKnown(readsChats);
+    });
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return known;
+}
+
 export default function SettingsPage({ section }: { section: string | null }) {
   const app = useApp();
   const hash = useHash();
   const team = app.isAdmin || !!app.user?.console;
   const editing = useEditing();
+  const chats = useReadsChats(app.isLocal ? [] : app.agents.list.map((a) => a.api_base ?? "").filter(Boolean));
   // My proposals: someone who doesn't manage an agent but may propose shared
   // changes, only while in-app editing (Beta) is on. Managers review on the agent.
   const visible = (i: Item) => (i.key === "proposals" ? editing.editable && !team && !!app.user?.hub_changes
+    : i.key === "conversations" ? chats !== false
     : i.admin ? app.isAdmin : i.team ? team : true);
   // On a laptop (sign-in off) there are no accounts, people or sign-in rules.
   const items = ITEMS.filter(visible).filter((i) => !app.isLocal || i.local);

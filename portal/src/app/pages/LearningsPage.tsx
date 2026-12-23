@@ -528,9 +528,11 @@ function SuggestForm({ base, initialTitle = "", onClose, onDone }: { base: strin
         <>
           <label className="hz-label mt-1" htmlFor="suggest-file">{L.suggestFileLabel}</label>
           <input id="suggest-file" className="hz-input font-mono text-[12.5px]" placeholder={L.suggestFile} value={f.file} onChange={(e) => setF({ ...f, file: e.target.value })} aria-label={L.suggestFile} data-testid="suggest-file" />
+          <span className="text-[12px] text-mute">{L.suggestFileHint}</span>
           {f.file && (<>
             <label className="hz-label mt-1" htmlFor="suggest-replace">{L.suggestReplaceLabel}</label>
             <textarea id="suggest-replace" className="hz-input min-h-[48px] text-[13px]" placeholder={L.suggestReplace} value={f.replace} onChange={(e) => setF({ ...f, replace: e.target.value })} aria-label={L.suggestReplace} data-testid="suggest-replace" />
+            <span className="text-[12px] text-mute">{L.suggestReplaceHint}</span>
           </>)}
         </>
       ) : (

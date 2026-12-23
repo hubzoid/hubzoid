@@ -52,6 +52,11 @@ export function useAgentChoice(fixedHub?: string, initial?: string | null, onPic
         <Select className="!w-auto" aria-label={M.agent} value={agent?.id ?? ""} onValueChange={pick}
           options={agents.map((a) => ({ value: a.id, label: displayName(a.name) }))} />
       </label>
+    ) : agents.length === 1 && !fixed && agent ? (
+      // One agent: still say which one the page is about.
+      <p className="m-0 flex items-center gap-2 text-[13px] text-secondary" data-testid="agent-only">
+        {M.agent} <strong className="font-medium text-ink">{displayName(agent.name)}</strong>
+      </p>
     ) : null;
   return { agent, base: agent?.api_base ?? "", picker, unknown: !!initial && !start && agents.length > 0, ref: agents.length > 1 ? agent?.id : undefined };
 }

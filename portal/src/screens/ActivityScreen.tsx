@@ -402,7 +402,7 @@ export function ActivityScreen({ hubs, hub }: { hubs: Hub[]; hub?: Hub }) {
               render: (_, r) => {
                 const s = describe(r);
                 return (
-                  <Space align="start">
+                  <div className="hz-audit-what">
                     {s.tag ? (
                       <Tag color={s.tone === "negative" ? "red" : s.tone === "positive" ? "green" : undefined}
                         style={{ marginTop: 2 }}>
@@ -420,7 +420,7 @@ export function ActivityScreen({ hubs, hub }: { hubs: Hub[]; hub?: Hub }) {
                       <Tag style={{ marginTop: 2 }}>Info</Tag>
                     )}
                     <SentenceText sentence={s} />
-                  </Space>
+                  </div>
                 );
               },
             },

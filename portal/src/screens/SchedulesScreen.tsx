@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { shortRunId } from "../lib/results";
 import {
   Alert,
   Button,
@@ -37,6 +38,7 @@ import { inputField } from "../components/WorkflowInputs";
 import { useVisibleRefresh } from "../hooks/useVisibleRefresh";
 import { useData } from "../hooks/useData";
 import { useHashQuery } from "../hooks/useRoute";
+import { useNames } from "../app/lib/people";
 import { InfoHelp as Help, LoadState, PageHeader, RunStatusTag, StatusDot, When, PAGED } from "../components/common";
 import { ROW_OPENS } from "../lib/rows";
 import { formatDuration } from "../lib/format";
@@ -210,9 +212,12 @@ function SchedulesTable({
   runsPath,
   empty,
   edit,
+  nameOf = (who) => (who ?? "").split("@")[0],
 }: {
   rows: Row[];
   mine: boolean;
+  /** The person's full name, from their address. */
+  nameOf?: (who: string | null | undefined) => string;
   agentName?: (hub: string) => string;
   act: Act;
   runsPath: (s: Row) => string;
@@ -229,7 +234,7 @@ function SchedulesTable({
         renderItem={(s) => <List.Item><Space direction="vertical" style={{ width: "100%" }}>
           <Button type="link" style={{ padding: 0, whiteSpace: "normal", height: "auto" }} onClick={() => setOpenId(s.id)}>{s.name}</Button>
           <Dot tone={STATE_TAG[s.state] ?? "default"} label={s.state_label} />
-          {s.owner && <Text className="identity">{s.owner}</Text>}
+          {s.owner && <Text title={s.owner}>{nameOf(s.owner)}</Text>}
           {agentName && <Text type="secondary">{agentName(s.hub)}</Text>}
           {s.next_fire && <Text>Next: <When value={at(s.next_fire)} /></Text>}
           <Text>{s.when} ({s.timezone})</Text><div><LastResult s={s} /></div>
@@ -245,7 +250,7 @@ function SchedulesTable({
         onRow={(s) => ({ onClick: () => setOpenId(s.id) })}
         locale={{ emptyText: <Empty description={empty} /> }}
         columns={[
-          ...(mine ? [] : [{ title: "Person", key: "owner", render: (_: unknown, s: Row) => <Text title={s.owner} style={NOWRAP}>{(s.owner ?? "").split("@")[0]}</Text> }]),
+          ...(mine ? [] : [{ title: "Person", key: "owner", render: (_: unknown, s: Row) => <Text title={s.owner} style={NOWRAP}>{nameOf(s.owner)}</Text> }]),
           ...(agentName ? [{ title: "Agent", key: "agent", render: (_: unknown, s: Row) => <span style={NOWRAP}>{agentName(s.hub)}</span> }] : []),
           {
             title: "Schedule", key: "name",
@@ -409,6 +414,7 @@ function PeopleSchedules({ hub }: { hub: Hub }) {
       message.error(e instanceof Error ? e.message : "That did not work.");
     }
   };
+  const nameOf = useNames(`/b/${encodeURIComponent(hub.key)}`, (data.data?.schedules ?? []).map((s) => s.owner));
   if (!data.data) return <LoadState error={data.error} retry={data.reload} />;
   const rows = data.data.schedules.map((s) => ({ ...s, hub: hub.key }));
   const active = rows.filter(live).length;
@@ -419,6 +425,7 @@ function PeopleSchedules({ hub }: { hub: Hub }) {
       <SchedulesTable
         rows={rows}
         mine={false}
+        nameOf={nameOf}
         act={act}
         runsPath={(s) => `/schedules/${encodeURIComponent(s.id)}/runs${query({ hub: hub.key })}`}
         empty="No one has scheduled this agent's reports yet. People allowed to schedule do it from chat."
@@ -450,6 +457,7 @@ function LiveReports({ hub }: { hub: Hub }) {
       message.error(e instanceof Error ? e.message : "That did not work.");
     }
   };
+  const nameOf = useNames(`/b/${encodeURIComponent(hub.key)}`, (data.data?.reports ?? []).map((r) => r.owner));
   if (!data.data) return data.error ? <LoadState error={data.error} retry={data.reload} /> : null;
   const { reports, company } = data.data;
   if (!reports.length) return null;
@@ -466,7 +474,7 @@ function LiveReports({ hub }: { hub: Hub }) {
         scroll={{ x: 900 }}
         columns={[
           { title: "Report", key: "title", render: (_, r) => <><div>{r.title}</div><Text type="secondary" className="identity">{r.key}</Text></> },
-          { title: "Kind", key: "scope", render: (_, r) => r.scope === "team" ? "Team" : <><div>Personal</div><Text type="secondary">{r.owner}</Text></> },
+          { title: "Kind", key: "scope", render: (_, r) => r.scope === "team" ? "Team" : <><div>Personal</div><Text type="secondary" title={r.owner ?? undefined}>{nameOf(r.owner)}</Text></> },
           {
             title: "Updated", key: "updated",
             render: (_, r) => <>{r.updated ? <When value={at(r.updated)} /> : "—"}<div><Tag color={REPORT_STATE[r.state][1]}>{REPORT_STATE[r.state][0]}</Tag></div></>,
@@ -565,7 +573,8 @@ function RecentRuns({ agents }: { agents: MyAgent[] }) {
         {r.links.map((link) => <a key={link.url} href={link.url}>{link.title} ↗</a>)}
         {r.answer && <Typography.Paragraph style={{ whiteSpace: "pre-wrap" }} ellipsis={{ rows: 3, expandable: true }}>{r.answer}</Typography.Paragraph>}
         {r.recovery && <Text type="warning">{r.recovery}</Text>}
-        <Text type="secondary" copyable style={{ overflowWrap: "anywhere" }}>{r.id}</Text>
+        {/* The id is for support: short on screen, whole when copied. */}
+        <Text type="secondary" copyable={{ text: r.id, tooltips: ["Copy request id", "Copied"] }} title={r.id}>Request {shortRunId(r.id)}</Text>
       </Space></List.Item>} /> : <LoadState error={data.error} retry={data.reload} />}
   </Section>;
 }
