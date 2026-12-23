@@ -2518,17 +2518,43 @@ def upgrade_cmd(
     if not hub_dirs:
         console.print("[red]No hubs found.[/red] Run it in the deployment folder, or pass --data-dir or --hub.")
         raise typer.Exit(2)
-    from . import supervisor as sup_lib
-
-    probe = sup_lib.Supervisor([], state_dir=state)
-    try:
-        probe.lock()
-    except RuntimeError:
-        console.print("[red]This deployment is running.[/red] Stop it first (systemctl stop hubzoid), take "
-                      "a backup (hubzoid backup), then run hubzoid upgrade.")
-        raise typer.Exit(2)
     from . import backup as backup_lib
     from .backup import BackupError, hub_env
+
+    # Each hub's settings as it runs: its .env (and secrets) over this shell,
+    # and over the deployment's own .env, which `hubzoid run` loads first.
+    base = dict(os.environ)
+    if df is not None and (df.root / ".env").is_file():
+        from dotenv import dotenv_values
+
+        base.update({k: v for k, v in dotenv_values(df.root / ".env").items() if v is not None})
+    try:
+        envs = {h: hub_env(h, keys=backup_lib._WHERE_KEYS + backup_lib.KEY_KEYS, base=base) for h in hub_dirs}
+    except BackupError as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        raise typer.Exit(2)
+    if (data_dir is None and df is not None and state.name == datadir.STATE
+            and [h.resolve() for h in hub_dirs] == [df.root.resolve()]):
+        # A hubzoid.yaml in the hub's own folder runs as that one hub, with its
+        # state (and lock) where its .env puts HUBZOID_DATA_DIR.
+        state = datadir.state(hub_dirs[0], envs[hub_dirs[0]])
+    from . import supervisor as sup_lib
+
+    # The deployment's lock, and that of any hub run on its own (`hubzoid run
+    # <hub>` locks the hub's state folder). Held until the upgrade ends.
+    probes = [sup_lib.Supervisor([], state_dir=state)]
+    for h in hub_dirs:
+        own = datadir.state(h, envs[h])
+        if own.resolve() != state.resolve() and (own / "supervisor.lock").is_file():
+            probes.append(sup_lib.Supervisor([], state_dir=own))
+    for probe in probes:
+        try:
+            probe.lock()
+        except RuntimeError:
+            console.print(f"[red]This deployment is running[/red] ({escape(str(probe.state_dir))}). Stop it "
+                          "first (systemctl stop hubzoid), take a backup (hubzoid backup), then run "
+                          "hubzoid upgrade.")
+            raise typer.Exit(2)
 
     try:
         where = hub_env(hub_dirs[0])  # its .env says where its database is, as when it runs
@@ -2556,7 +2582,7 @@ def upgrade_cmd(
             engine = create_engine("sqlite://")  # change nothing, not even an empty file
     console.print(f"[cyan]→ upgrade[/cyan]  {root}  (state {state}, {len(hub_dirs)} hub(s))")
     up = one_home.Upgrade(root, state, hub_dirs, engine or dblib._engine_for_url(url), dry_run=dry_run,
-                          say=lambda t: console.print(f"  {escape(t)}"))
+                          say=lambda t: console.print(f"  {escape(t)}"), env=envs[hub_dirs[0]])
     try:
         done = up.run()
     except Exception as exc:  # noqa: BLE001 - said plainly
