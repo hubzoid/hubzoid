@@ -844,3 +844,28 @@ def test_unlinking_counts_only_ways_in_that_work_now(hub, idp, monkeypatch):
     url = f"/api/people/{ana['id']}/identity-links/oidc"
     assert admin.delete(url, headers=SAME_SITE).json()["detail"]["code"] == "last_sign_in"
     assert admin.delete(url, params={"last": "true"}, headers=SAME_SITE).status_code == 200
+
+
+def test_an_administrator_is_told_when_nothing_signs_someone_in(hub, idp, monkeypatch):
+    """A password-less account whose last linked sign-in was taken off: no
+    provider attaches to an account already used, so only a switch back to a
+    password lets them in, and the administrator's page says so."""
+    from tests.test_auth_routes import PASSWORD
+
+    boss = existing(hub, email="boss@example.com", role="admin", password=PASSWORD)
+    admin = client(hub)
+    assert admin.post("/api/auth/login", json={"email": boss["email"], "password": PASSWORD},
+                      headers=SAME_SITE).status_code == 200
+    monkeypatch.setenv("OAUTH_MERGE_ACCOUNTS_BY_EMAIL", "true")
+    ana = existing(hub, password_enabled=False)
+    seen = lambda: admin.get(f"/api/people/{ana['id']}/sign-ins").json()  # noqa: E731
+    assert seen()["no_way_in"] is False   # invited: the provider still attaches by email
+
+    idp.claims = {"sub": "ana-sub", "email": "ana@example.com", "email_verified": True}
+    c = client(hub)
+    assert sign_in(c).headers["location"] == "/c/abc" and signed_in(c) == "ana@example.com"
+    assert seen()["no_way_in"] is False
+    r = admin.delete(f"/api/people/{ana['id']}/identity-links/oidc", params={"last": "true"}, headers=SAME_SITE)
+    assert r.status_code == 200 and r.json()["linked"] == [], r.text
+    assert seen()["no_way_in"] is True
+    assert "not_linked" in sign_in(client(hub)).headers["location"]

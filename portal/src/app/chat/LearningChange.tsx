@@ -151,6 +151,7 @@ export function ChangeDiff({ changes, limit, foot }: { changes: Changes; limit?:
 function changeCaption(c: Learning, x: Changes): string {
   if (c.status !== "pending") return L.did[c.status === "approved" || c.status === "retired" ? c.change ?? "new" : "no"];
   if (c.change === "retire") return x.added > 0 ? L.would.undo : L.would.retire;
+  if (!x.added && x.removed) return L.would.retire;
   return x.removed > 0 ? L.would.edit : L.would.new;
 }
 
