@@ -1371,7 +1371,7 @@ def _stored_findings(hub_dir: Path, since: float, exclude_run: int | None) -> li
         people = json.loads(r.people_json) if r.people_json else [r.account_hash]
         if any(p in skip for p in people):
             continue
-        # A finding stored before op_0102 has no judgment. It counted only when it
+        # A finding stored before op_0103 has no judgment. It counted only when it
         # rested on a person's words, so it reads as implied: a sign, never a fact.
         out.append({"id": r.id, "kind": r.kind, "topic": r.topic, "summary": r.summary,
                     "conversation_id": r.conversation_id,

@@ -1,6 +1,6 @@
 """Dreaming judges evidence: how a finding shows, how serious, how sure.
 
-Revision op_0102. New nullable columns only, so an older Hubzoid keeps working
+Revision op_0103. New nullable columns only, so an older Hubzoid keeps working
 during a deploy (it ignores them):
 
 * ``hz_dream_findings.evidence``   stated | implied | observed
@@ -13,13 +13,13 @@ during a deploy (it ignores them):
 * ``hz_dream_findings.reviewer``   1 when a reviewer of the agent stated it
 * ``hz_dream_findings.occurred_at`` when the cited messages were written (not when Dreaming read them)
 
-Revision ID: op_0102
+Revision ID: op_0103
 Revises: op_0101
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "op_0102"
+revision = "op_0103"
 down_revision = "op_0101"
 branch_labels = None
 depends_on = None
