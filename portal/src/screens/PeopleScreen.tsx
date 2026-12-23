@@ -966,6 +966,19 @@ function PersonDrawer({
                   Sign out everywhere
                 </Button>
               </Space>
+              {person.owui_id && (
+                <LinkedSignIns
+                  accountId={person.owui_id}
+                  name={name}
+                  email={person.subject}
+                  confirmItsYou={confirmItsYou}
+                  onChanged={() => {
+                    info.reload();
+                    data.reload();
+                    onChanged();
+                  }}
+                />
+              )}
               {panel === "password" && links && (
                 <div className="hz-person-panel">
                   {shownLink ? (
@@ -1234,5 +1247,114 @@ function NameEditor({ subject, name, onSaved }: {
       </Space>
       {error && <Text type="danger" role="alert">{error}</Text>}
     </Space>
+  );
+}
+
+type SignIns = {
+  linked: { provider: string; email: string; matches: boolean }[];
+  password: boolean;
+  google_org: boolean;
+};
+const PROVIDER_NAMES: Record<string, string> = { google: "Google", microsoft: "Microsoft" };
+
+/** The sign-ins linked to someone's account (administrators), flagging one
+ *  whose email isn't theirs: whoever owns it signs in as them. Unlink ends the
+ *  sessions it started; when it is their only way in, the question says what
+ *  happens next before anything changes. */
+function LinkedSignIns({ accountId, name, email, confirmItsYou, onChanged }: {
+  accountId: string;
+  name: string;
+  email: string;
+  confirmItsYou: (options: { password?: boolean; code?: boolean }) => Promise<boolean>;
+  onChanged: () => void;
+}) {
+  const { modal, message } = App.useApp();
+  const base = `/api/people/${encodeURIComponent(accountId)}`;
+  const [rev, setRev] = useState(0);
+  const [info, setInfo] = useState<SignIns | null>(null);
+  const [busy, setBusy] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(base + "/sign-ins", { credentials: "same-origin", headers: { accept: "application/json" },
+                                signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body: SignIns | null) => !controller.signal.aborted && setInfo(body))
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [base, rev]);
+  const data = { data: info, reload: () => setRev((n) => n + 1) };
+  const linked = info?.linked ?? [];
+  if (!linked.length) return null;
+
+  async function unlink(provider: string, linkedEmail: string) {
+    const info = data.data!;
+    const label = PROVIDER_NAMES[provider] ?? "Single sign-on";
+    const last = !info.password && info.linked.length === 1;
+    const what = `${label}${linkedEmail ? ` (${linkedEmail})` : ""}`;
+    const ok = await new Promise<boolean>((resolve) =>
+      modal.confirm({
+        title: last ? `Unlink ${name}'s only way to sign in?` : `Unlink ${what}?`,
+        content: (
+          <Space direction="vertical">
+            <Text>Anyone signed in with {what} is signed out, and it no longer signs in as {name}.</Text>
+            {last && (info.google_org
+              ? <Text strong>It's {name}'s only way to sign in. They sign in with Google as {email} next time, which links their own Google account.</Text>
+              : <Text strong>It's {name}'s only way to sign in, so they can't sign in until you switch them back to a password. That gives you a one-time link to send them.</Text>)}
+          </Space>
+        ),
+        okText: last ? "Unlink anyway" : "Unlink",
+        okButtonProps: { danger: true },
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+      }));
+    if (!ok) return;
+    setBusy(provider);
+    const send = () => fetch(`${base}/identity-links/${encodeURIComponent(provider)}${last ? "?last=true" : ""}`, {
+      method: "DELETE", credentials: "same-origin", headers: { accept: "application/json" } });
+    try {
+      let r = await send();
+      if (r.status === 403) {
+        const body = await r.json().catch(() => ({}));
+        if (body?.detail?.code === "reauth_required") {
+          if (!(await confirmItsYou(body.detail.reauth ?? {}))) return;
+          r = await send();
+        }
+      }
+      if (!r.ok) {
+        const body = await r.json().catch(() => ({}));
+        throw new Error(body?.detail?.message || `The server answered ${r.status}.`);
+      }
+      message.success(last && !info.google_org
+        ? `${label} unlinked. Switch ${name} back to a password so they can sign in.`
+        : `${label} unlinked from ${name}.`);
+      data.reload();
+      onChanged();
+    } catch (err) {
+      message.error((err as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return (
+    <div className="hz-linked-sign-ins" data-testid="person-linked-sign-ins" style={{ marginTop: 12 }}>
+      <Text type="secondary">Linked sign-ins</Text>
+      {linked.map((l) => (
+        <div key={l.provider} style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            {PROVIDER_NAMES[l.provider] ?? "Single sign-on"}{l.email ? ` (${l.email})` : ""}
+            {!l.matches && (
+              <Tooltip title={`Not ${name}'s email. Whoever owns this account signs in as ${name}.`}>
+                <span tabIndex={0} style={{ marginInlineStart: 10 }} data-testid="person-link-mismatch"><StatusDot color="gold" label="Different email" /></span>
+              </Tooltip>
+            )}
+          </span>
+          <Button size="small" loading={busy === l.provider} disabled={!!busy}
+            onClick={() => void unlink(l.provider, l.email)}>
+            Unlink
+          </Button>
+        </div>
+      ))}
+    </div>
   );
 }

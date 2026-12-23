@@ -891,8 +891,9 @@ class AccessService:
         wants_link = links and sign_in == "password" and not secret
         by_hub = self._group_grants(grants)
         scope, replace = self._check_new_account(actor, email, by_hub)
-        digits = self.check_phone(email, phone) if phone else ""
+        digits = self.check_phone(email, phone, name_holder=scope.org_admin) if phone else ""
         phone_set_by = self._actor_account(actor) if digits and not scope.org_admin else None
+        phone_release = self._phone_holder(email, digits) if digits else None
         directory = self.accounts()
         from .accounts import AccountError
 
@@ -933,7 +934,8 @@ class AccessService:
         try:
             revision = self._bind_with_grants(actor, email, created, name, by_hub,
                                               replace=replace, request_id=request_id,
-                                              phone=digits, phone_set_by=phone_set_by)
+                                              phone=digits, phone_set_by=phone_set_by,
+                                              phone_release=phone_release)
         except Exception as exc:  # noqa: BLE001 — the account exists: report exactly that
             if isinstance(exc, Denied):
                 reason = exc.message
@@ -976,7 +978,8 @@ class AccessService:
     def _bind_with_grants(self, actor: Actor, email: str, created: dict, name: str,
                           by_hub: dict[str, set[str]], *, replace: bool,
                           request_id: str | None, phone: str | None = None,
-                          phone_set_by: str | None = None) -> int:
+                          phone_set_by: str | None = None,
+                          phone_release: str | None = None) -> int:
         """Bind the new account and apply its grants in one transaction, with
         the authority check re-run against the revision it writes on."""
         gs = self.store
@@ -993,7 +996,7 @@ class AccessService:
                     email, owui_id=created["id"], display=name, grants=planned,
                     actor=actor.subject, expected_revision=base, replace=replace,
                     surface=actor.surface, request_id=request_id,
-                    phone=phone, phone_set_by=phone_set_by,
+                    phone=phone, phone_set_by=phone_set_by, phone_release=phone_release,
                 )
             except RevisionConflict:
                 continue
@@ -1455,18 +1458,47 @@ class AccessService:
         self._audit(actor, "account_password_reset", subject=identity["subject"], hub=ORG)
         return result
 
-    def check_phone(self, subject: str, phone: str | None) -> str:
+    def check_phone(self, subject: str, phone: str | None, *, name_holder: bool = True) -> str:
         """The digits `phone` would be stored as for `subject`, or Denied when
-        it is not a number or someone else has it. A deleted account's number
-        is free (`set_phone` takes it from them). Writes nothing."""
+        it is not a number or someone else has it. A number held by someone
+        whose account is gone is free (`set_phone` takes it from them). The
+        refusal names who has it: only organization administrators ask.
+        Writes nothing."""
         try:
             digits = phone_digits(phone)
         except ValueError as exc:
             raise Denied(422, "invalid_phone", str(exc))
-        match = self.store.phone_match(digits) if digits else None
-        if match and match[0] != normalize(subject) and not self.store.account_removed(match[0]):
-            raise Denied(409, "phone_taken", "This number already belongs to someone else.")
+        owner = self._phone_holder(subject, digits)
+        if owner and not self._holder_gone(owner):
+            if not name_holder:
+                raise Denied(409, "phone_taken", "This number already belongs to someone else.")
+            identity = self.store.identity(owner) or {}
+            who = f"{identity['display']} ({owner})" if identity.get("display") else owner
+            raise Denied(409, "phone_taken",
+                         f"This number already belongs to {who}. Remove it there first.",
+                         extra={"holder": owner})
         return digits
+
+    def _phone_holder(self, subject: str, digits: str) -> str | None:
+        """Who else has these digits recorded, confirmed or set by an agent
+        manager, if anyone."""
+        others = self.store.phone_holders(digits) - {normalize(subject)} if digits else set()
+        return min(others) if others else None
+
+    def _holder_gone(self, owner: str) -> bool:
+        """Whether a number's holder no longer has an account, so the number
+        can go to someone else: deleted (`account_removed`), its chat account
+        gone from the account directory, or a record that was never a
+        person's account (no email). Unknown counts as not gone."""
+        if "@" not in owner or self.store.account_removed(owner):
+            return True
+        identity = self.store.identity(owner) or {}
+        if not identity.get("owui_id"):
+            return False
+        try:
+            return self.accounts().get(identity["owui_id"]) is None
+        except Exception:  # noqa: BLE001 — the directory can't say: keep it theirs
+            return False
 
     # ---- a person's details: name and phone -------------------------------------
 
@@ -1550,10 +1582,11 @@ class AccessService:
             raise Denied(422, "invalid_subject", "Choose a person's account.")
         scope = self._details_target(actor, subject)
         set_by = None if scope.org_admin else self._actor_account(actor)
-        self.check_phone(subject, phone)
+        digits = self.check_phone(subject, phone, name_holder=scope.org_admin)
         try:
             digits = self.store.set_phone(subject, phone, actor=actor.subject, set_by=set_by,
-                                          surface=actor.surface)
+                                          surface=actor.surface,
+                                          release=self._phone_holder(subject, digits))
         except PhoneTaken as exc:
             raise Denied(409, "phone_taken", str(exc))
         except ValueError as exc:

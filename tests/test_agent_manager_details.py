@@ -203,3 +203,24 @@ def test_a_managers_number_left_on_a_deleted_account_is_free(api):
     assert r.status_code == 200, r.text
     assert api.gs.manager_phone(ANA) is None
     assert api.gs.manager_phone("cara@x.org")["phone"] == NUMBER
+
+
+def test_a_manager_is_not_told_who_holds_a_taken_number(api):
+    """An administrator learns who has a number; an agent manager gets the
+    plain refusal, since the holder may be outside their agents."""
+    _manager_account(api)
+    _person(api, "ben@x.org", [("finance", "use_hub")], name="Ben")
+    _person(api, "olu@x.org", [("ops", "use_hub")], name="Olu Secret")
+    root = api.as_(ROOT)
+    assert _phone(root, "olu@x.org", NUMBER).status_code == 200
+    taken = _phone(api.as_(DELEGATE), "ben@x.org", NUMBER)
+    assert taken.status_code == 409, taken.text
+    assert "olu" not in taken.text.lower() and "secret" not in taken.text.lower()
+    assert "holder" not in taken.json()
+    assert taken.json()["detail"] == "This number already belongs to someone else."
+    r = api.as_(DELEGATE).post("/portal/api/accounts", json=dict(
+        email="cara@x.org", name="Cara", password=PASSWORD, phone=NUMBER,
+        grants=[dict(hub="finance", permission="use_hub")]))
+    assert r.status_code == 409 and "olu" not in r.text.lower(), r.text
+    admin_taken = _phone(api.as_(ROOT), "ben@x.org", NUMBER)
+    assert admin_taken.status_code == 409 and "olu@x.org" in admin_taken.text

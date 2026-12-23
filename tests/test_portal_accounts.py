@@ -324,6 +324,30 @@ def test_clearing_a_deleted_accounts_number_directly(api):
     assert api.gs.subject_for_phone("919800000001") is None
 
 
+def test_a_number_held_by_an_account_gone_from_the_directory_is_free(api):
+    """An account removed outside People (its record never marked deleted)
+    gives its number up too, as does a record that was never anyone's account."""
+    uid = _with_phone(api, "bob@x.org", "919800000001")
+    del api.owui.users[uid]  # deleted in the account directory itself
+    api.gs.upsert_identity(phone="919800000002")  # a record keyed by its number
+    root = api.as_(ROOT)
+    for digits in ("919800000001", "919800000002"):
+        r = root.post(f"/portal/api/accounts/{ROOT}/phone", json={"phone": digits})
+        assert r.status_code == 200 and r.json()["phone"] == digits, r.text
+        assert api.gs.subject_for_phone(digits) == ROOT
+    assert api.gs.identity("bob@x.org")["phone"] is None
+
+
+def test_a_taken_number_names_who_has_it(api):
+    """Organization administrators see whose number it is, so they can remove
+    it there."""
+    _with_phone(api, "bob@x.org", "919800000001")
+    api.gs.upsert_identity(email="bob@x.org", display="Bob Lee")
+    r = api.as_(ROOT).post(f"/portal/api/accounts/{ROOT}/phone", json={"phone": "919800000001"})
+    assert r.status_code == 409 and r.json()["code"] == "phone_taken"
+    assert "Bob Lee (bob@x.org)" in r.json()["detail"], r.text
+
+
 @pytest.mark.parametrize("state", ["blocked", "pending"])
 def test_a_blocked_or_pending_accounts_number_stays_theirs(api, state):
     """Only a deleted account gives its number up: blocking someone or a

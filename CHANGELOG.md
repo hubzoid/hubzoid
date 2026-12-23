@@ -139,6 +139,10 @@ keeps working during an upgrade.
   that used it, and never takes away the last way into an account. Linking now
   needs the provider's verified copy of your own email (for Microsoft, the
   `xms_edov` claim); a link made earlier with another email shows a warning.
+  Administrators see each person's linked sign-ins in People, flagged when the
+  email isn't theirs, and can unlink them. Organization, Sign-in lists such
+  links before everyone moves to Google
+  ([#231](https://github.com/hubzoid/hubzoid/pull/231)).
 
 ### Fixed
 
@@ -152,8 +156,11 @@ keeps working during an upgrade.
   their number on the record Hubzoid keeps for history, so giving it to anyone
   else, such as the same person's other account, said "This number already
   belongs to someone else." Deleting now clears the number, and a number still
-  held by someone deleted earlier goes to whoever an administrator gives it to.
-  A blocked person, or a sign-up awaiting approval, keeps theirs.
+  held by someone without an account (deleted earlier, removed from the
+  account directory, or an older record that was never an account) goes to
+  whoever an administrator gives it to. A blocked person, or a sign-up awaiting
+  approval, keeps theirs. When the number really is someone else's, the message
+  says whose, so an administrator can remove it there.
 - After deleting someone in People, the next person opened no longer shows the
   delete box with the previous email still typed in.
 
