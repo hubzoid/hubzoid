@@ -255,8 +255,8 @@ export const en = {
     linkDone: "Linked. You can now sign in with it.",
     unlink: "Unlink",
     unlinkTitle: (name: string) => `Unlink ${name}?`,
-    unlinkBody: (name: string, email: string) =>
-      `You won't be able to sign in with ${email ? `${name} (${email})` : name} any more, and anyone signed in with it is signed out. You can link the right account again afterwards.`,
+    unlinkBody: (name: string, email: string, mine = true) =>
+      `You won't be able to sign in with ${email ? `${name} (${email})` : name} any more, and anyone signed in with it is signed out.${mine ? "" : " Your API keys and assistant connections stop too, because whoever owns it could have made them."} You can link the right account again afterwards.`,
     unlinkDone: (name: string) => `${name} unlinked.`,
     linkMismatch: "Its email isn't this account's email. Unlink it unless you're sure it's yours.",
     unlinkLast: "This is your only way to sign in, so it can't be unlinked. Set a password first, or ask an administrator.",

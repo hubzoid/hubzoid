@@ -67,6 +67,18 @@ def password_login_open(hub_dir: Path) -> bool:
     return password_login_enabled() and not auth_settings.google_sign_in(hub_dir)
 
 
+def can_sign_in_with(provider_id: str) -> bool:
+    """Whether a linked provider can sign in now: one of the built-in providers
+    only while it is configured; any other (a company directory) always."""
+    return provider_id not in oidc.PROVIDER_IDS or oidc.provider(provider_id) is not None
+
+
+def _link_matches(linked_email: str | None, email: str | None) -> bool:
+    """A linked sign-in counts as another email's only when it has one that
+    differs (as ``UserStore.mismatched_links`` lists them)."""
+    return not linked_email or users.normalize_email(linked_email) == users.normalize_email(email)
+
+
 def signup_open(hub_dir: Path) -> bool:
     from . import settings as auth_settings
 
@@ -857,7 +869,8 @@ def build_router(hub_dir: Path) -> APIRouter:
         token = sessionlib.current_token(request)
         try:
             ended = users.store(hub_dir).unlink_provider(
-                user.id, provider_id, keep_token_hash=sessionlib.digest(token) if token else None)
+                user.id, provider_id, keep_token_hash=sessionlib.digest(token) if token else None,
+                password_usable=password_login_open(hub_dir), usable=can_sign_in_with)
         except KeyError:
             raise error(404, "not_linked", "That sign-in isn't linked to your account.")
         except users.InvalidAccount as exc:
@@ -865,7 +878,7 @@ def build_router(hub_dir: Path) -> APIRouter:
         except SQLAlchemyError:
             raise _unavailable()
         _audit(hub_dir, user.email, "sign_in_unlinked", subject=user.email, detail=provider_id[:32])
-        return JSONResponse({"unlinked": provider_id, "sessions_ended": ended}, headers=_NO_STORE)
+        return JSONResponse({"unlinked": provider_id, **ended}, headers=_NO_STORE)
 
     @router.get("/api/me/security")
     def my_security(request: Request, user: AuthUser = Depends(signed_in)):
@@ -882,11 +895,15 @@ def build_router(hub_dir: Path) -> APIRouter:
                 "recently_verified": sessionlib.recently_verified(request, hub_dir),
                 "reauth": _reauth_options(request),
                 "has_password": bool(row.get("has_password")),
+                # Whether the password signs in here now (off while everyone uses Google).
+                "password_usable": bool(row.get("has_password") and row.get("password_enabled")
+                                        and password_login_open(hub_dir)),
                 "sessions": ([] if local_mode() else
                              sessionlib.list_sessions(hub_dir, user.id, sessionlib.current_token(request))),
                 "api_keys": api_keys.list_for(hub_dir, user.id),
                 "linked": [{"provider": i["provider"], "email": i.get("email") or "",
-                            "matches": users.normalize_email(i.get("email")) == users.normalize_email(user.email)}
+                            "matches": _link_matches(i.get("email"), user.email),
+                            "usable": can_sign_in_with(i["provider"])}
                            for i in users.store(hub_dir).identities_for(user.id)],
                 "providers": oidc.public_list(),
             }
@@ -1131,9 +1148,12 @@ def build_router(hub_dir: Path) -> APIRouter:
 
         return {
             "linked": [{"provider": i["provider"], "email": i.get("email") or "",
-                        "matches": users.normalize_email(i.get("email")) == target["email"]}
+                        "matches": _link_matches(i.get("email"), target["email"]),
+                        "usable": can_sign_in_with(i["provider"])}
                        for i in users.store(hub_dir).identities_for(target["id"])],
-            "password": bool(target["password_enabled"] and target["has_password"]),
+            # A password that signs in here now: none while everyone uses Google.
+            "password": bool(target["password_enabled"] and target["has_password"]
+                             and password_login_open(hub_dir)),
             "google_org": auth_settings.google_sign_in(hub_dir),
         }
 
@@ -1160,7 +1180,9 @@ def build_router(hub_dir: Path) -> APIRouter:
         need_recent(request)
         target = _person(account_id, admin)
         try:
-            ended = users.store(hub_dir).unlink_provider(target["id"], provider_id, allow_last=last)
+            ended = users.store(hub_dir).unlink_provider(
+                target["id"], provider_id, allow_last=last,
+                password_usable=password_login_open(hub_dir), usable=can_sign_in_with)
             after = _sign_ins_of(users.get(hub_dir, target["id"]) or target)
         except KeyError:
             raise error(404, "not_linked", "That sign-in isn't linked to this account.")
@@ -1170,7 +1192,7 @@ def build_router(hub_dir: Path) -> APIRouter:
         except SQLAlchemyError:
             raise _unavailable()
         _audit(hub_dir, admin.email, "sign_in_unlinked", subject=target["email"], detail=provider_id[:32])
-        return JSONResponse({"unlinked": provider_id, "sessions_ended": ended, **after},
+        return JSONResponse({"unlinked": provider_id, **ended, **after},
                             headers=_NO_STORE)
 
     @router.post("/api/people/{account_id}/revoke-credentials")

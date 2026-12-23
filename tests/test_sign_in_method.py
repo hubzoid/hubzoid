@@ -345,3 +345,19 @@ def test_the_server_command_needs_an_admin_who_signed_in_with_google(org):
     assert command() == (1, False), "a blocked admin can't get in"
     store_for(org).suspend("boss@example.com", actor="test", suspended=False)
     assert command() == (0, True)
+
+
+def test_someone_elses_old_link_never_takes_the_account_from_its_owner(org, idp):  # noqa: F811
+    """A Google account linked before links had to match (Meera's, on Ana's
+    account): once the organization signs in with Google, Meera's next sign-in
+    must not end Ana's password and leave Meera as the only way in."""
+    user = account(org)
+    st = users.store(org)
+    st.link_identity(provider="google", issuer=idp.issuer, subject="meera-g",
+                     user_id=user["id"], email="meera@example.com")
+    turn_on(org)
+    idp.claims = claims("meera@example.com", "meera-g")
+    sign_in(client(org), provider="google")
+    now = st.get(user["id"])
+    assert now["has_password"] and now["password_enabled"], "Meera's sign-in ended Ana's password"
+    assert st.get(user["id"])["auth_epoch"] == user["auth_epoch"], "and Ana's keys"

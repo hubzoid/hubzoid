@@ -618,27 +618,38 @@ class UserStore:
                 identities.c.issuer == issuer, identities.c.subject == subject))
 
     def unlink_provider(self, user_id: str, provider: str, *,
-                        keep_token_hash: str | None = None, allow_last: bool = False) -> int:
+                        keep_token_hash: str | None = None, allow_last: bool = False,
+                        password_usable: bool = True, usable=None) -> dict:
         """Take a provider's sign-in off an account, in one transaction, and
         end the sessions that signed in with it (except ``keep_token_hash``,
         the session making the change, which has just confirmed it's the
-        account's owner). Returns how many sessions ended. Raises KeyError
+        account's owner). Returns ``{"sessions_ended", "credentials_ended"}``. Raises KeyError
         when the account has no sign-in from this provider, and
         InvalidAccount when it is the account's only way in (no password
         sign-in and no other provider), unless ``allow_last`` (an administrator
-        who was told)."""
+        who was told). Only ways that work now count: ``password_usable`` is
+        False while password sign-in is off here, and ``usable(provider)`` says
+        whether another linked provider can still sign in.
+
+        A sign-in linked under another email belonged to someone else, who was
+        this account whenever they used it, so every API key and MCP grant made
+        meanwhile stops too (``auth_epoch``): nothing tells theirs from the
+        owner's."""
         with self.engine.begin() as conn:
             lock_account(conn, user_id)
-            row = conn.execute(sa.select(users.c.password_hash, users.c.password_enabled)
+            row = conn.execute(sa.select(users.c.password_hash, users.c.password_enabled, users.c.email)
                                .where(users.c.id == str(user_id))).first()
             if row is None:
                 raise KeyError(user_id)
-            mine = conn.execute(sa.select(identities.c.provider).where(
-                identities.c.user_id == str(user_id))).scalars().all()
+            links_ = conn.execute(sa.select(identities.c.provider, identities.c.email).where(
+                identities.c.user_id == str(user_id))).all()
+            mine = [p for p, _e in links_]
             if provider not in mine:
                 raise KeyError(provider)
-            others = [p for p in mine if p != provider]
-            if not others and not (row[0] and row[1]) and not allow_last:
+            others = [p for p in mine if p != provider and (usable is None or usable(p))]
+            foreign = any(p == provider and normalize_email(e) != normalize_email(row[2])
+                          for p, e in links_)
+            if not others and not (row[0] and row[1] and password_usable) and not allow_last:
                 raise InvalidAccount("This is your only way to sign in. Set a password "
                                      "first, or ask an administrator.")
             conn.execute(identities.delete().where(identities.c.user_id == str(user_id),
@@ -648,7 +659,11 @@ class UserStore:
                                         sessions.c.revoked_at.is_(None))
             if keep_token_hash:
                 q = q.where(sessions.c.token_hash != keep_token_hash)
-            return conn.execute(q.values(revoked_at=time.time())).rowcount
+            ended = conn.execute(q.values(revoked_at=time.time())).rowcount
+            if foreign:
+                conn.execute(users.update().where(users.c.id == str(user_id))
+                             .values(auth_epoch=users.c.auth_epoch + 1))
+            return {"sessions_ended": ended, "credentials_ended": foreign}
 
     def mismatched_links(self) -> list[dict]:
         """Sign-ins linked to a live account under another email (made before
