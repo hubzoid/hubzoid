@@ -352,11 +352,11 @@ under **Built-in tools**:
 Memory and Learnings are on for every hub. What a person may do is granted
 in the **Learning** group of **Agents → the agent → Access**:
 
-- **Suggest learnings** (`suggest_learnings`, granted by a manager of the
-  agent). Suggest a change to the agent's knowledge for a reviewer to
+- **Suggest learnings** (`suggest_learnings`, granted by an organization
+  administrator, or by a manager who was given it too). Suggest a change to the agent's knowledge for a reviewer to
   approve. Reviewers and managers can suggest without it.
   `learning.suggest: everyone` in `hubzoid.yaml` lets everyone suggest.
-- **Review learnings** (`review_learnings`, granted by a manager). Approve or
+- **Review learnings** (`review_learnings`, granted the same way). Approve or
   reject learnings about `knowledge/`. Skills, sub-agents and instructions
   need a manager of the agent.
 - **Read other people's chats** (`review_conversations`, granted by
