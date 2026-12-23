@@ -23,13 +23,29 @@ function isNaiveIso(value: number | string | null | undefined): value is string 
   );
 }
 
+/** "23 Dec 2026, 18:36:25 GMT+5:30": one readable form everywhere (the
+ *  same day-month order as the rest of Settings), with the viewer's zone so
+ *  timestamps recorded in UTC are never mistaken for local time. */
 export function formatTime(value: number | string | null | undefined) {
   // Naive timestamp: show the recorded wall clock as-is, labelled, never converted.
   if (isNaiveIso(value)) return `${value.replace("T", " ")} (server time)`;
   const date = parseTime(value);
-  // Show the viewer's zone explicitly (e.g. "… PDT") so timestamps recorded in
-  // UTC are never mistaken for local time.
-  return date ? date.toLocaleString(undefined, { timeZoneName: "short" }) : "—";
+  if (!date) return "—";
+  const day = date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZoneName: "short" });
+  return `${day}, ${time}`;
+}
+
+/** "23 Dec, 18:36" (the year only when it isn't this year): the short form
+ *  under a relative time in a table. The full time is formatTime. */
+export function compactTime(value: number | string | null | undefined, now = new Date()) {
+  if (isNaiveIso(value)) return formatTime(value);
+  const date = parseTime(value);
+  if (!date) return "—";
+  const sameYear = date.getFullYear() === now.getFullYear();
+  const day = date.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
+  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return `${day}, ${time}`;
 }
 
 export function relativeTime(
@@ -83,6 +99,11 @@ export const MANAGE_ACCESS = "manage_access";
 
 export const humanize = (s: string) =>
   s.replaceAll("-", " ").replaceAll("_", " ");
+
+/** A workflow's name as people read it when its title isn't at hand:
+ *  "daily_sales" reads "Daily sales", "md:price-list-backup" "Price list backup". */
+export const workflowTitle = (name: string) =>
+  humanize(name.replace(/^md:/, "")).replace(/^\w/, (c) => c.toUpperCase());
 
 export const isService = (subject: string) => subject.startsWith("workflow:");
 
@@ -422,7 +443,7 @@ const providerName = (p?: string | null) => ({ google: "Google", microsoft: "Mic
 /** `md:<task>` is a markdown schedule task; anything else is a code workflow. */
 function workflowLabel(name?: string | null) {
   if (!name) return "a workflow";
-  return name.startsWith("md:") ? `the ${name.slice(3)} schedule` : `the ${name} workflow`;
+  return name.startsWith("md:") ? `the ${workflowTitle(name)} schedule` : `the ${workflowTitle(name)} workflow`;
 }
 
 const RUN_CONTROL_SURFACES: Record<string, string> = {

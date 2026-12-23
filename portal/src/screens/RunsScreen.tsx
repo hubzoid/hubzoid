@@ -37,7 +37,7 @@ import {
   WorkflowStateTag,
   InfoHelp as Help, PAGED } from "../components/common";
 import { ROW_OPENS } from "../lib/rows";
-import { describeCron, prettyOutput, formatDuration, formatTime, workflowState } from "../lib/format";
+import { compactTime, describeCron, prettyOutput, formatDuration, formatTime, workflowTitle, workflowState } from "../lib/format";
 import { WorkflowResult } from "../components/WorkflowResult";
 import { resultSummary, workflowCommand, createWorkflowCommand, shortRunId } from "../lib/results";
 
@@ -398,10 +398,10 @@ function RunNow({ hub, workflow }: { hub: Hub; workflow: Workflow }) {
   };
   return (
     <>
-      <Button size="small" icon={<Play size={14} />} onClick={() => (schema ? setOpen(true) : start())}>
+      <Button icon={<Play size={14} />} onClick={() => (schema ? setOpen(true) : start())}>
         Run now
       </Button>
-      <Modal title={`Run ${workflow.name}`} open={open} onCancel={() => setOpen(false)}
+      <Modal title={`Run ${workflow.title ?? workflowTitle(workflow.name)}`} open={open} onCancel={() => setOpen(false)}
         okText="Run" onOk={start} confirmLoading={busy} destroyOnHidden>
         <Paragraph type="secondary">
           Runs as {account}, the workflow's account.
@@ -511,23 +511,37 @@ function Webhooks({ hub }: { hub: Hub }) {
   );
 }
 
+/** A workflow's title from the agent's catalog, or its name made readable. */
+function useWorkflowTitle(hub: Hub, workflow: string): string {
+  const catalog = useData<{ workflows: Workflow[] }>("/workflows" + query({ hub: hub.key }));
+  return catalog.data?.workflows.find((w) => w.name === workflow)?.title ?? workflowTitle(workflow);
+}
+
+/** A step's clock time, "18:36:25": the run's date is in its heading. */
+function stepClock(value: number | null | undefined): string {
+  if (!value) return "—";
+  const d = new Date(value < 1e12 ? value * 1000 : value);
+  return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+}
+
 function RunList({ hub, workflow }: { hub: Hub; workflow: string }) {
   const [page, setPage] = useState(1);
   const data = useData<{ runs: Run[] }>(
     "/runs" + query({ hub: hub.key, workflow, offset: (page - 1) * PAGE, limit: PAGE }),
   );
+  const title = useWorkflowTitle(hub, workflow);
   return (
     <div className="panel">
       <Breadcrumb
         items={[
           { title: <a href={runsHref(hub)}>Workflows</a> },
-          { title: workflow },
+          { title },
         ]}
       />
       <div className="panel-heading">
         <div>
           <Title level={2}>
-            Runs of {workflow} <Text type="secondary">· {hub.name}</Text>
+            Runs of {title} <Text type="secondary">· {hub.name}</Text>
           </Title>
         </div>
         <Button icon={<RefreshCw size={16} />} onClick={data.reload}>
@@ -586,7 +600,7 @@ function RunList({ hub, workflow }: { hub: Hub; workflow: string }) {
                 <>
                   <When value={r.started} />
                   <div>
-                    <Text type="secondary">{formatTime(r.started)}</Text>
+                    <Text type="secondary">{compactTime(r.started)}</Text>
                   </div>
                 </>
               ),
@@ -648,11 +662,12 @@ function RunDetail({ hub, workflow, run }: { hub: Hub; workflow: string; run: st
   );
   const catalog = useData<{ workflows: Workflow[] }>("/workflows" + query({ hub: hub.key }));
   const definition = catalog.data?.workflows.find((w) => w.name === workflow);
+  const title = definition?.title ?? workflowTitle(workflow);
   const crumbs = (
     <Breadcrumb
       items={[
         { title: <a href={runsHref(hub)}>Workflows</a> },
-        { title: <a href={runsHref(hub, workflow)}>{workflow}</a> },
+        { title: <a href={runsHref(hub, workflow)}>{title}</a> },
         { title: <span className="identity" title={run}>{shortRunId(run)}</span> },
       ]}
     />
@@ -685,7 +700,7 @@ function RunDetail({ hub, workflow, run }: { hub: Hub; workflow: string; run: st
         <div>
           <Title level={2}>
             <Space>
-              <span>Run of {workflow}</span>
+              <span>Run of {title}</span>
               <RunStatusTag status={r.status} />
             </Space>
           </Title>
@@ -739,10 +754,10 @@ function RunDetail({ hub, workflow, run }: { hub: Hub; workflow: string; run: st
               label: (
                 <Space wrap>
                   <Text strong>{i + 1}.</Text>
-                  <Text code>{step.name}</Text>
+                  <Text title={step.name}>{workflowTitle(step.name.replace(/^hz_/, ""))}</Text>
                   {step.error ? <Tag color="red">Failed</Tag> : <Tag color="green">Done</Tag>}
-                  <Text type="secondary">
-                    {formatTime(step.started)}
+                  <Text type="secondary" title={formatTime(step.started)}>
+                    {stepClock(step.started)}
                     {step.started && step.completed
                       ? ` · ${formatDuration(step.completed - step.started)}`
                       : ""}

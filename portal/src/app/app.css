@@ -3281,11 +3281,16 @@
   color: var(--hz-ink) !important;
   font-weight: 500;
 }
-.console-embed .identity {
+/* Emails and ids read as text, in drawers too, and a table cell keeps an
+   email on one line rather than breaking it mid-word to make room. */
+:is(.console-embed, .hz-native-overlay) .identity {
   font-family: inherit !important;
   font-size: 0.8929rem !important;
   color: var(--hz-mute);
 }
+:is(.console-embed, .hz-native-overlay) td .identity { overflow-wrap: break-word; }
+/* Section headings inside an eval result sit below the drawer's title. */
+.eval-case h4.ant-typography { font-size: 0.9286rem; margin: 14px 0 6px; }
 .console-embed .ant-tag {
   font-size: 0.8214rem !important;
   line-height: 20px !important;
