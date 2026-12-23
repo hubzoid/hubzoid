@@ -39,7 +39,8 @@ export function useLearning(base: string, id: number) {
 
 /** "Waiting for review", or "In use · approved by Ravi, 5 Dec". The files state only when it is a problem. */
 export function learningStatus(c: Learning, nameOf: (who: string) => string = shortName): string {
-  const word = L.status[shownStatus(c)] ?? c.status;   // an approved stop reads "Stopped"
+  // An approved stop reads "Stopped". An approved edit is a decision, not a learning in use.
+  const word = c.change === "edit" && c.status === "approved" ? L.editMade : L.status[shownStatus(c)] ?? c.status;
   const verb = L.decidedVerb[c.status];
   const decided = c.decided_by && c.status !== "pending" && verb ? L.decidedBy(word, `${verb} by ${nameOf(c.decided_by)}`, when(c.decided_at)) : word;
   const files = c.files === "blocked" || c.files === "needs_review" ? ` · ${L.files[c.files]}` : "";

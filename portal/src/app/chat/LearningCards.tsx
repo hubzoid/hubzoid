@@ -9,7 +9,7 @@ import { del, get, hubUrl, post } from "../lib/api";
 import { t } from "../i18n/en";
 import { cx } from "../components/ui";
 import { FilesContext } from "./parts";
-import { cardPayload, flagText, justKept, statusTone, type Offer } from "../lib/learning";
+import { cardPayload, flagText, justKept, shownStatus, statusTone, type Offer } from "../lib/learning";
 import { useApp } from "../lib/app-context";
 import { displayName } from "../lib/format";
 import { ChangeView, LearningDecide, errText, fileName, useLearning, useLearningUndo } from "./LearningChange";
@@ -285,7 +285,7 @@ export function LearningLine({ id }: { id: number }) {
       : pending ? L.lineSuggested : item.status === "approved" ? L.lineAdded : item.status === "retired" ? L.lineStopped
         : item.status === "withdrawn" ? G.withdrawn : L.lineRejected;
   // An approved change row's own status is "approved"; show what it means for the learning.
-  const shown = item.change === "retire" && item.status === "approved" ? "retired" : item.status;
+  const shown = shownStatus(item);
   const actions: Act[] = [];
   if (pending && item.can_review) actions.push({ label: reviewing ? L.hide : L.review, onClick: () => setReviewing(!reviewing), testid: "learning-review" });
   if (pending && !item.can_review) actions.push({ label: L.lineOpen, onClick: () => window.location.assign(`/settings#/me/learnings?${files.apiBase ? `agent=${encodeURIComponent(files.apiBase)}&` : ""}id=${item.id}`), testid: "learning-open" });

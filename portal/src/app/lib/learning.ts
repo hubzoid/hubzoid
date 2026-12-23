@@ -28,6 +28,8 @@ export type Learning = {
   note?: string | null;
   end_date?: number | null;
   undoes?: number | null;
+  /** On an edit or a stop: how the learning it changes stands now. */
+  target_status?: Learning["status"] | null;
   joined_into?: number | null;
   dream_run?: number | null;
   created_at: number | string;
@@ -157,6 +159,8 @@ export type DreamRun = {
   id: number;
   state: string;
   scope?: string;
+  /** The one subject it was asked to look at, if any. */
+  focus?: string | null;
   /** preview | manual | weekly | chat. An older server sends none: read it from dry_run. */
   kind?: string;
   dry_run?: boolean;
@@ -276,9 +280,18 @@ export function foldChanges(items: Learning[]): LearningRow[] {
   return out.map((c) => (waiting.has(c.id) ? { ...c, waiting: waiting.get(c.id) } : c));
 }
 
-/** What a row's status means for the learning: an approved stop has stopped it. */
-export function shownStatus(c: Pick<Learning, "status" | "change">): string {
-  return c.change === "retire" && c.status === "approved" ? "retired" : c.status;
+/** What a row's status means for the learning: an approved stop has stopped it,
+ *  and an approved edit is in use only while the learning it edited is. */
+export function shownStatus(c: Pick<Learning, "status" | "change" | "target_status">): string {
+  if (c.status !== "approved" || !c.change) return c.status;
+  return c.change === "retire" ? "retired" : c.target_status ?? c.status;
+}
+
+/** When a learning last changed: its decision, or an edit approved after it. */
+export function changedAt(c: Pick<Learning, "decided_at" | "updated_at" | "created_at">): number | string {
+  const time = (v: number | string | null | undefined) => toDate(v)?.getTime() ?? 0;
+  const [a, b] = [c.decided_at, c.updated_at];
+  return (time(b) > time(a) ? b : a) ?? c.created_at;
 }
 
 /** The status word and its colour, the same on the list, a learning, chat lines and History. */

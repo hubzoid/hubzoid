@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, enc, get, hubUrl } from "../lib/api";
 import { t } from "../i18n/en";
 import { Button, Notice, cx } from "../components/ui";
-import { useAgentChoice } from "./MemoryPage";
+import { hashQuery, useAgentChoice, useAgentsLoading } from "./MemoryPage";
 import { shortName, when, whenAt, whenFull, type ReviewChat, type ReviewLogRow } from "../lib/learning";
 import { MarkdownBlock } from "../chat/Markdown";
 import { humanTool, toolLabel } from "../chat/parts";
@@ -19,8 +19,20 @@ type Chat = { id: string; title: string; owner: string; messages: { id: string; 
 
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError && e.hasServerMessage ? e.message : fallback);
 
+/** ?agent= and ?id= open one chat straight away (a link from a Dreaming topic),
+ *  through the same audited view. A chat is on one agent, so a link waits for the agents. */
 export default function ConversationsPage() {
-  const { base, picker } = useAgentChoice();
+  return useAgentsLoading() ? <p className="text-mute">{t.loading}</p> : <Conversations />;
+}
+
+function Conversations() {
+  const [link, setLink] = useState(() => ({ agent: hashQuery().get("agent"), id: hashQuery().get("id") }));
+  // Once another agent is picked, or the chat is closed, the link has done its work.
+  const leave = (agent: string | null) => {
+    setLink({ agent, id: null });
+    history.replaceState(null, "", `/settings#/me/conversations${agent ? `?agent=${enc(agent)}` : ""}`);
+  };
+  const { base, picker, unknown, ref } = useAgentChoice(undefined, link.agent, leave);
   const [me, setMe] = useState<Notice_ | null>(null);
   const [view, setView] = useState<"chats" | "log">("chats");
   useEffect(() => {
@@ -44,21 +56,20 @@ export default function ConversationsPage() {
               </button>
             </div>
           )}
-          {view === "log" ? <ReadLog base={base} /> : me.can_review ? <Chats base={base} /> : <Notice tone="info">{R.noRight}</Notice>}
+          {view === "log" ? <ReadLog base={base} /> : me.can_review ? <Chats key={base} base={base} first={unknown ? null : link.id} onLeave={() => link.id && leave(ref ?? null)} /> : <Notice tone="info">{R.noRight}</Notice>}
         </>
       )}
     </div>
   );
 }
 
-function Chats({ base }: { base: string }) {
+function Chats({ base, first, onLeave }: { base: string; first: string | null; onLeave: () => void }) {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("all");
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<{ chats: ReviewChat[]; next_before: number | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // ?id= opens one chat straight away (a link from a Dreaming topic), through the same audited view.
-  const [open, setOpen] = useState<string | null>(() => new URLSearchParams(location.hash.split("?")[1] ?? "").get("id"));
+  const [open, setOpen] = useState<string | null>(first);
 
   const load = useCallback(
     async (before?: number) => {
@@ -80,7 +91,7 @@ function Chats({ base }: { base: string }) {
     if (!open) void load();
   }, [load, open]);
 
-  if (open) return <ChatView base={base} id={open} onBack={() => setOpen(null)} />;
+  if (open) return <ChatView base={base} id={open} onBack={() => (setOpen(null), onLeave())} />;
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap gap-1.5" role="group">

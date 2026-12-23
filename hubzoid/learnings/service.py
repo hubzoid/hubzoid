@@ -122,6 +122,53 @@ def list_(hub_dir: Path, *, status: str | None = None, source: str | None = None
         return [_row(r) for r in c.execute(q).all()]
 
 
+def with_targets(hub_dir: Path, items: list[dict]) -> dict[int, dict]:
+    """``items`` by id, with every learning an edit or stop among them changes,
+    read even when the list was filtered or cut before it."""
+    rows = {c["id"]: c for c in items}
+    while True:
+        missing = {c["undoes"] for c in rows.values() if c.get("undoes")} - rows.keys()
+        if not missing:
+            return rows
+        with ensure(hub_dir).connect() as c:
+            found = [_row(r) for r in c.execute(sa.select(learnings).where(
+                learnings.c.hub_id == hub_id(hub_dir), learnings.c.id.in_(sorted(missing)))).all()]
+        rows.update({r["id"]: r for r in found})
+        for gone in missing - rows.keys():   # never in practice: a learning is not deleted
+            rows[gone] = {"id": gone, "undoes": None, "status": None, "proposed_by": None}
+
+
+def target_of(rows: dict[int, dict], ch: dict) -> dict | None:
+    """The learning an edit or stop finally changes, or None for a learning itself."""
+    cur, seen = ch, {ch["id"]}
+    while cur.get("undoes") and cur["undoes"] in rows and cur["undoes"] not in seen:
+        cur = rows[cur["undoes"]]
+        seen.add(cur["id"])
+    return cur if cur["id"] != ch["id"] else None
+
+
+def visible(hub_dir: Path, email: str, *, status: str | None = None, source: str | None = None) -> list[dict]:
+    """The learnings ``email`` sees, newest first: all of them for a reviewer,
+    else their own and the ones in use. A full list also holds the learning
+    behind each edit or stop in it. Someone else's edit or stop comes only with
+    its learning: an approved edit of a learning that has since stopped is not
+    a learning in use. Each edit and stop carries ``target_status``."""
+    items = list_(hub_dir, status=status, source=source)
+    rows = with_targets(hub_dir, items)
+    if not (status or source):
+        items = sorted((r for r in rows.values() if r["status"]), key=lambda r: -r["id"])
+    if not can_review_any(hub_dir, email):
+        def shown(c: dict) -> bool:
+            return c["proposed_by"] == email or c["status"] == "approved"
+
+        items = [c for c in items if shown(c) and (
+            c["proposed_by"] == email or not c.get("undoes") or shown(target_of(rows, c) or c))]
+    for c in items:
+        target = target_of(rows, c)
+        c["target_status"] = target["status"] if target else None
+    return items
+
+
 def revisions(hub_dir: Path, lid: int) -> list[dict]:
     with ensure(hub_dir).connect() as c:
         rows = c.execute(sa.select(learning_revisions).where(learning_revisions.c.learning_id == int(lid))
@@ -228,6 +275,11 @@ def public(hub_dir: Path, ch: dict, *, viewer: str = "", full: bool = True) -> d
     out["change"], rest = checks.change_of(ch.get("title") or "")
     out["label"] = checks.display_title(rest, ch.get("new_text") or ch.get("find_text"))
     out.update(status_line(hub_dir, ch))
+    # An edit or stop also says how the learning it changes stands now.
+    if ch.get("undoes") and "target_status" not in ch:
+        target = target_of(with_targets(hub_dir, [ch]), ch)
+        ch = {**ch, "target_status": target["status"] if target else None}
+    out["target_status"] = ch.get("target_status")
     if viewer:
         # Pending: approve or reject. Approved: stop using it. The level rule is the same.
         out["can_review"] = ch["status"] in ("pending", "approved") and can_review(hub_dir, viewer, ch["level"])

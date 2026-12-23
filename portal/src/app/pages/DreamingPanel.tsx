@@ -60,6 +60,8 @@ function runSentence(r: DreamRun, agent: string): string {
 
 type Props = {
   base: string;
+  /** The agent's id for a link, when there is more than one agent. */
+  agent?: string;
   agentName: string;
   canChange: boolean;
   onChanged?: () => void;
@@ -68,7 +70,7 @@ type Props = {
   onSuggest?: (title: string) => void;
 };
 
-export function DreamingPanel({ base, agentName, canChange, onChanged, onOpenLearning, onOpenInbox, onSuggest }: Props) {
+export function DreamingPanel({ base, agent, agentName, canChange, onChanged, onOpenLearning, onOpenInbox, onSuggest }: Props) {
   const app = useApp();
   const [status, setStatus] = useState<DreamStatus | null>(null);
   const [runs, setRuns] = useState<DreamRun[] | null>(null);
@@ -139,7 +141,7 @@ export function DreamingPanel({ base, agentName, canChange, onChanged, onOpenLea
   if (!status || !runs) return <p className="text-mute">{t.learning.loading}</p>;
 
   const opened = open !== null ? runs.find((r) => r.id === open) : undefined;
-  if (opened) return <RunPage run={opened} agentName={agentName} onBack={() => setOpen(null)} onOpenLearning={onOpenLearning} onSuggest={onSuggest} />;
+  if (opened) return <RunPage run={opened} agent={agent} agentName={agentName} onBack={() => setOpen(null)} onOpenLearning={onOpenLearning} onSuggest={onSuggest} />;
 
   const now = status.running ?? runs.find(going) ?? null;
   const me = app.user?.email?.toLowerCase();
@@ -150,9 +152,12 @@ export function DreamingPanel({ base, agentName, canChange, onChanged, onOpenLea
         ? D.goingMine(D.minutes(minutes(now)))
         : D.goingOther(shortName(now.requested_by), D.minutes(minutes(now)))
     : null;
-  // The last finished run that wasn't a preview gives the numbers.
-  const last = runs.find((r) => !going(r) && runKind(r) !== "preview" && r.state === "done");
+  // The last finished run over the team's chats gives the numbers: not a preview, one chat or one subject.
+  const last = runs.find((r) => r.state === "done" && runKind(r) !== "preview" && runKind(r) !== "chat" && !r.focus);
   const topics = last?.summary?.topics ?? [];
+  // A run from before 2.2.7 counted topics only in words, or not at all: never show that as "none".
+  const counted = !last || !!last.summary?.topics;
+  const watched = counted ? topics.length : last.summary?.progress?.length || null;
   // The bar the last run measured against (a hub one person uses needs fewer), else the settings.
   const bar = topics.find((x) => x.need_seen > 0) ?? { need_people: status.limits.min_people, need_seen: status.limits.min_incidents };
   const questions = new Map<string, string>((status.questions ?? []).map((q) => [q.topic, q.question]));
@@ -202,8 +207,8 @@ export function DreamingPanel({ base, agentName, canChange, onChanged, onOpenLea
 
       <div className="hz-dream-stats" data-testid="dreaming-stats">
         <Stat n={last?.summary?.proposed?.length ?? 0} label={D.stats.suggested} />
-        <Stat n={topics.length} label={D.stats.watching} />
-        <Stat n={topics.filter(close).length} label={D.stats.close} />
+        <Stat n={watched} label={D.stats.watching} />
+        <Stat n={counted ? topics.filter(close).length : null} label={D.stats.close} />
         <Stat n={status.waiting_proposals} label={D.stats.waiting} onClick={status.waiting_proposals > 0 ? onOpenInbox : undefined} />
       </div>
 
@@ -211,7 +216,7 @@ export function DreamingPanel({ base, agentName, canChange, onChanged, onOpenLea
         <Info size={14} aria-hidden className="mt-[2px] shrink-0" />
         <span>
           <strong className="font-medium text-ink">{D.bar(bar.need_people, bar.need_seen)}</strong>
-          {last ? D.barNow(topics.filter(close).length) : ""}
+          {last && counted ? D.barNow(topics.filter(close).length) : ""}
           {onSuggest ? D.barHint : ""}
         </span>
       </p>
@@ -268,10 +273,10 @@ export function DreamingPanel({ base, agentName, canChange, onChanged, onOpenLea
   );
 }
 
-function Stat({ n, label, onClick }: { n: number; label: string; onClick?: () => void }) {
+function Stat({ n, label, onClick }: { n: number | null; label: string; onClick?: () => void }) {
   const body = (
     <>
-      <span className="hz-dream-stat-n">{n}</span>
+      <span className="hz-dream-stat-n" title={n === null ? D.stats.unknown : undefined}>{n ?? "–"}</span>
       <span className="hz-dream-stat-l">{label}</span>
     </>
   );
@@ -283,7 +288,7 @@ function Stat({ n, label, onClick }: { n: number; label: string; onClick?: () =>
 }
 
 /** One run: what it read, what it found, what it did, and each topic's progress. */
-function RunPage({ run: r, agentName, onBack, onOpenLearning, onSuggest }: { run: DreamRun; agentName: string; onBack: () => void; onOpenLearning: (id: number) => void; onSuggest?: (title: string) => void }) {
+function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }: { run: DreamRun; agent?: string; agentName: string; onBack: () => void; onOpenLearning: (id: number) => void; onSuggest?: (title: string) => void }) {
   const [all, setAll] = useState(false);
   const s = r.summary ?? {};
   const h = runHeadline(r);
@@ -350,7 +355,7 @@ function RunPage({ run: r, agentName, onBack, onOpenLearning, onSuggest }: { run
                 <span role="cell" className="min-w-0">
                   <span className="block text-ink">{cap(x.topic)}</span>
                   {/* A teammate's chat is read through Review conversations (logged), never as a member. */}
-                  {x.chat && <a className="text-[12.5px]" href={`/settings#/me/conversations?id=${enc(x.chat)}`}>{D.openChat}</a>}
+                  {x.chat && <a className="text-[12.5px]" href={`/settings#/me/conversations?${agent ? `agent=${enc(agent)}&` : ""}id=${enc(x.chat)}`}>{D.openChat}</a>}
                 </span>
                 <Bar n={x.seen} of={x.need_seen} />
                 <Bar n={x.people} of={x.need_people} />

@@ -541,3 +541,19 @@ def test_a_note_is_found_by_its_name_folder_or_learning(hub):
         assert ls.resolve_note(hub, "Holidays") == "knowledge/_learned/holidays.md"
     finally:
         v.virtual_files = real
+
+
+def test_cleaning_a_title_keeps_what_it_says():
+    """Markdown marks go only in pairs; an operator, a file pattern, code or a
+    comparison keeps every character, and a made title always fits."""
+    from hubzoid.learnings import checks
+
+    for text in ("price * 0.8 * qty", "*.csv and *.txt files", "> 5,000 needs a check", "__init__.py holds it",
+                 "2**3 is 8", "arr[0][1] is a cell", "order_line_id is the key"):
+        assert checks.title_from(text) == text
+    assert checks.title_from("Edit `__init__.py`, not `a*b`") == "Edit __init__.py, not a*b"
+    assert checks.title_from("> **Use** *the* _form_ ~~now~~") == "Use the form now"
+    assert checks.title_from("***Always*** ask") == "Always ask"
+    assert checks.display_title("**Refunds take 7") == "Refunds take 7"     # cut inside bold
+    for n in (298, 299, 300, 301):
+        assert len(checks.title_from("x" * n + " then more")) <= checks.MAX_TITLE

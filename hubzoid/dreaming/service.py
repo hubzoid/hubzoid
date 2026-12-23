@@ -827,6 +827,13 @@ def _stored_findings(hub_dir: Path, since: float, exclude_run: int | None) -> li
             for r in rows if (not r.conversation_id or r.conversation_id in live) and r.account_hash not in skip]
 
 
+def _focused(groups: dict[str, list[dict]], focus: str | None) -> dict[str, list[dict]]:
+    if not focus:
+        return groups
+    ft = _topic(focus)
+    return {t: v for t, v in groups.items() if ft in t or t in ft}
+
+
 def _do(hub_dir: Path, r: dict, run: dict, since: float, lim) -> dict:
     # New chats since the last run are read; evidence is weighed over the whole
     # window (evidence_days), so incidents from earlier weeks still count.
@@ -840,8 +847,12 @@ def _do(hub_dir: Path, r: dict, run: dict, since: float, lim) -> dict:
     run["chats_read"] = len(chats)
     new = {"signals": len(sigs), "chats": len(chats)}
     if not sigs and not chats:
+        # Nothing to read, but what earlier runs found still counts toward a topic.
+        kept = {} if r["conversation_id"] else incidents(hub_dir, [], _stored_findings(hub_dir, window, r["id"]))
+        kept = _focused(kept, r.get("focus"))
         return {"result": "nothing new", "new": new, "proposed": [], "questions": [], "themes": {},
-                "progress": [], "topics": [], **report_extras(hub_dir)}
+                "progress": [gate(hub_dir, t, incs)[1] for t, incs in kept.items()],
+                "topics": [readiness(hub_dir, t, incs) for t, incs in kept.items()], **report_extras(hub_dir)}
     batches = [chats[i:i + BATCH_CHATS] for i in range(0, len(chats), BATCH_CHATS)]
     if r["dry_run"]:
         # No model calls: what a run would read and how many calls it would make.
@@ -866,10 +877,7 @@ def _do(hub_dir: Path, r: dict, run: dict, since: float, lim) -> dict:
         failed_tools += f["kind"] == "failed_tool"
     if not r["conversation_id"]:
         findings += _stored_findings(hub_dir, window, r["id"])
-    groups = incidents(hub_dir, sigs, findings)
-    if r.get("focus"):
-        ft = _topic(r["focus"])
-        groups = {t: v for t, v in groups.items() if ft in t or t in ft}
+    groups = _focused(incidents(hub_dir, sigs, findings), r.get("focus"))
     proposed, questions, progress, topics = [], [], [], []
     pending = _pending_dreams(hub_dir)
     for topic, incs in sorted(groups.items(), key=lambda kv: -len(kv[1])):

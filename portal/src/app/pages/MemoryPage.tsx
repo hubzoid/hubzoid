@@ -22,24 +22,37 @@ type Read = { at: number; reviewer: string; action: string; via: string; chats: 
 
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError && e.hasServerMessage ? e.message : fallback);
 
-/** The agent picker shared by the Memory, Learnings and Conversations pages. */
-export function useAgentChoice(fixedHub?: string, initial?: string | null) {
+/** The agents are still being read, so which one a link names isn't known yet. */
+export function useAgentsLoading(): boolean {
+  const { status, list } = useApp().agents;
+  return status === "loading" && list.length === 0;
+}
+
+/** The ?name= values after the hash path of a settings page. */
+export const hashQuery = () => new URLSearchParams(location.hash.split("?")[1] ?? "");
+
+/** The agent picker shared by the Memory, Learnings and Conversations pages.
+ *  ``initial`` is the agent a link names; ``unknown`` says that this person has
+ *  no such agent, so what the link points at isn't opened on another one.
+ *  ``ref`` names the chosen agent in a link, when there is more than one. */
+export function useAgentChoice(fixedHub?: string, initial?: string | null, onPick?: (id: string) => void) {
   const app = useApp();
   const agents = app.agents.list;
   const fixed = fixedHub ? agents.find((a) => a.hub === fixedHub || a.id === fixedHub) : undefined;
   // A link from a chat names its agent (id, hub or API address): start there, still free to switch.
   const start = initial ? agents.find((a) => a.id === initial || a.hub === initial || a.api_base === initial) : undefined;
-  const [agentId, setAgentId] = useState<string | null>(fixed?.id ?? start?.id ?? agents[0]?.id ?? null);
-  const agent = fixed ?? agents.find((a) => a.id === agentId) ?? agents[0];
+  const [picked, setPicked] = useState<string | null>(null);
+  const agent = fixed ?? agents.find((a) => a.id === picked) ?? start ?? agents[0];
+  const pick = onPick ?? setPicked;   // a page that keeps the agent in its link hands it back as ``initial``
   const picker =
     agents.length > 1 && !fixed ? (
       <label className="flex items-center gap-2 text-[13px] text-secondary">
         {M.agent}
-        <Select className="!w-auto" aria-label={M.agent} value={agent?.id ?? ""} onValueChange={setAgentId}
+        <Select className="!w-auto" aria-label={M.agent} value={agent?.id ?? ""} onValueChange={pick}
           options={agents.map((a) => ({ value: a.id, label: displayName(a.name) }))} />
       </label>
     ) : null;
-  return { agent, base: agent?.api_base ?? "", picker };
+  return { agent, base: agent?.api_base ?? "", picker, unknown: !!initial && !start && agents.length > 0, ref: agents.length > 1 ? agent?.id : undefined };
 }
 
 export default function MemoryPage() {

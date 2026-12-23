@@ -13,10 +13,10 @@ import { Fold } from "../components/Fold";
 import { toast } from "../components/toast";
 import { ChangeView, LearningDecide, errText, fileName, learningStatus, useLearning, useLearningUndo } from "../chat/LearningChange";
 import { MarkdownBlock } from "../chat/Markdown";
-import { useAgentChoice } from "./MemoryPage";
+import { hashQuery, useAgentChoice, useAgentsLoading } from "./MemoryPage";
 import { DreamingPanel } from "./DreamingPanel";
 import { displayName } from "../lib/format";
-import { clip, flagText, foldChanges, shortName, shownStatus, statusTone, waitingOn, decidedOn, when, whenAt, whenFull, type HistoryRow, type InboxItem, type Learning, type LearningRow, type LearningSettings, type Publish, type TryResult } from "../lib/learning";
+import { changedAt, clip, flagText, foldChanges, shortName, shownStatus, statusTone, waitingOn, decidedOn, when, whenAt, whenFull, type HistoryRow, type InboxItem, type Learning, type LearningRow, type LearningSettings, type Publish, type TryResult } from "../lib/learning";
 
 const L = t.learning;
 const TABS = ["all", "inbox", "dreamingRuns", "history"] as const;
@@ -25,29 +25,35 @@ type Tab = (typeof TABS)[number];
 type Filter = (typeof FILTERS)[number];
 const HERE = "/settings#/me/learnings";
 
-type Route = { id: number | null; tab: Tab | null; filter: Filter | null };
+type Route = { agent: string | null; id: number | null; tab: Tab | null; filter: Filter | null };
 
-/** Reads ?id, ?tab and ?filter (and ?agent, read once by the agent choice). Old tab and filter names still land somewhere sensible. */
+/** Reads ?agent, ?id, ?tab and ?filter. Old tab and filter names still land somewhere sensible. */
 function fromHash(): Route {
-  const q = new URLSearchParams(location.hash.split("?")[1] ?? "");
+  const q = hashQuery();
   const id = q.get("id");
   const raw = q.get("tab");
   const old: Record<string, Filter> = { pending: "pending", approved: "approved", dreaming: "dreaming", mine: "all" };
   const tab: Tab | null = raw && (TABS as readonly string[]).includes(raw) ? (raw as Tab) : raw && old[raw] ? "all" : null;
   const f = q.get("filter") ?? (raw ? old[raw] : null);
-  return { id: id && /^\d+$/.test(id) ? Number(id) : null, tab, filter: f && (FILTERS as readonly string[]).includes(f) ? (f as Filter) : f === "mine" ? "all" : null };
+  return { agent: q.get("agent"), id: id && /^\d+$/.test(id) ? Number(id) : null, tab, filter: f && (FILTERS as readonly string[]).includes(f) ? (f as Filter) : f === "mine" ? "all" : null };
 }
 
 type List = { items: Learning[]; can_review: boolean; can_suggest: boolean; on: boolean };
 
+/** A learning's number means something only on its own agent, so a link waits for the agents. */
 export default function LearningsPage() {
-  const { agent, base, picker } = useAgentChoice(undefined, new URLSearchParams(location.hash.split("?")[1] ?? "").get("agent"));
+  return useAgentsLoading() ? <p className="text-mute">{L.loading}</p> : <Learnings />;
+}
+
+function Learnings() {
+  const [route, setRoute] = useState(fromHash);
+  const { agent, base, picker, unknown, ref } = useAgentChoice(undefined, route.agent, (id) => (setSuggest(null), show(null, undefined, undefined, id)));
   const agentName = agent ? displayName(agent.name) : L.thisAgent;
   const [settings, setSettings] = useState<LearningSettings | null>(null);
   const [list, setList] = useState<List | null>(null);
   const [inbox, setInbox] = useState<InboxItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [route, setRoute] = useState(fromHash);
+  const openId = unknown ? null : route.id;
   const [tab, setTab] = useState<Tab>(route.tab ?? "all");
   const [filter, setFilter] = useState<Filter>(route.filter ?? "approved");
   const [find, setFind] = useState("");
@@ -86,11 +92,11 @@ export default function LearningsPage() {
     void load();
   }, [load]);
 
-  const show = (id: number | null, next?: Tab, f?: Filter) => {
+  const show = (id: number | null, next?: Tab, f?: Filter, on = ref) => {
     const t2 = next ?? tab;
     const f2 = f ?? filter;
-    history.replaceState(null, "", `${HERE}?${id ? `id=${id}&` : ""}tab=${t2}${t2 === "all" && f2 !== "approved" ? `&filter=${f2}` : ""}`);
-    setRoute({ id, tab: t2, filter: f2 });
+    history.replaceState(null, "", `${HERE}?${on ? `agent=${enc(on)}&` : ""}${id ? `id=${id}&` : ""}tab=${t2}${t2 === "all" && f2 !== "approved" ? `&filter=${f2}` : ""}`);
+    setRoute({ agent: on ?? null, id, tab: t2, filter: f2 });
     if (next) setTab(next);
     // Another tab: read the lists again, so counts are current.
     if (next && next !== tab) void load();
@@ -127,7 +133,7 @@ export default function LearningsPage() {
     <div className="flex flex-col gap-4" data-testid="learnings">
       <div className="flex flex-wrap items-center gap-3">
         {picker}
-        {canSuggest && !route.id && (
+        {canSuggest && !openId && (
           <Button size="sm" variant="primary" onClick={() => openSuggest()} data-testid="learning-suggest-open">
             + {L.suggest}
           </Button>
@@ -136,9 +142,9 @@ export default function LearningsPage() {
       {error && <Notice tone="error">{error}</Notice>}
       {!list && !error && <p className="text-mute">{L.loading}</p>}
       {list && !list.on && <p className="m-0 text-[13px] text-mute">{L.off}</p>}
-      {nudge && !route.id && current === "all" && <DreamingNudge base={base} text={nudge.text} onDone={load} />}
-      {route.id ? (
-        <LearningDetail key={route.id} base={base} id={route.id} items={list?.items ?? []} canSuggest={canSuggest} agentName={agentName}
+      {nudge && !openId && current === "all" && <DreamingNudge base={base} text={nudge.text} onDone={load} />}
+      {openId ? (
+        <LearningDetail key={`${base}:${openId}`} base={base} id={openId} items={list?.items ?? []} canSuggest={canSuggest} agentName={agentName}
           onOpen={(id) => show(id)} onBack={() => (show(null), void load())} onChanged={() => void load()} />
       ) : (
         list && (
@@ -161,7 +167,7 @@ export default function LearningsPage() {
             ) : current === "history" ? (
               <HistoryList base={base} items={list.items} onOpen={(id) => show(id)} />
             ) : current === "dreamingRuns" ? (
-              <DreamingPanel base={base} agentName={agentName} canChange={!!settings?.can_change} onChanged={load}
+              <DreamingPanel key={base} base={base} agent={ref} agentName={agentName} canChange={!!settings?.can_change} onChanged={load}
                 onOpenLearning={(id) => show(id)} onOpenInbox={() => show(null, "inbox")} onSuggest={canSuggest ? openSuggest : undefined} />
             ) : (
               <>
@@ -199,7 +205,7 @@ export default function LearningsPage() {
           </>
         )
       )}
-      {settings?.can_change && !route.id && <SettingsFold base={base} settings={settings} onChange={load} />}
+      {settings?.can_change && !openId && <SettingsFold base={base} settings={settings} onChange={load} />}
     </div>
   );
 }
@@ -244,7 +250,7 @@ function ChangeTag({ c }: { c: Learning }) {
  *  An edit or stop waiting on it shows as a strip under it. */
 function LearningListRow({ c, onOpen }: { c: LearningRow; onOpen: (id: number) => void }) {
   const label = labelOf(c);
-  const changed = c.decided_at ?? c.updated_at ?? c.created_at;
+  const changed = changedAt(c);
   return (
     <div className="hz-learn-item" role="row" data-testid="learning-row" data-status={shownStatus(c)}>
       <div className="hz-learn-grid">
@@ -589,7 +595,7 @@ function LearningDetail({ base, id, items, canSuggest, agentName, onOpen, onBack
               {earlier.map((w) => (
                 <li key={w.id}>
                   <button type="button" className="hz-link-btn !p-0" onClick={() => onOpen(w.id)}>
-                    {L.changeLine[w.change ?? "edit"]}
+                    {L.change[w.change ?? "edit"]}
                   </button>
                   {" · "}
                   {learningStatus(w)}

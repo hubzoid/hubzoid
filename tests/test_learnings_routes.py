@@ -192,3 +192,64 @@ def test_stop_using_from_the_page(client):
                        json={"action": "retire", "now": True, "why": "Prices moved to the ERP", **bind}).json()
     assert done["status"] == "approved" and done["note"] == "Prices moved to the ERP"
     assert client.get(f"/api/learnings/{made['id']}", headers=rev).json()["status"] == "retired"
+
+
+def _approve(client, lid):
+    one = client.get(f"/api/learnings/{lid}", headers=who("rev")).json()
+    r = client.post(f"/api/learnings/{lid}/decision", headers=who("rev"),
+                    json={"decision": "approve", "revision": one["revision"], "digest": one["digest"]})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_a_stopped_learning_is_not_in_use_through_an_old_edit(client):
+    """An approved edit outlives the learning it edited. It never makes a
+    stopped learning look in use to someone who sees only learnings in use."""
+    ana, ben, rev = who("ana"), who("ben"), who("rev")
+    lid = _suggest(client, ana).json()["id"]
+    _approve(client, lid)
+    edit = client.post(f"/api/learnings/{lid}/change", headers=ana,
+                       json={"action": "edit", "text": "Orders over 6,000 need a second check."}).json()
+    assert edit["target_status"] == "approved"
+    _approve(client, edit["id"])
+    ids = lambda h, q="": {x["id"]: x for x in client.get(f"/api/learnings{q}", headers=h).json()["items"]}  # noqa: E731
+    assert set(ids(ben)) == {lid, edit["id"]}
+    cur = client.get(f"/api/learnings/{lid}", headers=rev).json()
+    stop = client.post(f"/api/learnings/{lid}/change", headers=rev,
+                       json={"action": "retire", "now": True, "revision": cur["revision"], "digest": cur["digest"]})
+    assert stop.status_code == 200, stop.text
+    assert ids(ben) == {} and ids(ben, "?status=approved") == {}
+    seen = ids(ana)      # hers: the learning, stopped, and her edit, which says so
+    assert seen[lid]["status"] == "retired" and seen[edit["id"]]["target_status"] == "retired"
+    assert client.get(f"/api/learnings/{edit['id']}", headers=ana).json()["target_status"] == "retired"
+    assert {lid, edit["id"], stop.json()["id"]} <= set(ids(rev))
+
+
+def test_a_change_brings_its_learning_past_the_list_limit(client, monkeypatch):
+    from hubzoid.learnings import service
+
+    lid = _suggest(client, who("ana")).json()["id"]
+    _approve(client, lid)
+    edit = client.post(f"/api/learnings/{lid}/change", headers=who("ana"),
+                       json={"action": "edit", "text": "Orders over 6,000 need a second check."}).json()
+    full = service.list_
+    monkeypatch.setattr(service, "list_", lambda hub, **kw: full(hub, **{**kw, "limit": 1}))
+    items = client.get("/api/learnings", headers=who("rev")).json()["items"]
+    assert [x["id"] for x in items] == [edit["id"], lid]
+
+
+def test_a_topics_chat_needs_the_right_to_read_chats(client, monkeypatch):
+    import copy
+
+    from hubzoid import access
+    from hubzoid.dreaming import service as dream
+
+    run = {"id": 1, "state": "done", "kind": "manual", "summary": {"topics": [{"topic": "pricing", "chat": "c1"}]}}
+    monkeypatch.setattr(dream, "list_runs", lambda *a: [copy.deepcopy(run)])
+    monkeypatch.setattr(dream, "get_run", lambda *a: copy.deepcopy(run))
+    chat = lambda r: r["summary"]["topics"][0]["chat"]  # noqa: E731
+    rev = who("rev")
+    assert chat(client.get("/api/dreaming/runs", headers=rev).json()["runs"][0]) is None
+    assert chat(client.get("/api/dreaming/runs/1", headers=rev).json()) is None
+    access.store_for(client.hub).grant(REV, client.hub.name, "review_conversations", actor="t")
+    assert chat(client.get("/api/dreaming/runs", headers=rev).json()["runs"][0]) == "c1"

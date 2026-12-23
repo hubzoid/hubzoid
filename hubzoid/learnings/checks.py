@@ -86,26 +86,43 @@ def clip(text: str, limit: int = MAX_TITLE) -> str:
 
 #: A title made from a learning's text: a short headline, never a paragraph.
 SHORT_TITLE = 80
-_MD_LINE = re.compile(r"^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)+")
+# "> 5,000" and ">= 3" compare; any other leading ">" is a quote.
+_MD_LINE = re.compile(r"^\s*(?:#{1,6}\s+|>(?!\s*[\d=])\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)+")
 _MD_LINK = re.compile(r"!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)")   # [text](url), parentheses in the url too
-_MD_REF = re.compile(r"!?\[([^\]]*)\]\[[^\]]*\]")                      # [text][ref] and [text][]
+_MD_REF = re.compile(r"(?<!\w)!?\[([^\]]*)\]\[[^\]]*\]")                      # [text][ref] and [text][]
 _MD_AUTO = re.compile(r"<((?:https?|mailto):[^>\s]+)>")
 _MD_CLOSE = re.compile(r"\s+#+\s*$")                                         # "## Pricing ##"
-_MD_MARKS = re.compile(r"(\*\*|__|\*|`+|~~|(?<!\w)_(?=\S)|(?<=\S)_(?!\w))")
+_MD_CODE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+# Marks count only in pairs around words, so "price * 0.8", "*.csv" and "a_b" keep their characters.
+_MD_PAIRS = (re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*"),
+             re.compile(r"(?<!\w)__(?=\S)(?!\w+__(?:\.\w|\())(.+?)(?<=\S)__(?!\w)"),   # not __init__.py
+             re.compile(r"(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])"),
+             re.compile(r"(?<!\w)_(?=[^\s_])(.+?)(?<=[^\s_])_(?!\w)"),
+             re.compile(r"~~(?=\S)(.+?)(?<=\S)~~"))
+# Half a pair, left when an older title was cut: "**Refunds take 7".
+_MD_HALF = re.compile(r"(?<![\w*])\*\*(?=\w)|(?<=\w)\*\*(?![\w*])|`+")
 
 
 def plain(text: str | None) -> str:
     """One line of Markdown as plain words: no heading, list or quote marks,
-    no bold, code or link syntax."""
+    no bold, code or link syntax. Code keeps every character."""
     raw = str(text or "")
     t = _MD_LINE.sub("", raw)
     if t != raw:
         t = _MD_CLOSE.sub("", t)
-    t = _MD_LINK.sub(r"\1", t)
-    t = _MD_REF.sub(r"\1", t)
-    t = _MD_AUTO.sub(r"\1", t)
-    t = _MD_MARKS.sub("", t)
-    return " ".join(t.split()).strip()
+    code: list[str] = []
+
+    def keep(m: re.Match) -> str:
+        code.append(m.group(2))
+        return f"\x00{len(code) - 1}\x00"
+
+    t = _MD_CODE.sub(keep, t.replace("\x00", ""))
+    for link in (_MD_LINK, _MD_REF, _MD_AUTO, *_MD_PAIRS):
+        t = link.sub(r"\1", t)
+    t = _MD_HALF.sub("", t)
+    t = re.sub("\x00(\\d+)\x00", lambda m: code[int(m.group(1))], t)
+    t = " ".join(t.split()).strip()
+    return t if re.search(r"\w", t) else ""
 
 
 def clip_words(text: str, limit: int = SHORT_TITLE) -> str:
@@ -124,9 +141,9 @@ def clip_words(text: str, limit: int = SHORT_TITLE) -> str:
     # than leave a stub like "Use…". Past MAX_TITLE there is no word left to save.
     end = text.find(" ", limit)
     head = text if end < 0 else text[:end]
-    if len(head) > MAX_TITLE:
-        return head[:MAX_TITLE - 1] + "…"
-    return head if end < 0 else head.rstrip(" ,.;:-") + "…"
+    if end >= 0:
+        head = head.rstrip(" ,.;:-") + "…"
+    return head if len(head) <= MAX_TITLE else head[:MAX_TITLE - 1] + "…"
 
 
 def title_from(text: str | None, limit: int = SHORT_TITLE) -> str:

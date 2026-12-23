@@ -124,9 +124,7 @@ def mount(app: FastAPI, ctx) -> None:
     async def list_learnings(request: Request, status: str | None = None, source: str | None = None):
         _user, email = await who(request)
         review = await db(service.can_review_any, hub_dir, email)
-        items = await db(service.list_, hub_dir, status=status or None, source=source or None)
-        if not review:
-            items = [c for c in items if c["proposed_by"] == email or c["status"] == "approved"]
+        items = await db(service.visible, hub_dir, email, status=status or None, source=source or None)
         out = [privacy(email, c, await db(service.public, hub_dir, c, viewer=email, full=False)) for c in items]
         return {"items": out, "can_review": review, "can_suggest": await db(service.can_suggest, hub_dir, email),
                 "on": await db(switches.on, hub_dir, "learnings")}

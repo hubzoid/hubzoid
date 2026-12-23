@@ -215,6 +215,18 @@ def test_nudge_when_off(hub):
     assert dream.nudge(hub) is None
 
 
+def test_nothing_new_still_says_what_is_watched(hub, monkeypatch):
+    """A weekly run with nothing to read keeps the topics earlier runs found in
+    chats, so the page never says that no topic is being watched."""
+    now = time.time()
+    monkeypatch.setattr(dream, "_stored_findings", lambda *a: [
+        {"kind": "wrong_answer", "topic": "pricing", "summary": "Old limit", "conversation_id": None,
+         "message_ids": ["m1"], "account_hash": "h1", "incident": 1, "at": now - 86400}])
+    s = dream.run_now(hub, requested_by="admin@localhost")["summary"]
+    assert s["result"] == "nothing new" and [(x["topic"], x["seen"]) for x in s["topics"]] == [("pricing", 1)]
+    assert len(s["progress"]) == 1 and s["proposed"] == []
+
+
 def test_chat_review_findings_checked_and_private(hub, monkeypatch):
     with TestClient(build_app()) as client:
         cid, b = new_conv(client)
