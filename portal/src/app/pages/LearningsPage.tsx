@@ -296,41 +296,48 @@ function WaitingStrip({ change, onOpen }: { change: Learning; onOpen: () => void
   );
 }
 
+/** To review: one row per thing waiting, with a coloured kind badge (New, Edit,
+ *  Stop using, Agent change) and a Review button, so each row reads as a task. */
 function InboxList({ items, hub, onOpen }: { items: InboxItem[]; hub?: string; onOpen: (id: number) => void }) {
   if (items.length === 0) return <p className="m-0 text-mute" data-testid="inbox-empty">{L.inboxEmpty}</p>;
   return (
-    <ul className="m-0 flex list-none flex-col p-0" data-testid="inbox-list">
+    <ul className="hz-review-list" data-testid="inbox-list">
       {items.map((c) =>
         c.type === "learning" ? (
-          <li key={`l${c.id}`} className="border-b border-line last:border-0">
-            <button type="button" className="hz-learn-row" onClick={() => onOpen(c.id)} data-testid="learning-row">
-              <span className="flex items-center gap-1.5 text-[13.5px] text-ink">
-                <span className="hz-tag is-quiet">{c.change ? L.change[c.change] : L.newTag}</span>
-                <span title={labelOf(c)}>{labelOf(c)}</span>
-              </span>
+          <li key={`l${c.id}`} className="hz-review-item">
+            <button type="button" className="hz-review-hit" aria-label={`${L.reviewOpen}: ${labelOf(c)}`} onClick={() => onOpen(c.id)} data-testid="learning-row" />
+            <span className={`hz-kind is-${c.change ?? "new"}`} data-testid="inbox-kind">{c.change ? L.change[c.change] : L.newTag}</span>
+            <span className="hz-review-body">
+              <span className="hz-review-title" title={labelOf(c)}>{labelOf(c)}</span>
               <span className="hz-learn-meta" title={whenFull(c.created_at)}>
                 {fileName(c.path)} · {who(c)} · {when(c.created_at)}
                 {c.flags.length > 0 ? <span className="text-danger"> · {L.flags}</span> : null}
               </span>
-            </button>
+            </span>
+            <Button size="sm" variant="primary" className="hz-review-btn" onClick={() => onOpen(c.id)} data-testid="inbox-review">
+              {L.reviewOpen}
+            </Button>
           </li>
         ) : (
-          <li key={`h${c.id}`} className="border-b border-line last:border-0">
-            <a className="hz-learn-row" href={hub ? `/settings#/agents/${enc(hub)}/changes?id=${c.id}` : `/settings#/me/proposals?id=${c.id}`} data-testid="inbox-hub-change">
-              <span className="flex items-center gap-1.5 text-[13.5px] text-ink">
-                <span className="hz-tag is-quiet">{L.hubChange(c.id)}</span>
-                <span>{c.title}</span>
-              </span>
+          <li key={`h${c.id}`} className="hz-review-item">
+            <a className="hz-review-hit" aria-label={`${L.reviewOpen}: ${c.title}`} href={changeHref(hub, c.id)} data-testid="inbox-hub-change" />
+            <span className="hz-kind is-agent">{L.hubChange(c.id)}</span>
+            <span className="hz-review-body">
+              <span className="hz-review-title">{c.title}</span>
               <span className="hz-learn-meta">
                 {shortName(c.proposed_by)} · {when(c.created_at)}
               </span>
-            </a>
+            </span>
+            <a className="hz-btn hz-btn-primary hz-btn-sm hz-review-btn" href={changeHref(hub, c.id)} data-testid="inbox-hub-review">{L.reviewOpen}</a>
           </li>
         ),
       )}
     </ul>
   );
 }
+
+const changeHref = (hub: string | undefined, id: number) =>
+  hub ? `/settings#/agents/${enc(hub)}/changes?id=${id}` : `/settings#/me/proposals?id=${id}`;
 
 /** The owner's one quiet nudge: enough corrections came in to make Dreaming worth it. */
 function DreamingNudge({ base, text, onDone }: { base: string; text: string; onDone: () => void }) {

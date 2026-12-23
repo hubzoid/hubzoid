@@ -3933,3 +3933,22 @@ button.hz-line-main:focus-visible { outline: 2px solid var(--hz-accent); outline
 .hz-fold-body { display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 12px; }
 .hz-learn-meta { font-size: 0.8571rem; color: var(--hz-mute); }
 .hz-quiet-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 0.8571rem; color: var(--hz-mute); }
+/* To review: each row is a task. A kind badge with colour and weight, the title,
+   who and when, and a Review button that is always visible. The whole row opens it too. */
+.hz-review-list { margin: 0; padding: 0; list-style: none; }
+.hz-review-item { position: relative; display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 14px 12px; border-bottom: 1px solid var(--hz-line-soft, var(--hz-line)); }
+.hz-review-item:hover { background: var(--hz-hover); }
+.hz-review-hit { position: absolute; inset: 0; }
+.hz-review-hit:focus-visible { outline: 2px solid var(--hz-focus, var(--hz-accent)); outline-offset: -2px; }
+.hz-review-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.hz-review-title { font-size: 1rem; font-weight: 600; color: var(--hz-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hz-review-btn { position: relative; z-index: 1; min-width: 84px; justify-content: center; }
+.hz-kind { justify-self: start; display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid; font-size: .8214rem; font-weight: 600; white-space: nowrap; }
+.hz-kind.is-new { color: var(--hz-accent-text); background: var(--hz-accent-soft); border-color: color-mix(in srgb, var(--hz-accent) 45%, transparent); }
+.hz-kind.is-edit { color: var(--hz-warning); background: var(--hz-warning-soft); border-color: color-mix(in srgb, var(--hz-warning) 45%, transparent); }
+.hz-kind.is-retire { color: var(--hz-danger); background: var(--hz-danger-soft); border-color: color-mix(in srgb, var(--hz-danger) 45%, transparent); }
+.hz-kind.is-agent { color: var(--hz-ink); background: var(--hz-sunken, var(--hz-hover)); border-color: var(--hz-line); }
+@media (max-width: 640px) {
+  .hz-review-item { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; }
+  .hz-review-item > .hz-kind { grid-column: 1 / -1; }
+}

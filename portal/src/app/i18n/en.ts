@@ -1210,6 +1210,7 @@ export const en = {
     suggestTitleHint: (n: number) => `A short headline, like a rule name. ${n} / 80`,
     suggestWhy: "Why (optional). What went wrong without it",
     newTag: "New",
+    reviewOpen: "Review",
     suggestText: "What should the agent know?",
     suggestMore: "More options",
     suggestFile: "Note, for example pricing",
