@@ -63,14 +63,14 @@ function createFixture() {
           false, { section: "from_chat" }),
         ...agentTools(),
         perm(USE_HUB, "Use this agent", "Open the agent in the chat app and use its unrestricted tools."),
-        perm(MANAGE_ACCESS, "Manage access", "Decide who can use this agent and what they can do."),
+        perm(MANAGE_ACCESS, "Agent manager", "Runs this agent: its settings, people, runs and schedules."),
         perm("ledger", "Read ledger", "View accounting entries and balances."),
         perm("invoices", "Manage invoices", "Create, send and void customer invoices."),
         perm("payroll", "Run payroll", "Process employee payroll and view salaries.", true),
       ],
       support: [
         perm(USE_HUB, "Use this agent", "Open the agent in the chat app and use its unrestricted tools."),
-        perm(MANAGE_ACCESS, "Manage access", "Decide who can use this agent and what they can do."),
+        perm(MANAGE_ACCESS, "Agent manager", "Runs this agent: its settings, people, runs and schedules."),
         // Workflow tools switched off for this agent (HUBZOID_WORKFLOW_TOOLS=false).
         ...agentTools({ status: "Turned off for this agent", available: false }),
         perm("tickets", "Work tickets", "Read and update helpdesk tickets."),
@@ -78,7 +78,7 @@ function createFixture() {
       ],
       itops: [
         perm(USE_HUB, "Use this agent", "Open the agent in the chat app and use its unrestricted tools."),
-        perm(MANAGE_ACCESS, "Manage access", "Decide who can use this agent and what they can do."),
+        perm(MANAGE_ACCESS, "Agent manager", "Runs this agent: its settings, people, runs and schedules."),
         perm("servers", "Restart servers", "Restart production servers.", true),
       ],
     },

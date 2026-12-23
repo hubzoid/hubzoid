@@ -56,6 +56,15 @@ export function ProfileForm() {
         <p className="m-0 text-[14px] text-body">{app.user?.email}</p>
       </div>
       <div>
+        <div className="hz-label">{t.account.phone}</div>
+        {app.user?.phone ? (
+          <p className="m-0 text-[14px] text-body">+{app.user.phone}</p>
+        ) : (
+          <p className="m-0 text-[14px] text-mute">{t.account.noPhone}</p>
+        )}
+        <p className="hz-help">{t.account.contactHelp}</p>
+      </div>
+      <div>
         <div className="hz-label">{t.account.role}</div>
         <p className="m-0 text-[14px] text-body">{app.isAdmin ? t.account.admin : t.account.member}</p>
       </div>
@@ -73,6 +82,15 @@ export function PasswordForm() {
   const [errors, setErrors] = useState<{ current?: string; next?: string; confirm?: string }>({});
   const [message, setMessage] = useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // The fields stay out of the way until someone asks to change it (founder review).
+  const [open, setOpen] = useState(false);
+  const close = () => {
+    setOpen(false);
+    setCurrent("");
+    setNext("");
+    setConfirm("");
+    setErrors({});
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -86,9 +104,7 @@ export function PasswordForm() {
     setBusy(true);
     try {
       await post("/api/auth/password", { current_password: current, new_password: next }, { quiet401: true });
-      setCurrent("");
-      setNext("");
-      setConfirm("");
+      close();
       setMessage({ tone: "success", text: t.account.passwordChanged });
     } catch (err) {
       if (
@@ -104,11 +120,26 @@ export function PasswordForm() {
     }
   };
 
+  if (!open)
+    return (
+      <div className="space-y-4">
+        {message && <Notice tone={message.tone}>{message.text}</Notice>}
+        <Button
+          onClick={() => {
+            setMessage(null);
+            setOpen(true);
+          }}
+        >
+          {t.account.changePassword}
+        </Button>
+      </div>
+    );
   return (
     <form onSubmit={submit} className="space-y-4" noValidate>
       {message && <Notice tone={message.tone}>{message.text}</Notice>}
       <Field
         label={t.account.currentPassword}
+        autoFocus
         type="password"
         autoComplete="current-password"
         value={current}
@@ -132,9 +163,14 @@ export function PasswordForm() {
         onChange={(e) => setConfirm(e.target.value)}
         error={errors.confirm}
       />
-      <Button type="submit" variant="primary" loading={busy}>
-        {t.account.changePassword}
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" variant="primary" loading={busy}>
+          {t.account.changePassword}
+        </Button>
+        <Button variant="ghost" disabled={busy} onClick={close}>
+          {t.cancel}
+        </Button>
+      </div>
     </form>
   );
 }
@@ -294,7 +330,8 @@ export function DataForm() {
           {t.data.export}
         </Button>
         {download && (
-          <a className="hz-link" href={download} download="hubzoid-export.zip">
+          <a className="hz-btn hz-btn-primary no-underline" href={download} download="hubzoid-export.zip">
+            <Download size={14} aria-hidden />
             {t.data.downloadReady}
           </a>
         )}

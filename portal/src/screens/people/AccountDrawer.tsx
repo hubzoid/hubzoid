@@ -762,6 +762,7 @@ export function AccountDrawer({
                   <CapabilityGroup
                     key={hub.key}
                     id={`new-user-${hub.key}`}
+                    className="capability-agent"
                     title={hub.name}
                     collapsible
                     open={openKeys.includes(agentKey)}
@@ -813,7 +814,7 @@ export function AccountDrawer({
                                           }
                                         >
                                           <span className="capability-title">
-                                            <Text strong={!outside}>{capabilityLabel(p, catalog)}</Text>
+                                            <Text>{capabilityLabel(p, catalog)}</Text>
                                             {catalog[p]?.sensitive && <Tag color="orange">Sensitive</Tag>}
                                             {catalog[p]?.available === false && (
                                               <Text type="warning" className="capability-status">

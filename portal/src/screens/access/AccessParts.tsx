@@ -49,6 +49,7 @@ export function HelpText({ id, open, children }: { id: string; open: boolean; ch
  */
 export function CapabilityGroup({
   id,
+  className,
   title,
   collapsible,
   open,
@@ -59,6 +60,8 @@ export function CapabilityGroup({
   children,
 }: {
   id: string;
+  /** Extra class, e.g. capability-agent for an agent that holds groups. */
+  className?: string;
   title: string;
   collapsible: boolean;
   open: boolean;
@@ -72,7 +75,7 @@ export function CapabilityGroup({
   const panelId = `${titleId}-panel`;
   const shown = !collapsible || open;
   return (
-    <div className="capability-group" role="group" aria-labelledby={titleId}>
+    <div className={className ? `capability-group ${className}` : "capability-group"} role="group" aria-labelledby={titleId}>
       <h3 className="capability-group-heading">
         {collapsible ? (
           <button
