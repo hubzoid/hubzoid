@@ -530,7 +530,7 @@ def _apply_groups(hub_dir: Path, sigs: list[dict], findings: list[dict], grouped
 def _new_incident(key: str, topic, at, conversation_id) -> dict:
     return {"key": key, "topic": topic, "accounts": set(), "emails": set(), "kinds": set(), "notes": [],
             "hints": [], "paths": set(), "at": at, "team_words": False, "conversation_id": conversation_id,
-            "weights": {}, "severity": 0, "lessons": [], "rule": False, "facts_from": []}
+            "weights": {}, "severity": 0, "lessons": [], "rule": False, "facts_from": [], "said_by": set()}
 
 
 def incidents(hub_dir: Path, sigs: list[dict], findings: list[dict],
@@ -558,6 +558,8 @@ def incidents(hub_dir: Path, sigs: list[dict], findings: list[dict],
         inc["weights"][who] = max(inc["weights"].get(who, 0.0), w)
         # A correction says the agent got something wrong; other signals only that it didn't help.
         inc["severity"] = max(inc["severity"], 3 if s["kind"] == "correction" else 2)
+        if s["kind"] == "correction" and s.get("email"):
+            inc["said_by"].add(s["email"])
         if s["note"] and s["kind"] == "correction":
             inc["notes"].append(s["note"])
             inc["team_words"] = True      # a correction note is the person's own words (note_correction checks)
@@ -582,6 +584,8 @@ def incidents(hub_dir: Path, sigs: list[dict], findings: list[dict],
         if f.get("lesson") is not None:
             inc["lessons"].append(_unit(f["lesson"], 1.0))
         inc["rule"] = inc["rule"] or bool(f.get("rule"))
+        if ev == "stated" and f.get("email"):
+            inc["said_by"].add(f["email"])
         if ev == "stated" and f.get("conversation_id"):
             # Their own lines may hold the right answer; plan() reads them live, never from here.
             inc["facts_from"].append((f["conversation_id"], list(f["message_ids"])))
@@ -610,7 +614,8 @@ def _authority(hub_dir: Path, incs: list[dict]) -> str | None:
     try:
         from ..learnings import service as ls
 
-        emails = {e for i in incs for e in i.get("emails", ()) if e}
+        # Only someone who said it counts: a reviewer's thumbs down shows trouble, not the answer.
+        emails = {e for i in incs for e in i.get("said_by", ()) if e}
         if any(ls.can_review_any(hub_dir, e) for e in emails):
             return "a reviewer said it"
     except Exception:  # noqa: BLE001 - no reviewer check means no bonus, never a failed run
@@ -1161,11 +1166,14 @@ def execute(hub_dir: Path, rid: int, *, notify: bool = True) -> dict:
 def _stored_findings(hub_dir: Path, since: float, exclude_run: int | None) -> list[dict]:
     """Findings earlier runs kept, still in the evidence window, from chats
     that are still live and whose owner has not opted out since."""
+    from ..chat.store import conversations as convs
     from ..learnings.store import dream_findings, ensure, hub_id
 
     skip = {_hash(hub_dir, a) for a in _excluded_people(hub_dir)}
     with ensure(hub_dir).connect() as c:
-        live = {r.id for r in c.execute(_live_chats(hub_dir)).all()}
+        # the chat's owner, to tell later whether a reviewer said it; never stored on the finding
+        live = {r.id: r.owner_email for r in c.execute(sa.select(convs.c.id, convs.c.owner_email).where(
+            convs.c.id.in_(_live_chats(hub_dir)))).all()}
         rows = c.execute(sa.select(dream_findings).where(
             dream_findings.c.hub_id == hub_id(hub_dir), dream_findings.c.created_at >= since,
             dream_findings.c.status != "purged", dream_findings.c.run_id != (exclude_run or -1))).all()
@@ -1176,7 +1184,7 @@ def _stored_findings(hub_dir: Path, since: float, exclude_run: int | None) -> li
              "account_hash": r.account_hash, "incident": r.incident, "at": r.created_at,
              "evidence": r.evidence or "stated", "severity": r.severity or 2,
              "confidence": 1.0 if r.confidence is None else r.confidence,
-             "lesson": r.lesson, "rule": bool(r.rule)}
+             "lesson": r.lesson, "rule": bool(r.rule), "email": live.get(r.conversation_id)}
             for r in rows if (not r.conversation_id or r.conversation_id in live) and r.account_hash not in skip]
 
 
@@ -1253,8 +1261,10 @@ def _do(hub_dir: Path, r: dict, run: dict, since: float, lim) -> dict:
             grouped = group(hub_dir, sigs, findings, run)
             _apply_groups(hub_dir, sigs, findings, grouped)
             meta = grouped["meta"]
-        except DreamError as exc:
-            log.info("dreaming: grouping skipped: %s", exc.message)
+        except RateLimited:
+            raise
+        except Exception as exc:  # noqa: BLE001 - grouping helps; a failed call must not fail the run
+            log.info("dreaming: grouping skipped: %s", getattr(exc, "message", exc))
     groups, learned = _open_groups(hub_dir, _focused(incidents(hub_dir, sigs, findings, meta), r.get("focus")))
     proposed, questions, topics = [], [], []
     progress = [f"{t}: a learning about it is in use" for t in learned]
