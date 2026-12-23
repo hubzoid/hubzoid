@@ -1117,7 +1117,7 @@ class AccessService:
                 result = self._directory_call(
                     directory.renew_invitation, identity["owui_id"], created_by=actor.subject,
                     latest_by=None if scope.org_admin else actor.subject,
-                    check=lambda conn: gs.require_revision(conn, revision))
+                    check=lambda conn, revision=revision: gs.require_revision(conn, revision))
             except RevisionConflict:
                 continue
             self._audit(actor, "account_invitation_renewed", subject=email, hub=ORG)
