@@ -2,7 +2,7 @@
 // live in hubzoid.yaml (chat:); this shows the values every agent reads and
 // where they come from.
 import { useCallback, useEffect, useState } from "react";
-import { InfoHelp, PAGED } from "../../components/common";
+import { PAGED } from "../../components/common";
 import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Input, Select, Space, Switch, Table, Tag, Typography, ConfigProvider } from "antd";
 import { control, ControlError } from "../../lib/controlApi";
 
@@ -87,15 +87,13 @@ export function ChatSettings() {
   const prefs = draft.presentation.preferences;
   return (
     <ConfigProvider componentDisabled>
-    <Space direction="vertical" size={16} style={{ width: "100%" }}>
-      {/* One quiet line, as on Brand and Advanced; the how-to sits behind the ?. */}
-      <Text type="secondary" data-testid="chat-defaults-read-only">
-        Set in <Text code>{active.file.exists ? active.file.path : "hubzoid.yaml"}</Text>.{" "}
-        {/* The form below is read-only; its help still opens. */}
-        <ConfigProvider componentDisabled={false}>
-          <InfoHelp text={`${active.file.exists ? "Edit its chat: section" : "No chat: section yet; defaults apply. Add one"}, or ask Claude Code or Codex. People can adjust what it allows.`} />
-        </ConfigProvider>
-      </Text>
+    <Space direction="vertical" size={16} style={{ width: "100%" }} className="hz-read-only">
+      {/* Said first, so the values below read as a summary, not a broken form. */}
+      <ConfigProvider componentDisabled={false}>
+        <Alert type="info" showIcon data-testid="chat-defaults-read-only"
+          title={<>Read only. These defaults are set in <Text code>{active.file.exists ? active.file.path : "hubzoid.yaml"}</Text>.</>}
+          description={`${active.file.exists ? "To change them, edit its chat: section" : "There is no chat: section yet, so the defaults below apply. To change them, add one"}, or ask Claude Code or Codex. People can adjust what it allows.`} />
+      </ConfigProvider>
       {active.file.valid === false && (
         <Alert type="warning" showIcon title="The settings file has a problem" description={(active.file as any).error?.message} />
       )}
@@ -148,7 +146,11 @@ export function ChatSettings() {
               value={a.default_text_scale}
               options={a.allowed_text_scales.map((s) => ({ value: s, label: `${Math.round(s * 100)}%` }))}
               onChange={(v) => edit((c) => (c.presentation.appearance.default_text_scale = v))}
-            />{" "}
+            />
+          </div>
+          <div>
+            <Text strong>Text sizes people may choose</Text>
+            <br />
             <Select
               mode="multiple"
               aria-label="Allowed text sizes"

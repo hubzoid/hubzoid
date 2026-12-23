@@ -9,9 +9,10 @@ import { ApiError, enc, get, hubUrl } from "../lib/api";
 import { useApp } from "../lib/app-context";
 import { t } from "../i18n/en";
 import { By, ByAgent } from "../components/By";
+import { NamesBase, useNames } from "../lib/people";
 import { Button, Notice, cx } from "../components/ui";
 import { hashQuery, useAgentChoice, useAgentsLoading } from "./MemoryPage";
-import { shortName, when, whenAt, whenFull, type ReviewChat, type ReviewLogRow } from "../lib/learning";
+import { when, whenAt, whenFull, type ReviewChat, type ReviewLogRow } from "../lib/learning";
 import { MarkdownBlock } from "../chat/Markdown";
 import { humanTool, toolLabel } from "../chat/parts";
 
@@ -71,6 +72,7 @@ function Conversations({ start }: { start: string | null }) {
   }, [base]);
   return (
     <ByAgent.Provider value={ref}>
+    <NamesBase.Provider value={base}>
     <div className="hz-learnings flex flex-col gap-4" data-testid="conversations">
       {picker}
       {!me && <p className="text-mute">{t.loading}</p>}
@@ -94,6 +96,7 @@ function Conversations({ start }: { start: string | null }) {
         </>
       )}
     </div>
+    </NamesBase.Provider>
     </ByAgent.Provider>
   );
 }
@@ -188,6 +191,7 @@ function Chats({ base, first, onLeave }: { base: string; first: string | null; o
 function ChatView({ base, id, onBack }: { base: string; id: string; onBack: () => void }) {
   const [chat, setChat] = useState<Chat | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const nameOf = useNames(base, [chat?.owner]);
   useEffect(() => {
     get<Chat>(hubUrl(base, `/api/review/conversations/${enc(id)}`)).then(setChat, (e) => setError(errText(e, t.learning.loadFailed)));
   }, [base, id]);
@@ -204,7 +208,7 @@ function ChatView({ base, id, onBack }: { base: string; id: string; onBack: () =
           {chat.messages.map((m) => (
             <div key={m.id} className="hz-review-msg" data-role={m.role} data-testid="review-message">
               <div className="text-[12px] text-mute">
-                {m.role === "user" ? shortName(chat.owner) : t.learning.agent} · <span title={whenFull(m.at)}>{when(m.at)}</span>
+                {m.role === "user" ? nameOf(chat.owner) : t.learning.agent} · <span title={whenFull(m.at)}>{when(m.at)}</span>
                 {m.failed ? ` · ${R.toolFailed}` : ""}
               </div>
               {m.role === "user" ? <p className="m-0 whitespace-pre-wrap text-[13.5px] text-ink">{m.text}</p> : <MarkdownBlock text={m.text} className="text-[13.5px] text-ink" />}
@@ -231,6 +235,7 @@ function ReadLog({ base }: { base: string }) {
   const [rows, setRows] = useState<ReviewLogRow[] | null>(null);
   const [holders, setHolders] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const nameOf = useNames(base, holders ?? []);
   useEffect(() => {
     get<{ items: ReviewLogRow[] }>(hubUrl(base, "/api/review/log")).then((r) => setRows(r.items), (e) => setError(errText(e, t.learning.loadFailed)));
     get<{ holders: string[] }>(hubUrl(base, "/api/review/holders")).then((r) => setHolders(r.holders), () => setHolders(null));
@@ -240,7 +245,7 @@ function ReadLog({ base }: { base: string }) {
   return (
     <div className="flex flex-col gap-2" data-testid="review-log">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="m-0 text-[13px] text-secondary">{holders ? R.holders(holders.length ? holders.map(shortName).join(", ") : R.nobody) : ""}</p>
+        <p className="m-0 text-[13px] text-secondary">{holders ? R.holders(holders.length ? holders.map(nameOf).join(", ") : R.nobody) : ""}</p>
         <Button size="sm" icon={<Download size={14} aria-hidden />} onClick={() => window.open(hubUrl(base, "/api/review/log/export"), "_blank")} data-testid="review-log-export">
           {R.logExport}
         </Button>

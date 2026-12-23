@@ -11,7 +11,8 @@ import { t } from "../i18n/en";
 import { Button, Notice, Tip, cx } from "../components/ui";
 import { toast } from "../components/toast";
 import { useApp } from "../lib/app-context";
-import { runKind, shortName, statusTone, when, whenAt, whenFull, type DreamRun, type DreamStatus, type DreamTopic } from "../lib/learning";
+import { useNames } from "../lib/people";
+import { runKind, statusTone, when, whenAt, whenFull, type DreamRun, type DreamStatus, type DreamTopic } from "../lib/learning";
 
 const D = t.dreaming;
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError && e.hasServerMessage ? e.message : fallback);
@@ -34,6 +35,25 @@ const approvedCount = (r: DreamRun) => (r.summary?.proposed ?? []).filter((p) =>
 const allDecided = (r: DreamRun) => (r.summary?.proposed ?? []).every((p) => p.status && p.status !== "pending");
 
 /** The run's short result, for its row and its page. */
+/** What a topic's strength rests on, as one sentence: "2 people pointed out a wrong fact or rule in 2 chats."
+ *  The parts come from the server as short phrases; anything unexpected is listed as it came. */
+export function reasonSentence(reasons: string[]): string {
+  const left = [...reasons];
+  const take = (test: (r: string) => boolean) => {
+    const i = left.findIndex(test);
+    return i < 0 ? undefined : left.splice(i, 1)[0];
+  };
+  const who = take((r) => /^\d+ (person|people)$/.test(r));
+  const chats = take((r) => /^in \d+ chats$/.test(r));
+  const how = take((r) => ["said so", "shown, not said", "seen in the chat only"].includes(r));
+  const what = take((r) => ["a wrong fact or rule", "time lost", "friction"].includes(r));
+  if (!who || !what) return reasons.join(", ");
+  const verb = how === "said so" ? "pointed out" : how === "shown, not said" ? "ran into" : "hit";
+  const thing = what === "time lost" ? "lost time" : what;
+  const rest = left.map((r) => r.charAt(0).toUpperCase() + r.slice(1)).join(". ");
+  return `${who.charAt(0).toUpperCase() + who.slice(1)} ${verb} ${thing}${chats ? ` ${chats}` : ""}.${rest ? ` ${rest}.` : ""}`;
+}
+
 function runHeadline(r: DreamRun): { text: string; tone: "ok" | "info" | "muted" | "bad" } {
   const s = r.summary;
   if (going(r)) return { text: D.headline.going, tone: "info" };
@@ -92,6 +112,7 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
   const [busy, setBusy] = useState<string | null>(null);
   // A run a link names may be older than the list.
   const [older, setOlder] = useState<DreamRun | null>(null);
+  const nameOf = useNames(base, [status?.running?.requested_by, ...(runs ?? []).map((r) => r.requested_by)]);
 
   const load = useCallback(async () => {
     try {
@@ -160,7 +181,7 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
   if (!status || !runs) return <p className="text-mute">{t.learning.loading}</p>;
 
   const opened = open !== null ? runs.find((r) => r.id === open) ?? (older?.id === open ? older : undefined) : undefined;
-  if (opened) return <RunPage run={opened} agent={agent} agentName={agentName} onBack={() => setOpen(null)} onOpenLearning={onOpenLearning} onSuggest={onSuggest} />;
+  if (opened) return <RunPage run={opened} agent={agent} agentName={agentName} asked={new Set((status.questions ?? []).map((q) => q.topic))} onBack={() => setOpen(null)} onOpenLearning={onOpenLearning} onSuggest={onSuggest} />;
 
   const now = status.running ?? runs.find(going) ?? null;
   const me = app.user?.email?.toLowerCase();
@@ -169,7 +190,7 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
       ? D.goingWeekly(D.minutes(minutes(now)))
       : !now.requested_by || now.requested_by.toLowerCase() === me
         ? D.goingMine(D.minutes(minutes(now)))
-        : D.goingOther(shortName(now.requested_by), D.minutes(minutes(now)))
+        : D.goingOther(nameOf(now.requested_by), D.minutes(minutes(now)))
     : null;
   // The last finished run over the team's chats gives the numbers: not a preview, one chat or one subject.
   const last = runs.find((r) => r.state === "done" && runKind(r) !== "preview" && runKind(r) !== "chat" && !r.focus);
@@ -326,8 +347,9 @@ function RunKindBadge({ run: r }: { run: DreamRun }) {
 const plainProblem = (r: DreamRun) => (r.problem && !/^(Interrupted|\w*(Error|Exception):)/.test(r.problem) ? r.problem : null);
 
 /** One run: what it read, what it found, what it did, and each topic's progress. */
-function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }: { run: DreamRun; agent?: string; agentName: string; onBack: () => void; onOpenLearning: (id: number) => void; onSuggest?: (title: string) => void }) {
+function RunPage({ run: r, agent, agentName, asked, onBack, onOpenLearning, onSuggest }: { run: DreamRun; agent?: string; agentName: string; asked: Set<string>; onBack: () => void; onOpenLearning: (id: number) => void; onSuggest?: (title: string) => void }) {
   const [all, setAll] = useState(false);
+  const nameOf = useNames(undefined, [r.requested_by]);
   const s = r.summary ?? {};
   const h = runHeadline(r);
   const kind = runKind(r);
@@ -350,7 +372,7 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
         <div>
           <h3 className="m-0 flex flex-wrap items-center gap-2.5 text-[16px] font-medium text-ink"><RunKindBadge run={r} />{D.runOn(whenFull(r.started_at ?? r.created_at))}</h3>
           <p className="m-0 mt-1.5 text-[13px] text-mute">
-            {[kind === "weekly" ? D.startedWeekly : D.startedBy(shortName(r.requested_by) || "—"),
+            {[kind === "weekly" ? D.startedWeekly : D.startedBy(nameOf(r.requested_by) || "—"),
               took !== null ? D.took(took) : null, kind !== "preview" ? D.calls(r.model_calls ?? s.model_calls ?? 0) : null].filter(Boolean).join(" · ")}
           </p>
         </div>
@@ -405,7 +427,7 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
                   {/* Strength against the bar; what it rests on is the hover and the line under it. */}
                   <span role="cell" className="min-w-0" title={(x.reasons ?? []).join(", ")}>
                     <Bar n={pts(x.score)} of={pts(x.need_score)} scale bare />
-                    {(x.reasons ?? []).length > 0 && <span className="block text-[12px] text-mute">{x.reasons!.join(", ")}</span>}
+                    {(x.reasons ?? []).length > 0 && <span className="block text-[12px] text-mute">{reasonSentence(x.reasons!)}</span>}
                   </span>
                   <span role="cell" className="tabular-nums text-secondary">{D.seenBy(x.seen, x.people)}
                     {/* Strong enough but short of a floor the hub set: say which. */}
@@ -418,10 +440,13 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
                 </>)}
                 <span role="cell" className="flex items-center justify-end gap-3">
                   {x.state ? <span className={cx("hz-status", x.state === "rejected" ? "is-bad" : "is-warn")}><i aria-hidden />{D.state[x.state]}</span>
+                    : asked.has(x.topic) ? <span className="hz-status is-warn" data-testid="dreaming-topic-asked"><i aria-hidden />{D.needsAnswer}</span>
                     : x.ready && <span className="hz-status is-ok"><i aria-hidden />{D.ready}</span>}
+                  {/* A question about it waits: answer it first, on the Dreaming page. */}
+                  {!x.state && asked.has(x.topic) && <Button size="sm" onClick={onBack} data-testid="dreaming-topic-answer">{D.answer}</Button>}
                   {/* One learning a topic: Suggest only while nothing about it is waiting or decided. */}
                   {x.state && x.learning_id && <Button size="sm" onClick={() => onOpenLearning(x.learning_id!)} data-testid="dreaming-topic-open">{D.open}</Button>}
-                  {!x.state && x.topic !== "unknown" && onSuggest && (
+                  {!x.state && !asked.has(x.topic) && x.topic !== "unknown" && onSuggest && (
                     <Button size="sm" onClick={() => onSuggest(cap(x.topic))} data-testid="dreaming-topic-suggest">{D.suggest}</Button>
                   )}
                 </span>

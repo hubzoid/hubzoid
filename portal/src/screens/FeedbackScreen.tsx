@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { compactTime, formatTime } from "../lib/format";
 import { useUnderTabs } from "../lib/underTabs";
 import { Alert, Button, Empty, Segmented, Select, Space, Table, Tag, Typography } from "antd";
 import { Download, RefreshCw, ThumbsDown, ThumbsUp } from "lucide-react";
@@ -51,7 +52,7 @@ const PERIODS = [
   { label: "All time", value: "all" },
 ];
 
-const when = (t: number) => new Date(t * 1000).toLocaleString();
+const when = (t: number) => compactTime(t);
 const base = (hub: Hub) => `/api/hubs/${encodeURIComponent(hub.key)}/feedback`;
 
 function query(f: Filters, cursor?: string | null): string {
@@ -177,7 +178,7 @@ export function AgentFeedback({ hub }: { hub: Hub }) {
               dataSource={items}
               pagination={PAGED}
               loading={loading}
-              scroll={{ x: true }}
+              scroll={{ x: 820 }}
               size="middle"
               columns={[
                 {
@@ -226,7 +227,7 @@ export function AgentFeedback({ hub }: { hub: Hub }) {
                 },
                 { title: "Source", width: 130, render: (_, r) => <Tag>{SOURCES[r.source] ?? r.source}</Tag> },
                 { title: "From", render: (_, r) => r.author || (r.author_kind === "external" ? "Outside sender" : "A person") },
-                { title: "When", width: 180, render: (_, r) => when(r.updated_at) },
+                { title: "When", width: 140, render: (_, r) => <span title={formatTime(r.updated_at)}>{when(r.updated_at)}</span> },
                 {
                   title: "Open",
                   render: (_, r) =>

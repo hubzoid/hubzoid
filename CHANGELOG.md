@@ -29,8 +29,9 @@ database.
   In use, Stopped or Rejected. An edit or a stop is no longer a second
   "Retire:" or "Edit:" learning. To review, Dreaming and History are tabs.
 - **Everything to review is in To review**, and only there. Each item is
-  marked New learning, Edit or Stop using in its own colour, shows the lines
-  that come and go and the reason, and has Review and Reject.
+  marked New learning, Edit or Stop using in its own colour, and says in one
+  line what it changes ("Changes line 12 in returns.md") and why. View details
+  opens the full change, with Try it, Reject and Approve always in reach.
 - **A change reads like a Git change**, on its page and in chat: the file's
   path, the lines around it with their numbers, a red minus for what goes and a
   green plus for what comes, and New note or Note removed when that happens. It
@@ -42,8 +43,11 @@ database.
   name the person, with their initials, or Dreaming, with its own mark. A
   person links to them in People, or to what they suggested; Dreaming links to
   the run.
-- **History is a table by day**: who, what happened, the learning, its file and
-  the lines that step took out and put in as they stood then, and View. A
+- **People's full names.** Learnings, Dreaming, Conversations, Memory and Team
+  schedules name a person as People does ("Ana Smith", not "ana"), through
+  `GET /api/learnings/people`.
+- **History is a table by day**: who, what happened, the learning, what that
+  step changed in one line, and View. Download CSV shows only for managers. A
   setting says what was turned on or off. `GET /api/learnings/history` carries
   `title`, `path`, `change` and `lines`.
 - **Conversations** lists chats, and who read them, the same way.

@@ -296,3 +296,35 @@ def test_try_it_says_a_spending_limit_in_plain_words(client, monkeypatch):
     monkeypatch.setattr(runtime, "complete_once", refuse)
     r = client.post(f"/api/learnings/{lid}/try", headers=who("rev"), json={"question": "Who checks 5,000?"})
     assert r.status_code == 429 and r.json()["detail"]["message"] == "This agent has reached its daily limit."
+
+
+def test_people_gives_full_names_to_those_who_may_see_them(client):
+    from hubzoid import access
+
+    gs = access.store_for(client.hub)
+    gs.upsert_identity(email="ana@example.org", display="Ana Smith")
+    gs.upsert_identity(email=REV, display="Rev Iewer")
+    gs.upsert_identity(email="ben@example.org", display="ben@example.org")
+    ana, rev = who("ana"), who("rev")
+    asked = "ana@example.org,REV@example.org,ben@example.org,nobody@example.org,not-an-address"
+    # A reviewer gets every name the organization knows; an address as its own name is no name.
+    r = client.get("/api/learnings/people", headers=rev, params={"who": asked}).json()
+    assert r == {"names": {"ana@example.org": "Ana Smith", REV: "Rev Iewer"}}
+    # Someone who only uses the agent gets their own name, and no one else's yet.
+    r = client.get("/api/learnings/people", headers=ana, params={"who": asked}).json()
+    assert r == {"names": {"ana@example.org": "Ana Smith"}}
+    # Once a learning of theirs is decided, they get its reviewer's name too.
+    made = _suggest(client, ana).json()
+    full = client.get(f"/api/learnings/{made['id']}", headers=rev).json()
+    client.post(f"/api/learnings/{made['id']}/decision", headers=rev,
+                json={"decision": "approve", "revision": full["revision"], "digest": full["digest"]})
+    r = client.get("/api/learnings/people", headers=ana, params={"who": asked}).json()
+    assert r == {"names": {"ana@example.org": "Ana Smith", REV: "Rev Iewer"}}
+    assert client.get("/api/learnings/people", headers=ana).json() == {"names": {}}
+
+
+def test_history_says_who_may_download_it(client):
+    # A reviewer sees the history but isn't offered a download that refuses them.
+    assert client.get("/api/learnings/history", headers=who("rev")).json()["can_export"] is False
+    assert client.get("/api/learnings/history/export", headers=who("rev")).status_code == 403
+    assert client.get("/api/learnings/history", headers=who("owner")).json()["can_export"] is True

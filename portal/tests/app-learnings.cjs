@@ -49,6 +49,7 @@ async function open(browser, hash, { runs = [], items, inbox = [], history = [],
     if (p === "/api/learning/settings") return json(r, { switches: [], can_change: true, publish: { on: false, waiting: 0 }, database: "", dreaming_nudge: null });
     if (p === "/api/learnings") return json(r, { items: list, can_review: true, can_suggest: true, on: true });
     if (p === "/api/learnings/inbox") return json(r, { items: inbox });
+    if (p === "/api/learnings/people") return json(r, { names: { "ana@example.org": "Ana Smith" } });
     const decided = p.match(/^\/api\/learnings\/(\d+)\/decision$/);
     if (decided) {
       const c = inbox.find((x) => x.id === Number(decided[1]));
@@ -209,11 +210,17 @@ const text = async (page, id) => (await page.getByTestId(id).innerText()).replac
       const badges = page.getByTestId("inbox-list").getByTestId("learning-change-tag");
       assert.deepEqual(await badges.allInnerTexts(), ["New learning", "Edit", "Stop using"]);
       assert.equal(new Set(await badges.evaluateAll((all) => all.map((x) => getComputedStyle(x).color))).size, 3);
-      await rows.nth(1).getByTestId("inbox-reject").click();
+      // The list says what a change does in one line; its lines, Approve and Reject are in the details.
+      assert.equal(await page.getByTestId("inbox-list").locator("li[data-sign]").count(), 0);
+      assert.equal(await page.getByTestId("inbox-reject").count(), 0);
+      assert.deepEqual(await page.getByTestId("inbox-review").allInnerTexts(), ["View details", "View details", "View details"]);
+      await rows.nth(1).getByTestId("inbox-review").click();
+      await page.getByTestId("learning-reject").click();
       await page.getByTestId("learning-note").fill("Not yet");
       await page.getByTestId("learning-reject-confirm").click();
-      await page.waitForFunction(() => document.querySelectorAll('[data-testid="inbox-row"]').length === 2);
+      await page.waitForFunction(() => document.querySelector('[data-testid="learning-decide"]') === null);
       assert.deepEqual(JSON.parse(asked.find((a) => a.startsWith("{"))), { decision: "reject", revision: 1, digest: "d", note: "Not yet" });
+      await page.getByTestId("learning-back").click();
       await rows.first().getByTestId("inbox-review").click();
       await page.getByTestId("learning-approve").waitFor();
       assert.match(await page.getByTestId("learning-back").innerText(), /To review/);
@@ -233,9 +240,8 @@ const text = async (page, id) => (await page.getByTestId(id).innerText()).replac
       const inbox = page.getByTestId("inbox-row");
       await inbox.first().waitFor();
       const signs = (at) => at.locator("li[data-sign]").evaluateAll((all) => all.map((x) => x.dataset.sign).join(""));
-      assert.equal(await signs(inbox.nth(0)), "-+");
-      assert.equal(await signs(inbox.nth(1)), "-");
-      assert.match(await inbox.nth(1).innerText(), /knowledge\/_learned\/car\.md\s+Note removed/);
+      assert.equal(await text(inbox.nth(0), "inbox-what"), "Changes line 8 in pricing.md");
+      assert.equal(await text(inbox.nth(1), "inbox-what"), "Removes the note car.md");
       await inbox.nth(1).getByTestId("inbox-review").click();
       const change = page.getByTestId("learning-change");
       await change.waitFor();
@@ -273,7 +279,9 @@ const text = async (page, id) => (await page.getByTestId(id).innerText()).replac
       await rows.first().waitFor();
       const flat = async (at) => (await at.innerText()).replace(/\s+/g, " ");
       assert.match(await flat(rows.nth(0)), /Suggested by Dreaming .*Why: Seen 3 times\./);
-      assert.match(await flat(rows.nth(1)), /Suggested by \S* ?ana /);
+      // A person by their full name, with initials from it, the same as on People.
+      await page.waitForFunction(() => /Ana Smith/.test(document.querySelectorAll('[data-testid="inbox-row"]')[1]?.textContent ?? ""));
+      assert.match(await flat(rows.nth(1)), /Suggested by AS Ana Smith /);
       assert.deepEqual(await page.getByTestId("learning-by").evaluateAll((all) => all.map((x) => x.dataset.by)), ["dreaming", "person"]);
       await rows.first().getByTestId("inbox-review").click();
       await page.getByTestId("learning-detail").getByTestId("learning-by").waitFor();
@@ -293,7 +301,7 @@ const text = async (page, id) => (await page.getByTestId(id).innerText()).replac
       await page.getByTestId("learnings-tab-all").click();
       await page.getByTestId("learning-row").getByTestId("learning-by").last().click();
       await page.waitForFunction(() => document.querySelectorAll('[data-testid="learning-row"]').length === 1);
-      assert.match(await page.getByTestId("learning-row").innerText(), /ben/);
+      assert.match(await page.getByTestId("learning-row").innerText(), /Ben/);
       await page.close();
     }
     // A topic whose learning was approved is no longer watched, and its suggestion says Approved.
@@ -322,8 +330,9 @@ const text = async (page, id) => (await page.getByTestId(id).innerText()).replac
       const rows = page.getByTestId("history-row");
       await rows.first().waitFor();
       const flat = (await rows.allInnerTexts()).map((x) => x.replace(/\s+/g, " "));
-      assert.match(flat[0], /rev stop approved Gift cards knowledge\/gifts\.md .*No refunds on gift cards\. View/i);
-      assert.equal(await rows.first().locator("[data-sign='-']").count(), 1);
+      // The change in one plain line; its lines are on the learning.
+      assert.match(flat[0], /Rev stop approved Gift cards Removes 1 line from gifts\.md View/i);
+      assert.equal(await rows.first().locator("[data-sign]").count(), 0);
       assert.match(flat[2], /No suggestions View/i);
       assert.match(flat[3], /Dreaming turned on$/i);
       assert.match(flat[1], /Dreaming suggested alpha learning 6/i);

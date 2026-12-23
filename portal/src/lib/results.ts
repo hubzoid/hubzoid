@@ -19,7 +19,11 @@ export function resultSummary(raw: string): string {
     const pairs = Object.entries(row).filter(([, v]) => ["number", "boolean", "string"].includes(typeof v));
     if (pairs.length && pairs.length <= 3 && pairs.length === Object.keys(row).length)
       return pairs.map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join(" · ");
-    return `${Object.keys(row).length} result fields`;
+    // More than that: the first plain values, then how many more; the run page has them all.
+    const shown = pairs.slice(0, 2).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`);
+    const more = Object.keys(row).length - shown.length;
+    if (shown.length) return `${shown.join(" · ")}${more ? ` · ${more} more` : ""}`;
+    return "Open the run for the result";
   }
   if (Array.isArray(value)) return `${value.length} ${value.length === 1 ? "item" : "items"}`;
   if (typeof value === "number" || typeof value === "boolean") return `Returned ${value}`;

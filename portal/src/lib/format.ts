@@ -83,6 +83,8 @@ export function relativeTime(
 
 export function formatDuration(ms: number | null | undefined) {
   if (ms == null) return "—";
+  // Clocks on two machines can disagree by a little: never show a negative time.
+  if (ms < 0) return "under 1 s";
   if (ms < 1000) return `${ms} ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
   const minutes = Math.floor(ms / 60_000);
@@ -103,7 +105,8 @@ export const humanize = (s: string) =>
 /** A workflow's name as people read it when its title isn't at hand:
  *  "daily_sales" reads "Daily sales", "md:price-list-backup" "Price list backup". */
 export const workflowTitle = (name: string) =>
-  humanize(name.replace(/^md:/, "")).replace(/^\w/, (c) => c.toUpperCase());
+  // "hz_" marks Hubzoid's own built-in workflows: the prefix isn't part of the name.
+  humanize(name.replace(/^md:/, "").replace(/^hz_/, "")).replace(/^\w/, (c) => c.toUpperCase());
 
 export const isService = (subject: string) => subject.startsWith("workflow:");
 
@@ -833,6 +836,13 @@ export function describeAccessChange(row: AuditRow, ctx: ActivityContext): Sente
     }
     case "parity.frozen":
       return { tone: "neutral", tag: "Parity ledger", parts: [actor(who), text(" froze a parity ledger candidate")] };
+    // Who can open a shared page: the record holds "<page id>:<audience>"; the id stays in the details.
+    case "artifact_audience":
+    case "artifact.audience": {
+      const aud = (row.permission || "").split(":").pop();
+      const to = { hub: "everyone who uses the agent", people: "named people", domain: "everyone at the company", link: "anyone with the link", owner: "only its owner" }[aud ?? ""];
+      return { tone: "neutral", parts: [actor(who), text(" changed who can open a shared page"), ...(to ? [text(` to ${to}`)] : []), ...inAgent(hubName)] };
+    }
     // An action with no sentence of its own reads as its words. Ids and JSON
     // summaries are not words: they stay in the event's details.
     default: {
