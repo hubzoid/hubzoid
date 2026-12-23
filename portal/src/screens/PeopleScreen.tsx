@@ -900,7 +900,7 @@ function PersonDrawer({
                           label: "Name and phone",
                           children: (
                             <Text type="secondary">
-                              They use agents you don’t manage, so an organization administrator manages their name and phone.
+                              They have access you can’t give, such as another agent, so an organization administrator manages their name and phone.
                             </Text>
                           ),
                         },
