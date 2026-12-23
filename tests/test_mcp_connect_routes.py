@@ -80,10 +80,33 @@ def test_only_people_mcp_sign_in_would_let_in(hub):
     assert tc.get(URL, headers=BOB).json()["detail"]["code"] == "not_found"
 
 
-def test_an_address_on_this_computer_is_not_remote():
-    assert routes.is_remote("https://hub.example.com/mcp")
-    for url in ("http://127.0.0.1:3080/mcp", "https://localhost/mcp", "http://hub.example.com/mcp", "nonsense"):
-        assert not routes.is_remote(url)
+def test_only_a_public_https_address_is_remote():
+    for url in ("https://hub.example.com/mcp", "https://8.8.8.8/mcp"):
+        assert routes.is_remote(url), url
+    for url in ("http://127.0.0.1:3080/mcp", "https://localhost/mcp", "http://hub.example.com/mcp", "nonsense",
+                "https://127.0.0.2/mcp", "https://sales.localhost/mcp", "https://10.1.2.3/b/ops/mcp",
+                "https://[::1]/mcp", "https://192.168.1.4/mcp", "https://intranet/mcp"):
+        assert not routes.is_remote(url), url
+
+
+def test_access_that_cannot_be_read_is_503_not_a_denial(hub, monkeypatch):
+    from hubzoid import mcp_oauth
+    from hubzoid.access.evaluator import Decision
+
+    monkeypatch.setattr(mcp_oauth, "access_decision", lambda hub_dir, email: Decision(False, "store_error"))
+    r = client(hub).get(URL, headers=BOB)
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "access_unavailable"
+
+
+def test_sign_in_off_only_this_computers_address_is_usable(hub, monkeypatch):
+    from hubzoid import appmode
+
+    monkeypatch.setattr(appmode, "auth_enabled", lambda hub_dir=None: False)
+    # Nobody could allow a connection through a public address: no address, and why.
+    body = client(hub).get(URL, headers=BOB).json()
+    assert body["enabled"] is False and body["reason"] == "sign_in_off" and "url" not in body
+    local = client(hub, url="http://127.0.0.1:3080/mcp").get(URL, headers=BOB).json()
+    assert local["enabled"] is True and local["url"] == "http://127.0.0.1:3080/mcp"
 
 
 def test_the_server_name_is_safe_to_paste(hub):

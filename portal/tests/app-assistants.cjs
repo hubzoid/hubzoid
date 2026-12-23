@@ -40,9 +40,11 @@ const OFF_MANAGER = { enabled: false, name: "finance", manage: true };
     page.on("pageerror", (e) => errors.push(e.message));
     const answers = { "demo-hub": { status: 200, body: ON }, finance: { status: 200, body: OFF } };
     const asked = [];
+    const held = {}; // hub -> a promise the next answer for it waits on
     await page.route("**/api/hubs/*/mcp", async (route) => {
       const hub = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[3]);
       asked.push(hub);
+      if (held[hub]) await held[hub];
       const a = answers[hub] ?? { status: 404, body: { detail: { code: "not_found", message: "Not found." } } };
       await route.fulfill({ status: a.status, contentType: "application/json", body: JSON.stringify(a.body) });
     });
@@ -87,7 +89,7 @@ const OFF_MANAGER = { enabled: false, name: "finance", manage: true };
     const commands = () => steps.getByTestId("assistant-command").locator("code").allInnerTexts();
     assert.deepEqual(await commands(), [`claude mcp add --transport http --scope user demo-hub ${ON.url}`, "claude mcp login demo-hub"]);
     await steps.getByText("Allow connection").waitFor();
-    await steps.getByRole("button", { name: "Copy command" }).first().click();
+    await steps.getByRole("button", { name: "Copy the command that adds the agent" }).click();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `claude mcp add --transport http --scope user demo-hub ${ON.url}`);
     await shot("light-claude-code");
     await axe("light");
@@ -104,7 +106,7 @@ const OFF_MANAGER = { enabled: false, name: "finance", manage: true };
     await steps.getByText("automatic registration").waitFor();
     assert.equal(await steps.getByRole("link", { name: /Open Connectors/ }).getAttribute("href"), "https://claude.ai/customize/connectors");
     await page.keyboard.press("ArrowRight");
-    await steps.getByText("Any assistant that can add a remote MCP server").waitFor();
+    await steps.getByText("Other assistants can use the address above").waitFor();
     await page.keyboard.press("ArrowRight");
     assert.equal(await tabs.getByRole("tab", { name: "Claude Code" }).getAttribute("aria-selected"), "true", "wraps around");
 
@@ -124,7 +126,8 @@ const OFF_MANAGER = { enabled: false, name: "finance", manage: true };
     await page.getByRole("combobox", { name: "Agent" }).click();
     await page.getByRole("option", { name: "Finance Assistant" }).click();
     await panel.getByTestId("mcp-off-manage").getByText("MCP is off for Finance Assistant").waitFor();
-    await panel.getByTestId("mcp-off-manage").getByText("MCP_SERVER=true").waitFor();
+    await panel.getByTestId("mcp-off-manage").getByText(/MCP_SERVER=true\s+MCP_PUBLIC_URL=https:/).waitFor();
+    await panel.getByText("A plain-HTTP network address doesn't work").waitFor();
     await panel.getByRole("link", { name: /How to set up MCP/ }).waitFor();
     await shot("light-off-manager");
 
@@ -135,18 +138,66 @@ const OFF_MANAGER = { enabled: false, name: "finance", manage: true };
     await page.getByLabel("MCP address").waitFor();
     await page.getByRole("combobox", { name: "Agent" }).click();
     await page.getByRole("option", { name: "Finance Assistant" }).click();
-    await panel.getByText("Finance Assistant can't be used from an assistant yet").waitFor();
+    await panel.getByText("This agent isn't available to connect.").waitFor();
+    assert.equal(await panel.getByText("can't be used from an assistant yet").count(), 0, "a 404 is not MCP being off");
     assert.equal(await page.getByLabel("MCP address").count(), 0);
+
+    // Switching agents never shows an older answer, even one for the same agent:
+    // back to Hubzoid Guide while Finance and the new Guide answer are still coming.
+    answers.finance = { status: 200, body: OFF };
+    let releaseFinance, releaseGuide;
+    held.finance = new Promise((r) => (releaseFinance = r));
+    await page.getByRole("combobox", { name: "Agent" }).click();
+    await page.getByRole("option", { name: "Hubzoid Guide" }).click();
+    await page.getByLabel("MCP address").waitFor();
+    await page.getByRole("combobox", { name: "Agent" }).click();
+    await page.getByRole("option", { name: "Finance Assistant" }).click();
+    held["demo-hub"] = new Promise((r) => (releaseGuide = r));
+    await page.getByRole("combobox", { name: "Agent" }).click();
+    await page.getByRole("option", { name: "Hubzoid Guide" }).click();
+    await page.waitForTimeout(400);
+    assert.equal(await page.getByLabel("MCP address").count(), 0, "no address while the agent's own answer is coming");
+    assert.equal(await panel.getByTestId("mcp-status").count(), 0);
+    delete held.finance;
+    delete held["demo-hub"];
+    releaseFinance();
+    releaseGuide();
+    await page.getByLabel("MCP address").waitFor();
+    assert.equal(await panel.getByTestId("mcp-off").count(), 0, "Finance's late answer is not shown for the Guide");
+
+    // Sign-in off with an address that isn't this computer's: no address, and why.
+    answers["demo-hub"] = { status: 200, body: { enabled: false, name: "demo-hub", manage: true, reason: "sign_in_off" } };
+    await page.getByRole("combobox", { name: "Agent" }).click();
+    await page.getByRole("option", { name: "Finance Assistant" }).click();
+    await panel.getByTestId("mcp-off").waitFor();
+    await page.getByRole("combobox", { name: "Agent" }).click();
+    await page.getByRole("option", { name: "Hubzoid Guide" }).click();
+    await panel.getByTestId("mcp-sign-in-off").getByText("HUBZOID_AUTH=true", { exact: false }).waitFor();
+    assert.equal(await page.getByLabel("MCP address").count(), 0);
+
+    // An address in brackets (IPv6) is quoted, so the shell passes it as it is.
+    answers["demo-hub"] = { status: 200, body: { ...LOCAL, url: "http://[::1]:3080/mcp" } };
+    await page.getByRole("combobox", { name: "Agent" }).click();
+    await page.getByRole("option", { name: "Finance Assistant" }).click();
+    await panel.getByTestId("mcp-off").waitFor();
+    await page.getByRole("combobox", { name: "Agent" }).click();
+    await page.getByRole("option", { name: "Hubzoid Guide" }).click();
+    await page.getByLabel("MCP address").waitFor();
+    await steps.getByRole("button", { name: "Copy the command that adds the agent" }).click();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
+      "claude mcp add --transport http --scope user demo-hub 'http://[::1]:3080/mcp'");
 
     // An address on this computer: says so, and Claude on the web can't reach it.
     answers["demo-hub"] = { status: 200, body: LOCAL };
     await page.getByRole("combobox", { name: "Agent" }).click();
     await page.getByRole("option", { name: "Hubzoid Guide" }).click();
     await page.getByText("This agent runs on this computer").waitFor();
+    // The panel takes focus when it has nothing else to (the local Claude tab is only text).
+    assert.equal(await steps.getAttribute("tabindex"), "0");
     await tabs.getByRole("tab", { name: "Claude", exact: true }).click();
     await steps.getByText("can't reach an address on this computer").waitFor();
     await tabs.getByRole("tab", { name: "Claude Code" }).click();
-    await steps.getByText("Your browser opens Hubzoid on this computer").waitFor();
+    await steps.getByText("Your browser opens Hubzoid. Sign in if asked").waitFor(); // sign-in is on here
 
     // Dark.
     answers["demo-hub"] = { status: 200, body: ON };

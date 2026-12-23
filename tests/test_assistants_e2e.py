@@ -43,7 +43,7 @@ def _ports(n):
 
 
 @contextmanager
-def running(tmp_path, *, mcp=None):
+def running(tmp_path, *, mcp=None, sign_in=True):
     edge, bridge = _ports(2)
     hub = tmp_path / "sales-desk"
     hub.mkdir(exist_ok=True)
@@ -52,11 +52,12 @@ def running(tmp_path, *, mcp=None):
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "TMPDIR", "USER", "CI")}
     env.update(PATH=str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", ""),
                PYTHONPATH=str(REPO), MODEL="hubzoid-test/scripted", HUBZOID_TEST_RUNTIME="1",
-               HUBZOID_AUTH="true", HUBZOID_MFA_REQUIRED="none",
-               HUBZOID_ADMIN_EMAIL=EMAIL, HUBZOID_ADMIN_PASSWORD=PASSWORD,
-               HUBZOID_PUBLIC_URL=base, HUBZOID_TELEMETRY="false", DO_NOT_TRACK="1",
+               HUBZOID_TELEMETRY="false", DO_NOT_TRACK="1",
                NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost",
                HUBZOID_DISABLE_SCHEDULE="true", LITELLM_LOCAL_MODEL_COST_MAP="True")
+    if sign_in:
+        env.update(HUBZOID_AUTH="true", HUBZOID_MFA_REQUIRED="none", HUBZOID_PUBLIC_URL=base,
+                   HUBZOID_ADMIN_EMAIL=EMAIL, HUBZOID_ADMIN_PASSWORD=PASSWORD)
     if mcp is not None:
         env["MCP_SERVER"] = mcp  # unset: `hubzoid run` turns it on for a loopback address
     log_path = tmp_path / f"run-{edge}.log"
@@ -78,8 +79,9 @@ def running(tmp_path, *, mcp=None):
                     time.sleep(.2)
                 else:
                     pytest.fail("startup timed out: " + log_path.read_text()[-6000:])
-                r = client.post("/api/auth/login", json={"email": EMAIL, "password": PASSWORD})
-                assert r.status_code == 200, r.text
+                if sign_in:
+                    r = client.post("/api/auth/login", json={"email": EMAIL, "password": PASSWORD})
+                    assert r.status_code == 200, r.text
                 yield base, client
         finally:
             proc.terminate()
@@ -171,3 +173,12 @@ def test_with_mcp_off_settings_shows_no_address(tmp_path):
         body = client.get(f"/api/hubs/{_hub(client)}/mcp").json()
         assert body == {"enabled": False, "name": "sales-desk", "manage": True}
         assert client.post("/mcp", json={}).status_code == 404
+
+
+def test_sign_in_off_the_owner_on_this_computer_connects(tmp_path):
+    """Local mode: no sign-in, the owner allows the connection from this computer."""
+    with running(tmp_path, sign_in=False) as (base, client):
+        body = client.get(f"/api/hubs/{_hub(client)}/mcp").json()
+        assert body["enabled"] is True and body["url"] == f"{base}/mcp", body
+        _sign_in_as_an_assistant(client, body["url"])
+        assert "Assistants e2e" in client.get(body["connections"]).text

@@ -1694,46 +1694,49 @@ journey("assistants", "Settings › Assistants: the real MCP address, an assista
     res.end("Signed in. You can close this tab.");
   });
   await new Promise((r) => listener.listen(0, "127.0.0.1", r));
-  const callback = `http://127.0.0.1:${listener.address().port}/callback`;
   const api = await httpRequest.newContext();
-  const first = await api.post(url, { data: { jsonrpc: "2.0", id: 1, method: "tools/list" }, headers: { Accept: "application/json, text/event-stream" } });
-  assert.equal(first.status(), 401);
-  const metaUrl = /resource_metadata="([^"]+)"/.exec(first.headers()["www-authenticate"])[1];
-  const resource = await (await api.get(metaUrl)).json();
-  assert.equal(resource.resource, url);
-  const issuer = new URL(resource.authorization_servers[0]);
-  const md = await (await api.get(`${issuer.origin}/.well-known/oauth-authorization-server${issuer.pathname.replace(/\/$/, "")}`)).json();
-  const reg = await api.post(md.registration_endpoint, { data: {
-    client_name: "Journey Assistant", redirect_uris: [callback], token_endpoint_auth_method: "none",
-    grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] } });
-  assert.equal(reg.status(), 201, await reg.text());
-  const clientId = (await reg.json()).client_id;
-  const verifier = require("node:crypto").randomBytes(48).toString("base64url");
-  const challenge = require("node:crypto").createHash("sha256").update(verifier).digest("base64url");
-  const authorize = new URL(md.authorization_endpoint);
-  for (const [k, v] of Object.entries({ client_id: clientId, redirect_uri: callback, response_type: "code", state: "journey",
-    code_challenge: challenge, code_challenge_method: "S256", resource: url, scope: (md.scopes_supported || []).join(" ") }))
-    authorize.searchParams.set(k, v);
-  await page.goto(authorize.toString());
-  await page.getByRole("button", { name: "Allow connection" }).click();
-  await page.waitForURL(`${callback}**`);
-  listener.close();
-  assert.equal(returned.searchParams.get("state"), "journey");
-  const token = await api.post(md.token_endpoint, { form: {
-    grant_type: "authorization_code", code: returned.searchParams.get("code"), redirect_uri: callback,
-    client_id: clientId, code_verifier: verifier, resource: url } });
-  assert.equal(token.status(), 200, await token.text());
-  const auth = { Authorization: `Bearer ${(await token.json()).access_token}`, Accept: "application/json, text/event-stream" };
-  const init = await api.post(url, { headers: auth, data: { jsonrpc: "2.0", id: 2, method: "initialize",
-    params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "journey", version: "1" } } } });
-  assert.equal(init.status(), 200, await init.text());
-  const session = init.headers()["mcp-session-id"];
-  const headers = { ...auth, ...(session ? { "mcp-session-id": session } : {}) };
-  await api.post(url, { headers, data: { jsonrpc: "2.0", method: "notifications/initialized" } });
-  const tools = await api.post(url, { headers, data: { jsonrpc: "2.0", id: 3, method: "tools/list" } });
-  assert.equal(tools.status(), 200);
-  assert.match(await tools.text(), /"tools":\[\{/);
-  await api.dispose();
+  try {
+    const callback = `http://127.0.0.1:${listener.address().port}/callback`;
+    const first = await api.post(url, { data: { jsonrpc: "2.0", id: 1, method: "tools/list" }, headers: { Accept: "application/json, text/event-stream" } });
+    assert.equal(first.status(), 401);
+    const metaUrl = /resource_metadata="([^"]+)"/.exec(first.headers()["www-authenticate"])[1];
+    const resource = await (await api.get(metaUrl)).json();
+    assert.equal(resource.resource, url);
+    const issuer = new URL(resource.authorization_servers[0]);
+    const md = await (await api.get(`${issuer.origin}/.well-known/oauth-authorization-server${issuer.pathname.replace(/\/$/, "")}`)).json();
+    const reg = await api.post(md.registration_endpoint, { data: {
+      client_name: "Journey Assistant", redirect_uris: [callback], token_endpoint_auth_method: "none",
+      grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] } });
+    assert.equal(reg.status(), 201, await reg.text());
+    const clientId = (await reg.json()).client_id;
+    const verifier = require("node:crypto").randomBytes(48).toString("base64url");
+    const challenge = require("node:crypto").createHash("sha256").update(verifier).digest("base64url");
+    const authorize = new URL(md.authorization_endpoint);
+    for (const [k, v] of Object.entries({ client_id: clientId, redirect_uri: callback, response_type: "code", state: "journey",
+      code_challenge: challenge, code_challenge_method: "S256", resource: url, scope: (md.scopes_supported || []).join(" ") }))
+      authorize.searchParams.set(k, v);
+    await page.goto(authorize.toString());
+    await page.getByRole("button", { name: "Allow connection" }).click();
+    await page.waitForURL(`${callback}**`);
+    assert.equal(returned.searchParams.get("state"), "journey");
+    const token = await api.post(md.token_endpoint, { form: {
+      grant_type: "authorization_code", code: returned.searchParams.get("code"), redirect_uri: callback,
+      client_id: clientId, code_verifier: verifier, resource: url } });
+    assert.equal(token.status(), 200, await token.text());
+    const auth = { Authorization: `Bearer ${(await token.json()).access_token}`, Accept: "application/json, text/event-stream" };
+    const init = await api.post(url, { headers: auth, data: { jsonrpc: "2.0", id: 2, method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "journey", version: "1" } } } });
+    assert.equal(init.status(), 200, await init.text());
+    const session = init.headers()["mcp-session-id"];
+    const headers = { ...auth, ...(session ? { "mcp-session-id": session } : {}) };
+    await api.post(url, { headers, data: { jsonrpc: "2.0", method: "notifications/initialized" } });
+    const tools = await api.post(url, { headers, data: { jsonrpc: "2.0", id: 3, method: "tools/list" } });
+    assert.equal(tools.status(), 200);
+    assert.match(await tools.text(), /"tools":\[\{/);
+  } finally {
+    listener.close();
+    await api.dispose();
+  }
 
   step("Manage opens the person's connections, where the assistant is listed");
   await page.goto(`${ctx.mcp.base}/settings#/me/assistants`);

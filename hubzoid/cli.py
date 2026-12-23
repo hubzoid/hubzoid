@@ -1027,7 +1027,7 @@ def run(
                       soft_wrap=True)
         if mcp_url:
             console.print(f"  [dim]Connect Claude Code:[/dim] claude mcp add --transport http "
-                          f"{escape(_mcp_client_name(hub))} {escape(mcp_url)}", soft_wrap=True)
+                          f"{escape(_mcp_client_name(hub))} {escape(shlex.quote(mcp_url))}", soft_wrap=True)
         if not appmode.public_url() and not appmode.is_loopback_host(host):
             console.print("  [dim]Set HUBZOID_PUBLIC_URL to the address people open, so download "
                           "links and sign-in redirects use it.[/dim]")

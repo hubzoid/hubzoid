@@ -12,6 +12,7 @@ import { Button, Notice, Spinner, cx } from "../components/ui";
 import { toast } from "../components/toast";
 import { copyText } from "../components/ShareDialog";
 import { displayName } from "../lib/format";
+import { useApp } from "../lib/app-context";
 import { useAgentChoice } from "./MemoryPage";
 
 const A = t.assistants;
@@ -26,6 +27,8 @@ export type McpAddress = {
   url?: string;
   remote?: boolean;
   connections?: string;
+  /** Why there is no address although MCP is on: sign-in is off and the address isn't this computer's. */
+  reason?: "sign_in_off";
 };
 
 type TabKey = "claude-code" | "codex" | "claude" | "other";
@@ -36,18 +39,23 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: "other", label: A.tabs.other },
 ];
 
+/** One shell argument, quoted only when it needs it (``[::1]`` would be a glob in zsh). */
+function shellArg(value: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
 async function copy(text: string) {
   if (await copyText(text)) toast(A.copied);
   else toast(A.copyFailed, "error");
 }
 
 /** A command to paste in a terminal, with its own Copy button. */
-function Command({ text }: { text: string }) {
+function Command({ text, label = A.copyCommand }: { text: string; label?: string }) {
   return (
     <div className="mt-2 flex items-start gap-2 rounded-lg border border-line bg-code px-3 py-2.5" data-testid="assistant-command">
-      <code className="min-w-0 flex-1 select-all font-mono [overflow-wrap:anywhere] text-[12.5px] leading-relaxed text-ink">{text}</code>
+      <code className="min-w-0 flex-1 select-all whitespace-pre-wrap font-mono [overflow-wrap:anywhere] text-[12.5px] leading-relaxed text-ink">{text}</code>
       <Button size="sm" variant="ghost" className="-my-1 flex-none" icon={<Copy size={13} aria-hidden />}
-        aria-label={A.copyCommand} onClick={() => void copy(text)}>
+        aria-label={label} onClick={() => void copy(text)}>
         <span className="max-sm:hidden">{t.copy}</span>
       </Button>
     </div>
@@ -67,24 +75,27 @@ function Step({ n, children }: { n: number; children: ReactNode }) {
   );
 }
 
-function Allow({ remote }: { remote: boolean }) {
+function Allow() {
+  // Sign-in off (this computer): the owner allows it without signing in.
+  const local = useApp().isLocal;
   return (
     <>
-      {remote ? A.allowRemote : A.allowLocal} <strong className="font-semibold">{A.allowConnection}</strong>.
+      {local ? A.allowLocal : A.allowSignIn} <strong className="font-semibold">{A.allowConnection}</strong>.
     </>
   );
 }
 
 function TabBody({ tab, mcp }: { tab: TabKey; mcp: McpAddress & { url: string } }) {
   const remote = !!mcp.remote;
+  const url = shellArg(mcp.url);
   const hint = (text: ReactNode) => <p className="m-0 mt-4 text-[13px] leading-relaxed text-mute">{text}</p>;
   if (tab === "claude-code")
     return (
       <>
         <Steps>
-          <Step n={1}>{A.addStep}<Command text={`claude mcp add --transport http --scope user ${mcp.name} ${mcp.url}`} /></Step>
-          <Step n={2}>{A.claudeSignIn(mcp.name)}<Command text={`claude mcp login ${mcp.name}`} /></Step>
-          <Step n={3}><Allow remote={remote} /></Step>
+          <Step n={1}>{A.addStep}<Command label={A.copyAdd} text={`claude mcp add --transport http --scope user ${mcp.name} ${url}`} /></Step>
+          <Step n={2}>{A.claudeSignIn(mcp.name)}<Command label={A.copySignIn} text={`claude mcp login ${mcp.name}`} /></Step>
+          <Step n={3}><Allow /></Step>
         </Steps>
         {hint(A.claudeCodeTry(mcp.name))}
       </>
@@ -93,11 +104,11 @@ function TabBody({ tab, mcp }: { tab: TabKey; mcp: McpAddress & { url: string } 
     return (
       <>
         <Steps>
-          <Step n={1}>{A.codexAdd}<Command text={`codex mcp add ${mcp.name} --url ${mcp.url}`} /></Step>
-          <Step n={2}><Allow remote={remote} /></Step>
+          <Step n={1}>{A.codexAdd}<Command label={A.copyAdd} text={`codex mcp add ${mcp.name} --url ${url}`} /></Step>
+          <Step n={2}><Allow /></Step>
         </Steps>
         <p className="m-0 mt-4 text-[13px] leading-relaxed text-mute">{A.codexNoBrowser}</p>
-        <Command text={`codex mcp login ${mcp.name}`} />
+        <Command label={A.copySignIn} text={`codex mcp login ${mcp.name}`} />
         {hint(A.codexShared)}
       </>
     );
@@ -183,7 +194,7 @@ function Connect({ mcp, agentName }: { mcp: McpAddress & { url: string }; agentN
             </button>
           ))}
         </div>
-        <div role="tabpanel" id="assistant-panel" aria-labelledby={`assistant-tab-${tab}`} data-testid="assistant-panel">
+        <div role="tabpanel" tabIndex={0} id="assistant-panel" className="rounded-md" aria-labelledby={`assistant-tab-${tab}`} data-testid="assistant-panel">
           <TabBody tab={tab} mcp={mcp} />
         </div>
       </section>
@@ -204,77 +215,104 @@ function Connect({ mcp, agentName }: { mcp: McpAddress & { url: string }; agentN
   );
 }
 
-function Off({ mcp, agentName }: { mcp: McpAddress; agentName: string }) {
-  if (!mcp.manage)
-    return (
-      <div className="hz-card flex items-start gap-3 p-4 sm:p-5" data-testid="mcp-off">
-        <Info size={18} aria-hidden className="mt-0.5 flex-none text-mute" />
-        <div className="text-[13.5px] leading-relaxed">
-          <div className="font-semibold text-ink">{A.offTitle(agentName)}</div>
-          <div className="mt-1 text-mute">{A.offHelp}</div>
-        </div>
-      </div>
-    );
+function OffCard({ testId, title, children }: { testId: string; title: string; children?: ReactNode }) {
   return (
-    <div className="hz-card flex items-start gap-3 p-4 sm:p-5" data-testid="mcp-off-manage">
+    <div className="hz-card flex items-start gap-3 p-4 sm:p-5" data-testid={testId}>
       <Info size={18} aria-hidden className="mt-0.5 flex-none text-mute" />
-      <div className="min-w-0 flex-1 space-y-2.5 text-[13.5px] leading-relaxed">
-        <div className="font-semibold text-ink">{A.offManageTitle(agentName)}</div>
-        <p className="m-0 text-mute">{A.offManageHelp}</p>
-        <div className="max-w-sm"><Command text="MCP_SERVER=true" /></div>
-        <p className="m-0 text-mute">{A.offManageAfter(agentName)}</p>
-        <a href={GUIDE} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">
-          {A.howToSetUp} <ExternalLink size={12} aria-hidden />
-        </a>
+      <div className="flex min-w-0 flex-1 flex-col items-start gap-2.5 text-[13.5px] leading-relaxed">
+        <div className="font-semibold text-ink">{title}</div>
+        {children}
       </div>
     </div>
   );
 }
 
-export default function AssistantsPage() {
-  const { agent, picker } = useAgentChoice();
-  const hub = agent ? agent.hub || agent.id : "";
-  const [state, setState] = useState<{ hub: string; mcp?: McpAddress; error?: string } | null>(null);
+const guideLink = (
+  <a href={GUIDE} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">
+    {A.howToSetUp} <ExternalLink size={12} aria-hidden />
+  </a>
+);
 
+function Off({ mcp, agentName }: { mcp: McpAddress; agentName: string }) {
+  if (mcp.reason === "sign_in_off")
+    return (
+      <OffCard testId="mcp-sign-in-off" title={A.signInOffTitle}>
+        <p className="m-0 text-mute">{mcp.manage ? A.signInOffManage : A.signInOffHelp}</p>
+        {mcp.manage && guideLink}
+      </OffCard>
+    );
+  if (!mcp.manage)
+    return (
+      <OffCard testId="mcp-off" title={A.offTitle(agentName)}>
+        <p className="m-0 text-mute">{A.offHelp}</p>
+      </OffCard>
+    );
+  return (
+    <OffCard testId="mcp-off-manage" title={A.offManageTitle(agentName)}>
+      <p className="m-0 text-mute">{A.offManageHelp}</p>
+      <div className="w-full max-w-xl"><Command label={A.copyLines} text={"MCP_SERVER=true\nMCP_PUBLIC_URL=https://your-domain.example/mcp"} /></div>
+      <p className="m-0 text-mute">{A.offManageAddress}</p>
+      <p className="m-0 text-mute">{A.offManageAfter(agentName)}</p>
+      {guideLink}
+    </OffCard>
+  );
+}
+
+/** One agent's address, loaded for it alone: keyed by the agent, so switching
+ *  never shows another answer, even an older one for the same agent. */
+function AgentAddress({ hub, agentName }: { hub: string; agentName: string }) {
+  const [state, setState] = useState<{ mcp?: McpAddress; error?: "gone" | "failed" } | null>(null);
   useEffect(() => {
-    if (!hub) return;
     const ctl = new AbortController();
     get<McpAddress>(`/api/hubs/${enc(hub)}/mcp`, { signal: ctl.signal })
-      .then((mcp) => setState({ hub, mcp }))
+      .then((mcp) => !ctl.signal.aborted && setState({ mcp }))
       .catch((e) => {
         if (ctl.signal.aborted) return;
-        setState({ hub, error: e instanceof ApiError && e.status === 404 ? A.offHelp : A.loadFailed });
+        setState({ error: e instanceof ApiError && e.status === 404 ? "gone" : "failed" });
       });
     return () => ctl.abort();
   }, [hub]);
-
-  if (!agent) return <p className="text-[13px] text-mute">{A.noAgents}</p>;
-  const name = displayName(agent.name);
-  const mine = state?.hub === hub ? state : null; // another agent's address never stays on screen
-  const mcp = mine?.mcp;
+  const mcp = state?.mcp;
   return (
-    <div className="max-w-[760px] space-y-5" data-testid="assistants-page">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        {picker}
-        {mcp && (
-          <span className={cx("inline-flex items-center gap-1.5 text-[13px]", mcp.enabled ? "text-success" : "text-mute")}
-            data-testid="mcp-status">
-            <span aria-hidden className={cx("h-[7px] w-[7px] rounded-full", mcp.enabled ? "bg-success" : "bg-mute")} />
-            {mcp.enabled ? A.ready : A.notOn}
-          </span>
-        )}
+    <>
+      {mcp && (
+        <span className={cx("inline-flex items-center gap-1.5 text-[13px]", mcp.enabled ? "text-success" : "text-mute")}
+          data-testid="mcp-status">
+          <span aria-hidden className={cx("h-[7px] w-[7px] rounded-full", mcp.enabled ? "bg-success" : "bg-mute")} />
+          {mcp.enabled ? A.ready : A.notOn}
+        </span>
+      )}
+      <div className="w-full">
+        {!state ? (
+          <Spinner size={16} />
+        ) : state.error === "gone" ? (
+          <Notice tone="info">{A.gone}</Notice>
+        ) : state.error ? (
+          <Notice tone="error">{A.loadFailed}</Notice>
+        ) : mcp && mcp.enabled && mcp.url ? (
+          <Connect mcp={{ ...mcp, url: mcp.url }} agentName={agentName} />
+        ) : mcp ? (
+          <Off mcp={mcp} agentName={agentName} />
+        ) : null}
       </div>
-      {!mine ? (
-        <Spinner size={16} />
-      ) : mine.error ? (
-        <Notice tone={mine.error === A.loadFailed ? "error" : "info"}>
-          {mine.error === A.loadFailed ? mine.error : <><strong className="font-semibold">{A.offTitle(name)}</strong>{" "}{A.offHelp}</>}
-        </Notice>
-      ) : mcp && mcp.enabled && mcp.url ? (
-        <Connect mcp={{ ...mcp, url: mcp.url }} agentName={name} />
-      ) : mcp ? (
-        <Off mcp={mcp} agentName={name} />
-      ) : null}
+    </>
+  );
+}
+
+export default function AssistantsPage() {
+  const app = useApp();
+  const { agent, picker } = useAgentChoice();
+  if (!agent) {
+    if (app.agents.status === "loading") return <Spinner size={16} />;
+    if (app.agents.status === "error")
+      return <Notice tone="error" action={<Button size="sm" onClick={app.agents.reload}>{t.retry}</Button>}>{A.agentsFailed}</Notice>;
+    return <p className="m-0 text-[13px] text-mute">{A.noAgents}</p>;
+  }
+  const hub = agent.hub || agent.id;
+  return (
+    <div className="flex max-w-[760px] flex-wrap items-center gap-x-3 gap-y-5" data-testid="assistants-page">
+      {picker}
+      <AgentAddress key={hub} hub={hub} agentName={displayName(agent.name)} />
     </div>
   );
 }

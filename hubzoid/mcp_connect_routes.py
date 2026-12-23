@@ -9,8 +9,8 @@ bridge: the one process that knows the hub's real ``MCP_SERVER`` and
 ``hubzoid run`` in its bridge's). It reads the same settings ``server.build_app``
 used to decide whether to serve ``/mcp``, so an address is shown only when the
 endpoint is there. Nothing here changes who may connect: the answer is for
-people MCP sign-in would let in (``mcp_oauth.allowed``), and anyone else gets
-404, as if the route did not exist.
+people MCP sign-in would let in (``mcp_oauth.access_decision``), and anyone
+else gets 404, as if the route did not exist (503 when access can't be read).
 
 Answer::
 
@@ -21,12 +21,15 @@ Answer::
 ``url``, ``remote`` and ``connections`` are present only when ``enabled``;
 ``connections`` is the page where the person sees and revokes what they
 connected. ``name`` is a short server name for the assistant's configuration.
-``remote``: the address is HTTPS on a host other than this computer, so a cloud
-assistant (Claude on the web) can probably reach it.
-``manage``: the caller manages this agent, to word what to do when MCP is off.
+``remote``: the address is HTTPS on a public host, so a cloud assistant (Claude
+on the web) can probably reach it. ``manage``: the caller manages this agent,
+to word what to do when MCP is off. ``reason`` (only when not ``enabled``):
+``sign_in_off`` when MCP is on but sign-in is off and the address is not this
+computer's, so nobody could allow a connection through it.
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -42,7 +45,6 @@ from .mcp_names import server_name
 log = logging.getLogger("hubzoid.mcp")
 
 _NO_STORE = {"Cache-Control": "no-store"}
-_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
 
 def address(settings) -> str:
@@ -59,32 +61,44 @@ def address(settings) -> str:
 
 
 def is_remote(url: str) -> bool:
-    """HTTPS on a host other than this computer: an assistant in the cloud can
-    reach it (one on this computer can reach a loopback address too)."""
+    """HTTPS on a public host, so an assistant in the cloud (Claude on the web)
+    can likely reach it. Not this computer, a ``.localhost`` name or a private,
+    link-local or reserved address. A name can still resolve to a private
+    network, so this is a hint for the words on the page, never a check."""
+    from . import appmode
+
     try:
         parts = urlsplit(url)
+        host = (parts.hostname or "").rstrip(".")
     except ValueError:
         return False
-    return parts.scheme == "https" and bool(parts.hostname) and parts.hostname not in _LOOPBACK
+    if parts.scheme != "https" or not host or appmode.is_loopback_name(host):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return "." in host  # a dotted name; "intranet" alone is not on the internet
+    return ip.is_global
 
 
 def _may_connect(request: Request, hub_dir: Path):
     """The caller, when MCP sign-in would let them in to this hub; else 404.
     Raises 401 when nobody is signed in."""
-    from . import appmode, auth, mcp_oauth
+    from . import auth, mcp_oauth
     from .assertions import hub_key
 
     user = auth.require_user(request, hub_dir)
     if not user.may_use_hub(hub_key(hub_dir)):
         raise error(404, "not_found", "Not found.")
-    if not appmode.auth_enabled(hub_dir) and user.email == auth.LOCAL_OWNER_EMAIL:
-        return user  # sign-in off: the owner on this computer (hub_access.viewer)
+    # The check OAuth consent makes (mcp_oauth_web), the owner on this computer included.
     try:
-        allowed = mcp_oauth.allowed(hub_dir, user.email)
+        decision = mcp_oauth.access_decision(hub_dir, user.email)
     except Exception:  # noqa: BLE001 - fail closed
+        decision = None
         log.exception("mcp: access check unavailable")
-        raise error(503, "access_unavailable", "Access check unavailable. Try again shortly.") from None
-    if not allowed:
+    if decision is None or decision.reason == "store_error":
+        raise error(503, "access_unavailable", "Access check unavailable. Try again shortly.")
+    if not decision.allowed:
         raise error(404, "not_found", "Not found.")
     return user
 
@@ -99,11 +113,17 @@ def _manages(request: Request, hub_dir: Path) -> bool:
 
 
 def describe(request: Request, hub_dir: Path, settings) -> dict:
+    from . import appmode
+
     _may_connect(request, hub_dir)
     url = address(settings)
-    enabled = bool(url)
-    body: dict = {"enabled": enabled, "name": server_name(hub_dir), "manage": _manages(request, hub_dir)}
-    if enabled:
+    body: dict = {"enabled": bool(url), "name": server_name(hub_dir), "manage": _manages(request, hub_dir)}
+    if url and not appmode.auth_enabled(hub_dir) and not appmode.is_loopback_name(urlsplit(url).hostname):
+        # Sign-in off: only the owner on this computer can allow a connection,
+        # and a browser that comes through this address isn't them.
+        body["enabled"] = False
+        body["reason"] = "sign_in_off"
+    if body["enabled"]:
         body["url"] = url
         body["remote"] = is_remote(url)
         body["connections"] = url + "/oauth/connections"  # mcp_oauth_web: see and revoke
