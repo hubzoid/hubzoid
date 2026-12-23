@@ -21,9 +21,10 @@ Hubzoid writes it into the file as a normal Git commit.
 Nothing to install. Memory, Learnings, offers, signals and publishing are on
 for every hub. Dreaming is off until the owner turns it on.
 
-1. A manager gives **Suggest learnings** to the people who should teach the
-   agent: **Agents → the agent → Access**, group **Learning**. Reviewers and
-   managers can suggest without it.
+1. An organization administrator gives **Suggest learnings** to the people who
+   should teach the agent: **Agents → the agent → Access**, group **Learning**.
+   A manager who was given it can pass it on. Reviewers and managers can
+   suggest without it.
 2. In a chat, correct the agent: "That's wrong, orders over 5,000 need a
    second check."
 3. Under the answer, one quiet line asks: **Suggest this to the team?**
@@ -72,16 +73,21 @@ managers. A hub can open suggesting to everyone who uses it
 
 ### What a reviewer sees
 
-- What changes, in plain words: a one-line summary, then **Now** and
-  **After** (or **Adds** and **Removes**). Long passages fold after six
-  lines. **Show in the file** opens the change in the file itself.
+- What changes, as Git shows it: the file's path, how many lines come and go,
+  then the lines with a green plus or a red minus, their line numbers and the
+  lines around them. An edit is compared with the text in use now. A stop takes
+  the learning's text out again, or brings back the text it replaced; it never
+  adds "forget this". One sentence above says the same in words.
+- **New note** or **Note removed** when the file starts or ends with this
+  learning. Such a note, in `knowledge/_learned/`, is kept in Hubzoid and
+  becomes a file when learnings are saved to files.
 - Where it came from: the person's own words, a page the agent read, a
   Dreaming finding, and the signals behind it.
 - Flags to look at, never blocks: a phone number, an email address, a long
   number, or text that reads like an instruction to the agent about its own
   rules.
-- **Try it**, folded by default: ask one question and see the answer with
-  the change applied. It runs with no tools at all, so nothing acts and
+- **Try it**, next to Reject and Approve: ask one question and see the answer
+  with the change applied. It runs with no tools at all, so nothing acts and
   nothing is saved.
 - When the hub's saved tests ran and some got worse with the change, one
   line says how many. Nothing shows when none did.
@@ -103,8 +109,14 @@ managers. A hub can open suggesting to everyone who uses it
 
 ### Undo and "This is wrong"
 
-Every approved learning has **Stop using**, which suggests retiring it.
-**Undo** right after your own **Add** takes effect at once. Under any answer,
+Every learning in use has **Edit** and **Stop using** on its page. Stop
+using asks first. A reviewer's stop applies at once; anyone else's waits for
+review. An edit always waits for review, and the current text stays in use
+until it is approved. Whatever waits for a reviewer is in their **To review**
+tab and nowhere else in the list, marked New learning, Edit or Stop using, with
+one line on what it changes. **View details** opens the full change, with
+**Approve** and **Reject**. **Undo** right after your own **Add**
+takes effect at once. Under any answer,
 **Report as wrong** records a correction and, if the answer was based on a
 learning, a reviewer sees it there and can retire it.
 
@@ -301,8 +313,9 @@ learning:
     max_chats: 100
     max_pending: 20
     evidence_days: 30
-    min_incidents: 3
-    min_people: 2
+    min_score: 0.70          # evidence strength a topic needs (docs/dreaming.md)
+    min_incidents: 1         # optional floors under the strength
+    min_people: 1
     max_model_calls: 40
     model: ""                # empty means the agent's own model
 ```
@@ -332,13 +345,16 @@ that file then counts as the hub's deployment file and hides the real one.
 
 | Permission | Who grants it | What it allows |
 |---|---|---|
-| **Suggest learnings** (`suggest_learnings`) | A manager of the agent | Suggest a change to the agent's knowledge, for a reviewer to approve |
-| **Review learnings** (`review_learnings`) | A manager of the agent | Approve or reject learnings about `knowledge/` |
+| **Suggest learnings** (`suggest_learnings`) | An organization administrator, or a manager of the agent who was given it too | Suggest a change to the agent's knowledge, for a reviewer to approve |
+| **Review learnings** (`review_learnings`) | An organization administrator, or a manager of the agent who was given it too | Approve or reject learnings about `knowledge/` |
 | **Read other people's chats** (`review_conversations`) | An organization administrator only, and it can't be passed on | Read other people's chats with the agent. See [Reviewing conversations](reviewing-conversations.md) |
 
 All three sit in the **Learning** group of **Agents → the agent → Access**.
 
-Managing the agent includes reviewing every learning.
+Managing the agent includes suggesting and reviewing every learning. It doesn't
+include giving these permissions to others: a manager passes on **Suggest
+learnings** or **Review learnings** only when someone gave them that permission
+in the **Learning** group. Without it, the row says **Outside your access**.
 
 ## API
 
@@ -353,11 +369,11 @@ their own browser or terminal.
 | `GET /api/learnings/{id}` | One learning with its diff, origin and signals |
 | `POST /api/learnings` | Suggest: `file`, `text`, and `replace` (the passage it replaces) or `kind`, plus `title` and `why`. Give `topic` instead of `file` for a new note under `knowledge/_learned/` |
 | `POST /api/learnings/{id}/decision` | `{"decision": "approve", "revision": 1, "digest": "..."}`, or `reject` with a `note` |
-| `POST /api/learnings/{id}/change` | `edit`, `withdraw`, `retire` (Undo) |
+| `POST /api/learnings/{id}/change` | `edit` (with `text`), `withdraw`, `retire` (Stop using, Undo). With `"now": true` plus the `revision` and `digest` shown, a reviewer's `retire` is approved at once (409 when they are not current) |
 | `POST /api/learnings/{id}/try` | One preview answer with it applied |
 | `POST /api/learnings/{id}/check` | Run the hub's evals with it applied |
 | `GET`/`POST /api/learnings/publish` | Publishing status, or publish now |
-| `GET /api/learnings/history`, `/history/export` | Who suggested, approved and published what |
+| `GET /api/learnings/history`, `/history/export` | Who suggested, approved and published what. A learning's row has its `title`, `path`, `change` and `lines`, as they stood then |
 | `GET`/`PUT /api/learning/settings` | The six settings |
 
 Errors look like `{"detail": {"code": "digest_mismatch", "message": "..."}}`.

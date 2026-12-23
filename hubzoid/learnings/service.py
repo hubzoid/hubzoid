@@ -25,6 +25,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 import sqlalchemy as sa
@@ -122,6 +124,53 @@ def list_(hub_dir: Path, *, status: str | None = None, source: str | None = None
         return [_row(r) for r in c.execute(q).all()]
 
 
+def with_targets(hub_dir: Path, items: list[dict]) -> dict[int, dict]:
+    """``items`` by id, with every learning an edit or stop among them changes,
+    read even when the list was filtered or cut before it."""
+    rows = {c["id"]: c for c in items}
+    while True:
+        missing = {c["undoes"] for c in rows.values() if c.get("undoes")} - rows.keys()
+        if not missing:
+            return rows
+        with ensure(hub_dir).connect() as c:
+            found = [_row(r) for r in c.execute(sa.select(learnings).where(
+                learnings.c.hub_id == hub_id(hub_dir), learnings.c.id.in_(sorted(missing)))).all()]
+        rows.update({r["id"]: r for r in found})
+        for gone in missing - rows.keys():   # never in practice: a learning is not deleted
+            rows[gone] = {"id": gone, "undoes": None, "status": None, "proposed_by": None}
+
+
+def target_of(rows: dict[int, dict], ch: dict) -> dict | None:
+    """The learning an edit or stop finally changes, or None for a learning itself."""
+    cur, seen = ch, {ch["id"]}
+    while cur.get("undoes") and cur["undoes"] in rows and cur["undoes"] not in seen:
+        cur = rows[cur["undoes"]]
+        seen.add(cur["id"])
+    return cur if cur["id"] != ch["id"] else None
+
+
+def visible(hub_dir: Path, email: str, *, status: str | None = None, source: str | None = None) -> list[dict]:
+    """The learnings ``email`` sees, newest first: all of them for a reviewer,
+    else their own and the ones in use. A full list also holds the learning
+    behind each edit or stop in it. Someone else's edit or stop comes only with
+    its learning: an approved edit of a learning that has since stopped is not
+    a learning in use. Each edit and stop carries ``target_status``."""
+    items = list_(hub_dir, status=status, source=source)
+    rows = with_targets(hub_dir, items)
+    if not (status or source):
+        items = sorted((r for r in rows.values() if r["status"]), key=lambda r: -r["id"])
+    if not can_review_any(hub_dir, email):
+        def shown(c: dict) -> bool:
+            return c["proposed_by"] == email or c["status"] == "approved"
+
+        items = [c for c in items if shown(c) and (
+            c["proposed_by"] == email or not c.get("undoes") or shown(target_of(rows, c) or c))]
+    for c in items:
+        target = target_of(rows, c)
+        c["target_status"] = target["status"] if target else None
+    return items
+
+
 def revisions(hub_dir: Path, lid: int) -> list[dict]:
     with ensure(hub_dir).connect() as c:
         rows = c.execute(sa.select(learning_revisions).where(learning_revisions.c.learning_id == int(lid))
@@ -217,15 +266,34 @@ def status_line(hub_dir: Path, ch: dict) -> dict:
     return {"decision": ch["status"], "files": files}
 
 
+def _title_is_old(hub_dir: Path, ch: dict, title: str) -> bool:
+    """True when an edit took a word out of the text that the title still says:
+    "Quotes are valid for 30 days" over a text that now says 45."""
+    def words(text: str | None) -> set[str]:
+        return set(re.findall(r"\w+", str(text or "").lower()))
+
+    first = next(iter(revisions(hub_dir, ch["id"])), None) if ch.get("id") and ch.get("new_text") else None
+    return bool(first and (words(title) & words(first.get("new_text"))) - words(ch["new_text"]))
+
+
 def public(hub_dir: Path, ch: dict, *, viewer: str = "", full: bool = True) -> dict:
     out = {k: ch.get(k) for k in ("id", "path", "kind", "title", "find_text", "new_text", "why", "level", "status",
                                   "revision", "digest", "proposed_by", "proposed_via", "source", "origin",
                                   "conversation_id", "decided_by", "decided_at", "note", "end_date", "undoes",
                                   "joined_into", "dream_run", "created_at", "updated_at")}
     out["flags"] = ch.get("flags") or []
-    # The title keeps its "Retire: " / "Edit: " prefix (approval reads it); a row shows a tag and the rest.
-    out["change"], out["label"] = checks.change_of(ch.get("title") or "")
+    # The title keeps its "Retire: " / "Edit: " prefix (approval reads it); a row shows a tag and the rest,
+    # as a short plain headline (an older title that is the start of its text is made again from the text).
+    out["change"], rest = checks.change_of(ch.get("title") or "")
+    out["label"] = checks.display_title(rest, ch.get("new_text") or ch.get("find_text"))
+    if out["change"] is None and int(ch.get("revision") or 1) > 1 and _title_is_old(hub_dir, ch, rest):
+        out["label"] = checks.title_from(ch.get("new_text")) or out["label"]
     out.update(status_line(hub_dir, ch))
+    # An edit or stop also says how the learning it changes stands now.
+    if ch.get("undoes") and "target_status" not in ch:
+        target = target_of(with_targets(hub_dir, [ch]), ch)
+        ch = {**ch, "target_status": target["status"] if target else None}
+    out["target_status"] = ch.get("target_status")
     if viewer:
         # Pending: approve or reject. Approved: stop using it. The level rule is the same.
         out["can_review"] = ch["status"] in ("pending", "approved") and can_review(hub_dir, viewer, ch["level"])
@@ -237,23 +305,159 @@ def public(hub_dir: Path, ch: dict, *, viewer: str = "", full: bool = True) -> d
         result = eval_check.latest(hub_dir, ch["id"]) if ch.get("id") else None
         out["eval_checks"] = eval_check.line(result, ch.get("revision"))
         out["eval_check"] = result
-        out["diff"] = preview_diff(hub_dir, ch)
+        e = effect(hub_dir, ch)
+        out["diff"] = preview_diff(hub_dir, ch, e)
+        out["changes"] = changes(hub_dir, ch, e)
     return out
 
 
-def preview_diff(hub_dir: Path, ch: dict) -> str:
+@dataclass(frozen=True)
+class Effect:
+    """A file's text as the agent reads it without and with a learning."""
+    path: str
+    before: str
+    after: str
+    fits: bool          # False: the file has changed, so the learning no longer applies
+    on_disk: bool       # False: the note exists only as learnings
+    first_line: int     # the file's line number of the text's first line
+
+
+def effect(hub_dir: Path, ch: dict) -> Effect:
+    """What a learning does to its file, as the agent reads it.
+
+    A new learning is the file without it and with it. A change to another
+    learning is worked out on that learning, the way an approval applies it
+    (`_apply_to_target`): an edit replaces its text, and a stop takes it out
+    again, so an earlier text comes back. Nothing is added by a stop."""
+    rel = ch["path"]
+    raw = _raw(hub_dir, rel)
+    front, body = view.split_frontmatter(raw) if raw is not None else ("", "")
+    lead = len(body) - len(body.lstrip("\n"))
+
+    def item(c: dict, **kw) -> view.Item:
+        return view.Item(kw.get("id", c["id"]), rel, c["kind"], c.get("find_text"), c.get("new_text"), c["revision"])
+
+    target = get(hub_dir, ch["undoes"]) if ch.get("undoes") else None
+    in_use = {i.id: i for i in view.approved_for(hub_dir, rel)}
+    rest = [i for i in in_use.values() if i.id != ch["id"] and (target is None or i.id != target["id"])]
+    key = ch["id"]
+    if target is None:
+        old, new = [], [item(ch)]
+    else:
+        pending = ch["status"] == "pending"
+        old = [in_use.get(target["id"]) or item(target)] if not pending or target["status"] == "approved" else []
+        if checks.change_of(ch.get("title") or "")[0] == "retire":
+            # Its text is in the file: the stop is the opposite change. Else leaving it out is the whole stop.
+            undo = in_files(hub_dir, target) if pending else not ch.get("joined_into")
+            new = [item(ch)] if undo else []
+        else:
+            key = target["id"]
+            new = [item(ch, id=key)] if old else []
+            if ch["status"] == "approved":     # folded into the learning: its revision before this edit
+                was = [r for r in revisions(hub_dir, key) if (r.get("at") or 0) < (ch.get("decided_at") or 0)]
+                if was:
+                    kind = "add" if not was[-1]["find_text"] else "correct" if was[-1]["new_text"] else "remove"
+                    old = [item({**target, **was[-1], "id": key, "kind": kind})]
+    before, _ = view.apply(body, [*rest, *old])
+    after, states = view.apply(body, [*rest, *new])
+    return Effect(rel, before, after, fits=(not new and bool(old)) or states.get(key, view.NEEDS_REVIEW) != view.NEEDS_REVIEW,
+                  on_disk=raw is not None, first_line=front.count("\n") + lead + 1)
+
+
+def preview_diff(hub_dir: Path, ch: dict, e: Effect | None = None) -> str:
     """A unified diff of the file before and after this learning, as the agent sees it."""
     import difflib
 
-    rel = ch["path"]
-    raw = _raw(hub_dir, rel)
-    before_body = view.split_frontmatter(raw)[1] if raw is not None else ""
-    others = [i for i in view.approved_for(hub_dir, rel) if i.id != ch["id"]]
-    base, _ = view.apply(before_body, others)
-    item = view.Item(ch["id"], rel, ch["kind"], ch.get("find_text"), ch.get("new_text"), ch["revision"])
-    after, _ = view.apply(base, [item])
-    return "".join(difflib.unified_diff(base.splitlines(keepends=True), after.splitlines(keepends=True),
-                                        fromfile=f"a/{rel}", tofile=f"b/{rel}"))
+    e = e or effect(hub_dir, ch)
+    return "".join(difflib.unified_diff(e.before.splitlines(keepends=True), e.after.splitlines(keepends=True),
+                                        fromfile=f"a/{e.path}", tofile=f"b/{e.path}"))
+
+
+def changes(hub_dir: Path, ch: dict, e: Effect | None = None) -> dict:
+    """The same difference as rows to show: ``sign`` is "+", "-", " " (a line
+    around the change) or "@" (lines left out), with the file's line number.
+    A blank line at the edge of a change is spacing: it is left out, or shown as
+    a line around the change where the numbers would seem to skip one."""
+    import difflib
+
+    def lines(sign: str, first: int, texts: list[str], *, before: bool = False, after: bool = False) -> list[dict]:
+        full = [i for i, x in enumerate(texts) if x.strip()]
+        if not full:
+            return []
+        start, end = 0 if before else full[0], len(texts) if after else full[-1] + 1
+        return [{"sign": sign if full[0] <= i <= full[-1] else " ", "line": first + i, "text": texts[i]}
+                for i in range(start, end)]
+
+    e = e or effect(hub_dir, ch)
+    a, b = (t.strip("\n").split("\n") if t.strip() else [] for t in (e.before, e.after))
+    rows: list[dict] = []
+    for group in difflib.SequenceMatcher(None, a, b, autojunk=False).get_grouped_opcodes(3):
+        if rows:
+            rows.append({"sign": "@", "line": None, "text": ""})
+        for tag, a1, a2, b1, b2 in group:
+            if tag == "equal":
+                rows += [{"sign": " ", "line": e.first_line + b1 + i, "text": x} for i, x in enumerate(b[b1:b2])]
+                continue
+            rows += lines("-", e.first_line + a1, a[a1:a2], before=tag == "delete")
+            rows += lines("+", e.first_line + b1, b[b1:b2], before=tag == "insert", after=tag == "insert")
+    n = {s: sum(r["sign"] == s and bool(r["text"].strip()) for r in rows) for s in "+-"}
+    return {"path": e.path, "rows": rows, "fits": e.fits, "on_disk": e.on_disk, "added": n["+"], "removed": n["-"],
+            # A note that exists only as learnings starts with the first one and goes with the last.
+            "file": "same" if e.on_disk or bool(a) == bool(b) else "new" if b else "removed"}
+
+
+def with_lines(hub_dir: Path, rows: list[dict]) -> list[dict]:
+    """The history, with what each event was about: a learning's title and file,
+    and the lines it took out and put in as they stood then (``lines``), so a
+    later edit never rewrites an earlier row. A setting gets its name."""
+    ids = {int(r["target"]) for r in rows if r["kind"] == "learning" and str(r["target"] or "").isdigit()}
+    if ids:
+        with ensure(hub_dir).connect() as c:
+            def load(want) -> dict[int, dict]:
+                q = sa.select(learnings).where(learnings.c.id.in_(want), learnings.c.hub_id == hub_id(hub_dir))
+                return {x.id: _row(x) for x in c.execute(q)}
+
+            chs = load(ids)
+            chs.update(load({ch["undoes"] for ch in chs.values() if ch.get("undoes")} - set(chs)))
+            revs: dict[int, list] = {}
+            for x in c.execute(sa.select(learning_revisions).where(learning_revisions.c.learning_id.in_(chs))
+                               .order_by(learning_revisions.c.revision)):
+                revs.setdefault(x.learning_id, []).append(x)
+    for r in rows:
+        if r["kind"] == "setting" and r["target"] in switches.SWITCHES:
+            r["title"] = switches.SWITCHES[r["target"]][1]
+        ch = chs.get(int(r["target"])) if ids and r["kind"] == "learning" and str(r["target"] or "").isdigit() else None
+        if ch is None:
+            continue
+        change, title = checks.change_of(ch.get("title") or "")
+        target = chs.get(ch["undoes"]) if ch.get("undoes") else None
+        mine = revs.get(ch["id"], [])
+        rev = 1 if r["action"] == "suggested" else (r["detail"] or {}).get("revision") or ch["revision"]
+        now_ = next((x for x in mine if x.revision == rev), None)   # its text at this event, not its latest
+        if target:
+            # An edit or a stop is about the text in use when it was decided (or now, while it waits).
+            was = [x for x in revs.get(target["id"], []) if x.at < (ch.get("decided_at") or float("inf"))]
+            old, back = (was[-1].new_text, was[-1].find_text) if was else (target["new_text"], target["find_text"])
+            new = back if change == "retire" else (now_.new_text if now_ else ch["new_text"])
+        else:
+            old, new = (now_.find_text, now_.new_text) if now_ else (ch["find_text"], ch["new_text"])
+            if r["action"] == "edited":
+                old = next((x.new_text for x in mine if x.revision == rev - 1), old)
+        r.update(title=checks.display_title(title, new or old), path=ch["path"], change=change, lines=_lines(old, new))
+    return rows
+
+
+def _lines(old: str | None, new: str | None) -> list[dict]:
+    """The lines that differ between two texts, the ones taken out first."""
+    import difflib
+
+    a, b = ([x for x in (t or "").split("\n") if x.strip()] for t in (old, new))
+    out: list[dict] = []
+    for tag, a1, a2, b1, b2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag != "equal":
+            out += [{"sign": "-", "line": None, "text": x} for x in a[a1:a2]]
+            out += [{"sign": "+", "line": None, "text": x} for x in b[b1:b2]]
+    return out
 
 
 # -- suggest -----------------------------------------------------------------------------
@@ -406,7 +610,10 @@ def suggest(hub_dir: Path, *, actor: str, via: str, path: str, kind: str, title:
 
 # -- decide ------------------------------------------------------------------------------
 def decide(hub_dir: Path, lid: int, *, actor: str, decision: str, revision=None, digest: str | None = None,
-           note: str | None = None, via: str = "app", credential: str = "", human: bool = True) -> dict:
+           note: str | None = None, via: str = "app", credential: str = "", human: bool = True,
+           target_revision=None) -> dict:
+    """``target_revision``: for a stop or an edit, the revision of the learning
+    it changes that the person had on screen; a newer one is refused."""
     hub_dir = Path(hub_dir)
     actor = (actor or "").strip().lower()
     ch = get(hub_dir, lid)
@@ -464,6 +671,8 @@ def decide(hub_dir: Path, lid: int, *, actor: str, decision: str, revision=None,
         raise _wrap(exc)
     resolve(hub_dir, ch["path"])
     target = get(hub_dir, ch["undoes"]) if ch.get("undoes") else None
+    if target is not None and target_revision is not None and int(target_revision) != target["revision"]:
+        raise LearningError("This changed since you opened it. Read it again.", code="revision_conflict", status=409)
     if target is None and state(hub_dir, ch) == view.NEEDS_REVIEW:
         raise LearningError("The file has changed, so this no longer fits. Reject it or suggest it again.", code="needs_review", status=409)
     with ensure(hub_dir).begin() as c:
@@ -488,10 +697,15 @@ def _apply_to_target(hub_dir: Path, c, ch: dict, target: dict, actor: str, t: fl
                      target_published: bool) -> None:
     """An approved edit becomes a new revision of the learning it edits. An
     approved retire stops the learning and, if its text reached the file, the
-    retire itself (an opposite learning) takes it back out."""
+    retire itself (an opposite learning) takes it back out. ``target`` was read
+    before this transaction, so an edit approved in between refuses it."""
+    def update_target(**values) -> None:
+        if c.execute(learnings.update().where(learnings.c.id == target["id"],
+                                              learnings.c.revision == target["revision"]).values(**values)).rowcount != 1:
+            raise LearningError("This changed since you opened it. Read it again.", code="revision_conflict", status=409)
+
     if ch["title"].startswith("Retire: "):
-        c.execute(learnings.update().where(learnings.c.id == target["id"])
-                  .values(status="retired", updated_at=t, decided_by=actor, decided_at=t))
+        update_target(status="retired", updated_at=t, decided_by=actor, decided_at=t)
         if not target_published:
             # Its text never reached the file: stopping it is the whole change.
             c.execute(learnings.update().where(learnings.c.id == ch["id"]).values(joined_into=target["id"]))
@@ -499,9 +713,8 @@ def _apply_to_target(hub_dir: Path, c, ch: dict, target: dict, actor: str, t: fl
     # Edit: fold into the target as a new revision; the edit row is kept for history.
     rev = target["revision"] + 1
     dg = digest_of(target["path"], ch["kind"], ch["find_text"], ch["new_text"], rev)
-    c.execute(learnings.update().where(learnings.c.id == target["id"])
-              .values(kind=ch["kind"], find_text=ch["find_text"], new_text=ch["new_text"], why=ch["why"] or target["why"],
-                      revision=rev, digest=dg, updated_at=t))
+    update_target(kind=ch["kind"], find_text=ch["find_text"], new_text=ch["new_text"], why=ch["why"] or target["why"],
+                  revision=rev, digest=dg, updated_at=t)
     c.execute(learning_revisions.insert().values(learning_id=target["id"], revision=rev, find_text=ch["find_text"],
                                                  new_text=ch["new_text"], why=ch["why"], by=actor, at=t))
     c.execute(learnings.update().where(learnings.c.id == ch["id"]).values(joined_into=target["id"]))
@@ -750,7 +963,7 @@ def inbox(hub_dir: Path, email: str) -> list[dict]:
     out = []
     for ch in list_(hub_dir, status="pending", limit=500):
         if can_review(hub_dir, email, ch["level"]):
-            out.append({"type": "learning", **public(hub_dir, ch, viewer=email, full=False)})
+            out.append({"type": "learning", **public(hub_dir, ch, viewer=email, full=False), "changes": changes(hub_dir, ch)})
     if is_manager(hub_dir, email):
         from ..hub_changes import service as hc
 

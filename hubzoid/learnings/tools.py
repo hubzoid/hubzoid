@@ -118,7 +118,7 @@ def make(hub_dir) -> list[FunctionTool]:
         try:
             ch = await asyncio.to_thread(
                 service.suggest, hub_dir, actor=actor, via=via, path=path, kind=kind,
-                title=checks.clip(topic or args.get("text") or "Learning"),
+                title=checks.clip(topic) if topic else (checks.title_from(args.get("text")) or "Learning"),
                 find_text=args.get("replace") or args.get("passage"), new_text=args.get("text"),
                 why=args.get("why"), present=bool(c.present), origin=origin,
                 conversation_id=c.conversation_id, message_id=c.message_id, credential=cred,

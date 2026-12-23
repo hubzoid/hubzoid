@@ -4,6 +4,7 @@
   PUT  /api/learning/settings                 {key, on}: the owner only, a person's own session
   GET  /api/learnings?status=&source=         learnings (reviewers see all, others their own and approved)
   GET  /api/learnings/inbox                   what waits for me: learnings and hub changes in one list
+  GET  /api/learnings/people?who=a,b          full names for the people these pages name
   GET  /api/learnings/{id}                    one, with its diff, status lines and revisions
   POST /api/learnings                         suggest {file, kind, title, replace, text, why}
   POST /api/learnings/{id}/decision           {decision, revision, digest, note}: a person, never a key
@@ -26,10 +27,11 @@ from __future__ import annotations
 import logging
 import time
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import PlainTextResponse
 
 from .. import memories
+from ..budgets import BudgetError
 from ..chat.common import db
 from ..chat.engine_routes import read_json
 from ..control.http import error
@@ -40,12 +42,10 @@ logger = logging.getLogger(__name__)
 
 
 def _first_line(text) -> str:
-    """A title when none was given: the text's first line, without Markdown marks."""
-    for line in str(text or "").splitlines():
-        line = line.strip().lstrip("#-*0123456789. ").strip()
-        if line:
-            return clip(line, 80)
-    return ""
+    """A title when none was given: the text's first heading or line, in plain words."""
+    from .checks import title_from
+
+    return title_from(text)
 
 
 def _err(exc):
@@ -126,9 +126,7 @@ def mount(app: FastAPI, ctx) -> None:
     async def list_learnings(request: Request, status: str | None = None, source: str | None = None):
         _user, email = await who(request)
         review = await db(service.can_review_any, hub_dir, email)
-        items = await db(service.list_, hub_dir, status=status or None, source=source or None)
-        if not review:
-            items = [c for c in items if c["proposed_by"] == email or c["status"] == "approved"]
+        items = await db(service.visible, hub_dir, email, status=status or None, source=source or None)
         out = [privacy(email, c, await db(service.public, hub_dir, c, viewer=email, full=False)) for c in items]
         return {"items": out, "can_review": review, "can_suggest": await db(service.can_suggest, hub_dir, email),
                 "on": await db(switches.on, hub_dir, "learnings")}
@@ -138,6 +136,27 @@ def mount(app: FastAPI, ctx) -> None:
         _user, email = await who(request)
         items = await db(service.inbox, hub_dir, email)
         return {"items": items}
+
+    @app.get("/api/learnings/people")
+    async def people(request: Request, who_: str = Query("", alias="who")):
+        """Full names for the people a learning, a run or a read names, so a page
+        says "Ana Smith", not "ana". A reviewer, a manager or someone who reviews
+        chats gets any name asked for; anyone else only their own and those of
+        the people behind the learnings they can see. An unknown name is left out
+        and the page falls back to the address."""
+        _user, email = await who(request)
+        asked = {s.strip().lower() for s in who_.split(",") if "@" in s}
+        asked = set(sorted(asked)[:200])
+        if not asked:
+            return {"names": {}}
+        wide = (await db(service.can_review_any, hub_dir, email)
+                or await db(service._can, hub_dir, email, "review_conversations"))
+        if not wide:
+            seen = {email}
+            for c in await db(service.visible, hub_dir, email):
+                seen.update(str(c.get(k) or "").lower() for k in ("proposed_by", "decided_by"))
+            asked &= seen
+        return {"names": await db(_names, hub_dir, asked)}
 
     @app.get("/api/learnings/publish")
     async def publish_status(request: Request):
@@ -161,6 +180,7 @@ def mount(app: FastAPI, ctx) -> None:
         if not await db(service.can_review_any, hub_dir, email):
             raise error(403, "permission_denied", "Only reviewers and managers can see the history.")
         items = await db(activity.history, hub_dir, kind=kind or None, target=target, before_id=before)
+        items = await db(service.with_lines, hub_dir, items)
         # Agent changes are named, not shown as a bare "approved".
         ids = [r["target"] for r in items if r.get("kind") == "hub_change" and r.get("target")]
         if ids:
@@ -173,7 +193,8 @@ def mount(app: FastAPI, ctx) -> None:
                         r["title"] = named.get(int(r["target"]))
             except Exception:  # noqa: BLE001 - history still shows without titles
                 logger.warning("learnings: could not name agent changes in the history", exc_info=True)
-        return {"items": items}
+        # Only a manager may download it: a reviewer isn't offered a button that refuses.
+        return {"items": items, "can_export": await db(service.is_manager, hub_dir, email)}
 
     @app.get("/api/learnings/history/export")
     async def history_export(request: Request):
@@ -189,7 +210,14 @@ def mount(app: FastAPI, ctx) -> None:
         _user, email = await who(request)
         ch = await db(service.get, hub_dir, lid)
         review = await db(service.can_review_any, hub_dir, email)
-        if ch is None or (not review and ch["proposed_by"] != email and ch["status"] != "approved"):
+        if ch is not None and not review and ch["proposed_by"] != email:
+            # As in the list: someone else's learning only while it is in use, and
+            # their edit or stop only while the learning behind it is.
+            behind = await db(service.get, hub_dir, ch["undoes"]) if ch.get("undoes") else None
+            if ch["status"] != "approved" or (
+                    behind is not None and behind["proposed_by"] != email and behind["status"] != "approved"):
+                ch = None
+        if ch is None:
             raise error(404, "not_found", "There is no such learning.")
         out = privacy(email, ch, await db(service.public, hub_dir, ch, viewer=email))
         out["revisions"] = await db(service.revisions, hub_dir, lid)
@@ -246,6 +274,12 @@ def mount(app: FastAPI, ctx) -> None:
         user, email = await who(request, mutation=True)
         body = await read_json(request)
         before = await db(service.get, hub_dir, lid)
+        if body.get("now") and before is not None and (
+                body.get("revision") is None or not body.get("digest")
+                or str(body.get("revision")) != str(before.get("revision"))
+                or body.get("digest") != before.get("digest")):
+            # Stop now applies at once, so it must name exactly the version that was on screen.
+            raise error(409, "revision_conflict", "This changed since you opened it. Read it again.")
         try:
             ch = await db(service.change, hub_dir, lid, actor=email, action=str(body.get("action") or ""),
                           new_text=body.get("text"), why=body.get("why"), via="app",
@@ -260,8 +294,29 @@ def mount(app: FastAPI, ctx) -> None:
                 ch = await db(service.decide, hub_dir, ch["id"], actor=email, decision="approve",
                               revision=ch["revision"], digest=ch["digest"], via="app", credential=_cred(user),
                               human=True, note="Undone on the chat card.")
+            # Stop using, asked on the Learnings page by a reviewer of this learning
+            # who confirmed it there: it stops now, if it is still the version they
+            # confirmed (else the stop is taken back). Anyone else's stop waits for review.
+            elif (body.get("now") and str(body.get("action")) in ("retire", "reverse") and _human(request, user)
+                    and ch.get("status") == "pending" and ch.get("undoes") == lid
+                    and await db(service.can_review, hub_dir, email, ch["level"])):
+                stop = ch["id"]
+                try:
+                    ch = await db(service.decide, hub_dir, ch["id"], actor=email, decision="approve",
+                                  revision=ch["revision"], digest=ch["digest"], note=body.get("why") or None,
+                                  via="app", credential=_cred(user), human=True, target_revision=body.get("revision"))
+                except service.LearningError:
+                    await db(service.change, hub_dir, stop, actor=email, action="withdraw", via="app",
+                             credential=_cred(user))
+                    raise
         except service.LearningError as exc:
             raise _err(exc)
+        out = await db(service.public, hub_dir, ch, viewer=email)
+        if ch["status"] == "approved" and ch["level"] == "manager":
+            # Approved here (Undo or Stop now): reload like a normal approval does.
+            from ..chat.authoring_routes import _reload_runtime
+
+            out["runtime_reloaded"] = await _reload_runtime(ctx)
         if body.get("undo") and str(body.get("action")) in ("withdraw", "retire", "reverse"):
             # Undo on the chat card right after it was kept: a hint the keep was wrong.
             from ..signals import hooks
@@ -269,7 +324,7 @@ def mount(app: FastAPI, ctx) -> None:
             await db(hooks.event, hub_dir, "undo", account_id=user.id, email=email,
                      conversation_id=ch.get("conversation_id"), message_id=ch.get("message_id"),
                      note=f"learning #{lid} undone")
-        return await db(service.public, hub_dir, ch, viewer=email)
+        return out
 
     @app.post("/api/learnings/{lid}/try")
     async def try_it(lid: int, request: Request):
@@ -282,7 +337,7 @@ def mount(app: FastAPI, ctx) -> None:
 
         try:
             return await db(preview.preview, hub_dir, lid, str(body.get("question") or ""), viewer=email)
-        except service.LearningError as exc:
+        except (service.LearningError, BudgetError) as exc:   # a spending limit is said in its own words
             raise _err(exc)
 
     # -- memory ----------------------------------------------------------------------------
@@ -350,6 +405,29 @@ def mount(app: FastAPI, ctx) -> None:
         user, email = await who(request, mutation=True)
         n = await db(memories.delete_all, hub_dir, user.id, email, via=_origin(request, user))
         return {"deleted": n}
+
+
+def _names(hub_dir, subjects) -> dict[str, str]:
+    """Each person's name as the organization knows it, for those it knows."""
+    from pathlib import Path
+
+    from ..access import store_for
+
+    try:
+        store = store_for(Path(hub_dir))
+    except Exception:  # noqa: BLE001 - the page keeps the addresses
+        logger.warning("learnings: could not read people's names", exc_info=True)
+        return {}
+    out = {}
+    for s in subjects:
+        try:
+            row = store.identity(s)
+        except Exception:  # noqa: BLE001
+            row = None
+        name = str((row or {}).get("display") or "").strip()
+        if name and name.lower() != s:
+            out[s] = name
+    return out
 
 
 def _database(hub_dir) -> str:
