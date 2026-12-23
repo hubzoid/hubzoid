@@ -112,6 +112,14 @@ made again, and an organization can have everyone sign in with Google
 - An edited learning no longer keeps a title that says what the edit took out
   ("Quotes are valid for 30 days" over a text that says 45).
 - The password fields on the set-password page have a visible border.
+- **A deleted person's phone number is free again.** Deleting someone kept
+  their number on the record Hubzoid keeps for history, so giving it to anyone
+  else, such as the same person's other account, said "This number already
+  belongs to someone else." Deleting now clears the number, and a number still
+  held by someone deleted earlier goes to whoever an administrator gives it to.
+  A blocked person, or a sign-up awaiting approval, keeps theirs.
+- After deleting someone in People, the next person opened no longer shows the
+  delete box with the previous email still typed in.
 
 ## [2.2.6]
 
