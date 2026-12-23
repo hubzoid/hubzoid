@@ -1,0 +1,185 @@
+# Dreaming judges evidence instead of counting it
+
+Status: plan v1, for Codex review. Builds on Hubzoid 2.2.7 (PR 226).
+
+## Problem
+
+Dreaming suggests a learning only when one topic reaches **3 incidents from 2
+people in 30 days** (`min_incidents`, `min_people`, `readiness()` in
+`hubzoid/dreaming/service.py`). Running the real `incidents()` and `gate()` on
+worked cases:
+
+| Case | Today |
+|---|---|
+| 5 people, each corrects it once in their own chat | suggests |
+| 5 people correct the same answer in one shared chat | waits (one answer is one incident) |
+| 5 people, 5 chats, the model labels the topic 5 ways | waits (5 topics, each seen once) |
+| 1 person corrects it 10 times on a team hub | waits forever |
+| The agent is plainly wrong in 6 chats, nobody pushes back | nothing recorded |
+
+Causes:
+
+1. Topics match on the first four words of a free label (`_topic()`). The
+   review labels each batch of 10 chats separately, so one problem gets many
+   names. A real run showed 17 topics, each "corrected once, by one person".
+2. Only 4 of 8 finding kinds count, and only when the cited lines include a
+   team member's own words. The review prompt says "only report what a person
+   said or did shows", so implied frustration and plain errors are dropped.
+3. A team member who says "no, it's 5,000" in the chat (without the correction
+   tool) is a finding, but `plan()` treats findings only as hints, so the
+   result is a question even though the fact is in their words.
+4. Long chats are cut at about 6,000 characters from the start, which drops
+   the end, where people give up.
+5. The bar is a fixed count. It has no notion of who said it (a reviewer's
+   correction counts the same as anyone's), how serious it is, or how clear.
+
+## What peers do (read from source)
+
+| | Starts | Judged by | Bar |
+|---|---|---|---|
+| Agno learned knowledge (`agno/learn/stores/learned_knowledge.py`) | each reply, or agent's choice | the model: non-obvious, reusable, actionable, durable; "when in doubt, don't save"; dedupe by search first | one conversation; a stated org rule on first mention |
+| Mastra observational memory | every 30,000 tokens | observer model writes priority-tagged notes; reflector consolidates | none (summarises everything), per person |
+| OpenClaw Dreaming (`memory-core`) | nightly | weighted score of normalised parts: relevance .30, frequency .24, query diversity .15, recency .15 (half-life 14 days), consolidation .10, concept richness .06; `log1p` saturation | score >= 0.75 and 3 recalls from 3 queries |
+| Hermes background review | every 10 tool steps | the model; frustration ("stop doing X", "too verbose") is a first-class signal; any one signal warrants action | one signal; edits skills directly |
+
+Take from them: Hermes's implied-signal reading, Agno's "is this a reusable
+lesson" judgment and dedupe against what is known, Mastra's observer then
+reflector split, OpenClaw's transparent weighted score with saturation and
+recency decay. Keep what is Hubzoid's own: one agent serves a team, so a
+person approves every change and only a team member's words supply a fact.
+
+## Design
+
+### 1. Read (changed)
+
+`chats_to_review()` keeps the head and the tail of a long chat (first 2,000
+and last 4,000 characters of scrubbed text, with a "[... n lines left out
+...]" marker) instead of the first 6,000. Signals first, newest next, as
+today, up to `max_chats`.
+
+### 2. Review each batch (changed prompt and schema)
+
+One tool-free call per 10 chats, as today. The prompt asks the model to find
+problems whether people **said** them, **showed** them, or neither:
+
+* `evidence`: `stated` (a person corrected or complained), `implied`
+  (frustration, rephrasing the same ask, "never mind", giving up, abandoning
+  mid-task), or `observed` (the agent was plainly wrong, contradicted itself
+  or failed, with no reaction).
+* `severity` 1 to 3: 3 a wrong fact, rule or number, or an action that could
+  do harm; 2 the person was blocked or lost time; 1 style or friction.
+* `confidence` 0 to 1.
+* `lesson` 0 to 1: would fixing the agent's files help next time
+  (reusable, actionable), or was it a one-off (Agno's test).
+* kinds widen to add `frustration` and `wrong_style`.
+
+Hubzoid still checks every cited message is in the batch and in one chat,
+stores no names and no quotes, and drops anything else. A finding is an
+incident when it rests on a person (`stated` or `implied` with a team
+member's line) or is `observed` with severity 3. Migration `op_0101` adds
+nullable `evidence`, `severity`, `confidence`, `lesson` columns to
+`hz_dream_findings` (expand only).
+
+### 3. Group by meaning (new, the reflector)
+
+One tool-free call per run (chunks of 150 items) sees every item in the
+window as one line: new and stored findings (`f<id>`: kind, label, summary)
+and signals with a topic or note (`s<id>`), plus the open topic names in
+`hz_dream_topics` and the hub's editable files (`knowledge/**/*.md`,
+`skills/*/SKILL.md`, `AGENTS.md`). It returns issues:
+`{topic, item_ids, file, lesson}`. The topic reuses an open name when it is
+the same problem. Hubzoid validates ids, keeps unassigned items under their
+own label, normalises topics with `_topic()`, persists the canonical topic on
+stored findings so later runs stay consistent, and treats `file` as a hint
+only when it exists. A dry run makes no call and groups by label as today.
+
+### 4. Score (replaces the fixed count)
+
+Per issue, over `evidence_days` (30), with `sat(x, k) = log1p(x) / log1p(k)`
+capped at 1:
+
+| Part | Weight | Value |
+|---|---|---|
+| people | .25 | `sat(distinct people affected, 5)`; each person on a shared answer counts |
+| evidence | .25 | `sat(sum of evidence weight x confidence, 6)`; stated 1.0, implied .6, observed .4, bare thumbs down or regenerate .6 |
+| severity | .20 | highest severity / 3 (signals without a finding: 2) |
+| lesson | .10 | the grouping call's lesson value (1 when absent) |
+| spread | .10 | `sat(distinct chats, 5)` |
+| recency | .10 | `0.5 ** (days since latest / 14)` |
+| authority | bonus .10 | a reviewer of the agent corrected it, or a team member stated a rule ("we always", "our policy") |
+
+Ready when `score >= min_score` (default **0.70**, a setting). Old
+`min_incidents` and `min_people` stay as optional floors (default 1); a hub
+that set them keeps its stricter bar. One-person hubs need no special rule
+(people saturates lower but authority applies to the owner).
+
+Worked (recent, lesson 1, confidence 1 unless said):
+
+| Case | Score | Result |
+|---|---|---|
+| 5 people once each, wrong fact | 0.98 | suggest |
+| 5 people correct one answer in a shared chat, wrong fact | 0.92 | suggest |
+| 2 people, wrong fact | 0.76 | suggest |
+| a reviewer once, wrong fact | 0.72 | suggest |
+| 1 person in 4 chats, blocked | 0.73 | suggest |
+| 3 thumbs down from 2 people, no comment | 0.70 | question |
+| 3 people visibly frustrated (implied, 0.8), no fact | 0.72 | question |
+| plain error in 6 chats, nobody reacted (observed, 0.8) | 0.89 | question |
+| 2 people, blocked | 0.69 | waits |
+| 1 person once, wrong fact | 0.62 | waits |
+| plain error in 1 chat, nobody reacted | 0.57 | waits |
+| 1 person once, style, lesson 0.5 | 0.44 | waits |
+
+`readiness()` returns `score`, `need_score`, `parts` and `reasons` (short
+words, e.g. "3 people", "a reviewer said it", "a wrong fact") next to the
+existing `seen` and `people`, and sets `need_seen`/`need_people` to the
+floors. `gate()` says it in words: "pricing: strength 76, needs 70 (2 people, a
+wrong fact)".
+
+### 5. Suggest or ask (changed)
+
+For a ready issue, as today one waiting suggestion per topic, and
+`max_pending` still pauses:
+
+* Facts come from correction notes **and** the team members' own lines that
+  stated findings cite (read live from the chat at plan time, scrubbed, only
+  if the chat is still live and its owner has not opted out). Model
+  summaries stay hints.
+* Target file: the grouping call's `file` if it exists, else today's rule.
+  Style or workflow issues may target `AGENTS.md` or a skill (approval rules
+  for those files are unchanged).
+* No fact: a question for a reviewer, which now says what went wrong
+  ("people seemed stuck on refunds in 4 chats").
+* The `why` line uses the reasons, not "Seen 3 times by 2 people".
+
+### 6. Page
+
+The topics table keeps Corrections and People and adds a Strength bar
+(score out of 100 with the bar marked). The bar hint becomes "Dreaming
+suggests a learning when the evidence is strong enough: who raised it, how
+clearly, how serious and how often." A run summary from 2.2.7 still renders.
+
+## Unchanged safeguards
+
+Every suggestion waits for a person. Facts only from team members' own
+words; `unknown` or outside text can show a problem, never a fact. Never
+read: Memory, temporary or deleted chats, people who opted out, excluded
+channels, tool arguments, results, attachments. No names or quotes stored.
+`max_model_calls` (40) and `max_pending` (20). Cost: one more call per run.
+
+## Tests
+
+Extend `tests/test_dreaming.py`: the five cases above; grouping merges labels
+and persists them; a stated finding's team line becomes a fact; implied-only
+evidence becomes a question; a hub with `min_people: 2` set keeps that floor;
+dry run makes no call; scores and reasons on `readiness()`; tail of a long
+chat is read.
+
+## Risks
+
+* Grouping can merge two different problems. Mitigation: item ids are
+  checked, the plan step sees the evidence, and a person reviews.
+* More findings means more questions. Mitigation: the threshold, `lesson`,
+  and `max_pending`.
+* Weights are a guess. They are constants in one place, documented, and the
+  run report shows the parts, so they can be tuned from real runs.
