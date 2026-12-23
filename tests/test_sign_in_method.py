@@ -359,7 +359,9 @@ def test_someone_elses_old_link_never_takes_the_account_from_its_owner(org, idp)
                      user_id=user["id"], email="meera@example.com")
     turn_on(org)
     idp.claims = claims("meera@example.com", "meera-g")
-    sign_in(client(org), provider="google")
+    meera = client(org)
+    sign_in(meera, provider="google")
+    assert signed_in(meera) == "ana@example.com"  # the old link still signs in (and is listed to fix)
     now = st.get(user["id"])
     assert now["has_password"] and now["password_enabled"], "Meera's sign-in ended Ana's password"
     assert st.get(user["id"])["auth_epoch"] == user["auth_epoch"], "and Ana's keys"

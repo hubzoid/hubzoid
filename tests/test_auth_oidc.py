@@ -664,8 +664,12 @@ def test_a_wrongly_linked_sign_in_can_be_unlinked_and_its_sessions_end(hub, idp)
     idp.claims = {"sub": "ana-sub", "email": "Ana@Example.com", "email_verified": True}
     assert _link(c) == "/settings?link=linked"  # the right one can (case ignored)
     assert c.get("/api/me/security").json()["linked"][0]["matches"] is True
+    from hubzoid.auth import api_keys
+
+    key = c.post("/api/me/api-keys", json={"name": "k", "preset": "read"}, headers=SAME_SITE).json()["key"]
     r = c.delete("/api/me/identity-links/oidc", headers=SAME_SITE)
     assert r.status_code == 200 and r.json()["credentials_ended"] is False  # her own: keys stay
+    assert api_keys.resolve(hub, key) is not None
     r = c.delete("/api/me/identity-links/oidc", headers=SAME_SITE)
     assert r.status_code == 404 and r.json()["detail"]["code"] == "not_linked"
 
@@ -805,10 +809,20 @@ def test_unlinking_counts_only_ways_in_that_work_now(hub, idp, monkeypatch):
     without an email isn't flagged as someone else's."""
     from tests.test_auth_routes import PASSWORD
 
+    from hubzoid.auth import api_keys
+
     ana, c = _password_session(hub)
     assert _link(c) == "/settings?link=linked"
-    users.store(hub).link_identity(provider="microsoft", issuer="https://login.example/ms",
-                                   subject="ms-1", user_id=ana["id"], email=None)
+    st = users.store(hub)
+    for sub in ("ms-0", "ms-1"):  # no email stored: nothing says it is someone else's
+        st.link_identity(provider="microsoft", issuer="https://login.example/ms", subject=sub,
+                         user_id=ana["id"], email=None)
+        if sub == "ms-0":
+            key = c.post("/api/me/api-keys", json={"name": "k", "preset": "read"},
+                         headers=SAME_SITE).json()["key"]
+            r = c.delete("/api/me/identity-links/microsoft", headers=SAME_SITE)
+            assert r.status_code == 200 and r.json()["credentials_ended"] is False, r.text
+            assert api_keys.resolve(hub, key) is not None, "her key survives"
     me = c.get("/api/me/security").json()
     assert me["password_usable"] is True
     assert {(x["provider"], x["matches"], x["usable"]) for x in me["linked"]} == {

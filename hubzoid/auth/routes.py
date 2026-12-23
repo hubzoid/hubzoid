@@ -67,16 +67,26 @@ def password_login_open(hub_dir: Path) -> bool:
     return password_login_enabled() and not auth_settings.google_sign_in(hub_dir)
 
 
-def can_sign_in_with(provider_id: str) -> bool:
-    """Whether a linked provider can sign in now: one of the built-in providers
-    only while it is configured; any other (a company directory) always."""
-    return provider_id not in oidc.PROVIDER_IDS or oidc.provider(provider_id) is not None
+def ways_in(hub_dir: Path, account) -> "callable":
+    """``usable(provider)``: whether one of this account's linked providers
+    can sign it in now. A built-in provider only while it is set up here, and
+    only Google for an account an administrator made Google only; an id this
+    server doesn't know (nothing signs in through it) never."""
+    try:
+        google_only = oidc.google_only(hub_dir, account)
+    except oidc.SignInRefused:
+        google_only = True  # can't read it: count only what surely works
+
+    def usable(provider_id: str) -> bool:
+        if provider_id not in oidc.PROVIDER_IDS or oidc.provider(provider_id) is None:
+            return False
+        return provider_id == "google" or not google_only
+    return usable
 
 
 def _link_matches(linked_email: str | None, email: str | None) -> bool:
-    """A linked sign-in counts as another email's only when it has one that
-    differs (as ``UserStore.mismatched_links`` lists them)."""
-    return not linked_email or users.normalize_email(linked_email) == users.normalize_email(email)
+    """Not flagged as another email's (``users.link_is_foreign``)."""
+    return not users.link_is_foreign(linked_email, email)
 
 
 def signup_open(hub_dir: Path) -> bool:
@@ -870,7 +880,8 @@ def build_router(hub_dir: Path) -> APIRouter:
         try:
             ended = users.store(hub_dir).unlink_provider(
                 user.id, provider_id, keep_token_hash=sessionlib.digest(token) if token else None,
-                password_usable=password_login_open(hub_dir), usable=can_sign_in_with)
+                password_usable=password_login_open(hub_dir),
+                usable=ways_in(hub_dir, users.get(hub_dir, user.id) or {}))
         except KeyError:
             raise error(404, "not_linked", "That sign-in isn't linked to your account.")
         except users.InvalidAccount as exc:
@@ -903,7 +914,8 @@ def build_router(hub_dir: Path) -> APIRouter:
                 "api_keys": api_keys.list_for(hub_dir, user.id),
                 "linked": [{"provider": i["provider"], "email": i.get("email") or "",
                             "matches": _link_matches(i.get("email"), user.email),
-                            "usable": can_sign_in_with(i["provider"])}
+                            "usable": usable(i["provider"])}
+                           for usable in [ways_in(hub_dir, row)]
                            for i in users.store(hub_dir).identities_for(user.id)],
                 "providers": oidc.public_list(),
             }
@@ -1149,7 +1161,8 @@ def build_router(hub_dir: Path) -> APIRouter:
         return {
             "linked": [{"provider": i["provider"], "email": i.get("email") or "",
                         "matches": _link_matches(i.get("email"), target["email"]),
-                        "usable": can_sign_in_with(i["provider"])}
+                        "usable": usable(i["provider"])}
+                       for usable in [ways_in(hub_dir, target)]
                        for i in users.store(hub_dir).identities_for(target["id"])],
             # A password that signs in here now: none while everyone uses Google.
             "password": bool(target["password_enabled"] and target["has_password"]
@@ -1182,7 +1195,7 @@ def build_router(hub_dir: Path) -> APIRouter:
         try:
             ended = users.store(hub_dir).unlink_provider(
                 target["id"], provider_id, allow_last=last,
-                password_usable=password_login_open(hub_dir), usable=can_sign_in_with)
+                password_usable=password_login_open(hub_dir), usable=ways_in(hub_dir, target))
             after = _sign_ins_of(users.get(hub_dir, target["id"]) or target)
         except KeyError:
             raise error(404, "not_linked", "That sign-in isn't linked to this account.")

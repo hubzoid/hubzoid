@@ -94,6 +94,14 @@ def normalize_email(email: str | None) -> str:
     return (email or "").strip().lower()
 
 
+def link_is_foreign(linked_email: str | None, account_email: str | None) -> bool:
+    """Whether a linked sign-in carries another email than its account's: it
+    may be someone else's (linked before links had to match), or the account
+    was renamed since. Without a stored email nothing says so."""
+    linked = normalize_email(linked_email)
+    return bool(linked) and linked != normalize_email(account_email)
+
+
 def _public(row) -> dict | None:
     if row is None:
         return None
@@ -633,10 +641,12 @@ class UserStore:
         False while password sign-in is off here, and ``usable(provider)`` says
         whether another linked provider can still sign in.
 
-        A sign-in linked under another email belonged to someone else, who was
-        this account whenever they used it, so every API key and MCP grant made
-        meanwhile stops too (``auth_epoch``): nothing tells theirs from the
-        owner's."""
+        A sign-in linked under another email (``link_is_foreign``) may have
+        belonged to someone else, who was this account whenever they used it,
+        so every API key and MCP grant made meanwhile stops too
+        (``auth_epoch``, as Sign out everywhere: work queued under the old
+        counter stops as well): nothing tells theirs from the owner's. A
+        renamed account's own link looks the same and is treated the same."""
         with self.engine.begin() as conn:
             lock_account(conn, user_id)
             row = conn.execute(sa.select(users.c.password_hash, users.c.password_enabled, users.c.email)
@@ -649,8 +659,7 @@ class UserStore:
             if provider not in mine:
                 raise KeyError(provider)
             others = [p for p in mine if p != provider and (usable is None or usable(p))]
-            foreign = any(p == provider and normalize_email(e) != normalize_email(row[2])
-                          for p, e in links_)
+            foreign = any(p == provider and link_is_foreign(e, row[2]) for p, e in links_)
             if not others and not (row[0] and row[1] and password_usable) and not allow_last:
                 raise InvalidAccount("This is your only way to sign in. Set a password "
                                      "first, or ask an administrator.")
@@ -677,7 +686,7 @@ class UserStore:
                                 .where(identities.c.user_id == users.c.id,
                                        users.c.status != DELETED)).fetchall()
         out = [{"user_id": r[0], "email": r[1], "provider": r[2], "linked_email": r[3]}
-               for r in rows if r[3] and normalize_email(r[3]) != normalize_email(r[1])]
+               for r in rows if link_is_foreign(r[3], r[1])]
         return sorted(out, key=lambda m: (m["email"], m["provider"]))
 
     def identities_for(self, user_id: str) -> list[dict]:

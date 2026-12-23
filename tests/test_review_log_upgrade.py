@@ -14,7 +14,7 @@ from hubzoid.review import service as review
 from tests._alembic import migrate_to
 
 
-@pytest.fixture(params=["sqlite", "postgres"])
+@pytest.fixture(params=["sqlite", pytest.param("postgres", marks=pytest.mark.slow)])
 def store(request, tmp_path, monkeypatch):
     for key in ("DATABASE_URL", "HUBZOID_OPERATIONAL_DB", "HUBZOID_DEPLOYMENT_FILE", "HUBZOID_DATA_DIR"):
         monkeypatch.delenv(key, raising=False)

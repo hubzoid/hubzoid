@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from hubzoid import runtime
 from hubzoid.dreaming import service as dream
 from hubzoid.learnings import service as ls
@@ -12,9 +14,10 @@ from hubzoid.signals import service as signals
 from tests.test_dreaming import PLAN, FakeModel, _corrections, hub  # noqa: F401 - fixture
 
 
-def test_a_later_correction_on_an_answer_corrected_before_counts(hub, monkeypatch):  # noqa: F811
-    fake = FakeModel(plan=PLAN)
-    monkeypatch.setattr(runtime, "complete_once", fake)
+def _approved_then_corrected_again(hub, monkeypatch) -> dict:  # noqa: F811
+    """Ana and Ben's corrections lead to an approved learning; then Cy corrects
+    the first of the same answers (m0) again. Returns the approved learning."""
+    monkeypatch.setattr(runtime, "complete_once", FakeModel(plan=PLAN))
     _corrections(hub, 3, ["ana", "ben"])
     rid = dream.run_now(hub, requested_by="admin@localhost", since_days=30)["id"]
     [p] = dream.get_run(hub, rid)["summary"]["proposed"]
@@ -22,11 +25,22 @@ def test_a_later_correction_on_an_answer_corrected_before_counts(hub, monkeypatc
     ls.decide(hub, ch["id"], actor="admin@localhost", decision="approve", revision=ch["revision"],
               digest=ch["digest"], via="app", human=True)
     time.sleep(0.01)
-    # The same answer as the first correction (m0), corrected again after the approval.
     signals.record(hub, "correction", account_id="u_cy", email="cy@example.org", conversation_id=None,
                    message_id="m0", note="It is 6,000 now", topic="pricing")
+    return ls.get(hub, ch["id"])
+
+
+def test_a_later_correction_on_an_answer_corrected_before_counts(hub, monkeypatch):  # noqa: F811
+    approved = _approved_then_corrected_again(hub, monkeypatch)
     [(_topic, incs)] = dream.incidents(hub, dream.collect_signals(hub, 0), []).items()
-    latest = max(i["at"] for i in incs)
-    assert latest > float(ls.get(hub, ch["id"])["decided_at"] or 0), "the new correction's time was lost"
+    assert max(i["at"] for i in incs) > float(approved["decided_at"] or 0), "the new correction's time was lost"
     [topic] = dream.run_now(hub, requested_by="admin@localhost", since_days=30)["summary"]["topics"]
     assert topic["seen"] == 1 and topic.get("state") is None, topic
+
+
+@pytest.mark.xfail(strict=True, reason="evidence from before the approval joins the incident before the "
+                                       "approval cutoff applies, so Ana's earlier correction still counts")
+def test_only_people_who_corrected_after_the_approval_count(hub, monkeypatch):  # noqa: F811
+    _approved_then_corrected_again(hub, monkeypatch)
+    [topic] = dream.run_now(hub, requested_by="admin@localhost", since_days=30)["summary"]["topics"]
+    assert topic["people"] == 1, topic
