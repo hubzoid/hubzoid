@@ -6,7 +6,7 @@
 // `hubzoid dreaming`.
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Check, CircleStop, Download, FilePen, FileText, FlaskConical, Pencil, Plus, Search, Settings2, Sparkles, X } from "lucide-react";
-import { enc, get, hubUrl, post, put } from "../lib/api";
+import { ApiError, enc, get, hubUrl, post, put } from "../lib/api";
 import { t } from "../i18n/en";
 import { By, ByAgent, DREAMING_ACTOR } from "../components/By";
 import { Button, Notice, cx } from "../components/ui";
@@ -718,6 +718,8 @@ function StopUsing({ url, item, agentName, onCancel, onDone }: { url: string; it
       onDone(null);
     } catch (e) {
       toast(errText(e, L.unknownOutcome), "error");
+      // It changed meanwhile: close this and show it as it stands now.
+      if (e instanceof ApiError && e.status === 409) onDone(null);
     } finally {
       setBusy(false);
     }

@@ -1,0 +1,1 @@
+export{a as copyText}from"./App-BT8fgcVd.js";
