@@ -617,6 +617,38 @@ class UserStore:
             conn.execute(identities.delete().where(
                 identities.c.issuer == issuer, identities.c.subject == subject))
 
+    def unlink_provider(self, user_id: str, provider: str, *,
+                        keep_token_hash: str | None = None) -> int:
+        """Take a provider's sign-in off an account, in one transaction, and
+        end the sessions that signed in with it (except ``keep_token_hash``,
+        the session making the change, which has just confirmed it's the
+        account's owner). Returns how many sessions ended. Raises KeyError
+        when the account has no sign-in from this provider, and
+        InvalidAccount when it is the account's only way in: no password
+        sign-in and no other provider."""
+        with self.engine.begin() as conn:
+            lock_account(conn, user_id)
+            row = conn.execute(sa.select(users.c.password_hash, users.c.password_enabled)
+                               .where(users.c.id == str(user_id))).first()
+            if row is None:
+                raise KeyError(user_id)
+            mine = conn.execute(sa.select(identities.c.provider).where(
+                identities.c.user_id == str(user_id))).scalars().all()
+            if provider not in mine:
+                raise KeyError(provider)
+            others = [p for p in mine if p != provider]
+            if not others and not (row[0] and row[1]):
+                raise InvalidAccount("This is your only way to sign in. Set a password "
+                                     "first, or ask an administrator.")
+            conn.execute(identities.delete().where(identities.c.user_id == str(user_id),
+                                                   identities.c.provider == provider))
+            q = sessions.update().where(sessions.c.user_id == str(user_id),
+                                        sessions.c.method == provider,
+                                        sessions.c.revoked_at.is_(None))
+            if keep_token_hash:
+                q = q.where(sessions.c.token_hash != keep_token_hash)
+            return conn.execute(q.values(revoked_at=time.time())).rowcount
+
     def identities_for(self, user_id: str) -> list[dict]:
         with self.engine.connect() as conn:
             rows = conn.execute(sa.select(identities).where(

@@ -1143,6 +1143,7 @@ journey("account", "Account: display name, password change ends other sessions, 
   assert.equal(me.user.name, "Lee P. Park");
 
   step("A wrong current password is refused in plain words");
+  await first.page.getByRole("button", { name: "Change password" }).click();
   await first.page.getByLabel("Current password").fill("not-my-password");
   await first.page.getByLabel("New password", { exact: true }).fill(dummyPassword("lee-second", 2));
   await first.page.getByLabel("Confirm new password").fill(dummyPassword("lee-second", 2));

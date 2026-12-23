@@ -132,7 +132,7 @@ export function capabilityLabel(
 ) {
   if (catalog?.[permission]) return catalog[permission].label;
   if (permission === USE_HUB) return "Use this agent";
-  if (permission === MANAGE_ACCESS) return "Manage access";
+  if (permission === MANAGE_ACCESS) return "Agent manager";
   return humanize(permission).replace(/^\w/, (c) => c.toUpperCase());
 }
 
@@ -650,6 +650,8 @@ export function describeAccessChange(row: AuditRow, ctx: ActivityContext): Sente
       };
     case "sign_in_linked":
       return { tone: "neutral", tag: "Security", parts: [person(subjectName), text(" added a sign-in"), text(signInMethod(row.permission))] };
+    case "sign_in_unlinked":
+      return { tone: "negative", tag: "Security", parts: [person(subjectName), text(" removed a sign-in"), text(signInMethod(row.permission))] };
     case "directory_saved":
       return { tone: "neutral", tag: "Company sign-in", parts: [actor(who), text(" saved company sign-in "), text(row.permission || "")] };
     case "directory_removed":

@@ -1,1 +1,0 @@
-export{a as copyText}from"./App-Kna5_aEv.js";

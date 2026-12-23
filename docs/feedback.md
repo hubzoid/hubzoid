@@ -30,7 +30,7 @@ Temporary conversations and answers still being written take no rating.
 
 **Settings → Agents → the agent → Feedback** (also `/portal/#/agents/<hub>/feedback`).
 It needs the `chat.feedback.read` permission on that agent, which today
-comes with Manage access.
+comes with Agent manager.
 
 Each row shows the rating, reasons, comment, date, source (web chat, asked in
 chat, Slack, WhatsApp, CLI), who rated it, the answer and a link to its

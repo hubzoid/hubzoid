@@ -94,6 +94,14 @@ keeps working during an upgrade.
 - **People who manage an agent have People in Settings**, and can open the
   profile of anyone who holds access to their agents, with how that person
   signs in.
+- **Manage access is now called Agent manager.** It runs an agent's settings,
+  people, runs and schedules. The `manage_access` id and everyone's access are
+  unchanged.
+- **Buttons look like buttons.** Quiet buttons get a soft fill, and Download
+  the export is a button. Account, Profile shows Sign out near the top, the
+  password fields only after Change password, and your phone number, read-only.
+- **Schedules fit the page.** The last result starts with its state (Updated,
+  Failed) and the rest wraps under it, so nothing is cut off at the right.
 - Sign-in messages say what to do next: a wrong password also points to the
   other sign-in buttons when there are any, and an expired link says to ask the
   person who sent it.
@@ -112,6 +120,10 @@ keeps working during an upgrade.
   from Add user or `POST /portal/api/accounts/{email}/invitation`. The earlier
   link stops working. Organization administrators can use it, and so can the
   manager who invited them.
+- **Unlink a sign-in** under Account, Security
+  ([#228](https://github.com/hubzoid/hubzoid/pull/228)), such as a Google
+  account linked by mistake. It asks for a recent sign-in, ends the sessions
+  that used it, and never takes away the last way into an account.
 
 ### Fixed
 

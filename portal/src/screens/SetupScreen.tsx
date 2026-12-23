@@ -181,7 +181,7 @@ export function AgentSetup({ hub }: { hub: Hub }) {
         </>
       )}
       <Title level={4} style={{ marginTop: 24 }}>Checks</Title>
-      <Button onClick={runChecks} loading={checks.running} style={{ marginBottom: 8 }}>Run checks</Button>
+      <div style={{ marginBottom: 8 }}><Button onClick={runChecks} loading={checks.running}>Run checks</Button></div>
       {checks.error && <Alert type="error" showIcon title={checks.error} style={{ marginBottom: 8 }} />}
       {checks.data && (
         <Table<HubCheck>
