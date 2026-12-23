@@ -194,6 +194,10 @@ database.
   accounts or chats (`--without-database` saves the rest anyway).
   `hubzoid upgrade` reads them the same way, and no longer makes an empty
   SQLite file, even with `--dry-run`, when it can't find the database.
+- Once Dreaming's learning on a topic is approved, only people who correct
+  it afterwards count toward the topic again. A new correction on an answer
+  that was also corrected before the approval used to bring the earlier
+  people and their notes back with it.
 
 ## [2.2.6]
 
