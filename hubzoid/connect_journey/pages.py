@@ -35,18 +35,29 @@ def _css() -> str:
     return face + _CSS
 
 
-_TOKENS_DARK = """--bg:#151516;--canvas:#1b1b1d;--raised:#222224;--sunken:#26262a;--hover:#2a2a2e;
---ink:#fafaf8;--body:#e9e9e6;--mute:#b5b5bc;--line:#3c3c40;--line-soft:#2e2e32;
---accent:#e5572a;--accent-hover:#f26b40;--accent-ink:#0b0b0c;--accent-soft:#2a160f;--accent-text:#f28b66;
---danger:#ffb4b4;--danger-solid:#e0605a;--danger-soft:#3c2023;--success:#a1d8b6;--success-soft:#183328;
---warning:#e6bf72;--warning-soft:#352b19;--info:#adccf0;--info-soft:#1c2d43;--focus:#f28b66"""
+# Page variable -> theme token. --brand is the logo orange, which is not a theme colour.
+_COLOURS = (("bg", "canvas"), ("canvas", "surface"), ("raised", "elevated"), ("sunken", "sunken"),
+            ("hover", "hover"), ("ink", "text"), ("body", "bodyText"), ("mute", "mutedText"),
+            ("line", "border"), ("line-soft", "borderSoft"), ("accent", "action"),
+            ("accent-hover", "actionHover"), ("accent-ink", "actionText"), ("accent-soft", "actionSoft"),
+            ("accent-text", "link"), ("danger", "errorText"), ("danger-solid", "danger"),
+            ("danger-ink", "dangerText"), ("danger-soft", "errorBackground"), ("success", "successText"),
+            ("success-soft", "successBackground"), ("warning", "warningText"),
+            ("warning-soft", "warningBackground"), ("info", "infoText"), ("info-soft", "infoBackground"),
+            ("focus", "focus"))
+
+
+def _tokens(mode: str) -> str:
+    from ..chat import theme
+
+    pal = theme.BUILTIN[mode]
+    return ";".join(f"--{name}:{pal[token]}" for name, token in _COLOURS)
+
+
+_TOKENS_DARK = _tokens("dark")
 
 _CSS = """
-:root{--bg:#fff;--canvas:#fafaf8;--raised:#fff;--sunken:#f4f3ef;--hover:#f1f0ec;--ink:#0b0b0c;
---body:#1f1f22;--mute:#6b6b70;--line:#e7e6e2;--line-soft:#edece8;--accent:#b5471f;--accent-hover:#9a3b18;
---accent-ink:#fff;--accent-soft:#fbede7;--accent-text:#b5471f;--brand:#e5572a;--danger:#a3322a;
---danger-solid:#a3322a;--danger-soft:#fbedea;--success:#276444;--success-soft:#eaf4ed;--warning:#805500;
---warning-soft:#fff5da;--info:#345e91;--info-soft:#eef3fa;--focus:#b5471f;color-scheme:light}
+:root{""" + _tokens("light") + """;--brand:#e5572a;color-scheme:light}
 :root[data-theme="dark"]{""" + _TOKENS_DARK + """;color-scheme:dark}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){""" + _TOKENS_DARK + """;color-scheme:dark}}
 *{box-sizing:border-box}html,body{height:100%}
@@ -105,7 +116,7 @@ text-decoration:none;white-space:nowrap;transition:background-color .12s,border-
 .btn-primary{background:var(--accent);color:var(--accent-ink)}.btn-primary:hover{background:var(--accent-hover)}
 .btn-secondary{background:var(--raised);color:var(--ink);border-color:var(--line)}.btn-secondary:hover{background:var(--hover)}
 .btn-ghost{background:transparent;color:var(--mute)}.btn-ghost:hover{background:var(--hover);color:var(--ink)}
-.btn-danger{background:var(--danger-solid);color:#fff}:root[data-theme="dark"] .btn-danger{color:#0b0b0c}
+.btn-danger{background:var(--danger-solid);color:var(--danger-ink)}
 .btn-sm{min-height:32px;padding:0 12px;font-size:13px;border-radius:7px}
 .badge{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:500;
 line-height:20px;white-space:nowrap;background:var(--sunken);color:var(--mute)}
