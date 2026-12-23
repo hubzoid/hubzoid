@@ -35,7 +35,8 @@ function flush() {
             subs.forEach((f) => f());
           }
         },
-        () => undefined,
+        // A failed lookup may be asked again (next render that needs it), not left as a guess for good.
+        () => part.forEach((k) => asked.delete(`${base}|${k}`)),
       );
     }
   }

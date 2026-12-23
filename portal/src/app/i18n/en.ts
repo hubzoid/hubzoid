@@ -1270,6 +1270,7 @@ export const en = {
       add: (n: number, line: number | null, file: string) => (n === 1 && line ? `Adds line ${line} to ${file}` : `Adds ${n} ${n === 1 ? "line" : "lines"} to ${file}`),
       remove: (n: number, line: number | null, file: string) => (n === 1 && line ? `Removes line ${line} from ${file}` : `Removes ${n} ${n === 1 ? "line" : "lines"} from ${file}`),
       change: (n: number, line: number | null, file: string) => (n === 1 && line ? `Changes line ${line} in ${file}` : `Changes ${n} ${n === 1 ? "line" : "lines"} in ${file}`),
+      mixed: (added: number, removed: number, file: string) => `Adds ${added} and removes ${removed} ${added + removed === 2 ? "line" : "lines"} in ${file}`,
       newFile: (n: number, file: string) => `Adds a new note, ${file}, with ${n} ${n === 1 ? "line" : "lines"}`,
       goneFile: (file: string) => `Removes the note ${file}`,
     },

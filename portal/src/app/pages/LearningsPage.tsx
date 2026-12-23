@@ -365,12 +365,13 @@ function InboxRow({ c, onOpen }: { c: Learning; onOpen: () => void }) {
           <FileText size={13} aria-hidden />
           <span>{what || c.path}</span>
         </p>
-        {(c.why || c.flags.length > 0) && (
+        {c.why && (
           <p className="hz-review-why">
-            {c.why && <><span className="text-mute">{L.why}: </span>{c.why}</>}
-            {c.flags.length > 0 && <span className="text-danger">{c.why ? " · " : ""}{L.flags}</span>}
+            <span className="text-mute">{L.why}: </span>{c.why}
           </p>
         )}
+        {/* Outside the clamped reason, so a long reason never hides it. */}
+        {c.flags.length > 0 && <p className="hz-review-flag text-danger">{L.flags}</p>}
       </div>
       <div className="hz-review-acts">
         <Button variant="primary" onClick={onOpen} aria-label={L.viewDetailsNamed(label)} data-testid="inbox-review">

@@ -391,6 +391,9 @@ export function whatChanges(rows: ChangeRow[] | undefined, path: string | null |
   if (file === "removed") return W.goneFile(name);
   if (file === "new") return W.newFile(added, name);
   const line = lines[0].line ?? null;
-  if (added && removed) return W.change(Math.max(added, removed), line, name);
+  // "Changes" only when the removed and added lines sit together; apart, they are a removal and an addition.
+  const together = lines.every((r, i) => i === 0 || r.line == null || lines[i - 1].line == null || Math.abs((r.line ?? 0) - (lines[i - 1].line ?? 0)) <= 1);
+  if (added && removed && together) return W.change(Math.max(added, removed), line, name);
+  if (added && removed) return W.mixed(added, removed, name);
   return added ? W.add(added, line, name) : W.remove(removed, line, name);
 }

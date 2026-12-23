@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { shortRunId } from "../lib/results";
 import {
   Alert,
@@ -39,6 +39,7 @@ import { useVisibleRefresh } from "../hooks/useVisibleRefresh";
 import { useData } from "../hooks/useData";
 import { useHashQuery } from "../hooks/useRoute";
 import { useNames } from "../app/lib/people";
+import { AppContext } from "../app/lib/app-context";
 import { InfoHelp as Help, LoadState, PageHeader, RunStatusTag, StatusDot, When, PAGED } from "../components/common";
 import { ROW_OPENS } from "../lib/rows";
 import { formatDuration } from "../lib/format";
@@ -400,6 +401,13 @@ function Everyone({ hubs, hub, setHub }: { hubs: Hub[]; hub?: string; setHub: (h
   );
 }
 
+/** The agent's own API address for a hub key, as the app knows it ("" when one agent is served at the root). */
+function useAgentBase(hub: string): string | undefined {
+  // The Console can open outside the chat app; then there is no agent list, and names fall back to addresses.
+  const agent = useContext(AppContext)?.agents.list.find((a) => a.hub === hub || a.id === hub);
+  return agent ? agent.api_base ?? "" : undefined;
+}
+
 function PeopleSchedules({ hub }: { hub: Hub }) {
   const data = useData<{ schedules: PersonalSchedule[] }>("/schedules" + query({ hub: hub.key }));
   useVisibleRefresh(data.reload, data.refreshing || data.loading);
@@ -414,7 +422,7 @@ function PeopleSchedules({ hub }: { hub: Hub }) {
       message.error(e instanceof Error ? e.message : "That did not work.");
     }
   };
-  const nameOf = useNames(`/b/${encodeURIComponent(hub.key)}`, (data.data?.schedules ?? []).map((s) => s.owner));
+  const nameOf = useNames(useAgentBase(hub.key), (data.data?.schedules ?? []).map((s) => s.owner));
   if (!data.data) return <LoadState error={data.error} retry={data.reload} />;
   const rows = data.data.schedules.map((s) => ({ ...s, hub: hub.key }));
   const active = rows.filter(live).length;
@@ -457,7 +465,7 @@ function LiveReports({ hub }: { hub: Hub }) {
       message.error(e instanceof Error ? e.message : "That did not work.");
     }
   };
-  const nameOf = useNames(`/b/${encodeURIComponent(hub.key)}`, (data.data?.reports ?? []).map((r) => r.owner));
+  const nameOf = useNames(useAgentBase(hub.key), (data.data?.reports ?? []).map((r) => r.owner));
   if (!data.data) return data.error ? <LoadState error={data.error} retry={data.reload} /> : null;
   const { reports, company } = data.data;
   if (!reports.length) return null;

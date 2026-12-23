@@ -212,23 +212,26 @@ function go(hash: string) {
 
 /** Whether this person may read chats on any agent, so Conversations shows only for them.
  *  Asked once per session; until it answers the item stays, so it never flickers away for a reviewer. */
-let readsChats: boolean | undefined;
+const readsChats = new Map<string, boolean>();
 function useReadsChats(bases: string[]): boolean | undefined {
-  const [known, setKnown] = useState(readsChats);
-  const key = bases.join(",");
+  // "" is a real address (one agent served at the root), so the list is kept whole.
+  const key = JSON.stringify(bases);
+  const [known, setKnown] = useState<{ key: string; value: boolean } | null>(null);
   useEffect(() => {
-    if (readsChats !== undefined || !key) return;
+    if (readsChats.has(key) || !bases.length) return;
     let live = true;
-    void Promise.all(key.split(",").map((b) => get<{ can_review?: boolean; owner?: boolean }>(hubUrl(b, "/api/review/notice")).catch(() => null))).then((all) => {
+    void Promise.all(bases.map((b) => get<{ can_review?: boolean; owner?: boolean }>(hubUrl(b, "/api/review/notice")).catch(() => null))).then((all) => {
       // A failed check keeps the item: hiding it from a reviewer is worse than showing a note.
-      readsChats = all.some((n) => !n || n.can_review || n.owner);
-      if (live) setKnown(readsChats);
+      const value = all.some((n) => !n || n.can_review || n.owner);
+      readsChats.set(key, value);
+      if (live) setKnown({ key, value });
     });
     return () => {
       live = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `bases`
   }, [key]);
-  return known;
+  return readsChats.get(key) ?? (known?.key === key ? known.value : undefined);
 }
 
 export default function SettingsPage({ section }: { section: string | null }) {
@@ -236,7 +239,7 @@ export default function SettingsPage({ section }: { section: string | null }) {
   const hash = useHash();
   const team = app.isAdmin || !!app.user?.console;
   const editing = useEditing();
-  const chats = useReadsChats(app.isLocal ? [] : app.agents.list.map((a) => a.api_base ?? "").filter(Boolean));
+  const chats = useReadsChats(app.isLocal ? [] : app.agents.list.map((a) => a.api_base ?? ""));
   // My proposals: someone who doesn't manage an agent but may propose shared
   // changes, only while in-app editing (Beta) is on. Managers review on the agent.
   const visible = (i: Item) => (i.key === "proposals" ? editing.editable && !team && !!app.user?.hub_changes
