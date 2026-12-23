@@ -417,6 +417,8 @@ const SIGN_IN_METHODS: Record<string, string> = {
 /** How a sign-in happened, as a phrase ("" for a password). */
 const signInMethod = (method?: string | null) => (method ? SIGN_IN_METHODS[method] ?? "" : "");
 
+const providerName = (p?: string | null) => ({ google: "Google", microsoft: "Microsoft" } as Record<string, string>)[p ?? ""] ?? "single sign-on";
+
 /** `md:<task>` is a markdown schedule task; anything else is a code workflow. */
 function workflowLabel(name?: string | null) {
   if (!name) return "a workflow";
@@ -651,7 +653,12 @@ export function describeAccessChange(row: AuditRow, ctx: ActivityContext): Sente
     case "sign_in_linked":
       return { tone: "neutral", tag: "Security", parts: [person(subjectName), text(" added a sign-in"), text(signInMethod(row.permission))] };
     case "sign_in_unlinked":
-      return { tone: "negative", tag: "Security", parts: [person(subjectName), text(" removed a sign-in"), text(signInMethod(row.permission))] };
+      return {
+        tone: "negative", tag: "Security",
+        parts: row.actor === row.subject
+          ? [person(subjectName), text(` removed their ${providerName(row.permission)} sign-in`)]
+          : [actor(who), text(" removed "), person(subjectName), text(`'s ${providerName(row.permission)} sign-in`)],
+      };
     case "directory_saved":
       return { tone: "neutral", tag: "Company sign-in", parts: [actor(who), text(" saved company sign-in "), text(row.permission || "")] };
     case "directory_removed":

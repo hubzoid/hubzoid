@@ -55,6 +55,7 @@ type MethodInfo = {
   signed_in_with_google: boolean;
   people: number;
   outside_domains: number;
+  mismatched?: { id: string; email: string; provider: string; linked_email: string }[];
 };
 
 /** One way in for everyone. Turning Google on needs an administrator signed in
@@ -105,6 +106,20 @@ function Method({ run }: { run: Run }) {
           </label>
         ))}
       </div>
+      {!!info.mismatched?.length && (
+        <Notice tone="warning" title={M.mismatchedTitle(info.mismatched.length)}>
+          <p className="m-0">{M.mismatched}</p>
+          <ul className="m-0 mt-1.5 list-none space-y-1 p-0" data-testid="mismatched-links">
+            {info.mismatched.map((m) => (
+              <li key={`${m.id}:${m.provider}`}>
+                <a className="underline" href={`/settings#/people/${encodeURIComponent(m.email)}`}>
+                  {M.mismatchedRow(m.email, m.provider === "google" ? "Google" : m.provider === "microsoft" ? "Microsoft" : "single sign-on", m.linked_email)}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      )}
       {!info.google && (
         <p className="m-0 text-mute">
           {M.unavailable}{" "}

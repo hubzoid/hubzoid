@@ -618,14 +618,15 @@ class UserStore:
                 identities.c.issuer == issuer, identities.c.subject == subject))
 
     def unlink_provider(self, user_id: str, provider: str, *,
-                        keep_token_hash: str | None = None) -> int:
+                        keep_token_hash: str | None = None, allow_last: bool = False) -> int:
         """Take a provider's sign-in off an account, in one transaction, and
         end the sessions that signed in with it (except ``keep_token_hash``,
         the session making the change, which has just confirmed it's the
         account's owner). Returns how many sessions ended. Raises KeyError
         when the account has no sign-in from this provider, and
-        InvalidAccount when it is the account's only way in: no password
-        sign-in and no other provider."""
+        InvalidAccount when it is the account's only way in (no password
+        sign-in and no other provider), unless ``allow_last`` (an administrator
+        who was told)."""
         with self.engine.begin() as conn:
             lock_account(conn, user_id)
             row = conn.execute(sa.select(users.c.password_hash, users.c.password_enabled)
@@ -637,7 +638,7 @@ class UserStore:
             if provider not in mine:
                 raise KeyError(provider)
             others = [p for p in mine if p != provider]
-            if not others and not (row[0] and row[1]):
+            if not others and not (row[0] and row[1]) and not allow_last:
                 raise InvalidAccount("This is your only way to sign in. Set a password "
                                      "first, or ask an administrator.")
             conn.execute(identities.delete().where(identities.c.user_id == str(user_id),
@@ -648,6 +649,19 @@ class UserStore:
             if keep_token_hash:
                 q = q.where(sessions.c.token_hash != keep_token_hash)
             return conn.execute(q.values(revoked_at=time.time())).rowcount
+
+    def mismatched_links(self) -> list[dict]:
+        """Sign-ins linked to a live account under another email (made before
+        links had to match, or the provider's email changed since):
+        ``{"user_id", "email", "provider", "linked_email"}``, by account email."""
+        with self.engine.connect() as conn:
+            rows = conn.execute(sa.select(users.c.id, users.c.email, identities.c.provider,
+                                          identities.c.email)
+                                .where(identities.c.user_id == users.c.id,
+                                       users.c.status != DELETED)).fetchall()
+        out = [{"user_id": r[0], "email": r[1], "provider": r[2], "linked_email": r[3]}
+               for r in rows if r[3] and normalize_email(r[3]) != normalize_email(r[1])]
+        return sorted(out, key=lambda m: (m["email"], m["provider"]))
 
     def identities_for(self, user_id: str) -> list[dict]:
         with self.engine.connect() as conn:

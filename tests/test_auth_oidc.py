@@ -699,3 +699,69 @@ def test_only_a_sign_in_with_the_accounts_own_verified_email_links(hub, idp):
     idp.claims = {"sub": "ana-sub", "email": " ANA@example.com", "email_verified": "true"}
     assert _link(c) == "/settings?link=linked"
     assert [i["subject"] for i in st.identities_for(ana["id"])] == ["ana-sub"]
+
+
+def test_an_administrator_sees_and_unlinks_a_link_with_another_email(hub, idp):
+    """Before everyone moves to Google, an administrator finds the links made
+    under another email and takes them off. Their sessions end; nobody is cut
+    off without the administrator saying so."""
+    from tests.test_auth_routes import PASSWORD
+
+    boss = existing(hub, email="boss@example.com", role="admin", password=PASSWORD)
+    admin = client(hub)
+    assert admin.post("/api/auth/login", json={"email": boss["email"], "password": PASSWORD},
+                      headers=SAME_SITE).status_code == 200
+    ana = existing(hub, password=PASSWORD)
+    st = users.store(hub)
+    st.link_identity(provider="oidc", issuer=idp.issuer, subject="meera-sub", user_id=ana["id"],
+                     email="Meera@example.com")
+    idp.claims = {"sub": "meera-sub", "email": "meera@example.com", "email_verified": True}
+    meera = client(hub)
+    assert sign_in(meera).headers["location"] == "/c/abc" and signed_in(meera) == "ana@example.com"
+
+    seen = admin.get(f"/api/people/{ana['id']}/sign-ins").json()
+    assert seen["linked"] == [{"provider": "oidc", "email": "meera@example.com", "matches": False}]
+    assert seen["password"] is True
+    assert admin.get("/api/auth/sign-in-method").json()["mismatched"] == [
+        {"id": ana["id"], "email": "ana@example.com", "provider": "oidc", "linked_email": "meera@example.com"}]
+
+    r = admin.delete(f"/api/people/{ana['id']}/identity-links/oidc", headers=SAME_SITE)
+    assert r.status_code == 200, r.text
+    assert r.json()["sessions_ended"] == 1 and r.json()["linked"] == []
+    assert signed_in(meera) is None
+    assert admin.get("/api/auth/sign-in-method").json()["mismatched"] == []
+    assert admin.delete(f"/api/people/{boss['id']}/identity-links/oidc",
+                        headers=SAME_SITE).json()["detail"]["code"] == "self_change"
+
+    _, someone = _password_session_for(hub, "ben@example.com")
+    assert someone.get(f"/api/people/{ana['id']}/sign-ins").status_code == 403
+    assert someone.delete(f"/api/people/{ana['id']}/identity-links/oidc",
+                          headers=SAME_SITE).status_code == 403
+
+
+def test_an_administrator_unlinks_someones_only_way_in_only_when_told(hub, idp):
+    from tests.test_auth_routes import PASSWORD
+
+    boss = existing(hub, email="boss@example.com", role="admin", password=PASSWORD)
+    admin = client(hub)
+    admin.post("/api/auth/login", json={"email": boss["email"], "password": PASSWORD}, headers=SAME_SITE)
+    ana = existing(hub, password_enabled=False)
+    st = users.store(hub)
+    st.link_identity(provider="oidc", issuer=idp.issuer, subject="x", user_id=ana["id"],
+                     email="meera@example.com")
+    url = f"/api/people/{ana['id']}/identity-links/oidc"
+    r = admin.delete(url, headers=SAME_SITE)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "last_sign_in"
+    assert st.identities_for(ana["id"])
+    r = admin.delete(url, params={"last": "true"}, headers=SAME_SITE)
+    assert r.status_code == 200 and r.json()["linked"] == [] and r.json()["password"] is False
+    assert admin.delete(url, params={"last": "true"}, headers=SAME_SITE).status_code == 404
+
+
+def _password_session_for(hub, email):
+    from tests.test_auth_routes import PASSWORD
+    user = existing(hub, email=email, password=PASSWORD)
+    c = client(hub)
+    assert c.post("/api/auth/login", json={"email": email, "password": PASSWORD},
+                  headers=SAME_SITE).status_code == 200
+    return user, c
