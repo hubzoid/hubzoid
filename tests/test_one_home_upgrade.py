@@ -117,3 +117,35 @@ def test_a_repository_with_its_own_agents_md_uses_the_gateway_manifest(tmp_path,
     assert result.exit_code == 0, result.output
     doc = (root / "hubzoid.yaml").read_text()
     assert "- sales" in doc and "public_url: https://hubs.example.org" in doc and "name: Acme" in doc
+
+
+def test_upgrade_reads_the_database_named_in_the_hubs_env(hub, tmp_path):
+    """A hub whose database is named only in its .env: upgrade must use that
+    one, and never make a new, empty file of its own (not even on a dry run)."""
+    elsewhere = tmp_path / "store" / "op.db"
+    elsewhere.parent.mkdir()
+    eng = create_engine(f"sqlite:///{elsewhere}")
+    _to(eng, "op_0100")
+    (hub / ".env").write_text(f"DATABASE_URL=sqlite:///{elsewhere}\n")
+    dry = CliRunner().invoke(cli.app, ["upgrade", str(hub), "--dry-run"])
+    assert dry.exit_code == 0, dry.output
+    assert not (hub / ".hubzoid" / "hub.db").exists()
+    done = CliRunner().invoke(cli.app, ["upgrade", str(hub)])
+    assert done.exit_code == 0, done.output
+    assert migrations.current(eng, "operational") == "op_0103"
+    assert not (hub / ".hubzoid" / "hub.db").exists()
+
+
+@pytest.mark.parametrize("args", [["--dry-run"], []])
+def test_upgrade_refuses_when_it_finds_no_database(hub, args):
+    result = CliRunner().invoke(cli.app, ["upgrade", str(hub), *args])
+    assert result.exit_code == 2 and "Found no operational database" in " ".join(result.output.split())
+    assert not (hub / ".hubzoid" / "hub.db").exists()
+
+
+@pytest.mark.parametrize("args", [["--dry-run"], []])
+def test_upgrade_refuses_a_database_named_in_the_env_that_isnt_there(hub, tmp_path, args):
+    (hub / ".env").write_text(f"DATABASE_URL=sqlite:///{tmp_path / 'mistyped.db'}\n")
+    result = CliRunner().invoke(cli.app, ["upgrade", str(hub), *args])
+    assert result.exit_code == 2 and "Found no operational database" in " ".join(result.output.split())
+    assert not (tmp_path / "mistyped.db").exists()

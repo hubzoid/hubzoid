@@ -730,7 +730,49 @@ def _new_incident(key: str, topic, at, conversation_id) -> dict:
     return {"key": key, "topic": topic, "accounts": set(), "emails": set(), "kinds": set(), "notes": [],
             "hints": [], "paths": set(), "at": at, "team_words": False, "conversation_id": conversation_id,
             "weights": {}, "severity": 0, "lessons": [], "rule": False, "facts_from": [], "reviewer": False,
-            "evidence": set()}
+            "evidence": set(), "said": []}
+
+
+def _said(inc: dict, at, people: dict, **what) -> None:
+    """One piece of evidence and what it added to the incident, with when, so
+    an approval can later keep only what came after it (``_since``)."""
+    inc["said"].append({"at": float(at or 0), "people": dict(people), **what})
+
+
+def _since(inc: dict, cutoff: float) -> dict | None:
+    """The incident rebuilt from only the evidence shown after ``cutoff``: its
+    people and weights, emails, notes, kinds, files, how strong and severe it
+    is, the model's hints and lessons, and the lines that state the answer.
+    None when nothing came after."""
+    later = [x for x in inc["said"] if x["at"] > cutoff]
+    if not later:
+        return None
+    out = {**_new_incident(inc["key"], inc["topic"], max(x["at"] for x in later), inc["conversation_id"]),
+           **{k: inc[k] for k in ("file_hint",) if k in inc}, "said": later}
+    if "group_lesson" in inc and len(later) == len(inc["said"]):
+        out["group_lesson"] = inc["group_lesson"]  # judged on the same evidence; else the incidents' own
+    for x in later:
+        for who, w in x["people"].items():
+            out["accounts"].add(who)
+            out["weights"][who] = max(out["weights"].get(who, 0.0), w)
+        if x.get("email"):
+            out["emails"].add(x["email"])
+        if x.get("note"):
+            out["notes"].append(x["note"])
+            out["team_words"] = True
+        if x.get("hint"):
+            out["hints"].append(x["hint"])
+        if x.get("lesson") is not None:
+            out["lessons"].append(x["lesson"])
+        if x.get("facts"):
+            out["facts_from"].append(x["facts"])
+        out["kinds"].add(x["kind"])
+        out["paths"].update(x.get("paths") or ())
+        out["evidence"].add(x["evidence"])
+        out["severity"] = max(out["severity"], x["severity"])
+        out["reviewer"] = out["reviewer"] or bool(x.get("reviewer"))
+        out["rule"] = out["rule"] or bool(x.get("rule"))
+    return out
 
 
 def incidents(hub_dir: Path, sigs: list[dict], findings: list[dict],
@@ -767,15 +809,21 @@ def incidents(hub_dir: Path, sigs: list[dict], findings: list[dict],
         inc["kinds"].add(s["kind"])
         inc["paths"].update(s["paths"])
         inc["at"] = max(float(inc["at"] or 0), float(s["at"] or 0))
-        inc["weights"][who] = max(inc["weights"].get(who, 0.0), SIGNAL_EVIDENCE.get(s["kind"], 0.6))
+        weight = SIGNAL_EVIDENCE.get(s["kind"], 0.6)
+        inc["weights"][who] = max(inc["weights"].get(who, 0.0), weight)
         inc["evidence"].add("stated" if s["kind"] == "correction" else "implied")
         # A correction says the agent got something wrong; other signals only that it didn't help.
         inc["severity"] = max(inc["severity"], 3 if s["kind"] == "correction" else 2)
+        note, by_reviewer = None, False
         if s["note"] and s["kind"] == "correction":
-            inc["notes"].append(s["note"])
+            note = s["note"]
+            inc["notes"].append(note)
             inc["team_words"] = True      # a correction note is the person's own words (note_correction checks)
             if s.get("email") and is_reviewer(s["email"]):
-                inc["reviewer"] = True
+                inc["reviewer"] = by_reviewer = True
+        _said(inc, s["at"], {who: weight}, email=s.get("email"), note=note, reviewer=by_reviewer,
+              kind=s["kind"], paths=list(s["paths"]), evidence="stated" if s["kind"] == "correction" else "implied",
+              severity=3 if s["kind"] == "correction" else 2)
     for f in findings:
         if not f["incident"]:
             continue
@@ -805,9 +853,16 @@ def incidents(hub_dir: Path, sigs: list[dict], findings: list[dict],
             inc["lessons"].append(_unit(f["lesson"], 1.0))
         inc["rule"] = inc["rule"] or bool(f.get("rule"))
         inc["reviewer"] = inc["reviewer"] or bool(f.get("reviewer"))
+        facts = None
         if f.get("fact_ids") and f.get("conversation_id"):
             # Their own lines that state the answer; plan() reads them live, never from here.
-            inc["facts_from"].append((f["conversation_id"], list(f["fact_ids"])))
+            facts = (f["conversation_id"], list(f["fact_ids"]))
+            inc["facts_from"].append(facts)
+        # A finding with no time of its own can't be shown to come after an approval.
+        _said(inc, f.get("at") or 0, {who: w for who in (f.get("people") or [f.get("account_hash")])},
+              kind=f"finding:{f['kind']}", hint=f["summary"], evidence=ev, severity=int(f.get("severity") or 2),
+              lesson=_unit(f["lesson"], 1.0) if f.get("lesson") is not None else None,
+              rule=bool(f.get("rule")), reviewer=bool(f.get("reviewer")), facts=facts)
     out: dict[str, list[dict]] = {}
     for inc in by_key.values():
         m = (meta or {}).get(inc["topic"] or "unknown") or {}
@@ -1427,12 +1482,14 @@ def _focused(groups: dict[str, list[dict]], focus: str | None) -> dict[str, list
 def _open_groups(hub_dir: Path, groups: dict[str, list[dict]]) -> tuple[dict[str, list[dict]], list[str]]:
     """The topics still worth watching, and those already learned. Once a
     learning about a topic is approved, only corrections made after that say
-    something is still wrong."""
+    something is still wrong: an answer corrected before and again after
+    counts only the people who corrected it after."""
     out, learned = {}, []
     for topic, incs in groups.items():
         st = topic_state(hub_dir, topic)
         if st["state"] == "approved":
-            incs = [i for i in incs if float(i["at"] or 0) > float(st["updated_at"] or 0)]
+            cutoff = float(st["updated_at"] or 0)
+            incs = [t for t in (_since(i, cutoff) for i in incs) if t is not None]
         if incs:
             out[topic] = incs
         else:
@@ -1625,6 +1682,24 @@ def review_chat(hub_dir: Path, conversation_id: str, *, requested_by: str) -> di
     return out
 
 
+def _line_like(hub_dir: Path, path: str, answer: str) -> str | None:
+    """The file's line that says nearly the same as the answer ("open 9:00 to
+    17:00" for "open 9:00 to 18:00"), so the answer replaces it rather than
+    standing beside it. Only a close match that is there once."""
+    from difflib import SequenceMatcher
+
+    from ..learnings import service as ls, view
+
+    lines = [ln.strip() for ln in view.body(hub_dir, path, ls.file_body(hub_dir, path) or "").splitlines()]
+    best, ratio = None, 0.8
+    for ln in lines:
+        if ln and not ln.startswith("#") and ln != answer and lines.count(ln) == 1:
+            r = SequenceMatcher(None, ln.lower(), answer.lower(), autojunk=False).ratio()
+            if r > ratio:
+                best, ratio = ln, r
+    return best
+
+
 def answer_question(hub_dir: Path, topic: str, text: str, *, actor: str) -> dict:
     """A reviewer answers a Dreaming question: the answer comes back as a card to approve."""
     from ..learnings import service as ls
@@ -1651,8 +1726,11 @@ def answer_question(hub_dir: Path, topic: str, text: str, *, actor: str) -> dict
         # note, in that file or a new one under knowledge/. Asking the same
         # question again would lose what the reviewer just typed.
         slug = re.sub(r"[^a-z0-9]+", "-", topic).strip("-") or "notes"
-        planned = {"path": planned.get("path") or f"knowledge/{slug}.md",
-                   "edit": {"kind": "add", "new_text": clean, "title": f"About {topic}"}}
+        path = planned.get("path")
+        old = _line_like(hub_dir, path, clean) if path else None
+        planned = {"path": path or f"knowledge/{slug}.md",
+                   "edit": {"kind": "correct" if old else "add", "find_text": old, "new_text": clean,
+                            "title": f"About {topic}"}}
     _set_topic(hub_dir, topic, "gathering")
     res = propose(hub_dir, topic, planned, run, incs or [{"accounts": {actor}}])
     return res
@@ -1670,6 +1748,8 @@ def explain(hub_dir: Path, topic: str, *, viewer: str) -> dict:
     sigs = collect_signals(hub_dir, since)
     groups = incidents(hub_dir, sigs, _stored_findings(hub_dir, since, None) if lim.review_chats else [])
     match = {k: v for k, v in groups.items() if t in k or k in t}
+    # As a run counts them: after an approval, only what came since.
+    match = _open_groups(hub_dir, match)[0]
     incs = [i for v in match.values() for i in v]
     ok, line = gate(hub_dir, t, incs) if incs else (False, f"{t}: no incidents in {lim.evidence_days} days")
     st = topic_state(hub_dir, t)
@@ -1679,7 +1759,7 @@ def explain(hub_dir: Path, topic: str, *, viewer: str) -> dict:
         if not i["team_words"] and not i.get("facts_from"):
             left_out.append("An incident with no team member's own words can show a problem, never supply a fact.")
     why_not = None
-    if st["state"] == "approved" and not any(float(i["at"] or 0) > float(st["updated_at"] or 0) for i in incs):
+    if st["state"] == "approved" and not incs:
         why_not = f"Learning #{st['learning_id']} about it is in use. New corrections count afresh."
     elif not ok:
         why_not = "Not enough independent evidence yet. " + line

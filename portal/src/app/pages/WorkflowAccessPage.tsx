@@ -215,7 +215,7 @@ function WorkflowRow({
             ))}
             {[...new Set(earlier.map((g) => g.subject))].map((who) => {
               const mine = earlier.filter((g) => g.subject === who);
-              const sources = [...new Set(mine.map((g) => g.source))].join(", ");
+              const sources = [...new Set(mine.map((g) => sourceLabel(g.source)))].join(", ");
               return (
                 <li key={`earlier:${who}`} className="is-earlier" data-testid="wa-earlier" title={`${W.earlier}: ${sources}`}>
                   <span className="hz-wa-person">{who === "everyone" ? W.everyone : who}</span>
@@ -361,4 +361,15 @@ function FileView({ policy }: { policy: Policy }) {
       )}
     </section>
   );
+}
+
+/** Where an earlier grant comes from, in words: "schedule_reports" reads
+ *  "Schedule reports permission", "wf_daily_sales" "Daily sales permission". */
+function sourceLabel(source: string | undefined): string {
+  if (!source) return "";
+  if (source === "organization administrator") return "Administrator";
+  if (source === "hub access owner") return "Agent manager";
+  if (!/^[a-z0-9_]+$/.test(source)) return source;
+  const words = source.replace(/^wf_/, "").replaceAll("_", " ");
+  return `${words[0].toUpperCase()}${words.slice(1)} permission`;
 }

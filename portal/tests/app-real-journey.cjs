@@ -460,7 +460,7 @@ journey("signin", "Sign-in: wrong password, return to the requested page", async
   step("Signing in returns to the page that asked for it");
   await ctx.signIn(page, ADMIN);
   await page.waitForURL(`${ctx.BASE}/settings#/me/connections`);
-  await page.locator(".hz-connections-intro").waitFor();
+  await page.getByRole("heading", { name: "Connected accounts" }).waitFor();
   await context.close();
 });
 
@@ -1414,7 +1414,7 @@ journey("connections", "Connections: empty state, a connector to a second hub's 
   const page = ada.page;
 
   step("Before any connector exists the page says how to get one");
-  await page.locator(".hz-connections-intro").waitFor();
+  await page.getByRole("heading", { name: "Connected accounts" }).waitFor();
   await page.getByText("Nothing to connect yet. Ask your administrator for an app to connect.").waitFor();
   await ctx.shot(page, "31-connections-empty");
   await ctx.axe(page, "connections");
@@ -1460,7 +1460,7 @@ journey("connections", "Connections: empty state, a connector to a second hub's 
   const page2 = sam.page;
 
   step("Sam connects it through the other hub's sign-in and consent page");
-  await page2.locator(".hz-connections-intro").waitFor();
+  await page2.getByRole("heading", { name: "Connected accounts" }).waitFor();
   const row = page2.getByTestId(/^connection-/).filter({ hasText: "Remote Notes" });
   await row.getByText("Not connected").waitFor();
   await ctx.shot(page2, "34-connections-not-connected");

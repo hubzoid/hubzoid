@@ -468,9 +468,13 @@ def test_cli_backup_without_chat_data_says_so(tmp_path, monkeypatch):
     hub = _hub(tmp_path / "live")
     monkeypatch.chdir(tmp_path)
     r = CliRunner().invoke(cli.app, ["backup", str(hub), "--out", "b.tar.gz", "--wait", "0"])
+    assert r.exit_code == 1 and "Found no operational database" in " ".join(r.output.split())
+    assert not (tmp_path / "b.tar.gz").exists()
+    r = CliRunner().invoke(cli.app, ["backup", str(hub), "--out", "b.tar.gz", "--wait", "0",
+                                     "--without-database"])
     assert r.exit_code == 0, r.output
     out = " ".join(r.output.split())
-    assert "conversations live in the operational database" in out
+    assert "operational database is not in this archive" in out
     assert "also archive the gateway's --data-dir" in out
     assert "holds user accounts" not in out
 
@@ -691,3 +695,108 @@ def _backup_running(hub):
             yield
         finally:
             _file_lock.unlock(fh)
+
+
+def test_backup_finds_postgres_named_only_in_the_hubs_env(tmp_path):
+    """A shell that never loaded the hub's .env must still find its database:
+    the hub runs with that .env, so its backup reads it too."""
+    hub = _hub(tmp_path / "live")
+    url = "postgresql://hz:pw@db.internal:5432/hubzoid"
+    (hub / ".env").write_text(f"BRIDGE_API_KEYS=secret-key\nDATABASE_URL={url}\n")
+    p = bk.plan(hub)
+    assert p.stores == [url] and set(p.postgres[url]) >= {"operational", "hub", "dbos"}
+    assert not (hub / ".hubzoid" / "hub.db").exists()
+
+
+def test_backup_refuses_when_it_finds_no_database(tmp_path):
+    hub = _hub(tmp_path / "live")
+    with pytest.raises(bk.BackupError, match="Found no operational database"):
+        bk.backup(hub, tmp_path / "b.tar.gz", wait=0)
+    assert not (tmp_path / "b.tar.gz").exists()
+
+
+def _two_hub_gateway(tmp_path):
+    """Two hubs behind a gateway as `hubzoid gateway` leaves them: a manifest
+    with each hub's DBOS database, and a pointer in each hub."""
+    from hubzoid import deployment
+
+    sales, support = _hub(tmp_path, "sales"), _hub(tmp_path, "support")
+    (support / ".env").write_text("BRIDGE_API_KEYS=k\nHUBZOID_DBOS_DB=postgresql://hz@db.internal/support_dbos\n")
+    gw = tmp_path / "gateway-data"
+    dbos = {"sales": f"sqlite:///{sales / '.hubzoid' / 'dbos.db'}",
+            "support": "postgresql://hz@db.internal/support_dbos"}
+    deployment.save(gw / "deployment.json",
+                    hubs=[dict(key=h.name, name=h.name, path=str(h), model_id=h.name, slug=h.name,
+                               dbos_url=dbos[h.name]) for h in (sales, support)],
+                    operational_url=f"sqlite:///{gw / 'op.db'}", public_url="https://hubs.example.org",
+                    auth=True, name="Acme")
+    for h in (sales, support):
+        (h / ".hubzoid").mkdir(exist_ok=True)
+        (h / ".hubzoid" / "deployment.json").write_text(json.dumps({"manifest": str(gw / "deployment.json")}))
+    return sales, support, gw
+
+
+def test_backup_of_a_gateway_reads_each_hubs_own_env(tmp_path):
+    """In a gateway each hub's .env names its own DBOS database; one backup
+    covers them all, with the shared store from the manifest."""
+    sales, _support, gw = _two_hub_gateway(tmp_path)
+    p = bk.plan(sales)
+    assert p.stores == [f"sqlite:///{gw / 'op.db'}"]
+    assert "postgresql://hz@db.internal/support_dbos" in p.postgres
+    assert dict(p.dbos)["sales"].startswith("sqlite")
+
+
+def test_a_scheduled_backup_in_the_first_bridge_reads_the_other_hubs_settings_afresh(tmp_path, monkeypatch):
+    """The first hub's bridge takes the gateway's scheduled backups. Its own
+    settings are in its environment; another hub must not inherit them."""
+    from hubzoid import config_secrets
+
+    sales, support, gw = _two_hub_gateway(tmp_path)
+    (sales / ".env").write_text("BRIDGE_API_KEYS=k\nHUBZOID_DBOS_DB=" + f"sqlite:///{sales / '.hubzoid' / 'dbos.db'}\n")
+    (support / ".env").write_text("BRIDGE_API_KEYS=k\n")
+    monkeypatch.setattr(config_secrets, "_base_env", dict(os.environ))
+    monkeypatch.setenv("HUBZOID_DBOS_DB", f"sqlite:///{sales / '.hubzoid' / 'dbos.db'}")  # as the bridge loaded it
+    loaded = config_secrets._Load(values={"hub file": {"HUBZOID_DBOS_DB": os.environ["HUBZOID_DBOS_DB"]}})
+    monkeypatch.setitem(config_secrets._loads, str(sales.resolve()), loaded)
+    p = bk.plan(sales)                    # support must not take sales's HUBZOID_DBOS_DB
+    assert dict(p.dbos)["support"] == "postgresql://hz@db.internal/support_dbos"
+    assert "HUBZOID_DBOS_DB" not in p.envs[support.resolve()]
+
+
+def test_an_empty_setting_in_the_hubs_env_wins_over_the_shell(tmp_path, monkeypatch):
+    """As when the hub runs: `DATABASE_URL=` in its .env means its own SQLite."""
+    hub = _hub(tmp_path / "live")
+    (hub / ".env").write_text("BRIDGE_API_KEYS=k\nDATABASE_URL=\n")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://hz@db.internal/other")
+    assert bk.plan(hub).stores == [f"sqlite:///{(hub / '.hubzoid' / 'hub.db').resolve()}"]
+
+
+def test_a_data_folder_named_in_the_env_holds_the_backup_lock(tmp_path):
+    """The running hub checks for a backup's lock in its data folder: a backup
+    from a shell must take it there too, not in the hub folder."""
+    hub = _hub(tmp_path / "live")
+    data = tmp_path / "data"
+    (hub / ".env").write_text(f"BRIDGE_API_KEYS=k\nHUBZOID_DATA_DIR={data}\n")
+    (data / ".hubzoid").mkdir(parents=True)
+    c = sqlite3.connect(data / ".hubzoid" / "hub.db")
+    c.execute("CREATE TABLE t (x)")
+    c.commit()
+    c.close()
+    bk.backup(hub, tmp_path / "b.tar.gz", wait=0)
+    assert (data / ".hubzoid" / "backup.lock").exists()
+    assert not (hub / ".hubzoid" / "backup.lock").exists()
+
+
+def test_a_sqlite_url_with_options_names_its_file(tmp_path):
+    assert bk._sqlite_path(f"sqlite:///{tmp_path}/op.db?timeout=30") == (tmp_path / "op.db").resolve()
+    assert bk._sqlite_path("sqlite://") is None and bk._sqlite_path("postgresql://h/d") is None
+
+
+def test_a_scheduled_backup_refused_for_a_missing_database_doesnt_make_one(tmp_path, monkeypatch):
+    from hubzoid import backup_schedule
+
+    hub = _hub(tmp_path / "live")
+    monkeypatch.setattr(backup_schedule, "folder", lambda _h, env=None: tmp_path / "scheduled")
+    with pytest.raises(bk.BackupError, match="Found no operational database"):
+        backup_schedule.run_once(hub)
+    assert not (hub / ".hubzoid" / "hub.db").exists()

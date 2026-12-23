@@ -184,6 +184,20 @@ database.
   can remove it there.
 - After deleting someone in People, the next person opened no longer shows the
   delete box with the previous email still typed in.
+- **`hubzoid backup` finds a PostgreSQL database named in the hub's `.env`.**
+  It used to read only the shell's environment, so on a hub whose
+  `DATABASE_URL` was set in its `.env` it saved the files, left out the
+  database and still said the archive was verified. It now reads the hub's
+  `.env` and secrets as the hub does when it runs, in scheduled backups and
+  for every hub of a gateway too. When it still finds no operational
+  database, it stops and says so instead of writing an archive without
+  accounts or chats (`--without-database` saves the rest anyway).
+  `hubzoid upgrade` reads them the same way, and no longer makes an empty
+  SQLite file, even with `--dry-run`, when it can't find the database.
+- Once Dreaming's learning on a topic is approved, only people who correct
+  it afterwards count toward the topic again. A new correction on an answer
+  that was also corrected before the approval used to bring the earlier
+  people and their notes back with it.
 
 ## [2.2.6]
 

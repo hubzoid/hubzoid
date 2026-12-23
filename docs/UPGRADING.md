@@ -31,6 +31,20 @@ The first 2.2.7 start adds database columns and a table (nothing is moved or rem
 restarts refuses to start ("upgraded by a newer Hubzoid"), so finish the
 upgrade on every server. To go back to 2.2.6, restore the backup.
 
+**On PostgreSQL, check that the backup holds the database.** `hubzoid backup`
+on 2.2.6 reads `DATABASE_URL` only from the shell, not from the hub's `.env`,
+so it can write a verified archive without the database. Export the setting
+first, then check that the last line counts it:
+
+```bash
+set -a; . ./my-hub/.env; set +a      # or: export DATABASE_URL=postgresql://...
+hubzoid backup ./my-hub --out pre-2.2.7.tar.gz
+# "Backup written and verified: ... (N files, 0 databases, 1 PostgreSQL)"
+```
+
+Or take a `pg_dump -Fc` of the database yourself. 2.2.7 reads the hub's
+`.env` and refuses an archive with no operational database.
+
 | What changes | What to do |
 |---|---|
 | **The Learnings page has one row per learning**, with To review, Dreaming and History as tabs. "Retire" is now **Stop using**, and a reviewer's stop applies at once after they confirm it. | Nothing. Learnings and titles stay as they are stored. |
@@ -846,7 +860,7 @@ files with the rollback materials. The default backup excludes secrets and `.env
    also `pg_dump` ([BACKUP.md](BACKUP.md)).
    With a gateway, 0.9.x hubs do not point at the gateway until its first start
    on this version, so this backup holds only the named hub's state and no
-   accounts or chats. Run it for each hub, and with the gateway stopped also
+   accounts or chats. Run it for each hub (from 2.2.7 on, with `--without-database`), and with the gateway stopped also
    archive its `--data-dir` yourself, for example
    `tar czf pre-upgrade-gateway.tgz -C /srv gateway-data`.
 5. **Check**:
