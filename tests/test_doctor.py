@@ -142,6 +142,7 @@ def test_schema_backup_and_schedule_checks(hub, tmp_path):
 
 
 def test_unknown_schema_revision_fails(hub):
+    """A newer Hubzoid's schema that it did not say this version can use."""
     from sqlalchemy import text
 
     from hubzoid.access import store_for
@@ -149,8 +150,24 @@ def test_unknown_schema_revision_fails(hub):
     gs = store_for(hub)
     with gs._engine.begin() as c:
         c.execute(text("UPDATE hz_alembic_operational SET version_num='op_9999'"))
+        c.execute(text("DELETE FROM hz_alembic_operational_compat"))
     c = _by_id(doc.run(hub))["db.operational"]
     assert c.status == "fail" and "newer" in c.summary
+
+
+def test_a_newer_schema_this_version_keeps_working_on_is_ok(hub):
+    """Mid rolling upgrade: a newer Hubzoid migrated the database and recorded
+    that this version still works on it."""
+    from sqlalchemy import text
+
+    from hubzoid.access import store_for
+
+    gs = store_for(hub)
+    with gs._engine.begin() as c:
+        c.execute(text("UPDATE hz_alembic_operational SET version_num='op_9999'"))
+        c.execute(text("UPDATE hz_alembic_operational_compat SET database_head='op_9999', oldest_head='op_0102'"))
+    c = _by_id(doc.run(hub))["db.operational"]
+    assert c.status == "ok" and "newer than this Hubzoid" in c.summary
 
 
 def test_json_output_and_exit_code(hub, monkeypatch):
