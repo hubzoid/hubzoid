@@ -126,6 +126,10 @@ keeps working during an upgrade.
   that used it, and never takes away the last way into an account. Linking now
   needs the provider's verified copy of your own email (for Microsoft, the
   `xms_edov` claim); a link made earlier with another email shows a warning.
+  Administrators see each person's linked sign-ins in People, flagged when the
+  email isn't theirs, and can unlink them. Organization, Sign-in lists such
+  links before everyone moves to Google
+  ([#231](https://github.com/hubzoid/hubzoid/pull/231)).
 
 ### Fixed
 
