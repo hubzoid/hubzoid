@@ -556,7 +556,7 @@ function RunList({ hub, workflow }: { hub: Hub; workflow: string }) {
           rowKey="id"
           size="middle"
           dataSource={data.data.runs}
-          scroll={{ x: 640 }}
+          scroll={{ x: 1100 }}
           pagination={{
             current: page,
             pageSize: PAGE,
@@ -596,6 +596,7 @@ function RunList({ hub, workflow }: { hub: Hub; workflow: string }) {
             {
               title: "Started",
               key: "started",
+              width: 130,
               render: (_, r) => (
                 <>
                   <When value={r.started} />
@@ -614,16 +615,21 @@ function RunList({ hub, workflow }: { hub: Hub; workflow: string }) {
             {
               title: "Trigger",
               key: "trigger",
+              width: 150,
               render: (_, r) => r.trigger ? <Tag>{TRIGGERS[r.trigger] ?? r.trigger}</Tag> : <Text type="secondary">—</Text>,
             },
             {
               title: "Started by",
               key: "started_by",
+              width: 170,
+              ellipsis: true,
               render: (_, r) => r.started_by ? <Text className="identity">{r.started_by}</Text> : <Text type="secondary">{r.trigger === "personal_schedule" ? "Schedule" : r.trigger === "webhook" ? "Webhook" : "Schedule"}</Text>,
             },
             {
               title: "Runs as",
               key: "run_as",
+              width: 170,
+              ellipsis: true,
               render: (_, r) =>
                 r.run_as ? <Text className="identity">{r.run_as}</Text> : <Text type="secondary">—</Text>,
             },
