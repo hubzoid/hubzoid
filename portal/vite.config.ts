@@ -53,6 +53,8 @@ export default defineConfig({
   },
   server: {
     host: true,
+    // src/lib/theme.ts imports the SDK's built-in theme from the package.
+    fs: { allow: ['.', '../hubzoid/chat/hubzoid-theme.json'] },
     proxy: Object.fromEntries(
       ['/portal/api', '/api', '/oauth', '/branding', '/artifacts', '/b/'].map((p) => [p, {
         target: bridge,
