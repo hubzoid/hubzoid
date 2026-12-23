@@ -840,6 +840,7 @@ export function AccountDrawer({
                       idPrefix={`new-user-${hub.key}-`}
                       label={`Access to ${hub.name}`}
                       permissions={Object.values(catalog)}
+                      held={chosen}
                       isChecked={(p) =>
                         p.default === "included" ? chosen.includes(USE_HUB) : chosen.includes(p.permission)
                       }

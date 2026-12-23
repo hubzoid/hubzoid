@@ -933,8 +933,12 @@ body .ant-alert .ant-alert-icon { font-size: 16px; align-self: flex-start; margi
 .capabilities .capability-label { font-weight: 400; }
 /* A locked row reads as locked, and what they hold stays visible in dark. */
 .capabilities .ant-checkbox-wrapper-disabled .capability-label { color: color-mix(in srgb, var(--ink) 70%, transparent); }
-.capabilities .ant-checkbox-disabled.ant-checkbox-checked .ant-checkbox-inner { background: color-mix(in srgb, var(--ink) 28%, transparent); }
-.capabilities .ant-checkbox-disabled.ant-checkbox-checked .ant-checkbox-inner::after { border-color: var(--ink); }
+.capabilities .ant-checkbox-disabled.ant-checkbox-checked { background: color-mix(in srgb, var(--ink) 28%, transparent) !important; }
+.capabilities .ant-checkbox-disabled.ant-checkbox-checked::after { border-color: var(--ink) !important; }
+/* An empty box you can tick must be easier to see than a locked one: the
+   theme's border nearly vanishes on a dark drawer. */
+.ant-checkbox:not(.ant-checkbox-checked, .ant-checkbox-disabled, .ant-checkbox-indeterminate) { border-color: color-mix(in srgb, var(--ink) 48%, transparent) !important; }
+.ant-checkbox-wrapper:hover .ant-checkbox:not(.ant-checkbox-checked, .ant-checkbox-disabled, .ant-checkbox-indeterminate) { border-color: var(--accent) !important; }
 .capabilities .capability-state.ant-typography-secondary,
 .capabilities .capability-group-meta.ant-typography-secondary { color: var(--mute); }
 /* Help icons stay quiet until the row is in use. */

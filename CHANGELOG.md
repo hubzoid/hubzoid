@@ -114,6 +114,10 @@ database.
 - **Manage access is now called Agent manager.** It runs an agent's settings,
   people, runs and schedules. The `manage_access` id and everyone's access are
   unchanged.
+- **Add user and Edit access show the same list** of what someone can do: the
+  same groups, order, help and labels, and what isn't set up in the agent is
+  folded away. Boxes you can tick are easy to see in dark, and a locked one
+  says who can change it.
 - **One back arrow.** A learning, a Dreaming run, a chat you read and a shared
   change have the same arrow button beside the title, and Learnings keeps its
   tabs while one is open.
