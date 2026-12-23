@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import {
   Alert,
   App,
@@ -7,7 +7,6 @@ import {
   Drawer,
   Input,
   Space,
-  Tag,
   Tooltip,
   Typography,
 } from "antd";
@@ -19,6 +18,7 @@ import {
   type AccountGranted,
   type Hub,
   type Me,
+  type Permission,
   type SignIn,
   type SignInLink,
   type SignInOptions,
@@ -28,9 +28,10 @@ import {
 } from "../../api";
 import { useCatalogs } from "../../hooks/useCatalogs";
 import { hrefWith, personHref, useNavigationGuard } from "../../hooks/useRoute";
-import { MANAGE_ACCESS, USE_HUB, capabilityLabel, formatTime, groupCapabilities, isGrantable, splitSections } from "../../lib/format";
-import { orderCapabilities, toggle } from "../access/plan";
-import { CapabilityGroup, CapabilitySection } from "../access/AccessParts";
+import { USE_HUB, capabilityLabel, formatTime, groupCapabilities, isGrantable } from "../../lib/format";
+import { emptyRow, lockFor, orderCapabilities, toggle, type Lock } from "../access/plan";
+import { CapabilityGroup, HelpText, HelpToggle } from "../access/AccessParts";
+import { CapabilityPicker, EMPTY_VIEW, type PickerView } from "../access/CapabilityPicker";
 import { generatePassword, passwordProblem } from "./password";
 import { asApiError, emailProblem, googleDomainProblem, partialDetail, unchangedText } from "./accountRules";
 
@@ -418,6 +419,10 @@ export function AccountDrawer({
   const [selected, setSelected] = useState<Record<string, string[]>>({});
   // Agent sections and their optional capability groups start collapsed.
   const [openKeys, setOpenKeys] = useState<string[]>([]);
+  // Per agent: open groups, and groups showing what isn't set up there.
+  const [views, setViews] = useState<Record<string, PickerView>>({});
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const aboutId = useId();
   const flip = (key: string) =>
     setOpenKeys((keys) => (keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]));
   const [touched, setTouched] = useState(false);
@@ -440,6 +445,8 @@ export function AccountDrawer({
   const catalogs = useCatalogs(managed.map((h) => h.key));
 
   const subject = email.trim().toLowerCase();
+  // The person being added holds nothing yet.
+  const row = emptyRow(subject);
   const emailIssue = emailProblem(email) ?? (google ? googleDomainProblem(subject, options) : null);
   const nameProblem = name.trim() ? null : "Enter their name.";
   const grants = useMemo(
@@ -450,7 +457,48 @@ export function AccountDrawer({
     [selected],
   );
   const needsGrant = !me.org_admin && grants.length === 0;
-  const invalid = !!(emailIssue || nameProblem || (!google && !links && passwordProblem(password)) || needsGrant);
+  /** Why a capability can't be given here, from the same rules as Edit access
+   *  for someone who holds nothing yet, plus this viewer's own ceiling. */
+  const lockIn = (hub: string, p: Permission, chosen: string[]): Lock => {
+    const allowed = grantable[hub] ?? [];
+    const lock = lockFor(p.permission, row, { can_manage_admins: me.org_admin, grantable: allowed, viewer: me.subject }, chosen, p);
+    if (lock || p.default === "included" || allowed.includes(p.permission)) return lock;
+    return { label: "Outside your access", reason: "You can only give capabilities you hold in this agent yourself." };
+  };
+  // Chosen capabilities that can't be given now (the email, or the agent,
+  // changed after they were picked). Marked in place and they block Review,
+  // as in Edit access; clearing one is always allowed.
+  const problems: Record<string, Record<string, string>> = {};
+  for (const [hub, chosen] of Object.entries(selected)) {
+    const catalog = catalogs[hub];
+    if (!catalog) continue;   // still loading; the server checks again on save
+    for (const permission of chosen) {
+      const meta = catalog[permission];
+      const lock = isGrantable(meta) ? lockIn(hub, meta!, chosen) : null;
+      const problem = !isGrantable(meta)
+        ? "No longer available in this agent, so it can’t be given. Clear it to continue."
+        : lock && lock.label !== "Required" ? lock.reason : null;
+      if (problem) problems[hub] = { ...problems[hub], [permission]: problem };
+    }
+  }
+  const problemCount = Object.values(problems).reduce((n, p) => n + Object.keys(p).length, 0);
+  /** Open every agent and group that holds a problem, so none is hidden. */
+  function showProblems() {
+    const agents = Object.keys(problems).filter((hub) => Object.keys(problems[hub]).length);
+    setOpenKeys((keys) => [...new Set([...keys, ...agents.map((hub) => `agent:${hub}`)])]);
+    setViews((all) => {
+      const next = { ...all };
+      for (const hub of agents) {
+        const keys = groupCapabilities(Object.values(catalogs[hub] ?? {}), [])
+          .filter((g) => g.items.some((p) => problems[hub][p.permission]))
+          .map((g) => g.key);
+        const v = next[hub] ?? EMPTY_VIEW;
+        next[hub] = { ...v, open: [...new Set([...v.open, ...keys])] };
+      }
+      return next;
+    });
+  }
+  const invalid = !!(emailIssue || nameProblem || (!google && !links && passwordProblem(password)) || needsGrant || problemCount);
   // Unsaved input exists only before saving; after a result there is nothing to lose.
   const dirty =
     (step === "edit" || step === "review") && (!!email || !!name || !!password || grants.length > 0);
@@ -465,6 +513,8 @@ export function AccountDrawer({
     setPassword("");
     setSelected({});
     setOpenKeys([]);
+    setViews({});
+    setAboutOpen(false);
     setTouched(false);
     setFailure(null);
     setRetryError(null);
@@ -603,6 +653,7 @@ export function AccountDrawer({
           disabled={touched && invalid}
           onClick={() => {
             setTouched(true);
+            if (problemCount) showProblems();
             if (!invalid) setStep("review");
           }}
         >
@@ -743,21 +794,33 @@ export function AccountDrawer({
             />
 
             <div className="section">
-              <Title level={2} style={{ fontSize: 16 }}>Initial access</Title>
+              {/* The same heading as Capabilities in Edit access. */}
+              <div className="capabilities-heading">
+                <Title level={2} style={{ fontSize: 16, margin: 0 }}>Initial access</Title>
+                <HelpToggle label="initial access" open={aboutOpen} controls={aboutId} onToggle={() => setAboutOpen((o) => !o)} />
+              </div>
+              <HelpText id={aboutId} open={aboutOpen}>
+                Choose what they can do in each agent you manage. Nothing is created until you review and confirm.
+              </HelpText>
               {touched && needsGrant && (
                 <Alert type="error" showIcon title="Choose access in at least one agent you manage." />
               )}
+              {problemCount > 0 && (
+                <Alert
+                  type="error"
+                  showIcon
+                  title={
+                    problemCount === 1
+                      ? "One selected capability can’t be given. It is marked below."
+                      : `${problemCount} selected capabilities can’t be given. They are marked below.`
+                  }
+                />
+              )}
               {managed.length === 0 && <Text type="secondary">You don’t manage any agent.</Text>}
               {managed.map((hub) => {
-                const allowed = new Set(grantable[hub.key] ?? []);
                 const catalog = catalogs[hub.key] ?? {};
                 const chosen = selected[hub.key] ?? [];
                 const agentKey = `agent:${hub.key}`;
-                // Included and obsolete capabilities have nothing to grant.
-                const groups = groupCapabilities(
-                  Object.values(catalog).filter((p) => isGrantable(p)),
-                  [],
-                );
                 return (
                   <CapabilityGroup
                     key={hub.key}
@@ -767,97 +830,27 @@ export function AccountDrawer({
                     collapsible
                     open={openKeys.includes(agentKey)}
                     onToggle={() => flip(agentKey)}
+                    // Included capabilities come with Use this agent and aren't counted.
                     selected={chosen.length}
-                    unconfigured={0}
-                    problems={0}
+                    unconfigured={chosen.filter((p) => catalog[p]?.available === false).length}
+                    problems={Object.keys(problems[hub.key] ?? {}).length}
                   >
-                    {(
-                      <div className="capabilities" role="group" aria-label={`Access to ${hub.name}`}>
-                        {groups.map((g) => {
-                          const groupKey = `${hub.key}:${g.key}`;
-                          const perms = orderCapabilities(
-                            g.items.map((i) => i.permission),
-                            Object.keys(catalog),
-                          );
-                          return (
-                            <CapabilityGroup
-                              key={g.key}
-                              id={`new-user-${hub.key}-${g.key}`}
-                              title={g.title}
-                              collapsible={g.key !== "hub"}
-                              open={openKeys.includes(groupKey)}
-                              onToggle={() => flip(groupKey)}
-                              selected={perms.filter((p) => chosen.includes(p)).length}
-                              unconfigured={perms.filter((p) => chosen.includes(p) && catalog[p]?.available === false).length}
-                              problems={0}
-                            >
-                              {/* Sub-headings (From chat, Workflows) only group
-                                  rows for reading; counts stay with the group. */}
-                              {splitSections(g.items).map((s) => (
-                                <CapabilitySection key={s.key} id={`new-user-${hub.key}-${g.key}-${s.key}`} title={s.title}>
-                                  {orderCapabilities(s.items.map((i) => i.permission), Object.keys(catalog)).map((p) => {
-                                    const outside = !allowed.has(p);
-                                    // Held, but only organization administrators may give it.
-                                    const adminOnly =
-                                      outside && (p === MANAGE_ACCESS || catalog[p]?.delegate_grantable === false);
-                                    const required = p === USE_HUB && chosen.some((c) => c !== USE_HUB);
-                                    return (
-                                      <div className="capability-row" key={p}>
-                                        <Checkbox
-                                          checked={chosen.includes(p)}
-                                          disabled={outside || required}
-                                          onChange={(e) =>
-                                            setSelected({
-                                              ...selected,
-                                              [hub.key]: toggle(chosen, p, e.target.checked),
-                                            })
-                                          }
-                                        >
-                                          <span className="capability-title">
-                                            <Text>{capabilityLabel(p, catalog)}</Text>
-                                            {catalog[p]?.sensitive && <Tag color="orange">Sensitive</Tag>}
-                                            {catalog[p]?.available === false && (
-                                              <Text type="warning" className="capability-status">
-                                                {catalog[p].status || "Not configured"}
-                                              </Text>
-                                            )}
-                                          </span>
-                                        </Checkbox>
-                                        {catalog[p]?.description && (
-                                          <Tooltip title={catalog[p].description}>
-                                            <Text type="secondary" className="capability-state" aria-label={catalog[p].description}>
-                                              ⓘ
-                                            </Text>
-                                          </Tooltip>
-                                        )}
-                                        {outside && (
-                                          <Tooltip
-                                            title={
-                                              adminOnly
-                                                ? "Only organization administrators can grant this."
-                                                : "You can only give capabilities you hold in this agent yourself."
-                                            }
-                                          >
-                                            <Text type="secondary" className="capability-state">
-                                              {adminOnly ? "Admins only" : "Outside your access"}
-                                            </Text>
-                                          </Tooltip>
-                                        )}
-                                        {required && (
-                                          <Text type="warning" className="capability-state">
-                                            Required
-                                          </Text>
-                                        )}
-                                      </div>
-                                    );
-                                  })}
-                                </CapabilitySection>
-                              ))}
-                            </CapabilityGroup>
-                          );
-                        })}
-                      </div>
-                    )}
+                    {/* The same list as Edit access (CapabilityPicker), one per agent. */}
+                    <CapabilityPicker
+                      idPrefix={`new-user-${hub.key}-`}
+                      label={`Access to ${hub.name}`}
+                      permissions={Object.values(catalog)}
+                      isChecked={(p) =>
+                        p.default === "included" ? chosen.includes(USE_HUB) : chosen.includes(p.permission)
+                      }
+                      lockOf={(p) => lockIn(hub.key, p, chosen)}
+                      problems={problems[hub.key]}
+                      onToggle={(p, on) =>
+                        setSelected({ ...selected, [hub.key]: toggle(chosen, p.permission, on) })
+                      }
+                      view={views[hub.key] ?? EMPTY_VIEW}
+                      onView={(v) => setViews((all) => ({ ...all, [hub.key]: v }))}
+                    />
                   </CapabilityGroup>
                 );
               })}
@@ -902,6 +895,19 @@ export function AccountDrawer({
                 </ul>
               )}
             </div>
+            {/* As in Edit access: sensitive capabilities get a second look. */}
+            {grants.some((g) => catalogs[g.hub]?.[g.permission]?.sensitive) && (
+              <Alert
+                type="warning"
+                showIcon
+                title={`Sensitive: check ${name.trim() || "they"} should have ${
+                  grants.filter((g) => catalogs[g.hub]?.[g.permission]?.sensitive).length === 1 ? "this" : "these"
+                }: ${grants
+                  .filter((g) => catalogs[g.hub]?.[g.permission]?.sensitive)
+                  .map((g) => capabilityLabel(g.permission, catalogs[g.hub]))
+                  .join(", ")}.`}
+              />
+            )}
             {!google && (
               <Alert
                 type="info"

@@ -231,7 +231,7 @@ function step(name) {
       await page.evaluate(mode => localStorage.setItem("hz-theme", mode), mode);
       await page.reload();
       await page.getByRole("button", { name: "Edit access for Priya Natarajan" }).click();
-      await drawer().locator(".ant-typography-warning").first().waitFor();
+      await drawer().locator(".capability-state").first().waitFor();
       const ratios = await drawer().locator(".ant-typography-warning").evaluateAll(nodes => {
         const lum = color => {
           const rgb = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => v / 255);
@@ -462,7 +462,7 @@ function step(name) {
     // An email that already has an account says so in place and opens their access.
     await drawer().getByRole("textbox", { name: "Email address" }).fill("priya.natarajan@example.org");
     await drawer().getByText("priya.natarajan@example.org already has an account.").waitFor();
-    assert.equal(await drawer().getByRole("button", { name: "Review changes" }).isDisabled(), true);
+    assert.equal(await drawer().getByRole("button", { name: "Review" }).isDisabled(), true);
     await drawer().getByRole("button", { name: "Edit their access" }).click();
     await page.getByRole("dialog", { name: "Edit access" }).waitFor();
     await drawer().getByText("Priya Natarajan").first().waitFor();
@@ -472,7 +472,7 @@ function step(name) {
 
     step("A new account is created with its access in one step; the sign-in shows once, then is cleared");
     await addUser();
-    await drawer().getByRole("button", { name: "Review changes" }).click();
+    await drawer().getByRole("button", { name: "Review" }).click();
     await drawer().getByText("Enter their name.").waitFor();
     assert.equal(state.mutations.length, 0);
     const niaPassword = await newAccount({ name: "Nia Patel", email: "Nia.Patel@addusers.local", password: "generate" });
@@ -480,7 +480,7 @@ function step(name) {
     await expand("Restricted tools");
     await drawer().getByRole("checkbox", { name: /Read ledger/ }).check();
     await page.screenshot({ path: path.join(shots, "hubzoid-portal-add-user-new.png"), fullPage: true });
-    await drawer().getByRole("button", { name: "Review changes" }).click();
+    await drawer().getByRole("button", { name: "Review" }).click();
     await drawer().getByText(/^New account: they sign in with the password you set/).waitFor();
     await drawer().getByRole("list", { name: "Adding" }).getByText("Read ledger").waitFor();
     assert.equal(state.mutations.length, 0, "review writes nothing");
@@ -513,7 +513,7 @@ function step(name) {
       await newAccount({ name: "Someone Else", email: "sam.okoro@addusers.local", password: TYPED_PASSWORD });
       await expand("Restricted tools");
       await drawer().getByRole("checkbox", { name: /Read ledger/ }).check();
-      await drawer().getByRole("button", { name: "Review changes" }).click();
+      await drawer().getByRole("button", { name: "Review" }).click();
       await drawer().getByRole("button", { name: "Create account" }).click();
     };
     state.grantFault = "refused";
@@ -557,7 +557,7 @@ function step(name) {
     state.invited.set("ines.costa@addusers.local", "fin.admin@example.org");
     await addUser();
     await newAccount({ name: "Ines", email: "ines.costa@addusers.local", password: TYPED_PASSWORD });
-    await drawer().getByRole("button", { name: "Review changes" }).click();
+    await drawer().getByRole("button", { name: "Review" }).click();
     await drawer().getByRole("button", { name: "Create account" }).click();
     await drawer().getByText("They haven’t signed in yet.", { exact: false }).waitFor();
     assert.deepEqual(state.mutations.map((m) => m.endpoint), ["/accounts", "/accounts/grant"], "the link they have still works");
@@ -581,7 +581,7 @@ function step(name) {
     const leoPassword = await newAccount({ name: "Leo Varga", email: "leo.varga@addusers.local", password: "generate" });
     await expand("Restricted tools");
     await drawer().getByRole("checkbox", { name: /Read ledger/ }).check();
-    await drawer().getByRole("button", { name: "Review changes" }).click();
+    await drawer().getByRole("button", { name: "Review" }).click();
     await drawer().getByRole("button", { name: "Create account" }).click();
     await drawer().getByText("The account was created, but access wasn’t granted").waitFor();
     assert.equal(await page.locator("#one-time-password").inputValue(), leoPassword, "the account exists, so its sign-in is shown");
@@ -601,7 +601,7 @@ function step(name) {
     state.accountFault = "lost";
     await addUser();
     await newAccount({ name: "Ada Chen", email: "ada.chen@addusers.local", password: TYPED_PASSWORD });
-    await drawer().getByRole("button", { name: "Review changes" }).click();
+    await drawer().getByRole("button", { name: "Review" }).click();
     await drawer().getByRole("button", { name: "Create account" }).click();
     await drawer().getByText("Couldn’t confirm whether the account was created").waitFor();
     await drawer().getByRole("button", { name: "Try again" }).click();
@@ -624,11 +624,11 @@ function step(name) {
     await drawer().getByRole("checkbox", { name: "Google sign-in only" }).check();
     assert.equal(await page.locator("#new-account-password").count(), 0, "no password to set");
     await page.screenshot({ path: path.join(shots, "hubzoid-portal-add-user-google.png"), fullPage: true });
-    await drawer().getByRole("button", { name: "Review changes" }).click();
+    await drawer().getByRole("button", { name: "Review" }).click();
     await drawer().getByText("Google sign-in here accepts only addusers.local addresses.").waitFor();
     assert.equal(state.mutations.length, 0);
     await drawer().getByRole("textbox", { name: "Email address" }).fill("kai.moreno@addusers.local");
-    await drawer().getByRole("button", { name: "Review changes" }).click();
+    await drawer().getByRole("button", { name: "Review" }).click();
     await drawer().getByText(/^New account: they sign in with Google/).waitFor();
     await drawer().getByRole("button", { name: "Create account" }).click();
     await drawer().getByText("Kai Moreno · kai.moreno@addusers.local").waitFor();
@@ -654,7 +654,7 @@ function step(name) {
     await drawer().getByText(/^They sign in with Google using this email/).waitFor();
     assert.equal(await drawer().getByRole("checkbox", { name: "Google sign-in only" }).count(), 0);
     assert.equal(await page.locator("#new-account-password").evaluateAll((els) => els.filter((e) => e.tagName === "INPUT").length), 0);
-    await drawer().getByRole("button", { name: "Review changes" }).click();
+    await drawer().getByRole("button", { name: "Review" }).click();
     await drawer().getByText(/^New account: they sign in with Google/).waitFor();
     await drawer().getByRole("button", { name: "Back" }).click();
     await drawer().getByRole("button", { name: "Cancel" }).click();
@@ -793,7 +793,7 @@ function step(name) {
     // The agent drops the capability while the drawer is open.
     const catalogBefore = state.catalogs.finance;
     state.catalogs.finance = catalogBefore.filter((p) => p.permission !== "payroll");
-    await drawer().getByRole("button", { name: "Review changes" }).click();
+    await drawer().getByRole("button", { name: "Review" }).click();
     await drawer().getByText("One selected capability can’t be granted", { exact: false }).waitFor();
     assert.equal(await group("Restricted tools").getAttribute("aria-expanded"), "true", "the group with the problem opened");
     assert.equal(await headerText("Restricted tools"), "Restricted tools · 1 selected · needs attention");
@@ -803,7 +803,7 @@ function step(name) {
     assert.equal(state.mutations.length, 0);
     await payrollBox.uncheck();
     assert.equal(await drawer().getByText("No longer available in this agent", { exact: false }).count(), 0);
-    await drawer().getByRole("button", { name: "Review changes" }).click();
+    await drawer().getByRole("button", { name: "Review" }).click();
     await drawer().getByRole("list", { name: "Adding" }).getByText("Use this agent").waitFor();
     await drawer().getByRole("button", { name: "Cancel" }).click();
     await answer("Discard");
@@ -1633,6 +1633,15 @@ function step(name) {
     // Capabilities the delegate does not hold are shown but not selectable.
     assert.equal(await drawer().getByRole("checkbox", { name: /Run payroll/ }).isDisabled(), true);
     await drawer().locator(".capability-row").filter({ hasText: "Run payroll" }).getByText("Outside your access").waitFor();
+    // The same list as Edit access: catalog order, and help is a real button.
+    assert.deepEqual(
+      await controlled(group("Restricted tools")).then((g) => g.locator(".capability-label").allTextContents()),
+      ["Read ledger", "Manage invoices", "Run payroll"], "catalog order, not alphabetical");
+    const payrollHelp = drawer().getByRole("button", { name: "About Run payroll" });
+    await payrollHelp.click();
+    assert.equal(await payrollHelp.getAttribute("aria-expanded"), "true");
+    await (await controlled(payrollHelp)).getByText("capabilities you hold in this agent", { exact: false }).waitFor();
+    await payrollHelp.click();
     await group("Restricted tools").click();
     assert.equal(await headerText("Restricted tools"), "Restricted tools", "nothing selected yet");
     // The same sub-sections appear when creating an account.
