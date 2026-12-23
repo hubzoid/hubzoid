@@ -1,14 +1,13 @@
-// One learning as a reviewer reads it: a summary line, then the text as it is
-// now and as it will be, in plain words. No diff headers, no inner scroll box.
+// One learning as a reviewer reads it: one sentence, then the change as Git
+// shows it, in the file it is in. The server works out the lines (service.changes).
 // A decision carries the revision and digest the page showed, so an approval
 // is always for the exact text on screen.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { FileText } from "lucide-react";
 import { ApiError, enc, get, hubUrl, post } from "../lib/api";
 import { t } from "../i18n/en";
 import { Button, cx } from "../components/ui";
-import { DiffView } from "./HubChangeCard";
-import { MarkdownBlock } from "./Markdown";
-import { shortName, when, type Learning, shownStatus } from "../lib/learning";
+import { shortName, when, type ChangeRow, type Changes, type Learning, shownStatus } from "../lib/learning";
 
 const L = t.learning;
 
@@ -56,20 +55,6 @@ export function fileName(path: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-const lines = (s: string | null | undefined) => (s ?? "").replace(/\s+$/, "").split("\n");
-const count = (s: string | null | undefined) => (s && s.trim() ? lines(s).length : 0);
-
-/** A new note: the file did not exist before this learning. */
-const isNewNote = (item: Learning) => item.kind === "add" && !!item.diff && /^@@ -0,0 /m.test(item.diff);
-
-export function changeSummary(item: Learning): string {
-  const name = fileName(item.path);
-  if (item.kind === "remove") return L.summary.remove(count(item.find_text), name);
-  if (item.kind === "correct") return L.summary.correct(count(item.find_text), count(item.new_text), name);
-  if (isNewNote(item)) return L.summary.create(item.title || name);
-  return L.summary.add(count(item.new_text), name);
-}
-
 /** The words that changed between two short passages, so "4,000" and "5,000" stand out. */
 type Mark = [string, string, string];
 function wordDiff(a: string, b: string): { a: Mark; b: Mark } | null {
@@ -84,86 +69,112 @@ function wordDiff(a: string, b: string): { a: Mark; b: Mark } | null {
   return { a: part(A), b: part(B) };
 }
 
-function Passage({ label, text, tone, limit, mark, testid }: { label: string; text: string; tone: "now" | "after"; limit: number | null; mark?: Mark; testid: string }) {
-  const all = lines(text);
+const SIGNS = { "+": "is-add", "-": "is-del", " ": "is-same", "@": "is-gap" } as const;
+
+/** Each removed line next to the added line that replaces it, with the words that differ. */
+function marksOf(rows: ChangeRow[]): Map<number, Mark> {
+  const out = new Map<number, Mark>();
+  for (let i = 0; i < rows.length; ) {
+    let d = i;
+    while (rows[d]?.sign === "-") d++;
+    let a = d;
+    while (rows[a]?.sign === "+") a++;
+    if (d - i > 0 && d - i === a - d) {
+      for (let k = 0; k < d - i; k++) {
+        const m = wordDiff(rows[i + k].text, rows[d + k].text);
+        if (m) out.set(i + k, m.a).set(d + k, m.b);
+      }
+    }
+    i = Math.max(a, i + 1);
+  }
+  return out;
+}
+
+/** The lines themselves: a minus on red for what goes, a plus on green for
+ *  what comes, and the lines around it, with the file's line numbers. */
+export function ChangeRows({ rows, limit, numbers = true }: { rows: ChangeRow[]; limit?: number; numbers?: boolean }) {
   const [open, setOpen] = useState(false);
-  const cut = limit !== null && all.length > limit + 1 && !open;
-  const shown = cut ? all.slice(0, limit!).join("\n") : all.join("\n");
+  const marks = marksOf(rows);
+  const cut = !!limit && rows.length > limit + 1 && !open;
   return (
-    <div className={cx("hz-change-part", tone === "now" ? "is-now" : "is-after")} data-testid={testid}>
-      <div className="hz-change-label">{label}</div>
-      {mark && mark[1].trim() ? (
-        <p className="hz-change-text">
-          {mark[0]}
-          <mark className="hz-change-mark">{mark[1]}</mark>
-          {mark[2]}
-        </p>
-      ) : (
-        <MarkdownBlock text={shown} className="hz-change-text" />
-      )}
-      {limit !== null && all.length > limit + 1 && (
-        <button type="button" className="hz-link-btn" onClick={() => setOpen(!open)} data-testid={`${testid}-more`}>
-          {open ? L.showLess : L.showAll(all.length)}
+    <>
+      <ol className={cx("hz-cdiff-rows", !numbers && "is-plain")}>
+        {(cut ? rows.slice(0, limit) : rows).map((r, i) => {
+          const m = marks.get(i);
+          return (
+            <li key={i} className={SIGNS[r.sign]} data-sign={r.sign}>
+              {numbers && <span className="hz-cdiff-n" aria-hidden>{r.line ?? ""}</span>}
+              <span className="hz-cdiff-s" aria-hidden>{r.sign === "-" ? "−" : r.sign === "+" ? "+" : ""}</span>
+              <span className="hz-cdiff-t">
+                {r.sign === "-" || r.sign === "+" ? <span className="sr-only">{r.sign === "-" ? L.removedLine : L.addedLine}</span> : null}
+                {r.sign === "@" ? "…" : m && m[1].trim() ? <>{m[0]}<mark>{m[1]}</mark>{m[2]}</> : r.text || " "}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      {!!limit && rows.length > limit + 1 && (
+        <button type="button" className="hz-link-btn !px-3 !py-2" onClick={() => setOpen(!open)} data-testid="learning-change-more">
+          {open ? L.showLess : L.showAll(rows.length)}
         </button>
       )}
+    </>
+  );
+}
+
+const fileKind = (path: string) => (/(^|\/)AGENTS\.md$/i.test(path) ? L.fileKind.instructions : /(^|\/)skills\//i.test(path) ? L.fileKind.skill : L.fileKind.note);
+
+/** One change as Git shows it: the file, how many lines come and go, then the lines. */
+export function ChangeDiff({ changes, limit, foot }: { changes: Changes; limit?: number; foot?: string }) {
+  const { path, rows, added, removed, file } = changes;
+  return (
+    <div className="hz-cdiff" data-testid="learning-change" data-file={file}>
+      <div className="hz-cdiff-head">
+        <FileText size={14} aria-hidden className="flex-none text-mute" />
+        <span className="hz-cdiff-path" data-testid="learning-change-path">{path}</span>
+        <span className={cx("hz-cdiff-kind", file === "new" && "is-add", file === "removed" && "is-del")}>
+          {file === "new" ? L.fileNew : file === "removed" ? L.fileGone : fileKind(path)}
+        </span>
+        <span className="hz-cdiff-counts" aria-label={L.counts(added, removed)}>
+          {added > 0 && <span className="is-add">+{added}</span>}
+          {removed > 0 && <span className="is-del">−{removed}</span>}
+        </span>
+      </div>
+      {rows.length > 0 ? <ChangeRows rows={rows} limit={limit} /> : <p className="hz-cdiff-foot">{changes.fits ? L.noChange : L.noFit}</p>}
+      {file === "removed" && <p className="hz-cdiff-foot">{L.fileGoneNote}</p>}
+      {file !== "removed" && rows.length > 0 && (foot || !changes.on_disk) && <p className="hz-cdiff-foot" data-testid="learning-saved">{foot || L.fileKept}</p>}
     </div>
   );
 }
 
-/** The change in words: summary line, Now and After, and the file one tap away. */
+/** What the change does, in one sentence. The lines below it show the same. */
+function changeCaption(c: Learning, x: Changes): string {
+  if (c.status !== "pending") return L.did[c.status === "approved" || c.status === "retired" ? c.change ?? "new" : "no"];
+  if (c.change === "retire") return x.added > 0 ? L.would.undo : L.would.retire;
+  return x.removed > 0 ? L.would.edit : L.would.new;
+}
+
+/** The change a learning makes, worked out by the server from the text the agent reads now. */
 export function ChangeView({ base, item, compact = false }: { base: string; item: Learning; compact?: boolean }) {
-  const [full, setFull] = useState<Learning | null>(item.diff !== undefined || item.kind === "remove" || item.new_text !== undefined ? item : null);
-  const [inFile, setInFile] = useState(false);
+  const [full, setFull] = useState<Learning | null>(item.changes ? item : null);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (item.diff !== undefined) return setFull(item);
+    if (item.changes) return setFull(item);
     let live = true;
-    get<Learning>(hubUrl(base, `/api/learnings/${item.id}`)).then((x) => live && setFull(x), () => live && setFull(item));
+    get<Learning>(hubUrl(base, `/api/learnings/${item.id}`)).then((x) => live && (setFull(x), setError(null)), (e) => live && setError(errText(e, L.loadFailed)));
     return () => {
       live = false;
     };
   }, [base, item]);
-  const c = full ?? item;
-  const before = c.kind === "add" ? "" : c.find_text ?? "";
-  const after = c.kind === "remove" ? "" : c.new_text ?? "";
-  const small = count(before) <= 2 && count(after) <= 2 && !!before && !!after;
-  const words = small ? wordDiff(before, after) : null;
-  const beforeLimit = 6;
-  const afterLimit = compact ? 6 : null;
-  const diff = (c.diff ?? "")
-    .split("\n")
-    .filter((l) => !l.startsWith("---") && !l.startsWith("+++") && !l.startsWith("@@"))
-    .join("\n");
+  if (!full?.changes) return <p className="m-0 text-[13px] text-mute">{error ?? L.loading}</p>;
   return (
-    <div className="hz-change" data-testid="learning-change">
-      <div className="hz-change-head">
-        <span className="text-ink" title={c.path} data-testid="learning-summary">
-          {changeSummary(c)}
-        </span>
-      </div>
-      {before && (
-        <Passage label={c.kind === "remove" ? L.removes : c.status === "pending" ? L.now : L.before} text={before} tone="now" limit={beforeLimit} mark={words?.a} testid="learning-before" />
-      )}
-      {after && (
-        <Passage label={c.kind === "correct" ? L.after : L.adds} text={after} tone="after" limit={afterLimit} mark={words?.b} testid="learning-after" />
-      )}
-      {diff.trim() && (
-        <div className="hz-change-foot">
-          <button type="button" className="hz-link-btn" aria-expanded={inFile} onClick={() => setInFile(!inFile)} data-testid="learning-in-file">
-            {inFile ? L.hideFile : L.showInFile}
-          </button>
-          {inFile && (
-            <>
-              <p className="m-0 font-mono text-[11.5px] text-mute">{c.path}</p>
-              <DiffView diff={diff} />
-            </>
-          )}
-        </div>
-      )}
+    <div className="hz-change">
+      {full.changes.rows.length > 0 && <p className="hz-change-head m-0" data-testid="learning-summary">{changeCaption(full, full.changes)}</p>}
+      <ChangeDiff changes={full.changes} limit={compact ? 8 : 40} foot={full.status === "approved" && full.files && (full.files !== "kept" || full.changes.on_disk) ? L.savedWhere[full.files] : undefined} />
     </div>
   );
 }
 
-/** Approve is one tap. Reject asks for an optional reason first. */
 /** Approve or reject exactly the text on screen. */
 export function useLearningDecision(item: Learning, url: string, onDone: (c: Learning) => void, onStale?: () => void) {
   const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
@@ -191,20 +202,21 @@ export function RejectForm({ decision, onCancel }: { decision: ReturnType<typeof
   const [note, setNote] = useState("");
   return (
     <form className="hz-decide" onSubmit={(e) => (e.preventDefault(), void decision.decide("reject", note))}>
-      <input className="hz-input text-[13px]" placeholder={L.note} value={note} onChange={(e) => setNote(e.target.value)} aria-label={L.note} data-testid="learning-note" autoFocus />
-      <div className="hz-request-actions">
-        <Button size="sm" type="submit" variant="danger" loading={decision.busy === "reject"} disabled={!!decision.busy} data-testid="learning-reject-confirm">
-          {L.reject}
-        </Button>
+      <input className="hz-input !max-w-none text-[13px]" placeholder={L.note} value={note} onChange={(e) => setNote(e.target.value)} aria-label={L.note} data-testid="learning-note" autoFocus />
+      <div className="hz-decide-bar justify-end">
         <Button size="sm" variant="ghost" disabled={!!decision.busy} onClick={onCancel}>
           {t.memory.cancel}
+        </Button>
+        <Button size="sm" type="submit" variant="danger" loading={decision.busy === "reject"} disabled={!!decision.busy} data-testid="learning-reject-confirm">
+          {L.reject}
         </Button>
       </div>
     </form>
   );
 }
 
-export function LearningDecide({ item, url, onDone, onStale }: { item: Learning; url: string; onDone: (c: Learning) => void; onStale?: () => void }) {
+/** The bar under a change: what else can be done on the left (`more`), the decision on the right. */
+export function LearningDecide({ item, url, onDone, onStale, more }: { item: Learning; url: string; onDone: (c: Learning) => void; onStale?: () => void; more?: ReactNode }) {
   const decision = useLearningDecision(item, url, onDone, onStale);
   const { busy, failure, decide } = decision;
   const [rejecting, setRejecting] = useState(false);
@@ -213,17 +225,16 @@ export function LearningDecide({ item, url, onDone, onStale }: { item: Learning;
       {rejecting ? (
         <RejectForm decision={decision} onCancel={() => setRejecting(false)} />
       ) : (
-        <>
-          <div className="hz-request-actions">
-            <Button size="sm" variant="primary" loading={busy === "approve"} disabled={!!busy} onClick={() => void decide("approve")} data-testid="learning-approve">
-              {L.approve}
-            </Button>
-            <Button size="sm" disabled={!!busy} onClick={() => setRejecting(true)} data-testid="learning-reject">
-              {L.reject}
-            </Button>
-          </div>
-          <p className="m-0 text-[12.5px] text-mute">{L.reachNote}</p>
-        </>
+        <div className="hz-decide-bar">
+          {more}
+          <span className="flex-1" />
+          <Button size="sm" disabled={!!busy} onClick={() => setRejecting(true)} data-testid="learning-reject">
+            {L.reject}
+          </Button>
+          <Button size="sm" variant="primary" loading={busy === "approve"} disabled={!!busy} onClick={() => void decide("approve")} data-testid="learning-approve">
+            {L.approve}
+          </Button>
+        </div>
       )}
       {failure && (
         <p className="m-0 text-[12.5px] text-danger" role="alert" data-testid="learning-decide-error">

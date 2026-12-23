@@ -28,6 +28,8 @@ Dreaming spends model calls, so it is **off** until the owner turns it on.
 6. **Open** a past run to see what it read, what it found and what it did,
    with each topic's corrections and people against the bar, and a link to
    the chat. **Suggest** on a topic starts a learning about it yourself.
+   Once its learning is approved, a topic is done: it leaves the topics being
+   watched, and comes back only after a new correction.
 
 ## What one run does
 

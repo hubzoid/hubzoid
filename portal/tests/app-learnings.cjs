@@ -20,6 +20,11 @@ const learning = (hub, id, more = {}) => ({
   level: "knowledge", status: "approved", revision: 1, digest: "d", proposed_by: "ana@example.org", proposed_via: "app", source: "person",
   created_at: now - 9 * 86400, flags: [], decision: "approved", files: null, can_review: true, ...more,
 });
+const row = (sign, text, line = 1) => ({ sign, line, text });
+const changes = (rows, more = {}) => ({
+  path: "knowledge/pricing.md", rows, fits: true, on_disk: true, file: "same",
+  added: rows.filter((r) => r.sign === "+").length, removed: rows.filter((r) => r.sign === "-").length, ...more,
+});
 const topic = { topic: "pricing", seen: 2, people: 2, need_seen: 3, need_people: 2, ready: false, chat: "c1" };
 const run = (id, more) => ({
   id, state: "done", kind: "weekly", dry_run: false, chats_read: 4, model_calls: 1, requested_by: "hubzoid-dreaming",
@@ -27,7 +32,7 @@ const run = (id, more) => ({
 });
 const summary = (more) => ({ result: "not enough evidence", proposed: [], questions: [], progress: [], new: { signals: 2, chats: 4 }, ...more });
 
-async function open(browser, hash, { runs = [], items, inbox = [], delay = 0 } = {}) {
+async function open(browser, hash, { runs = [], items, inbox = [], history = [], delay = 0 } = {}) {
   const page = await browser.newPage();
   const asked = [];
   await page.route("**/api/agents", async (r) => {
@@ -51,6 +56,7 @@ async function open(browser, hash, { runs = [], items, inbox = [], delay = 0 } =
       inbox.splice(inbox.indexOf(c), 1);
       return json(r, { ...c, status: "rejected" });
     }
+    if (p === "/api/learnings/history") return json(r, { items: history });
     if (p === "/api/dreaming/runs") return json(r, { runs });
     if (p === "/api/dreaming")
       return json(r, { on: true, schedule: "weekly", last_run: null, next_due: null, paused_until: null, nudge: null, waiting_proposals: 0, questions: [], limits: { min_incidents: 3, min_people: 2 } });
@@ -127,14 +133,29 @@ const text = async (page, id) => (await page.getByTestId(id).innerText()).replac
 
     // The card's numbers come from the last run over the team's chats, and never read "0" for one that didn't count.
     const old = run(1, { summary: summary({ progress: ["pricing: seen twice", "refunds: seen once"] }) });
+    // A raw program error stays on the run's page; the row says what happened in words. The row opens the run.
+    {
+      const failed = run(1, { kind: "manual", state: "failed", problem: "RuntimeError: claude run ended with error_max_turns" });
+      const { page } = await open(browser, "learnings?tab=dreamingRuns", { runs: [failed, run(2, { summary: summary({ topics: [topic] }) })] });
+      const rows = page.getByTestId("dreaming-run-row");
+      await rows.first().waitFor();
+      assert(!/RuntimeError/.test(await rows.first().innerText()));
+      assert.deepEqual(await page.getByTestId("dreaming-kind").allInnerTexts(), ["Manual run", "Weekly"]);
+      await rows.first().getByText("Stopped", { exact: true }).click();
+      await page.getByTestId("dreaming-run-summary").getByText("RuntimeError").waitFor();
+      await page.close();
+    }
     const oneChat = run(1, { kind: "chat", scope: "own_chat", summary: summary({ topics: [] }) });
     const focus = run(2, { kind: "manual", focus: "refunds", summary: summary({ topics: [] }) });
     const team = run(3, { summary: summary({ topics: [topic, { ...topic, topic: "refunds" }] }) });
     for (const [runs, watching, near] of [[[old], "2", "–"], [[oneChat, focus, team], "2", "2"], [[], "0", "0"]]) {
       const { page } = await open(browser, "learnings?tab=dreamingRuns", { runs });
       const stats = await text(page, "dreaming-stats");
-      assert(stats.includes(`${watching} Topics being watched`) && stats.includes(`${near} Close to a suggestion`), stats);
-      assert.equal((await text(page, "dreaming-bar")).includes("Right now no topic"), false);
+      assert(stats.includes(`Topics being watched ${watching}`) && stats.includes(`Close to a suggestion ${near}`), stats);
+      // The rule for a suggestion is a hover on its number, not a bar on the page.
+      assert(!/different people/.test(await text(page, "dreaming")), "the rule is on the page");
+      await page.getByTestId("dreaming-bar").hover();
+      await page.getByRole("tooltip").getByText("once 2 different people correct the same thing 3 times").waitFor();
       await page.close();
     }
 
@@ -176,6 +197,119 @@ const text = async (page, id) => (await page.getByTestId(id).innerText()).replac
       await rows.first().getByTestId("inbox-review").click();
       await page.getByTestId("learning-approve").waitFor();
       assert.match(await page.getByTestId("learning-back").innerText(), /To review/);
+      await page.close();
+    }
+    // A change reads like a Git change: the file, then the lines that go (red minus) and come (green plus).
+    // A stop only removes. Try it is in the bar with Approve and Reject, and opens above it.
+    {
+      const waits = { status: "pending", target_status: "approved", undoes: 6 };
+      const items = [
+        learning("alpha", 8, { ...waits, change: "edit", changes: changes([row(" ", "# Refunds", 6), row("-", "Refunds take 7 days.", 8), row("+", "Refunds take 5 days.", 8)]) }),
+        learning("alpha", 7, { ...waits, change: "retire", path: "knowledge/_learned/car.md", new_text: "The car is red.",
+          changes: changes([row("-", "The car is red.")], { path: "knowledge/_learned/car.md", on_disk: false, file: "removed" }) }),
+        learning("alpha", 6, { changes: changes([row("-", "Old rule."), row("+", "Ask finance.")]) }),
+      ];
+      const { page } = await open(browser, "learnings?tab=inbox", { items, inbox: items.slice(0, 2).map((c) => ({ ...c, type: "learning" })) });
+      const inbox = page.getByTestId("inbox-row");
+      await inbox.first().waitFor();
+      const signs = (at) => at.locator("li[data-sign]").evaluateAll((all) => all.map((x) => x.dataset.sign).join(""));
+      assert.equal(await signs(inbox.nth(0)), "-+");
+      assert.equal(await signs(inbox.nth(1)), "-");
+      assert.match(await inbox.nth(1).innerText(), /knowledge\/_learned\/car\.md\s+Note removed/);
+      await inbox.nth(1).getByTestId("inbox-review").click();
+      const change = page.getByTestId("learning-change");
+      await change.waitFor();
+      assert.equal(await signs(change), "-");
+      assert.match(await text(page, "learning-change"), /^knowledge\/_learned\/car\.md Note removed −1/);
+      assert.match(await text(page, "learning-summary"), /the red text is removed and nothing is added/);
+      await page.getByTestId("learning-back").click();
+      await inbox.nth(0).getByTestId("inbox-review").click();
+      await change.waitFor();
+      assert.equal(await signs(change), " -+");
+      assert.deepEqual(await change.locator("mark").allInnerTexts(), ["7", "5"]);
+      const colours = await change.locator("li").evaluateAll((all) => all.map((x) => getComputedStyle(x).backgroundColor));
+      assert.equal(new Set(colours).size, 3);
+      const top = async (id) => Math.round((await page.getByTestId(id).boundingBox()).y);
+      assert.equal(new Set([await top("learning-try"), await top("learning-reject"), await top("learning-approve")]).size, 1);
+      await page.getByTestId("learning-try").click();
+      assert((await top("learning-try-panel")) < (await top("learning-approve")));
+      await page.getByTestId("learning-try-close").click();
+      // Stopping a learning in use shows its own change taken back.
+      await page.getByTestId("learning-target").click();
+      await page.getByTestId("learning-earlier").waitFor();
+      await page.close();
+      const only = await open(browser, "learnings?id=6", { items: [items[2]] });
+      await only.page.getByTestId("learning-retire").click();
+      const taken = only.page.getByTestId("learning-stop").getByTestId("learning-change");
+      assert.deepEqual(await taken.locator("li").evaluateAll((all) => all.map((x) => x.dataset.sign + x.querySelector(".hz-cdiff-t").lastChild.textContent)), ["-", "+"].map((x, i) => x + ["Ask finance.", "Old rule."][i]));
+      assert.equal(await only.page.getByTestId("learning-change").count(), 1);
+      await only.page.close();
+    }
+    // Who it comes from stands out: a person, or Dreaming.
+    {
+      const items = [learning("alpha", 9, { status: "pending", source: "dreaming", proposed_by: "hubzoid-dreaming", why: "Seen 3 times." }), learning("alpha", 8, { status: "pending" })];
+      const { page } = await open(browser, "learnings?tab=inbox", { items, inbox: items.map((c) => ({ ...c, type: "learning" })) });
+      const rows = page.getByTestId("inbox-row");
+      await rows.first().waitFor();
+      const flat = async (at) => (await at.innerText()).replace(/\s+/g, " ");
+      assert.match(await flat(rows.nth(0)), /Suggested by Dreaming .*Why: Seen 3 times\./);
+      assert.match(await flat(rows.nth(1)), /Suggested by \S* ?ana /);
+      assert.deepEqual(await page.getByTestId("learning-by").evaluateAll((all) => all.map((x) => x.dataset.by)), ["dreaming", "person"]);
+      await rows.first().getByTestId("inbox-review").click();
+      await page.getByTestId("learning-detail").getByTestId("learning-by").waitFor();
+      assert.match(await flat(page.getByTestId("learning-detail")), /Suggested by Dreaming/);
+      await page.close();
+    }
+    // The name is a link: Dreaming opens the run that suggested it, a person what they suggested (People, for a manager).
+    {
+      const waits = { status: "pending", source: "dreaming", proposed_by: "hubzoid-dreaming", dream_run: 3 };
+      const items = [learning("alpha", 9, waits), learning("alpha", 8), learning("alpha", 7, { proposed_by: "ben@example.org" })];
+      const { page } = await open(browser, "learnings?agent=alpha&tab=inbox", { items, inbox: [{ ...items[0], type: "learning" }], runs: [run(3, { summary: summary({ topics: [topic] }) })] });
+      await page.getByTestId("inbox-row").getByTestId("learning-by").click();
+      await page.getByTestId("dreaming-run-summary").waitFor();
+      assert(/agent=alpha&tab=dreamingRuns&run=3/.test(page.url()), page.url());
+      await page.getByTestId("dreaming-run").getByRole("button", { name: /Dreaming/ }).click();
+      await page.getByTestId("dreaming-run-row").waitFor();
+      await page.getByTestId("learnings-tab-all").click();
+      await page.getByTestId("learning-row").getByTestId("learning-by").last().click();
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid="learning-row"]').length === 1);
+      assert.match(await page.getByTestId("learning-row").innerText(), /ben/);
+      await page.close();
+    }
+    // A topic whose learning was approved is no longer watched, and its suggestion says Approved.
+    {
+      const done = { ...topic, topic: "pricing", seen: 3, ready: true, state: "approved", learning_id: 6, learning: "Rate is 8%" };
+      const waiting = { ...topic, topic: "refunds", seen: 3, ready: true, state: "proposed", learning_id: 7, learning: "Refunds" };
+      const proposed = [{ learning_id: 6, topic: "pricing", title: "Rate is 8%", status: "approved" }];
+      const { page } = await open(browser, "learnings?tab=dreamingRuns", { runs: [run(1, { summary: summary({ result: "proposed", proposed, topics: [done, waiting] }) })] });
+      await page.getByTestId("dreaming-stats").waitFor();
+      assert.match(await text(page, "dreaming-stats"), /Topics being watched 1/);
+      assert.match(await text(page, "dreaming-run-row"), /Suggestion approved/);
+      await page.getByTestId("dreaming-run-open").click();
+      assert.equal(await text(page, "dreaming-proposed-status"), "Approved");
+      assert.match(await text(page, "dreaming-run-summary"), /It was approved/);
+      assert.equal(await page.getByTestId("dreaming-topic").count(), 1);
+      assert.match(await text(page, "dreaming-topic"), /Refunds.*Waiting for review/);
+      assert.equal(await page.getByTestId("dreaming-topic-suggest").count(), 0);
+      await page.close();
+    }
+    // History: who did what to which learning, by day, and View opens it.
+    {
+      const at = (id, actor, action, target, more = {}) => ({ id, at: now - id * 60, actor, via: "app", credential: null, action, kind: "learning", target, refused: false, detail: null, ...more });
+      const items = [learning("alpha", 7, { change: "retire", undoes: 6 }), learning("alpha", 6)];
+      const history = [at(1, "rev@example.org", "approved", "7", { title: "Gift cards", path: "knowledge/gifts.md", change: "retire", lines: [{ sign: "-", line: null, text: "No refunds on gift cards." }] }), at(2, "hubzoid-dreaming", "suggested", "6"), at(3, "rev@example.org", "dreaming_run", "1", { kind: "dreaming", detail: { proposed: 0 } }), at(4, "rev@example.org", "setting_changed", "dreaming", { kind: "setting", title: "Dreaming", detail: { before: false, after: true } })];
+      const { page } = await open(browser, "learnings?tab=history", { items, history, runs: [run(1, { summary: summary({ topics: [topic] }) })] });
+      const rows = page.getByTestId("history-row");
+      await rows.first().waitFor();
+      const flat = (await rows.allInnerTexts()).map((x) => x.replace(/\s+/g, " "));
+      assert.match(flat[0], /rev stop approved Gift cards knowledge\/gifts\.md .*No refunds on gift cards\. View/i);
+      assert.equal(await rows.first().locator("[data-sign='-']").count(), 1);
+      assert.match(flat[2], /No suggestions View/i);
+      assert.match(flat[3], /Dreaming turned on$/i);
+      assert.match(flat[1], /Dreaming suggested alpha learning 6/i);
+      assert(!/hubzoid-dreaming/.test(flat.join()));
+      await rows.nth(2).getByTestId("history-view").click();
+      await page.getByTestId("dreaming-run-summary").waitFor();
       await page.close();
     }
     // Someone who can't review finds what they asked for under Waiting.

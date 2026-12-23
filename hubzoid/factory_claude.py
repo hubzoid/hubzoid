@@ -1852,11 +1852,16 @@ class ClaudeRuntime:
 
 
 
+# Turns one structured call may take: the answer, and room to correct it.
+STRUCTURED_TURNS = 6
+
+
 async def claude_complete(prompt: str, *, system: str | None = None,
                           model_setting: str | None = None, hub_dir: Path | None = None,
                           output_schema: dict | None = None,
                           effort: str | None = None) -> tuple[str, dict]:
-    """One tool-free, single-turn Claude call for `hub.call_llm` on claude-local.
+    """One tool-free Claude call for `hub.call_llm` on claude-local: a single turn, or up to
+    ``STRUCTURED_TURNS`` when it must fit ``output_schema``.
 
     No tools, no MCP servers (strictly: not even the host account's), no
     skills and no hub instructions: a plain model call through the Claude Agent
@@ -1876,7 +1881,11 @@ async def claude_complete(prompt: str, *, system: str | None = None,
     if output_schema is not None:
         import dataclasses
 
-        options = dataclasses.replace(options, output_format={"type": "json_schema", "schema": output_schema})
+        # The SDK takes the object as a tool call. When the model writes a sentence first, or its
+        # first object misses the schema, it needs another turn: with one, the call would end in
+        # error_max_turns and the work is lost. There are still no other tools to call.
+        options = dataclasses.replace(options, max_turns=STRUCTURED_TURNS,
+                                      output_format={"type": "json_schema", "schema": output_schema})
     structured_out = None
     parts: list[str] = []
     final: str | None = None

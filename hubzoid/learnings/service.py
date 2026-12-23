@@ -25,6 +25,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 import sqlalchemy as sa
@@ -264,6 +266,16 @@ def status_line(hub_dir: Path, ch: dict) -> dict:
     return {"decision": ch["status"], "files": files}
 
 
+def _title_is_old(hub_dir: Path, ch: dict, title: str) -> bool:
+    """True when an edit took a word out of the text that the title still says:
+    "Quotes are valid for 30 days" over a text that now says 45."""
+    def words(text: str | None) -> set[str]:
+        return set(re.findall(r"\w+", str(text or "").lower()))
+
+    first = next(iter(revisions(hub_dir, ch["id"])), None) if ch.get("id") and ch.get("new_text") else None
+    return bool(first and (words(title) & words(first.get("new_text"))) - words(ch["new_text"]))
+
+
 def public(hub_dir: Path, ch: dict, *, viewer: str = "", full: bool = True) -> dict:
     out = {k: ch.get(k) for k in ("id", "path", "kind", "title", "find_text", "new_text", "why", "level", "status",
                                   "revision", "digest", "proposed_by", "proposed_via", "source", "origin",
@@ -274,6 +286,8 @@ def public(hub_dir: Path, ch: dict, *, viewer: str = "", full: bool = True) -> d
     # as a short plain headline (an older title that is the start of its text is made again from the text).
     out["change"], rest = checks.change_of(ch.get("title") or "")
     out["label"] = checks.display_title(rest, ch.get("new_text") or ch.get("find_text"))
+    if out["change"] is None and int(ch.get("revision") or 1) > 1 and _title_is_old(hub_dir, ch, rest):
+        out["label"] = checks.title_from(ch.get("new_text")) or out["label"]
     out.update(status_line(hub_dir, ch))
     # An edit or stop also says how the learning it changes stands now.
     if ch.get("undoes") and "target_status" not in ch:
@@ -291,23 +305,153 @@ def public(hub_dir: Path, ch: dict, *, viewer: str = "", full: bool = True) -> d
         result = eval_check.latest(hub_dir, ch["id"]) if ch.get("id") else None
         out["eval_checks"] = eval_check.line(result, ch.get("revision"))
         out["eval_check"] = result
-        out["diff"] = preview_diff(hub_dir, ch)
+        e = effect(hub_dir, ch)
+        out["diff"] = preview_diff(hub_dir, ch, e)
+        out["changes"] = changes(hub_dir, ch, e)
     return out
 
 
-def preview_diff(hub_dir: Path, ch: dict) -> str:
+@dataclass(frozen=True)
+class Effect:
+    """A file's text as the agent reads it without and with a learning."""
+    path: str
+    before: str
+    after: str
+    fits: bool          # False: the file has changed, so the learning no longer applies
+    on_disk: bool       # False: the note exists only as learnings
+    first_line: int     # the file's line number of the text's first line
+
+
+def effect(hub_dir: Path, ch: dict) -> Effect:
+    """What a learning does to its file, as the agent reads it.
+
+    A new learning is the file without it and with it. A change to another
+    learning is worked out on that learning, the way an approval applies it
+    (`_apply_to_target`): an edit replaces its text, and a stop takes it out
+    again, so an earlier text comes back. Nothing is added by a stop."""
+    rel = ch["path"]
+    raw = _raw(hub_dir, rel)
+    front, body = view.split_frontmatter(raw) if raw is not None else ("", "")
+    lead = len(body) - len(body.lstrip("\n"))
+
+    def item(c: dict, **kw) -> view.Item:
+        return view.Item(kw.get("id", c["id"]), rel, c["kind"], c.get("find_text"), c.get("new_text"), c["revision"])
+
+    target = get(hub_dir, ch["undoes"]) if ch.get("undoes") else None
+    in_use = {i.id: i for i in view.approved_for(hub_dir, rel)}
+    rest = [i for i in in_use.values() if i.id != ch["id"] and (target is None or i.id != target["id"])]
+    key = ch["id"]
+    if target is None:
+        old, new = [], [item(ch)]
+    else:
+        pending = ch["status"] == "pending"
+        old = [in_use.get(target["id"]) or item(target)] if not pending or target["status"] == "approved" else []
+        if checks.change_of(ch.get("title") or "")[0] == "retire":
+            # Its text is in the file: the stop is the opposite change. Else leaving it out is the whole stop.
+            undo = in_files(hub_dir, target) if pending else not ch.get("joined_into")
+            new = [item(ch)] if undo else []
+        else:
+            key = target["id"]
+            new = [item(ch, id=key)] if old else []
+            if ch["status"] == "approved":     # folded into the learning: its revision before this edit
+                was = [r for r in revisions(hub_dir, key) if (r.get("at") or 0) < (ch.get("decided_at") or 0)]
+                if was:
+                    kind = "add" if not was[-1]["find_text"] else "correct" if was[-1]["new_text"] else "remove"
+                    old = [item({**target, **was[-1], "id": key, "kind": kind})]
+    before, _ = view.apply(body, [*rest, *old])
+    after, states = view.apply(body, [*rest, *new])
+    return Effect(rel, before, after, fits=(not new and bool(old)) or states.get(key, view.NEEDS_REVIEW) != view.NEEDS_REVIEW,
+                  on_disk=raw is not None, first_line=front.count("\n") + lead + 1)
+
+
+def preview_diff(hub_dir: Path, ch: dict, e: Effect | None = None) -> str:
     """A unified diff of the file before and after this learning, as the agent sees it."""
     import difflib
 
-    rel = ch["path"]
-    raw = _raw(hub_dir, rel)
-    before_body = view.split_frontmatter(raw)[1] if raw is not None else ""
-    others = [i for i in view.approved_for(hub_dir, rel) if i.id != ch["id"]]
-    base, _ = view.apply(before_body, others)
-    item = view.Item(ch["id"], rel, ch["kind"], ch.get("find_text"), ch.get("new_text"), ch["revision"])
-    after, _ = view.apply(base, [item])
-    return "".join(difflib.unified_diff(base.splitlines(keepends=True), after.splitlines(keepends=True),
-                                        fromfile=f"a/{rel}", tofile=f"b/{rel}"))
+    e = e or effect(hub_dir, ch)
+    return "".join(difflib.unified_diff(e.before.splitlines(keepends=True), e.after.splitlines(keepends=True),
+                                        fromfile=f"a/{e.path}", tofile=f"b/{e.path}"))
+
+
+def changes(hub_dir: Path, ch: dict, e: Effect | None = None) -> dict:
+    """The same difference as rows to show: ``sign`` is "+", "-", " " (a line
+    around the change) or "@" (lines left out), with the file's line number.
+    A blank line at the edge of a change is spacing, so it is left out."""
+    import difflib
+
+    def lines(sign: str, first: int, texts: list[str]) -> list[dict]:
+        full = [i for i, x in enumerate(texts) if x.strip()]
+        return [{"sign": sign, "line": first + i, "text": texts[i]} for i in range(full[0], full[-1] + 1)] if full else []
+
+    e = e or effect(hub_dir, ch)
+    a, b = (t.strip("\n").split("\n") if t.strip() else [] for t in (e.before, e.after))
+    rows: list[dict] = []
+    for group in difflib.SequenceMatcher(None, a, b, autojunk=False).get_grouped_opcodes(3):
+        if rows:
+            rows.append({"sign": "@", "line": None, "text": ""})
+        for tag, a1, a2, b1, b2 in group:
+            if tag == "equal":
+                rows += [{"sign": " ", "line": e.first_line + b1 + i, "text": x} for i, x in enumerate(b[b1:b2])]
+                continue
+            rows += lines("-", e.first_line + a1, a[a1:a2]) + lines("+", e.first_line + b1, b[b1:b2])
+    n = {s: sum(r["sign"] == s and bool(r["text"].strip()) for r in rows) for s in "+-"}
+    return {"path": e.path, "rows": rows, "fits": e.fits, "on_disk": e.on_disk, "added": n["+"], "removed": n["-"],
+            # A note that exists only as learnings starts with the first one and goes with the last.
+            "file": "same" if e.on_disk or bool(a) == bool(b) else "new" if b else "removed"}
+
+
+def with_lines(hub_dir: Path, rows: list[dict]) -> list[dict]:
+    """The history, with what each event was about: a learning's title and file,
+    and the lines it took out and put in as they stood then (``lines``), so a
+    later edit never rewrites an earlier row. A setting gets its name."""
+    ids = {int(r["target"]) for r in rows if r["kind"] == "learning" and str(r["target"] or "").isdigit()}
+    if ids:
+        with ensure(hub_dir).connect() as c:
+            def load(want) -> dict[int, dict]:
+                q = sa.select(learnings).where(learnings.c.id.in_(want), learnings.c.hub_id == hub_id(hub_dir))
+                return {x.id: _row(x) for x in c.execute(q)}
+
+            chs = load(ids)
+            chs.update(load({ch["undoes"] for ch in chs.values() if ch.get("undoes")} - set(chs)))
+            revs: dict[int, list] = {}
+            for x in c.execute(sa.select(learning_revisions).where(learning_revisions.c.learning_id.in_(chs))
+                               .order_by(learning_revisions.c.revision)):
+                revs.setdefault(x.learning_id, []).append(x)
+    for r in rows:
+        if r["kind"] == "setting" and r["target"] in switches.SWITCHES:
+            r["title"] = switches.SWITCHES[r["target"]][1]
+        ch = chs.get(int(r["target"])) if ids and r["kind"] == "learning" and str(r["target"] or "").isdigit() else None
+        if ch is None:
+            continue
+        change, title = checks.change_of(ch.get("title") or "")
+        target = chs.get(ch["undoes"]) if ch.get("undoes") else None
+        if target:
+            # An edit or a stop is about the text in use when it was decided (or now, while it waits).
+            was = [x for x in revs.get(target["id"], []) if x.at < (ch.get("decided_at") or float("inf"))]
+            old, back = (was[-1].new_text, was[-1].find_text) if was else (target["new_text"], target["find_text"])
+            new = back if change == "retire" else ch["new_text"]
+        else:
+            mine = revs.get(ch["id"], [])
+            rev = 1 if r["action"] == "suggested" else (r["detail"] or {}).get("revision") or ch["revision"]
+            now_ = next((x for x in mine if x.revision == rev), None)
+            old, new = (now_.find_text, now_.new_text) if now_ else (ch["find_text"], ch["new_text"])
+            if r["action"] == "edited":
+                old = next((x.new_text for x in mine if x.revision == rev - 1), old)
+        r.update(title=checks.display_title(title, new or old), path=ch["path"], change=change, lines=_lines(old, new))
+    return rows
+
+
+def _lines(old: str | None, new: str | None) -> list[dict]:
+    """The lines that differ between two texts, the ones taken out first."""
+    import difflib
+
+    a, b = ([x for x in (t or "").split("\n") if x.strip()] for t in (old, new))
+    out: list[dict] = []
+    for tag, a1, a2, b1, b2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag != "equal":
+            out += [{"sign": "-", "line": None, "text": x} for x in a[a1:a2]]
+            out += [{"sign": "+", "line": None, "text": x} for x in b[b1:b2]]
+    return out
 
 
 # -- suggest -----------------------------------------------------------------------------
@@ -804,7 +948,7 @@ def inbox(hub_dir: Path, email: str) -> list[dict]:
     out = []
     for ch in list_(hub_dir, status="pending", limit=500):
         if can_review(hub_dir, email, ch["level"]):
-            out.append({"type": "learning", **public(hub_dir, ch, viewer=email, full=False)})
+            out.append({"type": "learning", **public(hub_dir, ch, viewer=email, full=False), "changes": changes(hub_dir, ch)})
     if is_manager(hub_dir, email):
         from ..hub_changes import service as hc
 
