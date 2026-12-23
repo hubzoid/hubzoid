@@ -640,9 +640,11 @@ def test_a_wrongly_linked_sign_in_can_be_unlinked_and_its_sessions_end(hub, idp)
 
     idp.claims = {"sub": "meera-sub", "email": "meera@example.com", "email_verified": True}
     maya, c = _password_session(hub)
-    assert _link(c) == "/settings?link=linked"
+    # A link made before links had to match the account's email.
+    users.store(hub).link_identity(provider="oidc", issuer=idp.issuer, subject="meera-sub",
+                                   user_id=maya["id"], email="meera@example.com")
     me = c.get("/api/me/security").json()
-    assert me["linked"] == [{"provider": "oidc", "email": "meera@example.com"}]
+    assert me["linked"] == [{"provider": "oidc", "email": "meera@example.com", "matches": False}]
 
     other = client(hub)  # Meera signs in with her own sign-in, and is Maya
     assert sign_in(other).headers["location"] == "/c/abc"
@@ -657,7 +659,10 @@ def test_a_wrongly_linked_sign_in_can_be_unlinked_and_its_sessions_end(hub, idp)
     assert error_of(sign_in(client(hub))) == "no_account"  # and she no longer gets in
     assert store_for(hub).read_access_audit(20, action="sign_in_unlinked")
 
-    assert _link(c) == "/settings?link=linked"  # the right one can be linked again
+    assert _link(c) == "/settings?link=email_mismatch"  # it can't be linked again
+    idp.claims = {"sub": "ana-sub", "email": "Ana@Example.com", "email_verified": True}
+    assert _link(c) == "/settings?link=linked"  # the right one can (case ignored)
+    assert c.get("/api/me/security").json()["linked"][0]["matches"] is True
     assert c.delete("/api/me/identity-links/oidc", headers=SAME_SITE).status_code == 200
     r = c.delete("/api/me/identity-links/oidc", headers=SAME_SITE)
     assert r.status_code == 404 and r.json()["detail"]["code"] == "not_linked"
@@ -677,3 +682,20 @@ def test_unlinking_needs_a_recent_proof_and_never_removes_the_only_way_in(hub, i
     r = c.delete("/api/me/identity-links/oidc", headers=SAME_SITE)
     assert r.status_code == 409 and r.json()["detail"]["code"] == "last_sign_in"
     assert [i["provider"] for i in st.identities_for(maya["id"])] == ["oidc"]
+
+
+def test_only_a_sign_in_with_the_accounts_own_verified_email_links(hub, idp):
+    """Picking someone else's account at the provider while linking is refused
+    on the server, as is an email the provider doesn't vouch for."""
+    ana, c = _password_session(hub)
+    st = users.store(hub)
+    idp.claims = {"sub": "meera-sub", "email": "meera@example.com", "email_verified": True}
+    assert _link(c) == "/settings?link=email_mismatch"
+    idp.claims = {"sub": "ana-sub", "email": "ana@example.com", "email_verified": False}
+    assert _link(c) == "/settings?link=email_mismatch"
+    idp.claims = {"sub": "ana-sub"}  # no email at all
+    assert _link(c) == "/settings?link=email_mismatch"
+    assert st.identities_for(ana["id"]) == []
+    idp.claims = {"sub": "ana-sub", "email": " ANA@example.com", "email_verified": "true"}
+    assert _link(c) == "/settings?link=linked"
+    assert [i["subject"] for i in st.identities_for(ana["id"])] == ["ana-sub"]

@@ -139,6 +139,7 @@ export const en = {
       managed_account: "This account signs in through your company directory. Use that button instead.",
       not_linked: "That email already has an account here. Sign in the usual way, then link this provider in Settings > Security.",
       linked_elsewhere: "That sign-in already belongs to another account.",
+      email_mismatch: "The account you picked has a different email from yours, so it wasn't linked. Pick the one with your own email.",
       google_not_confirmed:
         "Google doesn't manage that email address, so it can't open an account that is already in use. Sign in with your work Google account, or ask an administrator.",
       google_not_connected: "This account already signs in another way. Use that button instead.",
@@ -257,6 +258,7 @@ export const en = {
     unlinkBody: (name: string, email: string) =>
       `You won't be able to sign in with ${email ? `${name} (${email})` : name} any more, and anyone signed in with it is signed out. You can link the right account again afterwards.`,
     unlinkDone: (name: string) => `${name} unlinked.`,
+    linkMismatch: "Its email isn't this account's email. Unlink it unless you're sure it's yours.",
     unlinkLast: "This is your only way to sign in, so it can't be unlinked. Set a password first, or ask an administrator.",
     revokeAll: "Sign out everywhere and end all keys",
     revokeAllHelp: "Signs out every other device, API key and assistant connection.",
