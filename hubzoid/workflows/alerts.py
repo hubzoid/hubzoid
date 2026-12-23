@@ -62,8 +62,10 @@ def destinations(hub_dir, workflow=None, *, edge=False):
     return selected or []
 
 
-def record(hub_dir, hub, kind, source, payload):
-    """Persist one row per occurrence/destination, without sending anything."""
+def record(hub_dir, hub, kind, source, payload, *, conn=None):
+    """Persist one row per occurrence/destination, without sending anything.
+    With ``conn``, in the caller's transaction on it (the edge's monitor
+    writes an outage marker and its alerts together)."""
     from ..evals.calls import redact
     now = time.time()
     base = os.environ.get('HUBZOID_PUBLIC_URL', '').rstrip('/')
@@ -82,10 +84,16 @@ def record(hub_dir, hub, kind, source, payload):
                         "destination it can read. Set HUBZOID_ALERT_URL in the edge's environment or the "
                         "hub's .env (the edge never reads a hub's secret).", hub)
         return  # off: nothing configured, or turned off with an empty list
-    with events._engine(hub_dir).begin() as conn:
+    def insert(conn):
         for target in targets:
             aid = 'alert:' + hashlib.sha256(json.dumps([hub,kind,source,target],sort_keys=True).encode()).hexdigest()
             conn.execute(text("INSERT INTO hz_workflow_alerts (id,hub,kind,payload,destination,state,attempt,due,created) VALUES (:i,:h,:k,:p,:d,'pending',0,:n,:n) ON CONFLICT (id) DO NOTHING"), {'i':aid,'h':hub,'k':kind,'p':json.dumps(data),'d':json.dumps(target),'n':now})
+
+    if conn is not None:
+        insert(conn)
+        return
+    with events._engine(hub_dir).begin() as own:
+        insert(own)
 
 
 def _where(row):
