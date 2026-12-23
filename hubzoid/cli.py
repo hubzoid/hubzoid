@@ -2504,8 +2504,15 @@ def upgrade_cmd(
     elif manifest_hubs:
         hub_dirs = manifest_hubs
     elif (root / "AGENTS.md").is_file():
+        from .backup import BackupError, hub_env
+
         hub_dirs = [root]
-        state = data_dir.resolve() if data_dir is not None else datadir.state(root)
+        try:
+            where = hub_env(root)  # the hub's own .env says where its data is, as when it runs
+        except BackupError as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(2)
+        state = data_dir.resolve() if data_dir is not None else datadir.state(root, where)
     else:
         hub_dirs = []
     if not hub_dirs:
@@ -2520,13 +2527,35 @@ def upgrade_cmd(
         console.print("[red]This deployment is running.[/red] Stop it first (systemctl stop hubzoid), take "
                       "a backup (hubzoid backup), then run hubzoid upgrade.")
         raise typer.Exit(2)
+    from . import backup as backup_lib
+    from .backup import BackupError, hub_env
+
     try:
-        url = dblib.operational_url(hub_dirs[0])
-    except ValueError as exc:
+        where = hub_env(hub_dirs[0])  # its .env says where its database is, as when it runs
+        url = dblib.operational_url(hub_dirs[0], where)
+    except (ValueError, BackupError) as exc:
         console.print(f"[red]{escape(str(exc))}[/red]")
         raise typer.Exit(2)
+    engine = None
+    missing = backup_lib._sqlite_path(url)
+    if missing is not None and not missing.exists():
+        from . import deployment as deployment_lib
+
+        if deployment_lib.read(hub_dirs[0], where).get("operational_url") != url:
+            # Not a gateway's store that hasn't been made yet: upgrading would
+            # make a new, empty database and leave the real one (often
+            # PostgreSQL, or a mistyped path) as it was.
+            console.print(f"[red]Found no operational database at {escape(str(missing))}.[/red] Check "
+                          "DATABASE_URL (or HUBZOID_OPERATIONAL_DB) in the hub's .env or this shell; for a "
+                          "gateway, pass --data-dir. A hub that has never started has nothing to upgrade.")
+            raise typer.Exit(2)
+        if dry_run:
+            console.print(f"  No database at {escape(str(missing))} yet: it would be made at the current schema.")
+            from sqlalchemy import create_engine
+
+            engine = create_engine("sqlite://")  # change nothing, not even an empty file
     console.print(f"[cyan]→ upgrade[/cyan]  {root}  (state {state}, {len(hub_dirs)} hub(s))")
-    up = one_home.Upgrade(root, state, hub_dirs, dblib._engine_for_url(url), dry_run=dry_run,
+    up = one_home.Upgrade(root, state, hub_dirs, engine or dblib._engine_for_url(url), dry_run=dry_run,
                           say=lambda t: console.print(f"  {escape(t)}"))
     try:
         done = up.run()
@@ -2616,6 +2645,8 @@ def backup_cmd(
     out: Path = typer.Option(None, "--out", "-o", help="Archive path. Default: ./hubzoid-backup-<time>.tar.gz"),
     include_secrets: bool = typer.Option(False, "--include-secrets", help="Also save .env files and signing keys."),
     wait: int = typer.Option(600, "--wait", help="Seconds to wait for running scheduled work. 0 = do not wait."),
+    without_database: bool = typer.Option(False, "--without-database",
+                                          help="Save the rest when the operational database isn't found."),
 ) -> None:
     """Save a deployment's state to one archive while it keeps serving chat.
 
@@ -2630,7 +2661,8 @@ def backup_cmd(
     out = out or Path.cwd() / f"hubzoid-backup-{_dt.now().strftime('%Y%m%d-%H%M%S')}.tar.gz"
     try:
         index = backup_lib.backup(hub.resolve(), out, include_secrets=include_secrets,
-                                  wait=wait, actor=_operator(), say=console.print)
+                                  wait=wait, actor=_operator(), say=console.print,
+                                  without_database=without_database)
     except (backup_lib.BackupError, ValueError) as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(1)
@@ -2638,14 +2670,19 @@ def backup_cmd(
     console.print(f"[green]Backup written and verified:[/green] {out.resolve()} "
                   f"({checked['files']} files, {len(index['sqlite'])} databases"
                   + (f", {len(index['postgres'])} PostgreSQL" if index["postgres"] else "") + ")")
+    with_store = bool(index.get("operational")) or any(
+        "operational" in d.get("roles", []) for d in index["postgres"])
     if any(r["kind"] == "ui" for r in index["roots"]):
         console.print("The archive holds user accounts, chats and the chat UI's connection settings. "
+                      "Store it like a secret.")
+    elif with_store:
+        console.print("The archive holds the operational database: accounts, access and chats. "
                       "Store it like a secret.")
     else:
         # A hub behind a gateway that has not started on this release yet has no
         # pointer to the gateway, so only this hub's state was found.
-        console.print("Hubzoid runtime state was saved. Accounts and "
-                      "conversations live in the operational database. A hub behind a gateway is covered only after the gateway "
+        console.print("[yellow]The operational database is not in this archive[/yellow], so it holds no "
+                      "accounts or chats. A hub behind a gateway is covered only after the gateway "
                       "has started on this version. Before that, also archive the gateway's "
                       "--data-dir (see docs/UPGRADING.md). Store the archive like a secret.")
     if not include_secrets:

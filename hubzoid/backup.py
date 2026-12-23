@@ -116,6 +116,7 @@ class Plan:
     sqlite_paths: set[Path] = field(default_factory=set)
     operational_paths: set[Path] = field(default_factory=set)
     exclude_dirs: set[Path] = field(default_factory=set)  # the scheduled backups folder
+    envs: dict[Path, dict] = field(default_factory=dict)  # each hub's settings (hub_env)
 
 
 def _redact(url: str) -> str:
@@ -126,12 +127,58 @@ def _redact(url: str) -> str:
 def _sqlite_path(url: str) -> Path | None:
     if not url.startswith("sqlite"):
         return None
-    raw = url.split(":///", 1)[1] if ":///" in url else ""
-    return Path(raw).resolve() if raw else None
+    from sqlalchemy.engine import make_url
+
+    try:
+        raw = make_url(url).database or ""      # without ?timeout=... and the like
+    except Exception:  # noqa: BLE001 - not a URL SQLAlchemy reads: no file to name
+        return None
+    return Path(raw).resolve() if raw and raw != ":memory:" else None
 
 
 def _under(path: Path, roots: list[Root]) -> bool:
     return any(r.kind != "file" and (path == r.path or r.path in path.parents) for r in roots)
+
+
+# Where a hub's databases and state are: set in its .env (or its secret) as often
+# as in the shell, and the hub's own setting wins, as when it runs.
+_WHERE_KEYS = ("DATABASE_URL", "HUBZOID_OPERATIONAL_DB", "HUBZOID_DBOS_DB", "HUBZOID_DATA_DIR",
+               "HUBZOID_DEPLOYMENT")
+
+
+def hub_env(hub_dir: Path) -> dict[str, str]:
+    """The environment a hub runs with, as far as where its data lives. In the
+    hub's own running process, that environment as it was loaded. Elsewhere
+    (a shell that never loaded the hub's .env, or another hub of a gateway),
+    the environment from before any hub's settings, with this hub's files and
+    secrets over it, as `apply_layers` would; a key set empty there is unset.
+    Raises BackupError when a named secret can't be read."""
+    from . import config_secrets
+
+    hub_dir = Path(hub_dir)
+    if str(hub_dir.resolve()) in config_secrets._loads:
+        return dict(os.environ)          # this process runs that hub: what it runs with
+    env = dict(os.environ)
+    base = config_secrets._base_env or {}
+    for load in config_secrets._loads.values():
+        # What another hub's settings put here (a gateway's first bridge takes
+        # its backups) is not this hub's: back to the environment before them.
+        for values in load.values.values():
+            for key in _WHERE_KEYS:
+                if key in values and env.get(key) == values[key]:
+                    if base.get(key) is None:
+                        env.pop(key, None)
+                    else:
+                        env[key] = base[key]
+    try:
+        layers = config_secrets._layers(hub_dir, env, fetch_secrets=True, strict=True, restricted=False)
+    except config_secrets.SecretFetchError as exc:
+        raise BackupError(f"Could not read {hub_dir.name}'s settings to find its database: {exc}") from None
+    for _layer, _source, values in layers:
+        for key in _WHERE_KEYS:
+            if key in values:
+                env[key] = (values[key] or "").strip()
+    return {k: v for k, v in env.items() if not (k in _WHERE_KEYS and not v)}
 
 
 def plan(hub_dir: Path, *, include_secrets: bool = False) -> Plan:
@@ -139,7 +186,7 @@ def plan(hub_dir: Path, *, include_secrets: bool = False) -> Plan:
     from . import db, deployment
 
     hub_dir = Path(hub_dir).resolve()
-    manifest = deployment.read(hub_dir)
+    manifest = deployment.read(hub_dir, hub_env(hub_dir))
     hubs = [(h["key"], Path(h["path"]).resolve()) for h in manifest.get("hubs", [])] \
         or [(hub_dir.name.lower(), hub_dir)]
     roots: list[Root] = []
@@ -147,8 +194,9 @@ def plan(hub_dir: Path, *, include_secrets: bool = False) -> Plan:
     def add(path: Path, kind: str, hub: str | None = None) -> None:
         roots.append(Root(f"r{len(roots)}", path, kind, hub))
 
+    envs = {path: hub_env(path) for _key, path in hubs}
     for key, path in hubs:
-        state_root = datadir.root(path)          # HUBZOID_DATA_DIR, or the hub folder
+        state_root = datadir.root(path, envs[path])   # HUBZOID_DATA_DIR, or the hub folder
         for name in STATE_DIRS:
             if (state_root / name).is_dir():
                 add(state_root / name, "state", key)
@@ -159,7 +207,7 @@ def plan(hub_dir: Path, *, include_secrets: bool = False) -> Plan:
     if manifest:
         # The gateway's data folder holds its manifest (and, in Open WebUI mode,
         # Open WebUI's database). The web app mode records no Open WebUI path.
-        located = deployment.manifest_path(hub_dir)
+        located = deployment.manifest_path(hub_dir, hub_env(hub_dir))
         if located is not None:
             gw_data = located.resolve().parent
         elif manifest.get("owui_db"):
@@ -181,14 +229,15 @@ def plan(hub_dir: Path, *, include_secrets: bool = False) -> Plan:
             raise BackupError(f"{backup_schedule.DIR_SETTING}={archives} holds {r.path}, which a backup "
                               "saves. Give the archives a folder of their own, or unset it to use "
                               f"{datadir.STATE}/{BACKUPS_DIR} in the data folder.")
-    out = Plan(hubs=hubs, roots=roots, stores=[], dbos=[], exclude_dirs={archives})
+    out = Plan(hubs=hubs, roots=roots, stores=[], dbos=[], exclude_dirs={archives}, envs=envs)
     urls: list[tuple[str, str, str]] = []
     for key, path in hubs:
-        op = db.operational_url(path)
+        env = envs[path]
+        op = db.operational_url(path, env)
         if op not in out.stores:
             out.stores.append(op)
-        urls += [(key, op, "operational"), (key, db.resolve_url(path), "hub")]
-        dbos = db.dbos_url(path)
+        urls += [(key, op, "operational"), (key, db.resolve_url(path, env), "hub")]
+        dbos = db.dbos_url(path, env)
         out.dbos.append((path.name, dbos))
         urls.append((key, dbos, "dbos"))
     for key, url, role in urls:
@@ -350,7 +399,7 @@ def _waiting_for_people(hub_dir: Path) -> set[str]:
     cutoff = time.time() - PARKED_SETTLE_SECONDS
     engine = None
     try:
-        engine = sa.create_engine(db.sqlalchemy_url(db.operational_url(hub_dir)))
+        engine = sa.create_engine(db.sqlalchemy_url(db.operational_url(hub_dir, hub_env(hub_dir))))
         with engine.connect() as conn:
             for sql in ("SELECT workflow_id FROM hz_hitl_requests WHERE status = 'pending' AND created_at <= :c",
                         "SELECT workflow_id FROM hz_work_items WHERE state IN ('waiting', 'needs_input') "
@@ -486,10 +535,23 @@ def clear_stale_hold(hub_dir: Path) -> bool:
 
 
 def backup(hub_dir: Path, out: Path, *, include_secrets: bool = False, wait: float = 600,
-           actor: str = "cli", poll: float = 2.0, settle: float = _SETTLE, say=log.info) -> dict:
+           actor: str = "cli", poll: float = 2.0, settle: float = _SETTLE, say=log.info,
+           without_database: bool = False) -> dict:
     """Write one archive of the deployment containing `hub_dir` to `out`.
-    Reads the databases, never migrates them."""
+    Reads the databases, never migrates them. Refuses (BackupError) when the
+    operational database isn't there, unless ``without_database``."""
     p = plan(hub_dir, include_secrets=include_secrets)
+    missing = [u for u in p.stores if (path := _sqlite_path(u)) is not None and not path.exists()]
+    if missing and not without_database:
+        # Accounts, chats and access live there: an archive without it can't
+        # bring a deployment back, so say so instead of writing one.
+        raise BackupError(f"Found no operational database at {_redact(missing[0])}, so a backup would "
+                          "hold no accounts or chats. If the deployment uses PostgreSQL, set "
+                          "DATABASE_URL (or HUBZOID_OPERATIONAL_DB) in the hub's .env or this shell. "
+                          "If it has never started, start it once first. A hub behind a gateway that "
+                          "hasn't started on this version yet doesn't point at the gateway's database: "
+                          "archive the gateway's --data-dir as well (see docs/UPGRADING.md). To save "
+                          "the rest anyway, pass --without-database.")
     out = Path(out).resolve()
     if out.exists():
         raise BackupError(f"{out} already exists")
@@ -504,7 +566,7 @@ def _one_at_a_time(p: Plan):
     from . import _file_lock
     from .control import deploy
 
-    path = deploy.state_root(p.hubs[0][1]) / datadir.STATE / "backup.lock"
+    path = deploy.state_root(p.hubs[0][1], p.envs.get(p.hubs[0][1])) / datadir.STATE / "backup.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+b") as fh:
         try:

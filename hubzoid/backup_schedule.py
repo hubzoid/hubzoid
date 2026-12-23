@@ -108,7 +108,11 @@ def _record_failure(hub_dir: Path, exc: Exception) -> None:
     from . import backup, db
 
     try:
-        store = backup._Store(db.operational_url(Path(hub_dir)))
+        url = db.operational_url(Path(hub_dir))
+        missing = backup._sqlite_path(url)
+        if missing is not None and not missing.exists():
+            return                       # never make the database whose absence failed it
+        store = backup._Store(url)
         try:
             store.put("backup:failed", {"at": time.time(), "by": "schedule", "error": str(exc)[:500]})
         finally:
