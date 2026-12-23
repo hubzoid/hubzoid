@@ -862,9 +862,10 @@ class AccessService:
         """Create a chat login (role `user`), bind it and apply initial grants.
 
         An optional `phone` is recorded with the binding, in the same
-        transaction. An agent manager may give one too: the new person holds
-        only access the manager could give, so their number is recorded as
-        that manager's (`set_phone`).
+        transaction. An agent manager may give one too, under the rule for
+        changing it later (`_may_edit_details`): the new person holds only
+        access the manager could give, and no agent open to everyone signed
+        in that the manager doesn't manage would match the number.
 
         `sign_in` is "password" (the caller's password) or "google" (Google
         sign-in only; see `_new_password`); None is the organization's way.
@@ -893,6 +894,7 @@ class AccessService:
         scope, replace = self._check_new_account(actor, email, by_hub)
         secret = self._new_password(email, password, sign_in)
         wants_link = links and sign_in == "password" and not secret
+        self._check_new_phone(scope, phone)
         digits = self.check_phone(email, phone, name_holder=scope.org_admin) if phone else ""
         phone_release = self._gone_holder(email, digits) if digits else None
         directory = self.accounts()
@@ -989,6 +991,7 @@ class AccessService:
                                      [("grant", p) for p in sorted(perms)], new_account=True)
                 for hub, perms in by_hub.items()
             }
+            self._check_new_phone(scope, phone)
             try:
                 return gs.bind_new_account(
                     email, owui_id=created["id"], display=name, grants=planned,
@@ -1077,6 +1080,18 @@ class AccessService:
             self._check_ops(actor, scope, email, hub, [("grant", p) for p in sorted(perms)],
                             new_account=True)
         return scope, replace
+
+    def _check_new_phone(self, scope: Scope, phone: str | None) -> None:
+        """A new person's number follows the rule for changing it later
+        (`_may_edit_details`): an agent manager can't give one while an agent
+        open to everyone signed in (hub ``*``: every agent) is one they don't
+        manage, since the new person could use it too."""
+        if phone and not scope.org_admin and any(
+                s == EVERYONE and h not in scope.hubs for s, h, _p in self.store.list_grants()):
+            raise Denied(403, "cannot_edit_details",
+                         "They could also use an agent open to everyone signed in that you "
+                         "don't manage, so only an organization administrator can give them "
+                         "a phone number. Leave it empty, or ask one.")
 
     def _holds_beyond(self, actor: Actor, scope: Scope, email: str) -> bool:
         """Whether `email` holds any access a delegate could not give themselves."""
