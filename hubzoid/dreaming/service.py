@@ -733,30 +733,43 @@ def _new_incident(key: str, topic, at, conversation_id) -> dict:
             "evidence": set(), "said": []}
 
 
-def _said(inc: dict, at, who, weight: float, *, email=None, note=None, reviewer=False) -> None:
-    """When each person showed the problem, so an approval can later keep only
-    what came after it (``_since``)."""
-    inc["said"].append({"at": float(at or 0), "who": who, "weight": weight, "email": email,
-                        "note": note, "reviewer": reviewer})
+def _said(inc: dict, at, people: dict, **what) -> None:
+    """One piece of evidence and what it added to the incident, with when, so
+    an approval can later keep only what came after it (``_since``)."""
+    inc["said"].append({"at": float(at or 0), "people": dict(people), **what})
 
 
 def _since(inc: dict, cutoff: float) -> dict | None:
-    """The incident as only what was shown after ``cutoff``: its people, their
-    weights, emails, notes and the reviewer mark. None when nothing was."""
+    """The incident rebuilt from only the evidence shown after ``cutoff``: its
+    people and weights, emails, notes, kinds, files, how strong and severe it
+    is, the model's hints and lessons, and the lines that state the answer.
+    None when nothing came after."""
     later = [x for x in inc["said"] if x["at"] > cutoff]
     if not later:
         return None
-    out = {**inc, "said": later, "accounts": set(), "weights": {}, "emails": set(), "notes": [],
-           "reviewer": False, "team_words": False, "at": max(x["at"] for x in later)}
+    out = {**_new_incident(inc["key"], inc["topic"], max(x["at"] for x in later), inc["conversation_id"]),
+           **{k: inc[k] for k in ("file_hint", "group_lesson") if k in inc}, "said": later}
     for x in later:
-        out["accounts"].add(x["who"])
-        out["weights"][x["who"]] = max(out["weights"].get(x["who"], 0.0), x["weight"])
-        if x["email"]:
+        for who, w in x["people"].items():
+            out["accounts"].add(who)
+            out["weights"][who] = max(out["weights"].get(who, 0.0), w)
+        if x.get("email"):
             out["emails"].add(x["email"])
-        if x["note"]:
+        if x.get("note"):
             out["notes"].append(x["note"])
             out["team_words"] = True
-        out["reviewer"] = out["reviewer"] or x["reviewer"]
+        if x.get("hint"):
+            out["hints"].append(x["hint"])
+        if x.get("lesson") is not None:
+            out["lessons"].append(x["lesson"])
+        if x.get("facts"):
+            out["facts_from"].append(x["facts"])
+        out["kinds"].add(x["kind"])
+        out["paths"].update(x.get("paths") or ())
+        out["evidence"].add(x["evidence"])
+        out["severity"] = max(out["severity"], x["severity"])
+        out["reviewer"] = out["reviewer"] or bool(x.get("reviewer"))
+        out["rule"] = out["rule"] or bool(x.get("rule"))
     return out
 
 
@@ -806,7 +819,9 @@ def incidents(hub_dir: Path, sigs: list[dict], findings: list[dict],
             inc["team_words"] = True      # a correction note is the person's own words (note_correction checks)
             if s.get("email") and is_reviewer(s["email"]):
                 inc["reviewer"] = by_reviewer = True
-        _said(inc, s["at"], who, weight, email=s.get("email"), note=note, reviewer=by_reviewer)
+        _said(inc, s["at"], {who: weight}, email=s.get("email"), note=note, reviewer=by_reviewer,
+              kind=s["kind"], paths=list(s["paths"]), evidence="stated" if s["kind"] == "correction" else "implied",
+              severity=3 if s["kind"] == "correction" else 2)
     for f in findings:
         if not f["incident"]:
             continue
@@ -827,7 +842,6 @@ def incidents(hub_dir: Path, sigs: list[dict], findings: list[dict],
         for who in (f.get("people") or [f.get("account_hash")]):
             inc["accounts"].add(who)
             inc["weights"][who] = max(inc["weights"].get(who, 0.0), w)
-            _said(inc, f.get("at") or inc["at"], who, w, reviewer=bool(f.get("reviewer")))
         inc["at"] = max(float(inc["at"] or 0), float(f.get("at") or 0))
         inc["kinds"].add(f"finding:{f['kind']}")
         inc["hints"].append(f["summary"])   # the model's summary: a sign of trouble, never a fact
@@ -837,9 +851,15 @@ def incidents(hub_dir: Path, sigs: list[dict], findings: list[dict],
             inc["lessons"].append(_unit(f["lesson"], 1.0))
         inc["rule"] = inc["rule"] or bool(f.get("rule"))
         inc["reviewer"] = inc["reviewer"] or bool(f.get("reviewer"))
+        facts = None
         if f.get("fact_ids") and f.get("conversation_id"):
             # Their own lines that state the answer; plan() reads them live, never from here.
-            inc["facts_from"].append((f["conversation_id"], list(f["fact_ids"])))
+            facts = (f["conversation_id"], list(f["fact_ids"]))
+            inc["facts_from"].append(facts)
+        _said(inc, f.get("at") or inc["at"], {who: w for who in (f.get("people") or [f.get("account_hash")])},
+              kind=f"finding:{f['kind']}", hint=f["summary"], evidence=ev, severity=int(f.get("severity") or 2),
+              lesson=_unit(f["lesson"], 1.0) if f.get("lesson") is not None else None,
+              rule=bool(f.get("rule")), reviewer=bool(f.get("reviewer")), facts=facts)
     out: dict[str, list[dict]] = {}
     for inc in by_key.values():
         m = (meta or {}).get(inc["topic"] or "unknown") or {}

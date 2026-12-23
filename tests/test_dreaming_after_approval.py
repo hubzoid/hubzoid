@@ -49,3 +49,20 @@ def test_the_notes_from_before_the_approval_are_left_out(hub, monkeypatch):  # n
     [inc] = groups["pricing"]
     assert inc["notes"] == ["It is 6,000 now"] and inc["emails"] == {"cy@example.org"}
     assert len(inc["accounts"]) == 1 and len(inc["weights"]) == 1
+
+
+def test_what_the_chat_review_found_before_the_approval_is_left_out_too():
+    """A finding (from reading the chat) before the approval and a correction
+    after it, on one answer: only the correction's person, words and severity stay."""
+    old = {"at": 100.0, "people": {"p_old": 0.9}, "kind": "finding:wrong_fact", "hint": "old summary",
+           "evidence": "stated", "severity": 3, "lesson": 1.0, "rule": True, "reviewer": True,
+           "facts": ("c1", ["m1"])}
+    new = {"at": 300.0, "people": {"p_new": 0.6}, "kind": "rating", "evidence": "implied", "severity": 2,
+           "email": "cy@example.org", "paths": ["docs/pricing.md"]}
+    inc = {**dream._new_incident("pricing|m0", "pricing", 300.0, "c1"), "said": [old, new]}
+    later = dream._since(inc, 200.0)
+    assert later["accounts"] == {"p_new"} and later["weights"] == {"p_new": 0.6}
+    assert later["severity"] == 2 and later["kinds"] == {"rating"} and later["evidence"] == {"implied"}
+    assert not (later["hints"] or later["lessons"] or later["facts_from"] or later["rule"] or later["reviewer"])
+    assert later["paths"] == {"docs/pricing.md"} and later["at"] == 300.0
+    assert dream._since(inc, 400.0) is None
