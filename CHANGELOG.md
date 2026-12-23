@@ -17,7 +17,7 @@ made again, and an organization can have everyone sign in with Google
 strong the evidence is instead of counting corrections
 ([#232](https://github.com/hubzoid/hubzoid/pull/232)), and agent managers keep
 their own people's names and phone numbers up to date. The database changes only
-add columns and one table (`op_0101` to `op_0103`), so a 2.2.6 server that is
+add columns (`op_0101` and `op_0102`), so a 2.2.6 server that is
 running keeps working while others upgrade. It can't start again on the upgraded
 database.
 
@@ -114,6 +114,13 @@ database.
 - **Manage access is now called Agent manager.** It runs an agent's settings,
   people, runs and schedules. The `manage_access` id and everyone's access are
   unchanged.
+- **Add user and Edit access show the same list** of what someone can do: the
+  same groups, order, help and labels, and what isn't set up in the agent is
+  folded away. Boxes you can tick are easy to see in dark, and a locked one
+  says who can change it.
+- **One back arrow.** A learning, a Dreaming run, a chat you read and a shared
+  change have the same arrow button beside the title, and Learnings keeps its
+  tabs while one is open.
 - **Buttons look like buttons.** Quiet buttons get a soft fill, and Download
   the export is a button. Account, Profile shows Sign out near the top, the
   password fields only after Change password, and your phone number, read-only.
@@ -131,8 +138,8 @@ database.
   have their name and WhatsApp and Telegram number changed by that manager, on
   People or when they're added. For anyone who also uses other agents, the
   details stay with organization administrators, who can now change anyone's
-  name too. A number a manager records works only in agents they manage until an
-  organization administrator confirms it.
+  name too. A number a manager records works at once, in every agent the person
+  uses.
 - **How people sign in**, one setting for the organization (Settings,
   Organization, Sign-in). Off by default. On, everyone who would use a password
   signs in with Google: no password form, links or sign-up. Existing people

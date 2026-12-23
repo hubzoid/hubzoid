@@ -117,9 +117,7 @@ same as `status === "pending-approval"`: pre-granted emails also have
 
 `can_edit_details` says whether the viewer may change the person's name and
 phone. `phone` (digits) is present for organization administrators, and for an
-agent manager only where `can_edit_details` is true. `phone_set_by` is the
-email of the agent manager who recorded the number, while it works only in
-agents they manage; null once an organization administrator set or confirmed it.
+agent manager only where `can_edit_details` is true.
 
 ### `POST /portal/api/access/grant`
 
@@ -193,9 +191,7 @@ Creates an account with role `user` and applies the grants in one store
 transaction. Returns `{ok, subject, owui_id, name, role, grants, revision}`
 (plus `link` and `expires_at`) and never a password. A delegate must include at least one grant, and every
 grant must be within their ceiling. An optional `phone` is recorded in the same
-transaction and returned as `phone`, with `phone_set_by` when an agent manager
-gave it (it works only in agents they manage until an administrator confirms
-it); 409 `phone_taken` refuses before anything is created. Validation errors name the fields and never
+transaction and returned as `phone`; 409 `phone_taken` refuses before anything is created. Validation errors name the fields and never
 echo a value.
 
 | Status and code | Meaning |
@@ -259,8 +255,7 @@ Anyone else gets 403 `cannot_edit_details`, whatever the reason.
 | Method and path | Body | Notes |
 |---|---|---|
 | `POST /accounts/{subject}/name` | `{name}` | 1 to 200 characters. Returns `{ok, subject, name}`. 409 `directory_managed` when a company directory manages the name, 409 `no_account` before the person has an account |
-| `POST /accounts/{subject}/phone` | `{phone}` | Empty clears it. Returns `{ok, subject, phone, phone_set_by}`. An agent manager's number has `phone_set_by` and works only in agents they manage. An organization administrator may set their own. 409 `phone_taken`, 422 `invalid_phone` |
-| `POST /accounts/{subject}/phone/confirm` | | Organization administrators. Makes an agent manager's number work in every agent. 409 `nothing_to_confirm` when there is none |
+| `POST /accounts/{subject}/phone` | `{phone}` | Empty clears it. Returns `{ok, subject, phone}`. Organization administrators, and agent managers for people whose every agent they manage (`can_edit_details`). An organization administrator may set their own. 409 `phone_taken`, 422 `invalid_phone` |
 
 ### Change requests
 

@@ -64,9 +64,10 @@ type MethodInfo = {
 function Method({ run }: { run: Run }) {
   const [info, setInfo] = useState<MethodInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
+  // The method being confirmed: either change asks first, since each one
+  // changes how everyone gets in.
+  const [asking, setAsking] = useState<MethodInfo["method"] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [back, setBack] = useState(false); // just switched back from Google for everyone
   useEffect(() => {
     get<MethodInfo>("/api/auth/sign-in-method").then(setInfo).catch((e) => setError(describeError(e)));
   }, []);
@@ -76,8 +77,7 @@ function Method({ run }: { run: Run }) {
     setBusy(true);
     try {
       setInfo(await run(() => put<MethodInfo>("/api/auth/sign-in-method", { method })));
-      setAsking(false);
-      setBack(method === "any");
+      setAsking(null);
       toast(M.done);
     } catch (e) {
       if (!cancelled(e)) toast(describeError(e), "error");
@@ -89,7 +89,7 @@ function Method({ run }: { run: Run }) {
     void run(() => post("/api/me/identity-links/check"))
       .then(() => location.assign(`/oauth/google/login?link=1&redirect=${BACK}`))
       .catch((e) => !cancelled(e) && toast(describeError(e), "error"));
-  const chosen = asking ? "google" : info.method;
+  const chosen = asking ?? info.method;
   return (
     <div className="space-y-3 text-[13.5px]" data-testid="sign-in-method">
       <div role="radiogroup" aria-label={M.title} className="space-y-2">
@@ -98,9 +98,7 @@ function Method({ run }: { run: Run }) {
             <input type="radio" name="sign-in-method" className="mt-1" checked={chosen === m}
               disabled={busy || (m === "google" && !info.google)}
               onChange={() => {
-                if (m === "google") setAsking(info.method !== "google");
-                else if (info.method === "any") setAsking(false);
-                else void save("any");
+                setAsking(m === info.method ? null : m);
               }} />
             <span>
               <span className="text-ink">{M[m]}</span>
@@ -109,11 +107,6 @@ function Method({ run }: { run: Run }) {
           </label>
         ))}
       </div>
-      {back && !!info.google_only && (
-        <Notice tone="info" title={M.backTitle}>
-          <p className="m-0" data-testid="sign-in-no-password">{M.noPassword(info.google_only)}</p>
-        </Notice>
-      )}
       {!!info.mismatched?.length && (
         <Notice tone="warning" title={M.mismatchedTitle(info.mismatched.length)}>
           <p className="m-0">{M.mismatched}</p>
@@ -134,7 +127,17 @@ function Method({ run }: { run: Run }) {
           <a href={GOOGLE_DOCS} target="_blank" rel="noopener noreferrer" className="underline">{M.unavailableHow}</a>
         </p>
       )}
-      {asking && !info.signed_in_with_google && (
+      {asking === "any" && (
+        <Notice tone="info" title={M.backTitle}>
+          <p className="m-0" data-testid="sign-in-back">{M.back}</p>
+          {!!info.google_only && <p className="m-0 mt-1.5" data-testid="sign-in-no-password">{M.noPassword(info.google_only)}</p>}
+          <div className="mt-2 flex gap-2">
+            <Button size="sm" variant="primary" loading={busy} onClick={() => void save("any")}>{M.turnOff}</Button>
+            <Button size="sm" variant="ghost" onClick={() => setAsking(null)}>{t.cancel}</Button>
+          </div>
+        </Notice>
+      )}
+      {asking === "google" && !info.signed_in_with_google && (
         <Notice tone="info">
           <p className="m-0">{info.linked ? M.signInFirst : M.linkFirst}</p>
           <div className="mt-2">
@@ -148,14 +151,14 @@ function Method({ run }: { run: Run }) {
           </div>
         </Notice>
       )}
-      {asking && info.signed_in_with_google && (
+      {asking === "google" && info.signed_in_with_google && (
         <Notice tone="info" title={M.confirmTitle}>
           <p className="m-0">{M.confirm(info.people)}</p>
           {info.outside_domains > 0 && <p className="m-0 mt-1.5 text-danger">{M.outside(info.outside_domains)}</p>}
           <p className="m-0 mt-1.5">{M.personal}</p>
           <div className="mt-2 flex gap-2">
             <Button size="sm" variant="primary" loading={busy} onClick={() => void save("google")}>{M.turnOn}</Button>
-            <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>{t.cancel}</Button>
+            <Button size="sm" variant="ghost" onClick={() => setAsking(null)}>{t.cancel}</Button>
           </div>
         </Notice>
       )}

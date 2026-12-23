@@ -10,7 +10,7 @@ import { ApiError, enc, get, hubUrl, post, put } from "../lib/api";
 import { t } from "../i18n/en";
 import { By, ByAgent, DREAMING_ACTOR } from "../components/By";
 import { NamesBase, useNames } from "../lib/people";
-import { Button, Notice, cx } from "../components/ui";
+import { BackButton, Button, Notice, cx } from "../components/ui";
 import { Fold } from "../components/Fold";
 import { toast } from "../components/toast";
 import { ChangeDiff, ChangeView, LearningDecide, errText, learningStatus, useLearning, useLearningUndo } from "../chat/LearningChange";
@@ -151,22 +151,22 @@ function Learnings() {
       {!list && !error && <p className="text-mute">{L.loading}</p>}
       {list && !list.on && <p className="m-0 text-[13px] text-mute">{L.off}</p>}
       {nudge && !openId && current === "all" && <DreamingNudge base={base} text={nudge.text} onDone={load} />}
+      {list && reviewer && (
+        <div className="hz-learn-tabs" role="tablist" aria-label={L.title}>
+          {TABS.map((k) => (
+            <button key={k} type="button" role="tab" aria-selected={current === k} onClick={() => show(null, k)} data-testid={`learnings-tab-${k}`}>
+              {L.tabs[k]}
+              {k === "inbox" && inbox && inbox.length > 0 ? <span className="hz-learn-count">{inbox.length}</span> : null}
+            </button>
+          ))}
+        </div>
+      )}
       {openId ? (
-        <LearningDetail key={`${base}:${openId}`} base={base} id={openId} items={list?.items ?? []} canSuggest={canSuggest} agentName={agentName} back={L.tabs[current]}
+        <LearningDetail key={`${base}:${openId}`} base={base} id={openId} items={list?.items ?? []} canSuggest={canSuggest} agentName={agentName} back={L.backTo[current]}
           onOpen={(id) => show(id)} onBack={() => (show(null), void load())} onChanged={() => void load()} />
       ) : (
         list && (
           <>
-            {reviewer && (
-              <div className="hz-learn-tabs" role="tablist" aria-label={L.title}>
-                {TABS.map((k) => (
-                  <button key={k} type="button" role="tab" aria-selected={current === k} onClick={() => show(null, k)} data-testid={`learnings-tab-${k}`}>
-                    {L.tabs[k]}
-                    {k === "inbox" && inbox && inbox.length > 0 ? <span className="hz-learn-count">{inbox.length}</span> : null}
-                  </button>
-                ))}
-              </div>
-            )}
             {suggest && current === "all" && (
               <SuggestForm key={suggest.title} base={base} initialTitle={suggest.title} onClose={() => setSuggest(null)} onDone={() => (setSuggest(null), void load())} />
             )}
@@ -594,17 +594,18 @@ function LearningDetail({ base, id, items, canSuggest, agentName, back, onOpen, 
   };
   return (
     <div className="flex flex-col gap-3" data-testid="learning-detail">
-      <button type="button" className="hz-link-btn self-start" onClick={onBack} data-testid="learning-back">
-        ← {back}
-      </button>
+      {!item && <div className="hz-detail-head"><BackButton label={back} onClick={onBack} testId="learning-back" /></div>}
       {error && <Notice tone="error">{error}</Notice>}
       {item && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <h3 className="m-0 flex min-w-0 items-center gap-2.5 text-[16px] font-medium text-ink">
-              {pending && !item.change ? <KindBadge kind="new" /> : <ChangeTag c={item} />}
-              <span>{labelOf(item)}</span>
-            </h3>
+            <div className="hz-detail-head">
+              <BackButton label={back} onClick={onBack} testId="learning-back" />
+              <h3 className="m-0 flex min-w-0 flex-wrap items-center gap-2.5 text-[16px] font-medium text-ink">
+                {pending && !item.change ? <KindBadge kind="new" /> : <ChangeTag c={item} />}
+                <span>{labelOf(item)}</span>
+              </h3>
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               <StatusDot status={shownStatus(item)} />
               {/* Edit and Stop using act on a learning, never on a change row (it names its learning below). */}

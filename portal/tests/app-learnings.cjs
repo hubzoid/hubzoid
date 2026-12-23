@@ -223,7 +223,12 @@ const text = async (page, id) => (await page.getByTestId(id).innerText()).replac
       await page.getByTestId("learning-back").click();
       await rows.first().getByTestId("inbox-review").click();
       await page.getByTestId("learning-approve").waitFor();
-      assert.match(await page.getByTestId("learning-back").innerText(), /To review/);
+      // The way back is one arrow on the title's row, named for where it goes; the tabs stay, and the open tab goes back too.
+      assert.equal(await page.getByTestId("learning-back").getAttribute("aria-label"), "Back to To review");
+      assert.equal(await page.getByTestId("learnings-tab-inbox").getAttribute("aria-selected"), "true");
+      await page.getByTestId("learnings-tab-inbox").click();
+      await page.getByTestId("learning-detail").waitFor({ state: "detached" });
+      await rows.first().waitFor();
       await page.close();
     }
     // A change reads like a Git change: the file, then the lines that go (red minus) and come (green plus).
@@ -296,7 +301,7 @@ const text = async (page, id) => (await page.getByTestId(id).innerText()).replac
       await page.getByTestId("inbox-row").getByTestId("learning-by").click();
       await page.getByTestId("dreaming-run-summary").waitFor();
       assert(/agent=alpha&tab=dreamingRuns&run=3/.test(page.url()), page.url());
-      await page.getByTestId("dreaming-run").getByRole("button", { name: /Dreaming/ }).click();
+      await page.getByTestId("dreaming-run-back").click();
       await page.getByTestId("dreaming-run-row").waitFor();
       await page.getByTestId("learnings-tab-all").click();
       await page.getByTestId("learning-row").getByTestId("learning-by").last().click();

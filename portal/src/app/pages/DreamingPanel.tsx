@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CalendarClock, Eye, Info, MessageSquare, Play, Sparkles, Square } from "lucide-react";
 import { ApiError, enc, get, hubUrl, post, put } from "../lib/api";
 import { t } from "../i18n/en";
-import { Button, Notice, Tip, cx } from "../components/ui";
+import { BackButton, Button, Notice, Tip, cx } from "../components/ui";
 import { toast } from "../components/toast";
 import { useApp } from "../lib/app-context";
 import { useNames } from "../lib/people";
@@ -365,12 +365,12 @@ function RunPage({ run: r, agent, agentName, asked, onBack, onOpenLearning, onSu
   const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
   return (
     <div className="flex flex-col gap-3" data-testid="dreaming-run">
-      <button type="button" className="self-start text-[13px] text-secondary hover:text-ink" onClick={onBack}>
-        ← {D.back}
-      </button>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="m-0 flex flex-wrap items-center gap-2.5 text-[16px] font-medium text-ink"><RunKindBadge run={r} />{D.runOn(whenFull(r.started_at ?? r.created_at))}</h3>
+          <div className="hz-detail-head">
+            <BackButton label={D.back} onClick={onBack} testId="dreaming-run-back" />
+            <h3 className="m-0 flex flex-wrap items-center gap-2.5 text-[16px] font-medium text-ink"><RunKindBadge run={r} />{D.runOn(whenFull(r.started_at ?? r.created_at))}</h3>
+          </div>
           <p className="m-0 mt-1.5 text-[13px] text-mute">
             {[kind === "weekly" ? D.startedWeekly : D.startedBy(nameOf(r.requested_by) || "—"),
               took !== null ? D.took(took) : null, kind !== "preview" ? D.calls(r.model_calls ?? s.model_calls ?? 0) : null].filter(Boolean).join(" · ")}

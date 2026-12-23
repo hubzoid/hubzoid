@@ -364,9 +364,11 @@ export const en = {
     personal: "Someone whose email Google doesn't manage should link Google in Settings, Security before you do this.",
     turnOn: "Move everyone to Google",
     done: "Saved.",
-    backTitle: "Each person signs in their own way again",
+    backTitle: "Let each person sign in their own way?",
+    back: "The password form and sign-in links come back, and anyone who still has a password can use it again.",
     noPassword: (n: number) =>
-      `${n === 1 ? "1 person has no password and signs in with their own Google." : `${n} people have no password and sign in with their own Google.`} They can keep using it. To give someone a password, open them in People.`,
+      `${n === 1 ? "1 person has no password now and keeps signing in with Google." : `${n} people have no password now and keep signing in with Google.`} To give someone a password, open them in People.`,
+    turnOff: "Let each person choose",
   },
 
   peopleSecurity: {
@@ -1133,7 +1135,7 @@ export const en = {
     openReview: "Open the review",
     proposedBy: (who: string, via: string, when: string) => `Proposed by ${who} from ${via} · ${when}`,
     why: "Why",
-    back: "All changes",
+    back: "Back to all changes",
   },
   memory: {
     title: "Memory",
@@ -1189,6 +1191,7 @@ export const en = {
     nudgeTurnOn: "Turn on Dreaming",
     nudgeHint: "Dreaming reviews chats once a week and suggests changes.",
     tabs: { all: "Learnings", inbox: "To review", dreamingRuns: "Dreaming", history: "History" } as Record<string, string>,
+    backTo: { all: "Back to Learnings", inbox: "Back to To review", dreamingRuns: "Back to Dreaming", history: "Back to History" } as Record<string, string>,
     filter: { approved: "In use", pending: "Waiting", retired: "Stopped", dreaming: "From Dreaming", all: "All" } as Record<string, string>,
     filterLabel: "Show",
     find: "Find a learning",
@@ -1380,7 +1383,7 @@ export const en = {
     kinds: { preview: "Preview", manual: "Manual run", weekly: "Weekly", chat: "One chat" } as Record<string, string>,
     open: "Open",
     stop: "Stop",
-    back: "Dreaming",
+    back: "Back to Dreaming",
     runOn: (when: string) => `Run on ${when}`,
     startedBy: (who: string) => `Started by ${who}`,
     startedWeekly: "Started by the weekly schedule",
@@ -1454,7 +1457,7 @@ export const en = {
     open: "Open",
     empty: "No chats found.",
     more: "Show older",
-    back: "Conversations",
+    back: "Back to Conversations",
     messages: (n: number) => `${n} ${n === 1 ? "message" : "messages"}`,
     chats: (n: number) => `${n} ${n === 1 ? "chat" : "chats"}`,
     readOnly: "Read only. Tool details, files and Memory are hidden.",

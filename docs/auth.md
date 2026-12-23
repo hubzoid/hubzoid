@@ -193,8 +193,8 @@ While it is on:
 - People who already sign in with Microsoft, OpenID Connect or company sign-in
   (SAML) keep doing so.
 
-To go back, choose **Each person their own way**. People who already moved keep
-using Google, or get a password with **Switch back to password**. If Google
+To go back, choose **Each person their own way**, then **Let each person
+choose**. People who already moved keep using Google, or get a password with **Switch back to password**. If Google
 sign-in stops working and no administrator can get in, run `hubzoid admin
 sign-in-method any` on the server. The same command with `google` works only
 after an administrator has signed in with Google. Removing `GOOGLE_CLIENT_ID` or
