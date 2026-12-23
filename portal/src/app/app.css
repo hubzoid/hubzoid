@@ -3928,17 +3928,12 @@ button.hz-line-main:focus-visible { outline: 2px solid var(--hz-accent); outline
 .hz-cdiff-n { padding-right: 10px; text-align: right; color: var(--hz-mute); opacity: .75; user-select: none; font-variant-numeric: tabular-nums; }
 .hz-cdiff-s { text-align: center; font-weight: 700; user-select: none; }
 .hz-cdiff-t { white-space: pre-wrap; overflow-wrap: anywhere; }
-<<<<<<< HEAD
 .hz-cdiff-rows li.is-add { color: var(--hz-ink); background: color-mix(in srgb, var(--hz-success) 17%, transparent); box-shadow: inset 3px 0 0 var(--hz-success); }
 .hz-cdiff-rows li.is-del { color: var(--hz-ink); background: color-mix(in srgb, var(--hz-danger) 17%, transparent); box-shadow: inset 3px 0 0 var(--hz-danger); }
-=======
-.hz-cdiff-rows li.is-add { color: var(--hz-ink); background: color-mix(in srgb, #2f9e5b 17%, transparent); box-shadow: inset 3px 0 0 #2f9e5b; }
-.hz-cdiff-rows li.is-del { color: var(--hz-ink); background: color-mix(in srgb, #d14343 17%, transparent); box-shadow: inset 3px 0 0 #d14343; }
 /* A stopped learning: its change, greyed, so it doesn't read as in use. */
 .hz-change.is-past .hz-cdiff-rows li:is(.is-add, .is-del) { color: var(--hz-secondary); background: var(--hz-hover); box-shadow: inset 3px 0 0 var(--hz-line); text-decoration: none; }
 .hz-change.is-past .hz-cdiff-rows li:is(.is-add, .is-del) :is(.hz-cdiff-s, mark) { color: inherit; background: transparent; }
 .hz-change.is-past .hz-cdiff-head [class*="text-success"], .hz-change.is-past .hz-cdiff-head .is-add { color: var(--hz-mute); }
->>>>>>> 5cc4fc2e23f9137db5f746ccc6b5061a20e590fc
 .hz-cdiff-rows li.is-add .hz-cdiff-s { color: var(--hz-success); }
 .hz-cdiff-rows li.is-del .hz-cdiff-s { color: var(--hz-danger); }
 .hz-cdiff-rows li mark { color: inherit; border-radius: 3px; padding: 1px 0; }
