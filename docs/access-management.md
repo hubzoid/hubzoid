@@ -167,7 +167,7 @@ email, so create a new account instead.
 
 ### One Administrator role (implemented)
 
-**Administrator** is organization administration (Manage access for the whole
+**Administrator** is organization administration (`manage_access` for the whole
 deployment) together with the account's `admin` role. **User** clears both.
 They are always set together:
 
@@ -181,7 +181,7 @@ They are always set together:
 - The last administrator can't be made a User or deleted, on either side.
 - Changes are audited as `account_role` plus the grant or revoke.
 
-Delegates (Manage access on specific agents) have no role control.
+Agent managers (**Agent manager** on specific agents) have no role control.
 
 ### Delete a user (implemented)
 
@@ -218,7 +218,7 @@ hover, keyboard focus or tap. Review and confirm before changes are saved.
 |---|---|
 | Use this agent (`use_hub`) | Enter the hub through supported authenticated surfaces and use unrestricted tools |
 | A restricted module, such as `erp` | Call that module's tools; agent entry is included |
-| Manage access (`manage_access`) | Review/change access; a direct agent grant includes basic chat, but not restricted tools. Organization-wide admin rights alone do not grant chat |
+| Agent manager (`manage_access`) | Runs this agent: its settings, people, runs and schedules, and changes access to it. A direct agent grant includes basic chat, but not restricted tools. Organization-wide admin rights alone do not grant chat. Called **Manage access** before 2.2.7; the id is unchanged |
 | See workflows and runs (`workflows_view`) | List this agent's workflows and recent runs from chat or an assistant ([workflows.md](workflows.md#from-chat-and-assistants)) |
 | Run and control workflows (`workflows_manage`, sensitive) | Start, pause, resume and cancel this agent's workflows from chat or an assistant. Runs act as the workflow's own account |
 | Schedule reports for themselves (`schedule_reports`) | Save personal schedules of the reports they can run, from chat ([workflows.md](workflows.md#reports-people-run-and-schedule-in-chat-13)) |
@@ -386,7 +386,7 @@ do, in groups. Empty groups are hidden.
 | Restricted tools | The agent's own `restricted/<capability>.py` modules |
 | Connectors | One row per connector this agent offers (`connector_<id>`): **Connect <name>** for a connector each person signs in to, **Use <name>** for a Shared key connector |
 | Workflows | Workflow-only capabilities (none today: the workflow tools live under Built-in tools) |
-| Administration | Manage access (`manage_access`): change access to this agent and create chat accounts for it, within your own access |
+| Administration | Agent manager (`manage_access`): run this agent, change access to it and create chat accounts for it, within your own access |
 | Built-in tools | Hubzoid's own tools that need a grant, under sub-headings: **Chat features** (dictation, read aloud, web search, compare models), **From chat** (Edit this agent from chat, `curator`, and Manage access from chat, `access_tools`), **Sharing** (`share_public_links`, `share_domain_links`), **Assistants** (`jev`, `mcp_delegates`) and **Workflows** (`workflows_view`, `workflows_manage`, `schedule_reports` and one `wf_<workflow>` per report) |
 | No longer available | A grant whose capability no longer exists. Remove it; it can't be granted again |
 
@@ -500,7 +500,7 @@ scheduled run never proposes a hub change. No
 The built-in **Call Jev** capability (`jev`) controls the
 `call_jev` chat tool. It asks Jev typed `noul`, `choice` and `score` questions,
 the same as a workflow's `hub.call_jev` ([workflows.md](workflows.md#decisions-with-jev)).
-Nobody has it by default. Agent entry (`use_hub`) and **Manage access** do not
+Nobody has it by default. Agent entry (`use_hub`) and **Agent manager** do not
 include it. Grant it only to people who need it, because each call is billed to
 the hub's `JEV_OPENROUTER_API_KEY`. Without that key a granted call fails with
 a message that names it.

@@ -26,6 +26,7 @@ import {
   type Catalog,
   type Sentence,
   EVERYONE,
+  MANAGE_ACCESS,
 } from "../lib/format";
 import { href } from "../hooks/useRoute";
 
@@ -172,7 +173,9 @@ export function CapabilityTag({
   via?: "inherited" | "public";
 }) {
   const meta: Permission | undefined = catalog?.[permission];
-  const label = capabilityLabel(permission, catalog);
+  // Inherited Agent manager comes only from being an organization
+  // administrator, so it is named for that role, not as an agent manager.
+  const label = via === "inherited" && permission === MANAGE_ACCESS ? "Administrator" : capabilityLabel(permission, catalog);
   const hint = [
     meta?.description,
     meta?.sensitive ? "Sensitive capability." : "",
