@@ -887,10 +887,12 @@ class AccessService:
         links = self.links_mode()
         if sign_in is None:
             sign_in = "google" if not password and self._google_organization() else "password"
+        by_hub = self._group_grants(grants)
+        # Someone who already has an account is told so first: how a new account
+        # would sign in (its password, Google's domains) doesn't apply to them.
+        scope, replace = self._check_new_account(actor, email, by_hub)
         secret = self._new_password(email, password, sign_in)
         wants_link = links and sign_in == "password" and not secret
-        by_hub = self._group_grants(grants)
-        scope, replace = self._check_new_account(actor, email, by_hub)
         digits = self.check_phone(email, phone, name_holder=scope.org_admin) if phone else ""
         phone_set_by = self._actor_account(actor) if digits and not scope.org_admin else None
         phone_release = self._gone_holder(email, digits) if digits else None

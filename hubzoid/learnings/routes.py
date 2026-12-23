@@ -186,7 +186,14 @@ def mount(app: FastAPI, ctx) -> None:
         _user, email = await who(request)
         ch = await db(service.get, hub_dir, lid)
         review = await db(service.can_review_any, hub_dir, email)
-        if ch is None or (not review and ch["proposed_by"] != email and ch["status"] != "approved"):
+        if ch is not None and not review and ch["proposed_by"] != email:
+            # As in the list: someone else's learning only while it is in use, and
+            # their edit or stop only while the learning behind it is.
+            behind = await db(service.get, hub_dir, ch["undoes"]) if ch.get("undoes") else None
+            if ch["status"] != "approved" or (
+                    behind is not None and behind["proposed_by"] != email and behind["status"] != "approved"):
+                ch = None
+        if ch is None:
             raise error(404, "not_found", "There is no such learning.")
         out = privacy(email, ch, await db(service.public, hub_dir, ch, viewer=email))
         out["revisions"] = await db(service.revisions, hub_dir, lid)
@@ -264,13 +271,20 @@ def mount(app: FastAPI, ctx) -> None:
                               revision=ch["revision"], digest=ch["digest"], via="app", credential=_cred(user),
                               human=True, note="Undone on the chat card.")
             # Stop using, asked on the Learnings page by a reviewer of this learning
-            # who confirmed it there: it stops now. Anyone else's stop waits for review.
+            # who confirmed it there: it stops now, if it is still the version they
+            # confirmed (else the stop is taken back). Anyone else's stop waits for review.
             elif (body.get("now") and str(body.get("action")) in ("retire", "reverse") and _human(request, user)
                     and ch.get("status") == "pending" and ch.get("undoes") == lid
                     and await db(service.can_review, hub_dir, email, ch["level"])):
-                ch = await db(service.decide, hub_dir, ch["id"], actor=email, decision="approve",
-                              revision=ch["revision"], digest=ch["digest"], note=body.get("why") or None,
-                              via="app", credential=_cred(user), human=True)
+                stop = ch["id"]
+                try:
+                    ch = await db(service.decide, hub_dir, ch["id"], actor=email, decision="approve",
+                                  revision=ch["revision"], digest=ch["digest"], note=body.get("why") or None,
+                                  via="app", credential=_cred(user), human=True, target_revision=body.get("revision"))
+                except service.LearningError:
+                    await db(service.change, hub_dir, stop, actor=email, action="withdraw", via="app",
+                             credential=_cred(user))
+                    raise
         except service.LearningError as exc:
             raise _err(exc)
         out = await db(service.public, hub_dir, ch, viewer=email)
