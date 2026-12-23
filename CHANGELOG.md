@@ -166,7 +166,9 @@ database.
   reviewer's History or its CSV.
 - A spending limit reads in plain words in Try it and Dreaming, and a call it
   refused isn't counted as a model call.
-- An answer to a Dreaming question always becomes a learning to review.
+- An answer to a Dreaming question always becomes a learning to review. If
+  the learning can't be made (the file is locked, say), the question and what
+  you typed stay, to change and send again.
 - Connecting an outside account comes back to Settings, Connected accounts.
   `/account/connections` opens it too.
 - An edited learning no longer keeps a title that says what the edit took out

@@ -366,7 +366,7 @@ export const en = {
     done: "Saved.",
     backTitle: "Each person signs in their own way again",
     noPassword: (n: number) =>
-      `${n === 1 ? "1 person has" : `${n} people have`} no password now, because they signed in with Google while it was the only way. They can keep using Google. To give someone a password again, open them in People.`,
+      `${n === 1 ? "1 person has no password and signs in with their own Google." : `${n} people have no password and sign in with their own Google.`} They can keep using it. To give someone a password, open them in People.`,
   },
 
   peopleSecurity: {

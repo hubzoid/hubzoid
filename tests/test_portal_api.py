@@ -396,6 +396,17 @@ def test_people_say_what_signs_someone_in_now(client, tmp_path, monkeypatch):
         return {p["subject"]: p["sign_in"] for p in client.get("/portal/api/people").json()["people"]}
 
     assert how() == {**how(), "ada@example.org": "password", "new@example.org": "invited"}
+    # A reset clears the password: whenever they last signed in, nothing signs
+    # them in until they use the new link, unless they linked another sign-in.
+    bo = st.create(email="bo@example.org", name="Bo", password="a long test password")
+    cy = st.create(email="cy@example.org", name="Cy", password="a long test password")
+    for u in (bo, cy):
+        client.gs.grant(u["email"], client.hub, "use_hub")
+        st.touch_login(u["id"])                       # they signed in before
+        st.set_password(u["id"], None)
+    st.link_identity(provider="google", issuer="https://accounts.google.com", subject="cy", user_id=cy["id"],
+                     email="cy@example.org")
+    assert how() == {**how(), "bo@example.org": "invited", "cy@example.org": "google"}
     monkeypatch.setattr(auth_settings, "google_sign_in", lambda *_a, **_k: True)
     assert how() == {**how(), "ada@example.org": "google", "new@example.org": "google"}
 
