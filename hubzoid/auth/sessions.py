@@ -525,8 +525,14 @@ def _sweep(engine, now: float) -> None:
         with engine.begin() as conn:
             conn.execute(sessions.delete().where(
                 sa.or_(sessions.c.expires_at < cutoff, sessions.c.revoked_at < cutoff)))
-            conn.execute(links.delete().where(
-                sa.or_(links.c.expires_at < cutoff, links.c.used_at < cutoff)))
+            # An expired invitation nobody used stays: it says who may renew it
+            # (links.invitation).
+            waiting = sa.select(users.c.id).where(
+                users.c.status == "active", users.c.password_enabled == 1,
+                users.c.password_hash.is_(None), users.c.last_login_at.is_(None))
+            conn.execute(links.delete().where(sa.or_(
+                links.c.used_at < cutoff,
+                sa.and_(links.c.expires_at < cutoff, links.c.user_id.not_in(waiting)))))
             conn.execute(attempts.delete().where(
                 attempts.c.window_start < cutoff,
                 sa.or_(attempts.c.locked_until.is_(None), attempts.c.locked_until < now)))

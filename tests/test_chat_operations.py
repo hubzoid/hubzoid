@@ -432,16 +432,23 @@ def test_interrupted_run_is_not_rerun(client):
 
     # Another worker starting while this one writes the reply interrupts nothing.
     assert eng.sweep() == 0
-    # The worker is gone: once its lease has expired, the run is recovered...
-    with eng.engine.begin() as conn:
-        conn.execute(graph.leases.update().where(graph.leases.c.run_id == first["run_id"]).values(expires_at=0))
-    assert eng.sweep() == 1
+    def status():
+        with eng.engine.connect() as conn:
+            return conn.execute(graph.runs.select().where(graph.runs.c.id == first["run_id"])).first().status
+
+    # The worker is gone: once its lease has expired, the run is recovered. The
+    # app here is alive, and its own beat (every 10 s) may renew the lease or
+    # sweep the run between these two lines: then the lease expires once more.
+    for _ in range(3):
+        with eng.engine.begin() as conn:
+            conn.execute(graph.leases.update().where(graph.leases.c.run_id == first["run_id"]).values(expires_at=0))
+        eng.sweep()
+        if status() == "interrupted":
+            break
+    assert status() == "interrupted" and eng.sweep() == 0
     # ...and the old writer, fenced out, stops without saving over it.
     assert eng.run_state(first["run_id"], b["id"], 1) == "lost"
-
-    with eng.engine.connect() as conn:
-        status = conn.execute(graph.runs.select().where(graph.runs.c.id == first["run_id"])).first().status
-    assert status == "interrupted"
+    assert status() == "interrupted"
     assert branch_of(client, cid, b["id"])["queue_paused"]
 
 

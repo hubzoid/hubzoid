@@ -9,7 +9,9 @@ import { del, get, hubUrl, post } from "../lib/api";
 import { t } from "../i18n/en";
 import { cx } from "../components/ui";
 import { FilesContext } from "./parts";
-import { cardPayload, flagText, justKept, type Offer } from "../lib/learning";
+import { cardPayload, flagText, justKept, shownStatus, statusTone, type Offer } from "../lib/learning";
+import { useApp } from "../lib/app-context";
+import { displayName } from "../lib/format";
 import { ChangeView, LearningDecide, errText, fileName, useLearning, useLearningUndo } from "./LearningChange";
 
 const L = t.learning;
@@ -28,6 +30,8 @@ function Line(props: {
   details?: ReactNode;
   note?: ReactNode;
   failure?: string | null;
+  /** After the text: a status word with its dot. */
+  badge?: ReactNode;
   testid: string;
   status: string;
   extra?: Record<string, string>;
@@ -49,6 +53,7 @@ function Line(props: {
           {props.text}
         </span>
       )}
+      {props.badge}
     </>
   );
   return (
@@ -138,9 +143,17 @@ export function MemoryLine({ memory }: { memory: MemoryPayload }) {
   );
 }
 
-/** "Correction noted", with Remove. Their words are one tap away. */
+/** The agent's name for a sentence, from the chat's agent. */
+function useAgentName(apiBase: string): string {
+  const app = useApp();
+  const a = app.agents.list.find((x) => x.api_base === apiBase);
+  return a ? displayName(a.name) : L.thisAgent;
+}
+
+/** "Correction sent to reviewers. They use it to improve the agent." Undo takes it back. Their words are one tap away. */
 export function CorrectionLine({ signal }: { signal: { id: number; note?: string | null } }) {
   const files = useContext(FilesContext);
+  const agent = useAgentName(files.apiBase);
   const [state, setState] = useState<"noted" | "busy" | "removed">("noted");
   const [failure, setFailure] = useState<string | null>(null);
   const live = useContext(LinesContext);
@@ -166,6 +179,7 @@ export function CorrectionLine({ signal }: { signal: { id: number; note?: string
       status={removed ? "removed" : "noted"}
       icon={<MessageSquareWarning size={13} aria-hidden />}
       label={removed ? G.removed : G.noted}
+      text={removed ? null : G.notedWhy(agent)}
       done={removed}
       actions={removed ? [] : [{ label: G.remove, onClick: remove, busy: state === "busy", testid: "correction-remove" }]}
       details={signal.note ? <span>“{signal.note}”</span> : null}
@@ -262,18 +276,34 @@ export function LearningLine({ id }: { id: number }) {
     );
   const pending = item.status === "pending";
   const kept = justKept(item);
-  const label = pending ? L.suggested : kept ? L.addedNow : item.status === "withdrawn" ? G.withdrawn : (L.status[item.status] ?? item.status);
+  // "Learning suggested: <title> · Waiting for review", the same words as the page.
+  // A stop or an edit is its own row: say what it asks for, and once approved what it did.
+  const label = item.change === "retire"
+    ? pending ? L.lineStopAsked : item.status === "approved" ? L.lineStopped : item.status === "withdrawn" ? G.withdrawn : L.lineChangeRejected
+    : item.change === "edit"
+      ? pending ? L.lineEditAsked : item.status === "approved" ? L.lineEdited : item.status === "withdrawn" ? G.withdrawn : L.lineChangeRejected
+      : pending ? L.lineSuggested : item.status === "approved" ? L.lineAdded : item.status === "retired" ? L.lineStopped
+        : item.status === "withdrawn" ? G.withdrawn : L.lineRejected;
+  // An approved change row's own status is "approved"; show what it means for the learning.
+  const shown = shownStatus(item);
   const actions: Act[] = [];
   if (pending && item.can_review) actions.push({ label: reviewing ? L.hide : L.review, onClick: () => setReviewing(!reviewing), testid: "learning-review" });
+  if (pending && !item.can_review) actions.push({ label: L.lineOpen, onClick: () => window.location.assign(`/settings#/me/learnings?${files.apiBase ? `agent=${encodeURIComponent(files.apiBase)}&` : ""}id=${item.id}`), testid: "learning-open" });
   if (item.mine && (pending || kept)) actions.push({ label: pending ? L.withdraw : L.undo, onClick: undo.run, busy: undo.busy, testid: "learning-undo" });
   return (
     <>
       <Line
         testid="learning-card"
         status={item.status}
-        icon={item.status === "approved" ? <Check size={13} aria-hidden /> : <GraduationCap size={13} aria-hidden />}
+        icon={item.status === "approved" && item.change !== "retire" ? <Check size={13} aria-hidden /> : <GraduationCap size={13} aria-hidden />}
         label={label}
-        text={item.title}
+        text={item.label || item.title}
+        badge={
+          <span className={cx("hz-status hz-line-status", `is-${statusTone(shown)}`)} data-testid="learning-card-status">
+            <i aria-hidden />
+            {L.status[shown] ?? shown}
+          </span>
+        }
         done={!pending && !kept}
         actions={actions}
         note={item.can_review && pending && item.flags.length > 0 ? <span data-testid="learning-flags">{`${L.flags}: ${flagText(item.flags)}`}</span> : null}

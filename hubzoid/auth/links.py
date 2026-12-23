@@ -22,7 +22,7 @@ from pathlib import Path
 import sqlalchemy as sa
 
 from . import sessions as sessionlib
-from .schema import engine_for, links, sessions, users
+from .schema import engine_for, identities, links, lock_account, sessions, users
 
 PURPOSES = ("set_password", "reset_password")
 PATH = "/auth/set-password"
@@ -51,10 +51,55 @@ def url(token: str, base: str = "") -> str:
     return f"{origin}{PATH}?token={token}"
 
 
+class AccountUsed(Exception):
+    """The account has been used, so it is no longer an open invitation."""
+
+
+class InviterChanged(Exception):
+    """Someone else has made the account's latest link."""
+
+
+def _open_invitation(conn, user_id: str) -> bool:
+    """Whether nobody has used this account yet: an active, ordinary account
+    with password sign-in on and no password, sign-in, provider or used link."""
+    m = conn.execute(sa.select(users).where(users.c.id == str(user_id))).first()
+    if m is None:
+        return False
+    m = m._mapping
+    if (m["status"] != "active" or m["role"] != "user" or m["managed_by"] or not m["password_enabled"]
+            or m["password_hash"] or m["last_login_at"] is not None):
+        return False
+    if conn.execute(sa.select(identities.c.user_id).where(identities.c.user_id == str(user_id))).first():
+        return False
+    return conn.execute(sa.select(links.c.user_id).where(
+        links.c.user_id == str(user_id), links.c.used_at.is_not(None))).first() is None
+
+
+def _latest_by(conn, user_id: str) -> str | None:
+    """Who made the account's latest link (None when unknown)."""
+    return conn.execute(sa.select(links.c.created_by).where(links.c.user_id == str(user_id))
+                        .order_by(links.c.created_at.desc()).limit(1)).scalar()
+
+
+def invitation(hub_dir: Path, user_id: str) -> dict:
+    """``{"open", "invited_by"}``: whether the account is an invitation nobody
+    has used, and who made its latest link (None when unknown)."""
+    with engine_for(Path(hub_dir)).connect() as conn:
+        if not _open_invitation(conn, user_id):
+            return {"open": False, "invited_by": None}
+        return {"open": True, "invited_by": _latest_by(conn, user_id)}
+
+
 def create(hub_dir: Path, user_id: str, *, purpose: str = "set_password",
-           created_by: str | None = None) -> tuple[str, float]:
+           created_by: str | None = None, only_unused: bool = False,
+           latest_by: str | None = None, check=None) -> tuple[str, float]:
     """Issue a link for an account. Returns (token, expires_at). Earlier
-    unused links for the same account stop working."""
+    unused links for the same account stop working.
+
+    All three conditions hold in the transaction that writes the link:
+    ``check(conn)`` runs first and refuses by raising; ``only_unused`` raises
+    AccountUsed once the account has been used; ``latest_by`` raises
+    InviterChanged when someone else made its latest link."""
     if purpose not in PURPOSES:
         raise ValueError("unknown link purpose")
     token = sessionlib.new_token()
@@ -63,14 +108,20 @@ def create(hub_dir: Path, user_id: str, *, purpose: str = "set_password",
     from .users import is_local_address
 
     with engine_for(Path(hub_dir)).begin() as conn:
-        # The account row is locked (PostgreSQL; SQLite serializes writers), so
-        # two links issued at once can't both survive.
-        row = conn.execute(sa.select(users.c.id, users.c.email).where(users.c.id == str(user_id))
-                           .with_for_update()).first()
+        if check is not None:
+            check(conn)
+        # No other link is issued or used between the checks and the write.
+        lock_account(conn, user_id)
+        row = conn.execute(sa.select(users.c.id, users.c.email)
+                           .where(users.c.id == str(user_id))).first()
         if row is None:
             raise KeyError(user_id)
         if is_local_address(row[1]):
             raise ValueError("the local owner has no password to set")
+        if only_unused and not _open_invitation(conn, user_id):
+            raise AccountUsed()
+        if latest_by is not None and (_latest_by(conn, user_id) or "").lower() != latest_by.lower():
+            raise InviterChanged()
         conn.execute(links.delete().where(links.c.user_id == str(user_id),
                                           links.c.used_at.is_(None)))
         conn.execute(links.insert().values(
@@ -138,6 +189,7 @@ def consume(hub_dir: Path, token: str, *, password: str) -> dict:
     now = time.time()
     digest = sessionlib.digest(token)
     with engine_for(Path(hub_dir)).begin() as conn:
+        lock_account(conn, row._mapping["user_id"])  # as create does, then read again
         row = _row(conn, token)
         if row is None or not _usable(hub_dir, row._mapping, now):
             raise LinkInvalid()

@@ -167,3 +167,164 @@ def test_suggesting_needs_the_grant_unless_the_hub_opens_it(client):
     yaml = client.hub / "hubzoid.yaml"
     yaml.write_text((yaml.read_text() if yaml.exists() else "") + "\nlearning:\n  suggest: everyone\n")
     assert _suggest(client, ben).status_code == 200
+
+
+def test_stop_using_from_the_page(client):
+    """HUB-216: a reviewer who confirms Stop using on the page stops it at once;
+    someone without review rights files a stop that waits on the same learning."""
+    ana, rev = who("ana"), who("rev")
+    made = _suggest(client, ana).json()
+    client.post(f"/api/learnings/{made['id']}/decision", headers=rev,
+                json={"decision": "approve", "revision": made["revision"], "digest": made["digest"]})
+    cur = client.get(f"/api/learnings/{made['id']}", headers=rev).json()
+    bind = {"revision": cur["revision"], "digest": cur["digest"]}
+    asked = client.post(f"/api/learnings/{made['id']}/change", headers=ana,
+                        json={"action": "retire", "now": True, **bind}).json()
+    assert asked["status"] == "pending" and asked["undoes"] == made["id"] and asked["change"] == "retire"
+    assert client.get(f"/api/learnings/{made['id']}", headers=rev).json()["status"] == "approved"
+    client.post(f"/api/learnings/{asked['id']}/change", headers=ana, json={"action": "withdraw"})
+    # Stop now names the version on screen: none, or an older one, is refused and nothing is filed.
+    for stale in ({}, {"revision": cur["revision"], "digest": "0" * 64}):
+        r = client.post(f"/api/learnings/{made['id']}/change", headers=rev, json={"action": "retire", "now": True, **stale})
+        assert r.status_code == 409, r.text
+    assert client.get(f"/api/learnings/{made['id']}", headers=rev).json()["status"] == "approved"
+    done = client.post(f"/api/learnings/{made['id']}/change", headers=rev,
+                       json={"action": "retire", "now": True, "why": "Prices moved to the ERP", **bind}).json()
+    assert done["status"] == "approved" and done["note"] == "Prices moved to the ERP"
+    assert client.get(f"/api/learnings/{made['id']}", headers=rev).json()["status"] == "retired"
+
+
+def test_stop_using_now_never_stops_a_newer_version(client, monkeypatch):
+    """An edit approved between the page's check and the stop: the stop is
+    refused and taken back, and the learning stays in use with its new text."""
+    from hubzoid.learnings import service
+
+    ana, rev = who("ana"), who("rev")
+    lid = _suggest(client, ana).json()["id"]
+    _approve(client, lid)
+    edit = client.post(f"/api/learnings/{lid}/change", headers=ana,
+                       json={"action": "edit", "text": "Orders over 6,000 need a second check."}).json()
+    cur = client.get(f"/api/learnings/{lid}", headers=rev).json()
+    real = service.change
+
+    def edited_first(hub_dir, target, **kw):
+        out = real(hub_dir, target, **kw)
+        if kw["action"] == "retire":
+            service.decide(hub_dir, edit["id"], actor=cur["decided_by"], decision="approve")
+        return out
+
+    monkeypatch.setattr(service, "change", edited_first)
+    r = client.post(f"/api/learnings/{lid}/change", headers=rev, json={
+        "action": "retire", "now": True, "revision": cur["revision"], "digest": cur["digest"]})
+    assert r.status_code == 409, r.text
+    now = client.get(f"/api/learnings/{lid}", headers=rev).json()
+    assert now["status"] == "approved" and now["new_text"] == "Orders over 6,000 need a second check."
+    assert client.get("/api/learnings/inbox", headers=rev).json()["items"] == []
+
+
+def _approve(client, lid):
+    one = client.get(f"/api/learnings/{lid}", headers=who("rev")).json()
+    r = client.post(f"/api/learnings/{lid}/decision", headers=who("rev"),
+                    json={"decision": "approve", "revision": one["revision"], "digest": one["digest"]})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_a_stopped_learning_is_not_in_use_through_an_old_edit(client):
+    """An approved edit outlives the learning it edited. It never makes a
+    stopped learning look in use to someone who sees only learnings in use."""
+    ana, ben, rev = who("ana"), who("ben"), who("rev")
+    lid = _suggest(client, ana).json()["id"]
+    _approve(client, lid)
+    edit = client.post(f"/api/learnings/{lid}/change", headers=ana,
+                       json={"action": "edit", "text": "Orders over 6,000 need a second check."}).json()
+    assert edit["target_status"] == "approved"
+    _approve(client, edit["id"])
+    ids = lambda h, q="": {x["id"]: x for x in client.get(f"/api/learnings{q}", headers=h).json()["items"]}  # noqa: E731
+    assert set(ids(ben)) == {lid, edit["id"]}
+    cur = client.get(f"/api/learnings/{lid}", headers=rev).json()
+    stop = client.post(f"/api/learnings/{lid}/change", headers=rev,
+                       json={"action": "retire", "now": True, "revision": cur["revision"], "digest": cur["digest"]})
+    assert stop.status_code == 200, stop.text
+    assert ids(ben) == {} and ids(ben, "?status=approved") == {}
+    seen = ids(ana)      # hers: the learning, stopped, and her edit, which says so
+    assert seen[lid]["status"] == "retired" and seen[edit["id"]]["target_status"] == "retired"
+    assert client.get(f"/api/learnings/{edit['id']}", headers=ana).json()["target_status"] == "retired"
+    assert client.get(f"/api/learnings/{edit['id']}", headers=ben).status_code == 404   # as in the list
+    assert {lid, edit["id"], stop.json()["id"]} <= set(ids(rev))
+
+
+def test_a_change_brings_its_learning_past_the_list_limit(client, monkeypatch):
+    from hubzoid.learnings import service
+
+    lid = _suggest(client, who("ana")).json()["id"]
+    _approve(client, lid)
+    edit = client.post(f"/api/learnings/{lid}/change", headers=who("ana"),
+                       json={"action": "edit", "text": "Orders over 6,000 need a second check."}).json()
+    full = service.list_
+    monkeypatch.setattr(service, "list_", lambda hub, **kw: full(hub, **{**kw, "limit": 1}))
+    items = client.get("/api/learnings", headers=who("rev")).json()["items"]
+    assert [x["id"] for x in items] == [edit["id"], lid]
+
+
+def test_a_topics_chat_needs_the_right_to_read_chats(client, monkeypatch):
+    import copy
+
+    from hubzoid import access
+    from hubzoid.dreaming import service as dream
+
+    run = {"id": 1, "state": "done", "kind": "manual", "summary": {"topics": [{"topic": "pricing", "chat": "c1"}]}}
+    monkeypatch.setattr(dream, "list_runs", lambda *a: [copy.deepcopy(run)])
+    monkeypatch.setattr(dream, "get_run", lambda *a: copy.deepcopy(run))
+    chat = lambda r: r["summary"]["topics"][0]["chat"]  # noqa: E731
+    rev = who("rev")
+    assert chat(client.get("/api/dreaming/runs", headers=rev).json()["runs"][0]) is None
+    assert chat(client.get("/api/dreaming/runs/1", headers=rev).json()) is None
+    access.store_for(client.hub).grant(REV, client.hub.name, "review_conversations", actor="t")
+    assert chat(client.get("/api/dreaming/runs", headers=rev).json()["runs"][0]) == "c1"
+
+
+def test_try_it_says_a_spending_limit_in_plain_words(client, monkeypatch):
+    from hubzoid import runtime
+    from hubzoid.budgets import BudgetError
+
+    lid = _suggest(client, who("ana")).json()["id"]
+
+    def refuse(*_a, **_k):
+        raise BudgetError("budget_exceeded", "This agent has reached its daily limit.", status=429)
+
+    monkeypatch.setattr(runtime, "complete_once", refuse)
+    r = client.post(f"/api/learnings/{lid}/try", headers=who("rev"), json={"question": "Who checks 5,000?"})
+    assert r.status_code == 429 and r.json()["detail"]["message"] == "This agent has reached its daily limit."
+
+
+def test_people_gives_full_names_to_those_who_may_see_them(client):
+    from hubzoid import access
+
+    gs = access.store_for(client.hub)
+    gs.upsert_identity(email="ana@example.org", display="Ana Smith")
+    gs.upsert_identity(email=REV, display="Rev Iewer")
+    gs.upsert_identity(email="ben@example.org", display="ben@example.org")
+    ana, rev = who("ana"), who("rev")
+    asked = "ana@example.org,REV@example.org,ben@example.org,nobody@example.org,not-an-address"
+    # A reviewer gets every name the organization knows; an address as its own name is no name.
+    r = client.get("/api/learnings/people", headers=rev, params={"who": asked}).json()
+    assert r == {"names": {"ana@example.org": "Ana Smith", REV: "Rev Iewer"}}
+    # Someone who only uses the agent gets their own name, and no one else's yet.
+    r = client.get("/api/learnings/people", headers=ana, params={"who": asked}).json()
+    assert r == {"names": {"ana@example.org": "Ana Smith"}}
+    # Once a learning of theirs is decided, they get its reviewer's name too.
+    made = _suggest(client, ana).json()
+    full = client.get(f"/api/learnings/{made['id']}", headers=rev).json()
+    client.post(f"/api/learnings/{made['id']}/decision", headers=rev,
+                json={"decision": "approve", "revision": full["revision"], "digest": full["digest"]})
+    r = client.get("/api/learnings/people", headers=ana, params={"who": asked}).json()
+    assert r == {"names": {"ana@example.org": "Ana Smith", REV: "Rev Iewer"}}
+    assert client.get("/api/learnings/people", headers=ana).json() == {"names": {}}
+
+
+def test_history_says_who_may_download_it(client):
+    # A reviewer sees the history but isn't offered a download that refuses them.
+    assert client.get("/api/learnings/history", headers=who("rev")).json()["can_export"] is False
+    assert client.get("/api/learnings/history/export", headers=who("rev")).status_code == 403
+    assert client.get("/api/learnings/history", headers=who("owner")).json()["can_export"] is True

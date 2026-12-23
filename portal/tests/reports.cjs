@@ -83,7 +83,7 @@ const root = path.resolve(__dirname, "../../hubzoid/portal_dist");
     const before = reads;
     schedule.last_status = "updated"; schedule.last_label = "Updated just now";
     await page.clock.fastForward(11000);
-    await page.getByText("Updated just now", { exact: true }).waitFor();
+    await page.getByText("just now", { exact: true }).waitFor(); // under its "Updated" dot
     assert.ok(reads > before, "Visible schedules must refresh");
     await page.setViewportSize({ width: 390, height: 844 });
     // Schedules and reports are both tables until the phone layout swaps them for lists.

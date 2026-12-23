@@ -12,6 +12,7 @@ and a reset get a one-time sign-in link instead (72 hours, single use).
     hubzoid admin reset-password ana@example.com
     hubzoid admin set-sign-in bo@example.com --google-only
     hubzoid admin set-role ana@example.com user
+    hubzoid admin sign-in-method any
     hubzoid admin list
 """
 from __future__ import annotations
@@ -192,7 +193,15 @@ def create(
     if st.find_by_email(email) is not None:
         _fail(f"An account for {email} already exists. Use `hubzoid admin reset-password` or "
               "`hubzoid admin set-role` to change it.")
-    if google_only and not (oidc.provider("google") and oidc.merge_by_email()):
+    from . import settings as auth_settings
+
+    everyone_google = auth_settings.google_sign_in(hub)
+    if everyone_google and not password:
+        google_only = True
+    if everyone_google and password:
+        console.print("[yellow]People here sign in with Google, so this password works only after "
+                      "`hubzoid admin sign-in-method any`.[/yellow]")
+    if google_only and not everyone_google and not (oidc.provider("google") and oidc.merge_by_email()):
         console.print("[yellow]Google sign-in isn't set up here with "
                       "OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true, so this account can't sign in until "
                       "it is.[/yellow]")
@@ -277,6 +286,11 @@ def reset_password(
         _fail(f"No account uses {email}.")
     if not user["password_enabled"]:
         _fail(f"{email} signs in with Google only, so there is no password to reset.")
+    from . import settings as auth_settings
+
+    if auth_settings.google_sign_in(hub):
+        _fail("People here sign in with Google, so a password or link would not work. Run "
+              "`hubzoid admin sign-in-method any` first to let people use passwords.")
     operator = _operator()
     if password:
         st.set_password(user["id"], _ask_password())
@@ -339,6 +353,50 @@ def set_sign_in(
         console.print(f"  {link}", soft_wrap=True, highlight=False)
         if result.get("expires_at"):
             console.print(f"Expires {_when(result['expires_at'])}.")
+
+
+@admin_app.command("sign-in-method")
+def sign_in_method(
+    method: str = typer.Argument("", help="any or google. Left out: show the current one."),
+    hub: Path = typer.Argument(Path("."), help=_HUB_HELP),
+) -> None:
+    """Show or set how people sign in: each their own way (any), or everyone
+    who would use a password with Google (google).
+
+    The way back in when Google sign-in stops working: `sign-in-method any`
+    brings password sign-in back at once."""
+    from ..access import store_for
+    from ..access.store import ORG
+    from . import oidc
+    from . import settings as auth_settings
+
+    if method and method not in auth_settings.SIGN_IN_METHODS:
+        _fail("Choose any or google.", 2)
+    hub = _prepare(hub)
+    if not method:
+        console.print("google" if auth_settings.google_sign_in(hub) else "any")
+        return
+    if method == "google" and oidc.provider("google") is None:
+        _fail("Google sign-in isn't set up here (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).")
+    if method == "google":
+        from . import users
+
+        gs = store_for(hub)
+        if all(gs.is_suspended(email) for email in users.store(hub).google_administrators()):
+            _fail("No administrator has signed in with Google yet, so everyone could be locked "
+                  "out. An administrator links Google in Settings, Security, signs in with it "
+                  "once, and then you can run this again.")
+    operator = _operator()
+    auth_settings.set_sign_in_method(hub, method, actor=operator)
+    store_for(hub).audit_event(operator, "sign_in_method_changed", hub=ORG,
+                               permission=method)
+    if method == "google":
+        console.print("[green]People now sign in with Google.[/green] To go back, run "
+                      "`hubzoid admin sign-in-method any`.")
+    else:
+        console.print("[green]People sign in each their own way again.[/green] Someone who already "
+                      "moved to Google keeps using it, or gets a password with "
+                      "`hubzoid admin set-sign-in <email> --password`.")
 
 
 @admin_app.command("list")

@@ -31,7 +31,7 @@ import { useData } from "../hooks/useData";
 import { href, navigate } from "../hooks/useRoute";
 import { LoadState, When, InfoHelp, PAGED } from "../components/common";
 import { ROW_OPENS } from "../lib/rows";
-import { describeCron, formatDuration, formatTime } from "../lib/format";
+import { compactTime, describeCron, formatDuration, formatTime } from "../lib/format";
 
 const { Text, Title, Paragraph } = Typography;
 
@@ -452,8 +452,8 @@ function RunsTable({ hub, runs, embedded }: { hub: Hub; runs: EvalRunSummary[]; 
           title: "Run",
           key: "stamp",
           render: (_, r) => (
-            <a href={href(evalsPath(hub, r.stamp))} className="identity hz-row-name">
-              {r.stamp}
+            <a href={href(evalsPath(hub, r.stamp))} className="identity hz-row-name" title={r.stamp}>
+              {shortStamp(r.stamp)}
             </a>
           ),
         },
@@ -469,7 +469,7 @@ function RunsTable({ hub, runs, embedded }: { hub: Hub; runs: EvalRunSummary[]; 
             <>
               <When value={r.started} />
               <div>
-                <Text type="secondary">{formatTime(r.started)}</Text>
+                <Text type="secondary">{compactTime(r.started)}</Text>
               </div>
             </>
           ),
@@ -492,10 +492,19 @@ function RunsTable({ hub, runs, embedded }: { hub: Hub; runs: EvalRunSummary[]; 
   );
 }
 
+/** "20261222_130645_c6778a7e7597" reads "c6778a7e": the date is in its own column. */
+const shortStamp = (stamp: string) => stamp.split("_").pop()?.slice(0, 8) || stamp;
+
+/** "judge 5/10 < 7" reads "The judge gave 5/10. It needs 7 to pass." */
+function failReason(reason: string): string {
+  const m = reason.match(/^judge (\d+)\/10 < (\d+)$/);
+  return m ? `The judge gave ${m[1]}/10. It needs ${m[2]} to pass.` : reason;
+}
+
 function RunDrawer({ hub, stamp }: { hub: Hub; stamp: string }) {
   const detail = useData<EvalRunDetail>(`/evals/runs/${encodeURIComponent(stamp)}` + query({ hub: hub.key }));
   const close = () => navigate(evalsPath(hub));
-  const title = `Eval run ${stamp}`;
+  const title = `Eval run ${shortStamp(stamp)}`;
   const d = detail.data;
   return (
     <Drawer title={title} aria-label={title} open onClose={close} size={760} destroyOnHidden>
@@ -571,7 +580,7 @@ function CaseResult({ result: c }: { result: EvalCaseResult }) {
   const multi = (c.turns?.length ?? 0) > 1;
   return (
     <div className="eval-case">
-      {!c.passed && c.reason && <Alert type="error" showIcon title={c.reason} />}
+      {!c.passed && c.reason && <Alert type="error" showIcon title={failReason(c.reason)} />}
       {c.run_as && (
         <Text type="secondary">
           Ran as <Text className="identity">{c.run_as}</Text>

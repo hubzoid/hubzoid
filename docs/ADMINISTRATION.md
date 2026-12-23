@@ -17,7 +17,7 @@ hubzoid gateway ./finance ./operations --data-dir ./gateway-data
 ```
 
 On a fresh deployment this creates the first administrator. Sign in with that
-account, then add people in **Settings**, **People & access**. Hubzoid gives
+account, then add people in **Settings**, **People**. Hubzoid gives
 one-time sign-in links and sends no email. See [authentication](auth.md).
 
 ## Settings
@@ -176,7 +176,7 @@ is a guest, including someone whose account is blocked or removed, because
 Hubzoid cannot tell who they are: keep the scope granted while open mode is
 on (doctor warns when it is missing).
 
-**People & access** shows accounts awaiting signup, pending approval, active,
+**People** shows accounts awaiting signup, pending approval, active,
 services and blocked. **Refresh accounts** re-reads the account directory
 and creates nothing.
 
@@ -289,6 +289,7 @@ same step. Sign-up settings stay with the operator (see
 |---|---|---|
 | Create a user (role `user`) with initial access | Org admins, and delegates within their ceiling | Agent, Access, Add user, or People, Add user |
 | Change an existing user's access | Org admins, and delegates within their ceiling | Agent, Access, Edit access, or People, the user, Edit access or Add an agent |
+| Make a new sign-in link for someone who never signed in | Org admins, and the delegate who invited them | Add user, with their email |
 | Approve a pending signup | Org admins | People, the user, Role |
 | Issue a one-time password-reset link | Org admins | People, the user, Reset password |
 | Make someone an Administrator, or a User again | Org admins | People, the user, Role |
@@ -296,11 +297,12 @@ same step. Sign-up settings stay with the operator (see
 | Reactivate a blocked user | Org admins | People, the user, **...**, Reactivate |
 
 - Every action is recorded in **Activity**, **Access changes**
-  (`account_create`, `account_approve`, `account_password_reset`,
-  `account_role`, `account_delete`), without the password.
+  (`account_create`, `account_invitation_renewed`, `account_approve`,
+  `account_password_reset`, `account_role`, `account_delete`), without the password.
 - Changing an account's email is not offered. Grants are keyed on the email,
   so create a new account instead.
-- A duplicate email changes nothing: Settings links to the existing user. If
+- Adding an email that has an account gives that account the access. The
+  account and how the person signs in stay as they are. If
   granting fails after the account exists, **Try again** grants to that
   account and never creates a second one. See
   [access management](access-management.md#add-a-user-implemented).
@@ -350,11 +352,11 @@ under **Built-in tools**:
 Memory and Learnings are on for every hub. What a person may do is granted
 in the **Learning** group of **Agents → the agent → Access**:
 
-- **Suggest learnings** (`suggest_learnings`, granted by a manager of the
-  agent). Suggest a change to the agent's knowledge for a reviewer to
+- **Suggest learnings** (`suggest_learnings`, granted by an organization
+  administrator, or by a manager who was given it too). Suggest a change to the agent's knowledge for a reviewer to
   approve. Reviewers and managers can suggest without it.
   `learning.suggest: everyone` in `hubzoid.yaml` lets everyone suggest.
-- **Review learnings** (`review_learnings`, granted by a manager). Approve or
+- **Review learnings** (`review_learnings`, granted the same way). Approve or
   reject learnings about `knowledge/`. Skills, sub-agents and instructions
   need a manager of the agent.
 - **Read other people's chats** (`review_conversations`, granted by
@@ -420,7 +422,7 @@ the management API. Never turn this on for an exposed deployment.
 |---|---|
 | Grant has no effect | Correct deployment manifest? Matching signup email? Account blocked? |
 | Agent not visible | The person's **Use this agent** grant, a blocked account, `hubzoid doctor` |
-| Settings shows no Team & deployment sections | The account needs organization administration or Manage access on an agent |
+| Settings shows no Team & deployment sections | The account needs organization administration or Agent manager on an agent |
 | **Tool calls** or **Sign-in events** is empty with a note about `HUBZOID_AUDIT` | Set `HUBZOID_AUDIT=db` or `both` in the deployment's settings. Earlier events were not kept |
 | **Sign-in events** or an export of access changes is refused | It needs an organization administrator |
 | Usage shows no change against the previous period | Recording started inside that previous period, so there is nothing to compare |

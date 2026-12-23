@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
+import { shortRunId } from "../lib/results";
 import {
   Alert,
   Button,
@@ -37,6 +38,8 @@ import { inputField } from "../components/WorkflowInputs";
 import { useVisibleRefresh } from "../hooks/useVisibleRefresh";
 import { useData } from "../hooks/useData";
 import { useHashQuery } from "../hooks/useRoute";
+import { useNames } from "../app/lib/people";
+import { AppContext } from "../app/lib/app-context";
 import { InfoHelp as Help, LoadState, PageHeader, RunStatusTag, StatusDot, When, PAGED } from "../components/common";
 import { ROW_OPENS } from "../lib/rows";
 import { formatDuration } from "../lib/format";
@@ -59,6 +62,7 @@ const STATE_TAG: Record<string, string> = { active: "green", testing: "blue", pa
 const REPORT_STATE: Record<string, [string, string]> = {
   live: ["Live", "green"], failed: ["Last update failed", "gold"], stopped: ["No longer updating", "default"],
 };
+const NOWRAP: React.CSSProperties = { whiteSpace: "nowrap" };
 const live = (s: Row) => s.state === "active" || s.state === "testing";
 const adminPaused = (s: Row) => s.state === "paused" && s.reason === "admin";
 const at = (seconds: number | null | undefined) => (seconds ? new Date(seconds * 1000).toISOString() : null);
@@ -165,10 +169,8 @@ function MineReports() {
           />
         </Section>
       )}
+      {/* Recent requests says what to do when there is nothing yet: one empty note, not two. */}
       <RecentRuns agents={agents} />
-      {catalog.length === 0 && reports.length === 0 && (
-        <Empty description="No reports yet." />
-      )}
     </div>
   );
 }
@@ -211,9 +213,12 @@ function SchedulesTable({
   runsPath,
   empty,
   edit,
+  nameOf = (who) => (who ?? "").split("@")[0],
 }: {
   rows: Row[];
   mine: boolean;
+  /** The person's full name, from their address. */
+  nameOf?: (who: string | null | undefined) => string;
   agentName?: (hub: string) => string;
   act: Act;
   runsPath: (s: Row) => string;
@@ -230,10 +235,10 @@ function SchedulesTable({
         renderItem={(s) => <List.Item><Space direction="vertical" style={{ width: "100%" }}>
           <Button type="link" style={{ padding: 0, whiteSpace: "normal", height: "auto" }} onClick={() => setOpenId(s.id)}>{s.name}</Button>
           <Dot tone={STATE_TAG[s.state] ?? "default"} label={s.state_label} />
-          {s.owner && <Text className="identity">{s.owner}</Text>}
+          {s.owner && <Text title={s.owner}>{nameOf(s.owner)}</Text>}
           {agentName && <Text type="secondary">{agentName(s.hub)}</Text>}
           {s.next_fire && <Text>Next: <When value={at(s.next_fire)} /></Text>}
-          <Text>{s.when} ({s.timezone})</Text><Text>{s.last_label}</Text>
+          <Text>{s.when} ({s.timezone})</Text><div><LastResult s={s} /></div>
           {s.reports?.map((r) => <a key={r.url} href={r.url}>{r.title} ↗</a>)}
           <Actions s={s} mine={mine} act={act} edit={edit} />
         </Space></List.Item>} /> : <Table<Row>
@@ -246,8 +251,8 @@ function SchedulesTable({
         onRow={(s) => ({ onClick: () => setOpenId(s.id) })}
         locale={{ emptyText: <Empty description={empty} /> }}
         columns={[
-          ...(mine ? [] : [{ title: "Person", key: "owner", render: (_: unknown, s: Row) => <Text className="identity">{s.owner}</Text> }]),
-          ...(agentName ? [{ title: "Agent", key: "agent", render: (_: unknown, s: Row) => agentName(s.hub) }] : []),
+          ...(mine ? [] : [{ title: "Person", key: "owner", render: (_: unknown, s: Row) => <Text title={s.owner} style={NOWRAP}>{nameOf(s.owner)}</Text> }]),
+          ...(agentName ? [{ title: "Agent", key: "agent", render: (_: unknown, s: Row) => <span style={NOWRAP}>{agentName(s.hub)}</span> }] : []),
           {
             title: "Schedule", key: "name",
             render: (_, s) => <><button type="button" className="row-name hz-row-name" onClick={(e) => { e.stopPropagation(); setOpenId(s.id); }}>{s.name}</button>
@@ -262,14 +267,14 @@ function SchedulesTable({
               {s.inputs && <Text type="secondary">{s.inputs}</Text>}
             </>,
           },
-          { title: "When", key: "when", render: (_, s) => <><div>{s.when}</div><Text type="secondary" style={{ whiteSpace: "nowrap" }}>{s.timezone}</Text></> },
+          { title: "When", key: "when", render: (_, s) => <><div style={NOWRAP}>{s.when}</div><Text type="secondary" style={NOWRAP}>{s.timezone}</Text></> },
           {
             title: "Next run", key: "next",
-            render: (_, s) => s.next_fire ? <When value={at(s.next_fire)} /> : <Text type="secondary">—</Text>,
+            render: (_, s) => s.next_fire ? <span style={NOWRAP}><When value={at(s.next_fire)} /></span> : <Text type="secondary">—</Text>,
           },
           {
             title: "Last result", key: "last",
-            render: (_, s) => s.last_status === "failed" ? <Dot tone="red" label={s.last_label} /> : <Text>{s.last_label}</Text>,
+            render: (_, s) => <LastResult s={s} />,
           },
           ...(mine ? [] : [{
             title: <span style={{ whiteSpace: "nowrap" }}>30-day cost</span>, key: "cost",
@@ -281,6 +286,15 @@ function SchedulesTable({
       <ScheduleDrawer edit={edit} row={open} close={() => setOpenId(null)} runsPath={runsPath} mine={mine} act={act} />
     </>
   );
+}
+
+/** "Failed Mon 21 Dec, 09:30: it stopped with an error" as a state, and the
+ *  rest under it, so a long sentence never pushes the buttons off the page. */
+function LastResult({ s }: { s: Row }) {
+  const word = s.last_label.split(" ")[0];
+  const tone = { failed: "red", updated: "green", no_change: "default" }[s.last_status ?? ""];
+  if (!tone || (word !== "Failed" && word !== "Updated")) return <Text>{s.last_label}</Text>;
+  return <><Dot tone={tone} label={word} /><div><Text type="secondary">{s.last_label.slice(word.length + 1)}</Text></div></>;
 }
 
 /** Pause or Resume, and a menu with Run now (own schedules) and Stop. An
@@ -387,6 +401,13 @@ function Everyone({ hubs, hub, setHub }: { hubs: Hub[]; hub?: string; setHub: (h
   );
 }
 
+/** The agent's own API address for a hub key, as the app knows it ("" when one agent is served at the root). */
+function useAgentBase(hub: string): string | undefined {
+  // The Console can open outside the chat app; then there is no agent list, and names fall back to addresses.
+  const agent = useContext(AppContext)?.agents.list.find((a) => a.hub === hub || a.id === hub);
+  return agent ? agent.api_base ?? "" : undefined;
+}
+
 function PeopleSchedules({ hub }: { hub: Hub }) {
   const data = useData<{ schedules: PersonalSchedule[] }>("/schedules" + query({ hub: hub.key }));
   useVisibleRefresh(data.reload, data.refreshing || data.loading);
@@ -401,6 +422,7 @@ function PeopleSchedules({ hub }: { hub: Hub }) {
       message.error(e instanceof Error ? e.message : "That did not work.");
     }
   };
+  const nameOf = useNames(useAgentBase(hub.key), (data.data?.schedules ?? []).map((s) => s.owner));
   if (!data.data) return <LoadState error={data.error} retry={data.reload} />;
   const rows = data.data.schedules.map((s) => ({ ...s, hub: hub.key }));
   const active = rows.filter(live).length;
@@ -411,6 +433,7 @@ function PeopleSchedules({ hub }: { hub: Hub }) {
       <SchedulesTable
         rows={rows}
         mine={false}
+        nameOf={nameOf}
         act={act}
         runsPath={(s) => `/schedules/${encodeURIComponent(s.id)}/runs${query({ hub: hub.key })}`}
         empty="No one has scheduled this agent's reports yet. People allowed to schedule do it from chat."
@@ -442,6 +465,7 @@ function LiveReports({ hub }: { hub: Hub }) {
       message.error(e instanceof Error ? e.message : "That did not work.");
     }
   };
+  const nameOf = useNames(useAgentBase(hub.key), (data.data?.reports ?? []).map((r) => r.owner));
   if (!data.data) return data.error ? <LoadState error={data.error} retry={data.reload} /> : null;
   const { reports, company } = data.data;
   if (!reports.length) return null;
@@ -458,7 +482,7 @@ function LiveReports({ hub }: { hub: Hub }) {
         scroll={{ x: 900 }}
         columns={[
           { title: "Report", key: "title", render: (_, r) => <><div>{r.title}</div><Text type="secondary" className="identity">{r.key}</Text></> },
-          { title: "Kind", key: "scope", render: (_, r) => r.scope === "team" ? "Team" : <><div>Personal</div><Text type="secondary">{r.owner}</Text></> },
+          { title: "Kind", key: "scope", render: (_, r) => r.scope === "team" ? "Team" : <><div>Personal</div><Text type="secondary" title={r.owner ?? undefined}>{nameOf(r.owner)}</Text></> },
           {
             title: "Updated", key: "updated",
             render: (_, r) => <>{r.updated ? <When value={at(r.updated)} /> : "—"}<div><Tag color={REPORT_STATE[r.state][1]}>{REPORT_STATE[r.state][0]}</Tag></div></>,
@@ -557,7 +581,8 @@ function RecentRuns({ agents }: { agents: MyAgent[] }) {
         {r.links.map((link) => <a key={link.url} href={link.url}>{link.title} ↗</a>)}
         {r.answer && <Typography.Paragraph style={{ whiteSpace: "pre-wrap" }} ellipsis={{ rows: 3, expandable: true }}>{r.answer}</Typography.Paragraph>}
         {r.recovery && <Text type="warning">{r.recovery}</Text>}
-        <Text type="secondary" copyable style={{ overflowWrap: "anywhere" }}>{r.id}</Text>
+        {/* The id is for support: short on screen, whole when copied. */}
+        <Text type="secondary" copyable={{ text: r.id, tooltips: ["Copy request id", "Copied"] }} title={r.id}>Request {shortRunId(r.id)}</Text>
       </Space></List.Item>} /> : <LoadState error={data.error} retry={data.reload} />}
   </Section>;
 }

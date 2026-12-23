@@ -147,7 +147,7 @@ administrator, and the public port listens on `127.0.0.1` only. `hubzoid run
 --host 0.0.0.0` stops with an explanation until you turn sign-in on. Local mode
 must not be exposed as a shared deployment.
 
-Open **Settings** from the account menu for Agents, People & access and
+Open **Settings** from the account menu for Agents, People and
 Activity. Usage totals sit under **Usage overview** above the agents. Each agent holds
 its access, connectors, runs and schedules, and evals. A new deployment starts with
 empty usage and run history.
@@ -254,7 +254,7 @@ hubzoid run my-hub
 
 `hubzoid admin create` prints a one-time sign-in link. Open it, set a password,
 and you are signed in as an Administrator with access to the hub. Add
-teammates under **People & access → Add user** in Settings: choose their
+teammates under **People → Add user** in Settings: choose their
 access, then share the one-time sign-in link it gives you. Nothing is emailed.
 From the command line, `hubzoid admin create teammate@example.com my-hub`
 prints the link and `hubzoid grant teammate@example.com use_hub my-hub` gives
@@ -313,7 +313,7 @@ installation. Installing from PyPI tests the published version instead.
   administrator grants **Use this agent** (or a capability that includes it)
   in Settings. Organization-wide admin rights alone do not grant chat.
 - **Settings says you can't manage access:** use an Administrator account,
-  or ask one for **Manage access** on the agent.
+  or ask one for **Agent manager** on the agent.
 - **`hubzoid run` refuses `--host 0.0.0.0`:** that is local mode protecting
   you. Turn sign-in on first ([authentication](auth.md)).
 - **The port is busy:** each running hub needs a unique public port **and**

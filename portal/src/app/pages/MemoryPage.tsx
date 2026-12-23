@@ -4,6 +4,7 @@
 // choices, your own feedback and who opened your chats.
 import { Select } from "../components/Select";
 import { displayName } from "../lib/format";
+import { useNames } from "../lib/people";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, del, get, hubUrl, patch, post, put } from "../lib/api";
 import { useApp } from "../lib/app-context";
@@ -11,7 +12,7 @@ import { t } from "../i18n/en";
 import { Button, ConfirmDialog, Notice } from "../components/ui";
 import { Fold } from "../components/Fold";
 import { toast } from "../components/toast";
-import { shortName, when, whenAt, whenFull, type MemoryEntry, type Signal } from "../lib/learning";
+import { when, whenAt, whenFull, type MemoryEntry, type Signal } from "../lib/learning";
 
 const M = t.memory;
 const R = t.review;
@@ -22,22 +23,42 @@ type Read = { at: number; reviewer: string; action: string; via: string; chats: 
 
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError && e.hasServerMessage ? e.message : fallback);
 
-/** The agent picker shared by the Memory, Learnings and Conversations pages. */
-export function useAgentChoice(fixedHub?: string) {
+/** The agents are still being read, so which one a link names isn't known yet. */
+export function useAgentsLoading(): boolean {
+  const { status, list } = useApp().agents;
+  return status === "loading" && list.length === 0;
+}
+
+/** The ?name= values after the hash path of a settings page. */
+export const hashQuery = () => new URLSearchParams(location.hash.split("?")[1] ?? "");
+
+/** The agent picker shared by the Memory, Learnings and Conversations pages.
+ *  ``initial`` is the agent a link names; ``unknown`` says that this person has
+ *  no such agent, so what the link points at isn't opened on another one.
+ *  ``ref`` names the chosen agent in a link, when there is more than one. */
+export function useAgentChoice(fixedHub?: string, initial?: string | null, onPick?: (id: string) => void) {
   const app = useApp();
   const agents = app.agents.list;
   const fixed = fixedHub ? agents.find((a) => a.hub === fixedHub || a.id === fixedHub) : undefined;
-  const [agentId, setAgentId] = useState<string | null>(fixed?.id ?? agents[0]?.id ?? null);
-  const agent = fixed ?? agents.find((a) => a.id === agentId) ?? agents[0];
+  // A link from a chat names its agent (id, hub or API address): start there, still free to switch.
+  const start = initial ? agents.find((a) => a.id === initial || a.hub === initial || a.api_base === initial) : undefined;
+  const [picked, setPicked] = useState<string | null>(null);
+  const agent = fixed ?? agents.find((a) => a.id === picked) ?? start ?? agents[0];
+  const pick = onPick ?? setPicked;   // a page that keeps the agent in its link hands it back as ``initial``
   const picker =
     agents.length > 1 && !fixed ? (
       <label className="flex items-center gap-2 text-[13px] text-secondary">
         {M.agent}
-        <Select className="!w-auto" aria-label={M.agent} value={agent?.id ?? ""} onValueChange={setAgentId}
+        <Select className="!w-auto" aria-label={M.agent} value={agent?.id ?? ""} onValueChange={pick}
           options={agents.map((a) => ({ value: a.id, label: displayName(a.name) }))} />
       </label>
+    ) : agents.length === 1 && !fixed && agent ? (
+      // One agent: still say which one the page is about.
+      <p className="m-0 flex items-center gap-2 text-[13px] text-secondary" data-testid="agent-only">
+        {M.agent} <strong className="font-medium text-ink">{displayName(agent.name)}</strong>
+      </p>
     ) : null;
-  return { agent, base: agent?.api_base ?? "", picker };
+  return { agent, base: agent?.api_base ?? "", picker, unknown: !!initial && !start && agents.length > 0, ref: agents.length > 1 ? agent?.id : undefined };
 }
 
 export default function MemoryPage() {
@@ -308,6 +329,7 @@ function MySignals({ base }: { base: string }) {
 function MyReads({ base }: { base: string }) {
   const [rows, setRows] = useState<Read[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const nameOf = useNames(base, rows?.map((r) => r.reviewer) ?? []);
   useEffect(() => {
     setRows(null);
     setFailed(false);
@@ -322,11 +344,12 @@ function MyReads({ base }: { base: string }) {
         <ul className="m-0 flex list-none flex-col p-0 text-[13px]">
           {rows.map((r, i) => (
             <li key={i} className="border-b border-line py-1.5 text-secondary last:border-0" data-testid="my-read" title={whenFull(r.at)}>
-              {whenAt(r.at)} · {shortName(r.reviewer)} {R.action[r.action] ?? r.action} {R.chats(r.chats)}
+              {whenAt(r.at)} · {nameOf(r.reviewer)} {R.action[r.action] ?? r.action} {R.chats(r.chats)}
             </li>
           ))}
         </ul>
       )}
+      {rows && <p className="m-0 text-[12.5px] text-mute" data-testid="my-reads-admins">{R.myReadsAdmins}</p>}
     </section>
   );
 }

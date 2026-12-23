@@ -115,6 +115,10 @@ meaning (`is_suspended`). `pending` is the raw identity column and is **not** th
 same as `status === "pending-approval"`: pre-granted emails also have
 `pending=1` with no `owui_id` (that is `awaiting-signup`). Use `status`.
 
+`can_edit_details` says whether the viewer may change the person's name and
+phone. `phone` (digits) is present for organization administrators, and for an
+agent manager only where `can_edit_details` is true.
+
 ### `POST /portal/api/access/grant`
 
 Unchanged behaviour, clearer 409s:
@@ -173,7 +177,10 @@ Rules:
  "grants": [{"hub": "finance", "permission": "ledger"}]}
 ```
 
-`sign_in` is `password` (the default) or `google`. A `password` account is
+`sign_in` is `password` or `google`. Left out, it is `password`, or `google`
+when [everyone signs in with Google](auth.md#everyone-signs-in-with-google);
+then `/me` reports `sign_in.method: "google"` and asking for a password, a reset
+or a sign-in link answers 409 `google_sign_in`. A `password` account is
 created without a password and the result carries a one-time sign-in link
 (`link`, `expires_at`) for the person to set one; an API caller may send
 `password` instead. `google` is accepted only when `/me` reports Google sign-in
@@ -183,12 +190,13 @@ account then has no password.
 Creates an account with role `user` and applies the grants in one store
 transaction. Returns `{ok, subject, owui_id, name, role, grants, revision}`
 (plus `link` and `expires_at`) and never a password. A delegate must include at least one grant, and every
-grant must be within their ceiling. Validation errors name the fields and never
+grant must be within their ceiling. An optional `phone` is recorded in the same
+transaction and returned as `phone`; 409 `phone_taken` refuses before anything is created. Validation errors name the fields and never
 echo a value.
 
 | Status and code | Meaning |
 |---|---|
-| 409 `account_exists` | The email already has an account. Nothing was created or changed. The body carries `subject`; edit that user's access instead. |
+| 409 `account_exists` | The email already has an account. Nothing was created or changed. The body carries `subject`. Settings then gives the reviewed access with `POST /accounts/grant`. |
 | 409 `pending` | The email signed up and is awaiting approval. Nothing was created. The body carries `subject`. An organization administrator approves the account (`POST /accounts/{subject}/approve`), then gives access with `POST /accounts/grant`. |
 | 409 `account_replaced` | The email belonged to a deleted account. Only an organization administrator can re-create it. |
 | 409 `blocked` | The email is blocked. Nothing was created. |
@@ -203,10 +211,27 @@ account is found by email.
 ### `POST /portal/api/accounts/grant`
 
 `{email, grants}` gives access to an existing account: Add user's **Try again**
-after a `partial` create, and API callers. It returns 404 `no_account` when the
+after a `partial` create, an Add user whose email already has an account, and
+API callers. It returns 404 `no_account` when the
 email has no account, and never creates an account or an email-only grant.
-There is no account search endpoint: Add user only creates new users, and
-existing users' access is changed with `POST /access/apply`.
+There is no account search endpoint for people who manage only some agents.
+
+The result carries `can_renew_invitation`: true when nobody has used the
+account yet and the caller may make it a new link. When a later agent fails,
+the refusal is `partial_access`, with `granted` and `failed`.
+
+### `POST /portal/api/accounts/{subject}/invitation`
+
+Body `{}`. A new one-time link (`{ok, subject, link, expires_at}`) for an
+account nobody has used: active, role `user`, no password, no sign-in, no
+linked provider and no used link. The earlier link stops working.
+Organization administrators may call it, and so may the manager who made the
+latest link while the account holds access in an agent they manage and nothing
+beyond what they could give. Everyone else, and every other account, gets the
+same 403 `cannot_renew`, so the answer tells nothing about the account. 409
+`account_used` when the person signs in at the same moment, 409 `conflict` when
+someone else has just made them a link or access kept changing. After a 503 the
+new link may have been made and the earlier one stopped: call it again.
 
 ### Account actions (organization administrators)
 
@@ -216,10 +241,21 @@ existing users' access is changed with `POST /access/apply`.
 | `POST /accounts/{subject}/password` | `{}` or `{password}` | Without a password, returns a one-time link (`link`, `expires_at`) to share. Either way the account's other sessions end. 409 `google_managed` for a Google-only account |
 | `POST /accounts/{subject}/approve` | | `pending` to `user`, then the identity is marked available |
 | `POST /accounts/{subject}/role` | `{role: "user"\|"admin"}` | The Administrator role: the account's role first, then organization-wide `manage_access`. Returns `{ok, subject, role, changed, console_admin, chat_admin, administrator}`. 502 `role_partial` when only one side changed (the body carries `retry: true` and both sides); repeating the request finishes it. 409 `pending` before approval, 409 `last_admin` for the last administrator on either side |
-| `DELETE /accounts/{subject}` | `{confirm_email}` | Removes every grant, then the account (a tombstone that keeps their chats; sessions, keys, sign-ins and connections end, share links stop); marks the email removed. 422 `confirm_email` if the email doesn't match. 409 `last_admin` if it would remove the last administrator on either side. 502 `partial` if grants were removed but the account was not |
+| `DELETE /accounts/{subject}` | `{confirm_email}` | Removes every grant, then the account (a tombstone that keeps their chats; sessions, keys, sign-ins and connections end, share links stop); marks the email removed and frees their phone number. 422 `confirm_email` if the email doesn't match. 409 `last_admin` if it would remove the last administrator on either side. 502 `partial` if grants were removed but the account was not |
 
 Each refuses your own account (`self_change`), and checks that the account
 linked to the subject still has that email (`account_changed`).
+
+### A person's name and phone
+
+Organization administrators, and agent managers for people whose details they
+manage ([access management](access-management.md#a-persons-name-and-phone-implemented)).
+Anyone else gets 403 `cannot_edit_details`, whatever the reason.
+
+| Method and path | Body | Notes |
+|---|---|---|
+| `POST /accounts/{subject}/name` | `{name}` | 1 to 200 characters. Returns `{ok, subject, name}`. 409 `directory_managed` when a company directory manages the name, 409 `no_account` before the person has an account |
+| `POST /accounts/{subject}/phone` | `{phone}` | Empty clears it. Returns `{ok, subject, phone}`. Organization administrators, and agent managers for people whose every agent they manage (`can_edit_details`). An organization administrator may set their own. 409 `phone_taken`, 422 `invalid_phone` |
 
 ### Change requests
 

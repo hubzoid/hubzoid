@@ -36,7 +36,7 @@ import {
   MessagesSquare,
 } from "lucide-react";
 import { t } from "../i18n/en";
-import { post } from "../lib/api";
+import { get, hubUrl, post } from "../lib/api";
 import { clearDeviceCache } from "../lib/devices";
 import { useApp } from "../lib/app-context";
 import { navigate } from "../lib/router";
@@ -107,7 +107,7 @@ const ITEMS: Item[] = [
   { key: "runs", label: S.runs, icon: <Activity size={16} aria-hidden />, hash: "/runs", team: true, local: true, keywords: "runs failed workflow history" },
   { key: "activity", label: S.auditLog, icon: <Activity size={16} aria-hidden />, hash: "/activity", team: true, local: true, keywords: "audit access changes tool decisions" },
   { key: "schedules", label: S.teamSchedules, icon: <CalendarClock size={16} aria-hidden />, hash: "/schedules", team: true, keywords: "everyone reports timetable" },
-  { key: "people", label: S.people, icon: <UsersRound size={16} aria-hidden />, hash: "/people", team: true, admin: true, keywords: "invite access roles members" },
+  { key: "people", label: S.people, icon: <UsersRound size={16} aria-hidden />, hash: "/people", team: true, keywords: "invite access roles members" },
   { key: "budgets", label: S.usage, icon: <Gauge size={16} aria-hidden />, hash: "/usage", team: true, admin: true, local: true, keywords: "budget tokens cost limits usage spending" },
   { key: "chat", label: S.chatDefaults, icon: <MessageSquare size={16} aria-hidden />, hash: "/settings/chat", team: true, admin: true, local: true, keywords: "defaults models web search theme" },
   { key: "brand", label: S.brand, icon: <Sparkles size={16} aria-hidden />, hash: "/settings/appearance", team: true, admin: true, local: true, keywords: "logo colours colors name" },
@@ -210,14 +210,40 @@ function go(hash: string) {
   location.hash = hash;
 }
 
+/** Whether this person may read chats on any agent, so Conversations shows only for them.
+ *  Asked once per session; until it answers the item stays, so it never flickers away for a reviewer. */
+const readsChats = new Map<string, boolean>();
+function useReadsChats(bases: string[]): boolean | undefined {
+  // "" is a real address (one agent served at the root), so the list is kept whole.
+  const key = JSON.stringify(bases);
+  const [known, setKnown] = useState<{ key: string; value: boolean } | null>(null);
+  useEffect(() => {
+    if (readsChats.has(key) || !bases.length) return;
+    let live = true;
+    void Promise.all(bases.map((b) => get<{ can_review?: boolean; owner?: boolean }>(hubUrl(b, "/api/review/notice")).catch(() => null))).then((all) => {
+      // A failed check keeps the item: hiding it from a reviewer is worse than showing a note.
+      const value = all.some((n) => !n || n.can_review || n.owner);
+      readsChats.set(key, value);
+      if (live) setKnown({ key, value });
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `bases`
+  }, [key]);
+  return readsChats.get(key) ?? (known?.key === key ? known.value : undefined);
+}
+
 export default function SettingsPage({ section }: { section: string | null }) {
   const app = useApp();
   const hash = useHash();
   const team = app.isAdmin || !!app.user?.console;
   const editing = useEditing();
+  const chats = useReadsChats(app.isLocal ? [] : app.agents.list.map((a) => a.api_base ?? ""));
   // My proposals: someone who doesn't manage an agent but may propose shared
   // changes, only while in-app editing (Beta) is on. Managers review on the agent.
   const visible = (i: Item) => (i.key === "proposals" ? editing.editable && !team && !!app.user?.hub_changes
+    : i.key === "conversations" ? chats !== false
     : i.admin ? app.isAdmin : i.team ? team : true);
   // On a laptop (sign-in off) there are no accounts, people or sign-in rules.
   const items = ITEMS.filter(visible).filter((i) => !app.isLocal || i.local);
@@ -434,6 +460,10 @@ function SectionBody({ item }: { item: Item }) {
               <Section title={t.account.profile} description={t.account.profileHelp}>
                 <ProfileForm />
               </Section>
+              {/* Near the top, so it shows without scrolling (founder review). */}
+              <Section title={t.account.session} description={t.account.sessionHelp}>
+                <SignOut />
+              </Section>
               {/* Only someone who signs in with a Hubzoid password has one to change:
                   a Google or company sign-in has none (founder review, HUB-140). */}
               {app.user?.has_password && app.user?.password_enabled !== false ? (
@@ -450,11 +480,6 @@ function SectionBody({ item }: { item: Item }) {
           <Section title={t.myAccess.title} description={t.myAccess.help}>
             <MyAccess />
           </Section>
-          {!app.isLocal && (
-            <Section title={t.account.session} description={t.account.sessionHelp}>
-              <SignOut />
-            </Section>
-          )}
         </>
       );
     case "security":
@@ -480,15 +505,17 @@ function SectionBody({ item }: { item: Item }) {
           <NotificationsForm />
         </>
       );
-    case "connections":
+    case "connections": {
+      const note = new URLSearchParams(location.hash.split("?")[1] ?? ""); // what the sign-in at the other service came back with
       return (
         <>
           <Heading title={S.connectedAccounts} lede={S.connectionsLede} />
           <Suspense fallback={<PageSpinner />}>
-            <ConnectionsPage connected={null} connector={null} error={null} />
+            <ConnectionsPage connected={note.get("connected")} connector={note.get("connector")} error={note.get("error")} />
           </Suspense>
         </>
       );
+    }
     case "sources":
       return (
         <Suspense fallback={<PageSpinner />}>

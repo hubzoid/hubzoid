@@ -892,17 +892,68 @@ body .ant-alert .ant-alert-icon { font-size: 16px; align-self: flex-start; margi
 .capability-section + .capability-section { border-top: 1px solid var(--subtle-border); }
 .capability-section-title { margin: 0; padding: 14px 0 2px; font-size: 11px; font-weight: 600; line-height: 16px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--mute); overflow-wrap: anywhere; }
 
-/* Add user → Initial access nests Agent → Group → Permission: each level is
-   indented under a light guide line. (The access editor's groups aren't
-   nested, so this doesn't touch it.) */
-.capability-group-panel > .capabilities { margin-left: 6px; padding-left: 14px; border-left: 1px solid var(--subtle-border); }
-.capability-group-panel .capability-group-panel { padding-left: 16px; }
 /* A long group or agent name wraps beside the chevron, which stays top right. */
 .capability-group-toggle { position: relative; padding-right: 28px; }
 .capability-group-toggle .capability-group-chevron { position: absolute; top: 14px; right: 2px; margin-left: 0; }
+
+/* One capability list (CapabilityPicker) for Edit access and both Add user
+   forms. Between the old flat list and the old nested cards: a light frame,
+   each group a clear heading with a divider above it, compact rows with no
+   lines between them. Edit access frames the list (.capability-panel); Add
+   user frames each agent (.capability-agent) with the agent's name on top. */
+.capability-panel,
+.capability-agent,
+.capabilities {
+  /* The theme's line colour nearly vanishes on a dark drawer; mix in some text colour. */
+  --cap-line: color-mix(in srgb, var(--mute) 26%, var(--line));
+  --cap-divider: color-mix(in srgb, var(--mute) 14%, var(--line));
+}
+.capability-panel,
+.capability-agent { border: 1px solid var(--cap-line); border-radius: 8px; }
+.capability-panel { padding: 0 14px; }
+.capability-group + .capability-agent { margin-top: 8px; border-top: 1px solid var(--cap-line); }
+.capability-agent > .capability-group-heading { border-radius: 7px 7px 0 0; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.capability-agent:has(> .capability-group-panel[hidden]) > .capability-group-heading { border-radius: 7px; }
+.capability-agent > .capability-group-heading .capability-group-toggle { min-height: 44px; padding: 10px 40px 10px 14px; border-radius: 7px; }
+.capability-agent > .capability-group-heading .capability-group-title { font-size: 14px; font-weight: 600; }
+.capability-agent > .capability-group-heading .capability-group-chevron { top: 14px; right: 16px; }
+.capability-agent > .capability-group-panel { padding: 0 14px; border-top: 1px solid var(--cap-line); }
+.capabilities .capability-group + .capability-group { border-top: 1px solid var(--cap-divider); }
+.capabilities .capability-section + .capability-section { border-top-color: var(--cap-divider); }
+.capabilities .capability-group-heading,
+.capabilities .capability-group-toggle { min-height: 40px; }
+.capabilities .capability-group-toggle { padding-top: 10px; padding-bottom: 10px; }
+.capabilities .capability-group-heading .capability-group-title { font-size: 13px; font-weight: 600; color: var(--ink); }
+.capabilities .capability-group-heading > .capability-group-title { padding: 12px 0 2px; }
+.capabilities .capability-group-toggle .capability-group-chevron { top: 12px; }
+.capabilities .capability-group-panel { padding-bottom: 8px; }
+.capabilities .capability { border-bottom: 0; }
+.capabilities .capability > .capability-row { min-height: 36px; padding: 4px 0; }
+/* Rows are lighter than their group heading, so the hierarchy reads agent → group → row. */
+.capabilities .capability-label { font-weight: 400; }
+/* A locked row reads as locked, and what they hold stays visible in dark. */
+.capabilities .ant-checkbox-wrapper-disabled .capability-label { color: color-mix(in srgb, var(--ink) 70%, transparent); }
+.capabilities .ant-checkbox-disabled.ant-checkbox-checked { background: color-mix(in srgb, var(--ink) 28%, transparent) !important; }
+.capabilities .ant-checkbox-disabled.ant-checkbox-checked::after { border-color: var(--ink) !important; }
+/* An empty box you can tick must be easier to see than a locked one: the
+   theme's border nearly vanishes on a dark drawer. */
+.ant-checkbox:not(.ant-checkbox-checked, .ant-checkbox-disabled, .ant-checkbox-indeterminate) { border-color: color-mix(in srgb, var(--ink) 48%, transparent) !important; }
+.ant-checkbox-wrapper:hover .ant-checkbox:not(.ant-checkbox-checked, .ant-checkbox-disabled, .ant-checkbox-indeterminate) { border-color: var(--accent) !important; }
+.capabilities .capability-state.ant-typography-secondary,
+.capabilities .capability-group-meta.ant-typography-secondary { color: var(--mute); }
+/* Help icons stay quiet until the row is in use. */
+.capabilities .capability-info { color: color-mix(in srgb, var(--mute) 60%, transparent); }
+.capabilities .capability:hover .capability-info,
+.capabilities .capability:focus-within .capability-info { color: var(--mute); }
+.capabilities .capability-info[aria-expanded="true"] { color: var(--accent); }
+.capabilities .capability-title .ant-tag { margin-inline-end: 0; padding-inline: 6px; border: 0; border-radius: 4px; background: color-mix(in srgb, #d97706 16%, transparent); font-size: 11px; line-height: 18px; }
+.capabilities .capability-info { width: 24px; height: 24px; }
+.capabilities .help-text { margin-bottom: 8px; }
 @media (max-width: 767px) {
-  .capability-group-panel > .capabilities { margin-left: 4px; padding-left: 10px; }
-  .capability-group-panel .capability-group-panel { padding-left: 10px; }
+  .capability-panel { padding-inline: 12px; }
+  .capability-agent > .capability-group-heading .capability-group-toggle { padding-left: 12px; padding-right: 38px; }
+  .capability-agent > .capability-group-heading .capability-group-chevron { right: 12px; }
+  .capability-agent > .capability-group-panel { padding-inline: 12px; }
 }
 
 /* A field label with a control beside it (Password · Google sign-in only). */
@@ -932,7 +983,7 @@ body .ant-alert .ant-alert-icon { font-size: 16px; align-self: flex-start; margi
   .ant-input-password-icon { padding: 8px; margin: -8px; }
   .ant-typography-copy { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; }
   .ant-input-clear-icon { padding: 8px; margin: -8px; }
-  .person-cell a, .ant-table a { display: inline-block; padding: 8px 0; }
+  .person-cell a, .ant-table a:not(.ant-btn) { display: inline-block; padding: 8px 0; }
   .drawer-body .ant-btn-sm { height: 32px; padding-inline: 12px; }
   .agent-access-heading a { display: inline-block; padding: 8px 0; }
   .ant-drawer-close { min-width: 40px; min-height: 40px; }
@@ -1246,9 +1297,9 @@ body .ant-alert .ant-alert-icon { font-size: 16px; align-self: flex-start; margi
   display: block;
   width: 100%;
   margin: 0;
-  padding: 10px 12px;
+  padding: 8px 0;
   border: 0;
-  border-top: 1px solid var(--subtle-border);
+  border-top: 1px solid var(--cap-divider, var(--subtle-border));
   background: transparent;
   color: var(--mute, #6b6b6b);
   font: inherit;

@@ -123,6 +123,10 @@ def test_explicit_linking_is_bound_to_account(hub):
     a = person(hub)
     b = person(hub, email="ben@example.com")
     claims = {"iss": META["issuer"], "sub": "person", "email": "ana@example.com"}
+    with pytest.raises(oidc.SignInRefused) as exc:  # the provider has to vouch for the email
+        oidc.link_to(hub, P, claims, a["id"])
+    assert exc.value.code == "email_not_verified"
+    claims["email_verified"] = True
     assert oidc.link_to(hub, P, claims, a["id"]) == "linked"
     assert oidc.link_to(hub, P, claims, a["id"]) == "already"
     assert oidc.same_person(hub, claims, a["id"]) and not oidc.same_person(hub, claims, b["id"])

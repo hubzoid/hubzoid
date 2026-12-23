@@ -24,16 +24,17 @@ def root(hub_dir: Path) -> Path:
     return Path(hub_dir)
 
 
-def state_root(hub_dir: Path) -> Path:
+def state_root(hub_dir: Path, env=None) -> Path:
     """Where the deployment's own files are written (settings files, branding
     assets, staged uploads, imports): the manifest's folder in a gateway, else
-    the hub's data root (``HUBZOID_DATA_DIR``, or the hub folder)."""
+    the hub's data root (``HUBZOID_DATA_DIR``, or the hub folder). ``env`` is
+    the hub's settings when they aren't this process's (default)."""
     from .. import datadir
 
-    manifest = deployment.manifest_path(Path(hub_dir))
+    manifest = deployment.manifest_path(Path(hub_dir), env)
     if manifest is not None:
         return manifest.parent
-    return datadir.root(hub_dir)
+    return datadir.root(hub_dir, env)
 
 
 _ids: dict[tuple, str] = {}

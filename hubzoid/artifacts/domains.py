@@ -32,7 +32,7 @@ def status(env: Mapping[str, str] | None = None) -> tuple[bool, str]:
     env = _env(env)
     domains = share_domains(env)
     if not domains:
-        return False, f"Company links are off. Set {ENV} to your company's email domain."
+        return False, f"Company links are off until your company's email domain is set on the server ({ENV})."
     label = ", ".join(domains)
     if not oidc.providers(env):
         return False, (f"Company links are off. They need company sign-in (Google or Microsoft) "

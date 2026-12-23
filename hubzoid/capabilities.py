@@ -160,10 +160,13 @@ USE_HUB = register(Capability(
     description="Chat with this agent and use its unrestricted tools.",
 ))
 MANAGE_ACCESS = register(Capability(
-    permission="manage_access", label="Manage access", group="admin",
-    description=("Review and change access to this agent and create chat accounts with "
-                 "access to it, within your own access. Includes Use this agent, not "
-                 "restricted tools. It is not organization administration."),
+    # Labelled Agent manager since 2.2.7: it opens the agent's settings, people,
+    # runs and schedules, not only access. The id stays manage_access.
+    permission="manage_access", label="Agent manager", group="admin",
+    description=("Runs this agent: its settings, people, runs and schedules. Gives and "
+                 "removes access to it and creates chat accounts for it, within your own "
+                 "access. Includes Use this agent, not restricted tools. Not an "
+                 "organization administrator."),
     delegate_grantable=False,
 ))
 

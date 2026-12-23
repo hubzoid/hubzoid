@@ -92,7 +92,7 @@ def make(hub_dir: Path, *, account_id: str, email: str, conversation_id: str | N
             raise OfferError("Pick a file.", code="missing_path")
         kind = "correct" if find_text else "add"
         lim = switches.limits(hub_dir)
-        v = checks.validate(path=path, kind=kind, title=text[:300], find_text=find_text, new_text=text, why=why,
+        v = checks.validate(path=path, kind=kind, title=checks.title_from(text) or "Learning", find_text=find_text, new_text=text, why=why,
                             max_text=lim.max_text, locked=lim.locked)
         path, text, find_text = v["path"], v["new_text"], v.get("find_text")
     else:
@@ -166,14 +166,14 @@ def accept(hub_dir: Path, oid: int, *, account_id: str, email: str, digest: str,
             result = {"memory": {"id": m["id"], "text": m["text"]}}
             learning_id = None
         else:
-            from ..learnings import service as ls
+            from ..learnings import checks, service as ls
 
             own = o.get("origin") == "own_words"
             # A reviewer's tap approves at once only a knowledge change offered
             # while nothing from outside the hub was in the chat's turn.
             approve_now = approves_now(hub_dir, o, email)
             ch = ls.suggest(hub_dir, actor=email, via="chat", path=o["path"], kind=o["kind"],
-                            title=(o["new_text"] or "")[:300], find_text=o["find_text"], new_text=o["new_text"],
+                            title=checks.title_from(o["new_text"]) or "Learning", find_text=o["find_text"], new_text=o["new_text"],
                             why=o["why"], present=True, origin="own_words" if own else "context",
                             conversation_id=o["conversation_id"], message_id=o["message_id"],
                             credential=credential, approve_now=approve_now)

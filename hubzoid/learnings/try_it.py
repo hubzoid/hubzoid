@@ -39,12 +39,8 @@ def preview(hub_dir: Path, lid: int, question: str, *, viewer: str) -> dict:
     if not q:
         raise service.LearningError("Type a question first.", code="missing_question")
     rel = ch["path"]
-    raw = service._raw(hub_dir, rel)
-    base_body = view.split_frontmatter(raw)[1] if raw is not None else ""
-    others = [i for i in view.approved_for(hub_dir, rel) if i.id != ch["id"]]
-    base, _ = view.apply(base_body, others)
-    item = view.Item(ch["id"], rel, ch["kind"], ch.get("find_text"), ch.get("new_text"), ch["revision"])
-    after, st = view.apply(base, [item])
+    e = service.effect(hub_dir, ch)
+    after = e.after
     main_raw = service._raw(hub_dir, "AGENTS.md") or ""
     main = view.body(hub_dir, Path(hub_dir) / "AGENTS.md", view.split_frontmatter(main_raw)[1])
     if rel == "AGENTS.md":
@@ -58,6 +54,6 @@ def preview(hub_dir: Path, lid: int, question: str, *, viewer: str) -> dict:
     out = runtime.complete_once(hub_dir, {"prompt": prompt, "system": system, "response_format": "text"},
                                 subject=viewer, surface="web", kind="try_learning")
     return {"answer": (out.get("text") or "").strip(), "model": out.get("model"),
-            "state": st.get(ch["id"]), "saved": False,
+            "state": view.LIVE if e.fits else view.NEEDS_REVIEW, "saved": False,
             "not_available": _acting_tools(hub_dir),
             "note": "Preview only: no tools, nothing saved, no memory read, no offers."}

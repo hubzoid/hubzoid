@@ -163,6 +163,17 @@ def test_call_llm_is_tool_free(monkeypatch):
     assert seen["options"].max_thinking_tokens == 12_000    # REASONING_EFFORT's medium budget
 
 
+def test_a_structured_call_has_room_to_correct_its_answer(monkeypatch):
+    """One turn ends in error_max_turns when the model writes a sentence before
+    the object or its first object misses the schema: Dreaming's run was lost."""
+    seen = _capture_query(monkeypatch)
+    asyncio.run(factory_claude.claude_complete("route it", model_setting="claude-local/haiku",
+                                               output_schema={"type": "object"}))
+    options = seen["options"]
+    assert options.max_turns == factory_claude.STRUCTURED_TURNS > 1
+    assert (options.tools, options.allowed_tools, options.mcp_servers) == ([], [], {})   # still tool-free
+
+
 def test_eval_judge_is_tool_free(monkeypatch):
     from hubzoid.evals import judge
 

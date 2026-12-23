@@ -44,9 +44,14 @@ def refused(hub_dir: Path, *, actor: str | None, via: str | None, action: str, k
         logging.getLogger(__name__).exception("activity log: could not record a refusal")
 
 
+#: A person's own memory is private: that they saved or forgot something, and
+#: when, is not part of what reviewers and managers read here.
+PRIVATE_KINDS = ("memory",)
+
+
 def history(hub_dir: Path, *, kind: str | None = None, target: str | None = None, limit: int = 200,
             before_id: int | None = None) -> list[dict]:
-    q = sa.select(events).where(events.c.hub_id == hub_id(hub_dir))
+    q = sa.select(events).where(events.c.hub_id == hub_id(hub_dir), events.c.kind.not_in(PRIVATE_KINDS))
     if kind:
         q = q.where(events.c.kind == kind)
     if target is not None:
@@ -75,7 +80,8 @@ def export_csv(hub_dir: Path) -> str:
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(["id", "at", "actor", "via", "credential", "action", "kind", "target", "refused", "detail"])
-    q = sa.select(events).where(events.c.hub_id == hub_id(hub_dir)).order_by(events.c.id)
+    q = sa.select(events).where(events.c.hub_id == hub_id(hub_dir),
+                                events.c.kind.not_in(PRIVATE_KINDS)).order_by(events.c.id)
     with ensure(hub_dir).connect() as c:
         for r in c.execute(q):
             w.writerow([r.id, r.at, cell(r.actor), cell(r.via), cell(r.credential), cell(r.action),

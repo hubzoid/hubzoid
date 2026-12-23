@@ -42,6 +42,8 @@ export default function SetPasswordPage({ token: linkToken }: { token: string | 
 
   // The server names the purposes set_password and reset_password.
   const reset = link?.purpose === "reset_password" || link?.purpose === "reset";
+  const google = link?.sign_in === "google";
+  const invalidTitle = google ? t.setPassword.googleTitle : t.setPassword.invalidTitle;
   const title = reset ? t.setPassword.titleReset : t.setPassword.titleSet;
 
   const submit = async (e: FormEvent) => {
@@ -69,7 +71,7 @@ export default function SetPasswordPage({ token: linkToken }: { token: string | 
   };
 
   return (
-    <AuthLayout title={status === "invalid" ? t.setPassword.invalidTitle : title}>
+    <AuthLayout title={status === "invalid" ? invalidTitle : title}>
       <div className="hz-card px-6 py-7 sm:px-8 sm:py-8">
         {status === "checking" && (
           <div className="flex items-center gap-3 text-sm text-mute">
@@ -79,9 +81,9 @@ export default function SetPasswordPage({ token: linkToken }: { token: string | 
         )}
         {status === "invalid" && (
           <>
-            <h1 className="m-0 text-[22px] font-semibold tracking-tight text-ink">{t.setPassword.invalidTitle}</h1>
+            <h1 className="m-0 text-[22px] font-semibold tracking-tight text-ink">{invalidTitle}</h1>
             <p className="m-0 mt-2 text-[14.5px] leading-relaxed text-mute">
-              {token ? t.setPassword.invalid : t.setPassword.missingToken}
+              {google ? t.setPassword.google : token ? t.setPassword.invalid : t.setPassword.missingToken}
             </p>
             <a href="/auth" onClick={(e) => linkClick(e, "/auth")} className="hz-btn hz-btn-secondary mt-6 no-underline">
               {t.setPassword.toSignIn}

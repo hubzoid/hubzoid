@@ -37,7 +37,7 @@ import {
   WorkflowStateTag,
   InfoHelp as Help, PAGED } from "../components/common";
 import { ROW_OPENS } from "../lib/rows";
-import { describeCron, prettyOutput, formatDuration, formatTime, workflowState } from "../lib/format";
+import { compactTime, describeCron, prettyOutput, formatDuration, formatTime, workflowTitle, workflowState } from "../lib/format";
 import { WorkflowResult } from "../components/WorkflowResult";
 import { resultSummary, workflowCommand, createWorkflowCommand, shortRunId } from "../lib/results";
 
@@ -257,18 +257,30 @@ function WorkflowList({ hub, embedded }: { hub: Hub; embedded: boolean }) {
 }
 
 /** "Fri 23 Oct, 19:50" in the viewer's zone; the full time is the title. */
-function shortTime(value: string | number): string {
+/** "Wed 23 Dec, 22:00", in the schedule's own time zone when it has one, so
+ *  "daily at 22:00 (Asia/Kolkata). Next: Wed 23 Dec, 22:00" agrees with itself. */
+function shortTime(value: string | number, timeZone?: string | null): string {
   const d = new Date(typeof value === "number" && value < 1e12 ? value * 1000 : value);
   if (Number.isNaN(d.getTime())) return String(value);
-  const day = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
-  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+  const zone = (() => {
+    try {
+      return timeZone ? (new Intl.DateTimeFormat("en-GB", { timeZone }), timeZone) : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+  const day = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: zone });
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: zone });
   return `${day}, ${time}`;
 }
+
+/** "Daily at 9" reads "daily at 9" mid-sentence; a weekday keeps its capital ("Fridays at 9"). */
+const midSentence = (text: string) => (/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/.test(text) ? text : text.replace(/^./, (c) => c.toLowerCase()));
 
 /** One line that says whether a workflow will run, and what to do if not. */
 function statusLine(w: Workflow): { text: React.ReactNode; tone?: "danger" | "warning" } {
   const when = w.webhook ? "for each webhook event"
-    : w.schedule ? `${(w.schedule_text ?? describeCron(w.schedule)).replace(/^./, (c) => c.toLowerCase())} (${w.timezone})` : "";
+    : w.schedule ? `${midSentence(w.schedule_text ?? describeCron(w.schedule))} (${w.timezone})` : "";
   // The file, setting or command that changes it opens on hover, focus or tap.
   const hint = (text: string, title: string) => (
     <Tooltip title={title} trigger={["hover", "focus", "click"]}>
@@ -292,7 +304,7 @@ function statusLine(w: Workflow): { text: React.ReactNode; tone?: "danger" | "wa
     case "manual":
       return { text: "Runs when started." };
     default:
-      return { text: <>On, {when}.{w.next_run ? <> Next: <span title={formatTime(w.next_run)}>{shortTime(w.next_run)}</span>.</> : null}</> };
+      return { text: <>On, {when}.{w.next_run ? <> Next: <span title={formatTime(w.next_run)}>{shortTime(w.next_run, w.timezone)}</span>.</> : null}</> };
   }
 }
 
@@ -329,7 +341,7 @@ function WorkflowRows({ hub, workflows }: { hub: Hub; workflows: Workflow[] }) {
             <div className="hz-workflow-info">
               <a className="hz-workflow-name hz-row-name" href={runsHref(hub, w.name)}>{w.title ?? w.name}</a>
               {w.purpose && <Text type="secondary">{w.purpose}</Text>}
-              {w.as_tool && <div><Tag>Run in chat</Tag>{w.schedulable && <Tag>Personal schedules</Tag>}</div>}
+              {w.as_tool && <Space size={4} wrap><Tag>Run in chat</Tag>{w.schedulable && <Tag>Personal schedules</Tag>}</Space>}
             </div>
           ),
         },
@@ -398,10 +410,10 @@ function RunNow({ hub, workflow }: { hub: Hub; workflow: Workflow }) {
   };
   return (
     <>
-      <Button size="small" icon={<Play size={14} />} onClick={() => (schema ? setOpen(true) : start())}>
+      <Button icon={<Play size={14} />} onClick={() => (schema ? setOpen(true) : start())}>
         Run now
       </Button>
-      <Modal title={`Run ${workflow.name}`} open={open} onCancel={() => setOpen(false)}
+      <Modal title={`Run ${workflow.title ?? workflowTitle(workflow.name)}`} open={open} onCancel={() => setOpen(false)}
         okText="Run" onOk={start} confirmLoading={busy} destroyOnHidden>
         <Paragraph type="secondary">
           Runs as {account}, the workflow's account.
@@ -511,23 +523,37 @@ function Webhooks({ hub }: { hub: Hub }) {
   );
 }
 
+/** A workflow's title from the agent's catalog, or its name made readable. */
+function useWorkflowTitle(hub: Hub, workflow: string): string {
+  const catalog = useData<{ workflows: Workflow[] }>("/workflows" + query({ hub: hub.key }));
+  return catalog.data?.workflows.find((w) => w.name === workflow)?.title ?? workflowTitle(workflow);
+}
+
+/** A step's clock time, "18:36:25": the run's date is in its heading. */
+function stepClock(value: number | null | undefined): string {
+  if (!value) return "—";
+  const d = new Date(value < 1e12 ? value * 1000 : value);
+  return d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+}
+
 function RunList({ hub, workflow }: { hub: Hub; workflow: string }) {
   const [page, setPage] = useState(1);
   const data = useData<{ runs: Run[] }>(
     "/runs" + query({ hub: hub.key, workflow, offset: (page - 1) * PAGE, limit: PAGE }),
   );
+  const title = useWorkflowTitle(hub, workflow);
   return (
     <div className="panel">
       <Breadcrumb
         items={[
           { title: <a href={runsHref(hub)}>Workflows</a> },
-          { title: workflow },
+          { title },
         ]}
       />
       <div className="panel-heading">
         <div>
           <Title level={2}>
-            Runs of {workflow} <Text type="secondary">· {hub.name}</Text>
+            Runs of {title} <Text type="secondary">· {hub.name}</Text>
           </Title>
         </div>
         <Button icon={<RefreshCw size={16} />} onClick={data.reload}>
@@ -542,7 +568,7 @@ function RunList({ hub, workflow }: { hub: Hub; workflow: string }) {
           rowKey="id"
           size="middle"
           dataSource={data.data.runs}
-          scroll={{ x: 640 }}
+          scroll={{ x: 1300 }}
           pagination={{
             current: page,
             pageSize: PAGE,
@@ -582,11 +608,12 @@ function RunList({ hub, workflow }: { hub: Hub; workflow: string }) {
             {
               title: "Started",
               key: "started",
+              width: 130,
               render: (_, r) => (
                 <>
                   <When value={r.started} />
                   <div>
-                    <Text type="secondary">{formatTime(r.started)}</Text>
+                    <Text type="secondary">{compactTime(r.started)}</Text>
                   </div>
                 </>
               ),
@@ -600,16 +627,21 @@ function RunList({ hub, workflow }: { hub: Hub; workflow: string }) {
             {
               title: "Trigger",
               key: "trigger",
+              width: 150,
               render: (_, r) => r.trigger ? <Tag>{TRIGGERS[r.trigger] ?? r.trigger}</Tag> : <Text type="secondary">—</Text>,
             },
             {
               title: "Started by",
               key: "started_by",
+              width: 170,
+              ellipsis: true,
               render: (_, r) => r.started_by ? <Text className="identity">{r.started_by}</Text> : <Text type="secondary">{r.trigger === "personal_schedule" ? "Schedule" : r.trigger === "webhook" ? "Webhook" : "Schedule"}</Text>,
             },
             {
               title: "Runs as",
               key: "run_as",
+              width: 170,
+              ellipsis: true,
               render: (_, r) =>
                 r.run_as ? <Text className="identity">{r.run_as}</Text> : <Text type="secondary">—</Text>,
             },
@@ -621,14 +653,15 @@ function RunList({ hub, workflow }: { hub: Hub; workflow: string }) {
             {
               title: "Result",
               key: "result",
-              ellipsis: true,
+              width: 260,
+              // Two lines, so a failure says what went wrong; the run page has all of it.
               render: (_, r) =>
                 r.error ? (
-                  <Text type="danger" ellipsis>
+                  <Text type="danger" className="hz-clamp-2" title={r.error}>
                     {r.error}
                   </Text>
                 ) : r.output ? (
-                  <Text ellipsis>{resultSummary(r.output)}</Text>
+                  <Text className="hz-clamp-2" title={resultSummary(r.output)}>{resultSummary(r.output)}</Text>
                 ) : r.redacted ? (
                   <Text type="secondary">Private <Help text={`Only ${r.run_as || "the run's account"} can see this result.`} /></Text>
                 ) : (
@@ -648,11 +681,12 @@ function RunDetail({ hub, workflow, run }: { hub: Hub; workflow: string; run: st
   );
   const catalog = useData<{ workflows: Workflow[] }>("/workflows" + query({ hub: hub.key }));
   const definition = catalog.data?.workflows.find((w) => w.name === workflow);
+  const title = definition?.title ?? workflowTitle(workflow);
   const crumbs = (
     <Breadcrumb
       items={[
         { title: <a href={runsHref(hub)}>Workflows</a> },
-        { title: <a href={runsHref(hub, workflow)}>{workflow}</a> },
+        { title: <a href={runsHref(hub, workflow)}>{title}</a> },
         { title: <span className="identity" title={run}>{shortRunId(run)}</span> },
       ]}
     />
@@ -685,7 +719,7 @@ function RunDetail({ hub, workflow, run }: { hub: Hub; workflow: string; run: st
         <div>
           <Title level={2}>
             <Space>
-              <span>Run of {workflow}</span>
+              <span>Run of {title}</span>
               <RunStatusTag status={r.status} />
             </Space>
           </Title>
@@ -739,10 +773,10 @@ function RunDetail({ hub, workflow, run }: { hub: Hub; workflow: string; run: st
               label: (
                 <Space wrap>
                   <Text strong>{i + 1}.</Text>
-                  <Text code>{step.name}</Text>
+                  <Text title={step.name}>{workflowTitle(step.name.replace(/^hz_/, ""))}</Text>
                   {step.error ? <Tag color="red">Failed</Tag> : <Tag color="green">Done</Tag>}
-                  <Text type="secondary">
-                    {formatTime(step.started)}
+                  <Text type="secondary" title={formatTime(step.started)}>
+                    {stepClock(step.started)}
                     {step.started && step.completed
                       ? ` · ${formatDuration(step.completed - step.started)}`
                       : ""}
