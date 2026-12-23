@@ -2505,7 +2505,13 @@
 .hz-auth .hz-btn-lg { min-height: 42px; font-size: .9286rem; }
 .hz-auth .hz-btn-lg { border-radius: 8px; font-weight: 500; }
 .hz-auth .hz-input { border-color: transparent; background: var(--hz-raised); padding-inline: 12px; }
+/* Sign-in fields sit straight on the canvas, so their fill marks them. Inside a
+   card (set password) the fill matches the card, so they need the app's usual
+   input border; errors keep the danger border there and on sign-in. */
+.hz-auth :where(.hz-card) .hz-input { border-color: color-mix(in srgb, var(--hz-input) 55%, var(--hz-line)); }
+.hz-auth :where(.hz-card) .hz-input:hover { border-color: color-mix(in srgb, var(--hz-mute) 45%, var(--hz-line)); }
 .hz-auth .hz-input:focus { border-color: var(--hz-mute); box-shadow: 0 0 0 1px var(--hz-mute); }
+.hz-auth .hz-input[aria-invalid="true"] { border-color: var(--hz-danger); }
 .hz-auth .hz-label { font-weight: 400; }
 .hz-auth .hz-auth-providers { margin-top: 24px; }
 .hz-settings-help { margin: 0 0 24px; max-width: 65ch; color: var(--hz-mute); font-size: .9286rem; line-height: 1.6; }
