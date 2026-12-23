@@ -150,6 +150,7 @@ export function ChangeDiff({ changes, limit, foot }: { changes: Changes; limit?:
 
 /** What the change does, in one sentence. The lines below it show the same. */
 function changeCaption(c: Learning, x: Changes): string {
+  if (c.status === "retired" && !c.change) return L.stoppedDid;
   if (c.status !== "pending") return L.did[c.status === "approved" || c.status === "retired" ? c.change ?? "new" : "no"];
   if (c.change === "retire") return x.added > 0 ? L.would.undo : L.would.retire;
   if (!x.added && x.removed) return L.would.retire;
@@ -170,7 +171,7 @@ export function ChangeView({ base, item, compact = false }: { base: string; item
   }, [base, item]);
   if (!full?.changes) return <p className="m-0 text-[13px] text-mute">{error ?? L.loading}</p>;
   return (
-    <div className="hz-change">
+    <div className={cx("hz-change", full.status === "retired" && !full.change && "is-past")}>
       {full.changes.rows.length > 0 && <p className="hz-change-head m-0" data-testid="learning-summary">{changeCaption(full, full.changes)}</p>}
       <ChangeDiff changes={full.changes} limit={compact ? 8 : 40} foot={full.status === "approved" && full.files && (full.files !== "kept" || full.changes.on_disk) ? L.savedWhere[full.files] : undefined} />
     </div>

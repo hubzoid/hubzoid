@@ -321,3 +321,10 @@ def test_people_gives_full_names_to_those_who_may_see_them(client):
     r = client.get("/api/learnings/people", headers=ana, params={"who": asked}).json()
     assert r == {"names": {"ana@example.org": "Ana Smith", REV: "Rev Iewer"}}
     assert client.get("/api/learnings/people", headers=ana).json() == {"names": {}}
+
+
+def test_history_says_who_may_download_it(client):
+    # A reviewer sees the history but isn't offered a download that refuses them.
+    assert client.get("/api/learnings/history", headers=who("rev")).json()["can_export"] is False
+    assert client.get("/api/learnings/history/export", headers=who("rev")).status_code == 403
+    assert client.get("/api/learnings/history", headers=who("owner")).json()["can_export"] is True

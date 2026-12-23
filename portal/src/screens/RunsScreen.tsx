@@ -556,7 +556,7 @@ function RunList({ hub, workflow }: { hub: Hub; workflow: string }) {
           rowKey="id"
           size="middle"
           dataSource={data.data.runs}
-          scroll={{ x: 1100 }}
+          scroll={{ x: 1300 }}
           pagination={{
             current: page,
             pageSize: PAGE,
@@ -641,14 +641,15 @@ function RunList({ hub, workflow }: { hub: Hub; workflow: string }) {
             {
               title: "Result",
               key: "result",
-              ellipsis: true,
+              width: 260,
+              // Two lines, so a failure says what went wrong; the run page has all of it.
               render: (_, r) =>
                 r.error ? (
-                  <Text type="danger" ellipsis>
+                  <Text type="danger" className="hz-clamp-2" title={r.error}>
                     {r.error}
                   </Text>
                 ) : r.output ? (
-                  <Text ellipsis>{resultSummary(r.output)}</Text>
+                  <Text className="hz-clamp-2" title={resultSummary(r.output)}>{resultSummary(r.output)}</Text>
                 ) : r.redacted ? (
                   <Text type="secondary">Private <Help text={`Only ${r.run_as || "the run's account"} can see this result.`} /></Text>
                 ) : (

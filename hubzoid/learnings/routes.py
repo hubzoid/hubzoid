@@ -193,7 +193,8 @@ def mount(app: FastAPI, ctx) -> None:
                         r["title"] = named.get(int(r["target"]))
             except Exception:  # noqa: BLE001 - history still shows without titles
                 logger.warning("learnings: could not name agent changes in the history", exc_info=True)
-        return {"items": items}
+        # Only a manager may download it: a reviewer isn't offered a button that refuses.
+        return {"items": items, "can_export": await db(service.is_manager, hub_dir, email)}
 
     @app.get("/api/learnings/history/export")
     async def history_export(request: Request):

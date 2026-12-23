@@ -9,7 +9,7 @@ import { Check, CircleStop, Download, FilePen, FileText, FlaskConical, Pencil, P
 import { ApiError, enc, get, hubUrl, post, put } from "../lib/api";
 import { t } from "../i18n/en";
 import { By, ByAgent, DREAMING_ACTOR } from "../components/By";
-import { NamesBase, nameFromAddress } from "../lib/people";
+import { NamesBase, useNames } from "../lib/people";
 import { Button, Notice, cx } from "../components/ui";
 import { Fold } from "../components/Fold";
 import { toast } from "../components/toast";
@@ -121,9 +121,11 @@ function Learnings() {
     return n;
   }, [rows]);
   const q = find.trim().toLowerCase();
+  // Find by what the page shows: the full name, as well as the address.
+  const nameOf = useNames(base, rows.map((c) => c.proposed_by));
   const shown = rows.filter((c) =>
     (filter === "all" || (filter === "dreaming" ? c.source === "dreaming" : shownStatus(c) === filter))
-    && (!q || `${labelOf(c)} ${c.new_text ?? ""} ${c.path} ${c.proposed_by}`.toLowerCase().includes(q)),
+    && (!q || `${labelOf(c)} ${c.new_text ?? ""} ${c.path} ${c.proposed_by} ${nameOf(c.proposed_by)}`.toLowerCase().includes(q)),
   );
   const dreamingOn = settings?.switches.find((s) => s.key === "dreaming")?.on;
   const nudge = settings?.can_change && !dreamingOn ? settings.dreaming_nudge : null;
@@ -219,7 +221,6 @@ function Learnings() {
   );
 }
 
-const who = (c: Learning) => (c.source === "dreaming" ? L.source.dreaming : nameFromAddress(c.proposed_by));
 
 /** The title to show: short and plain, without a "Retire: " / "Edit: " prefix, which becomes a tag. */
 const labelOf = (c: Learning) => c.label || c.title || L.cardTitle(c.id);
@@ -516,16 +517,21 @@ function SuggestForm({ base, initialTitle = "", onClose, onDone }: { base: strin
   return (
     <div className="hz-learn-panel flex flex-col gap-2" data-testid="learning-suggest">
       <h3 className="m-0 text-[14px] font-medium text-ink">{L.suggest}</h3>
-      <input className="hz-input text-[13.5px]" placeholder={L.suggestTitle} maxLength={80} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} aria-label={L.suggestTitle} data-testid="suggest-title" />
+      <label className="hz-label" htmlFor="suggest-title">{L.suggestTitle}</label>
+      <input id="suggest-title" className="hz-input text-[13.5px]" placeholder={L.suggestTitle} maxLength={80} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} aria-label={L.suggestTitle} data-testid="suggest-title" />
       <span className="text-[12px] text-mute">{L.suggestTitleHint(f.title.length)}</span>
-      <textarea className="hz-input min-h-[96px] text-[13.5px]" maxLength={2000} placeholder={L.suggestText} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} aria-label={L.suggestText} data-testid="suggest-text" />
-      <input className="hz-input text-[13px]" placeholder={L.suggestWhy} value={f.why} onChange={(e) => setF({ ...f, why: e.target.value })} aria-label={L.suggestWhy} data-testid="suggest-why" />
+      <label className="hz-label mt-1" htmlFor="suggest-text">{L.suggestText}</label>
+      <textarea id="suggest-text" className="hz-input min-h-[96px] text-[13.5px]" maxLength={2000} placeholder={L.suggestText} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} aria-label={L.suggestText} data-testid="suggest-text" />
+      <label className="hz-label mt-1" htmlFor="suggest-why">{L.suggestWhyLabel}</label>
+      <input id="suggest-why" className="hz-input text-[13px]" placeholder={L.suggestWhy} value={f.why} onChange={(e) => setF({ ...f, why: e.target.value })} aria-label={L.suggestWhy} data-testid="suggest-why" />
       {more ? (
         <>
-          <input className="hz-input font-mono text-[12.5px]" placeholder={L.suggestFile} value={f.file} onChange={(e) => setF({ ...f, file: e.target.value })} aria-label={L.suggestFile} data-testid="suggest-file" />
-          {f.file && (
-            <textarea className="hz-input min-h-[48px] text-[13px]" placeholder={L.suggestReplace} value={f.replace} onChange={(e) => setF({ ...f, replace: e.target.value })} aria-label={L.suggestReplace} data-testid="suggest-replace" />
-          )}
+          <label className="hz-label mt-1" htmlFor="suggest-file">{L.suggestFileLabel}</label>
+          <input id="suggest-file" className="hz-input font-mono text-[12.5px]" placeholder={L.suggestFile} value={f.file} onChange={(e) => setF({ ...f, file: e.target.value })} aria-label={L.suggestFile} data-testid="suggest-file" />
+          {f.file && (<>
+            <label className="hz-label mt-1" htmlFor="suggest-replace">{L.suggestReplaceLabel}</label>
+            <textarea id="suggest-replace" className="hz-input min-h-[48px] text-[13px]" placeholder={L.suggestReplace} value={f.replace} onChange={(e) => setF({ ...f, replace: e.target.value })} aria-label={L.suggestReplace} data-testid="suggest-replace" />
+          </>)}
         </>
       ) : (
         <button type="button" className="hz-link-btn self-start" onClick={() => setMore(true)} data-testid="suggest-more">
@@ -571,6 +577,7 @@ function LearningDetail({ base, id, items, canSuggest, agentName, back, onOpen, 
   const waitingAll = waitingOn(items, id);
   const waiting = waitingAll[0];
   const earlier = decidedOn(items, id);
+  const nameOf = useNames(undefined, [...waitingAll, ...earlier].flatMap((w) => [w.proposed_by, w.decided_by]));
   const withdraw = item?.mine && (
     <Button size="sm" variant="ghost" loading={undo.busy} onClick={undo.run} data-testid="learning-undo">
       {L.withdraw}
@@ -633,10 +640,10 @@ function LearningDetail({ base, id, items, canSuggest, agentName, back, onOpen, 
               {[...waitingAll, ...earlier].map((w) => (
                 <li key={w.id}>
                   <button type="button" className="hz-inline-link" onClick={() => onOpen(w.id)}>
-                    {L.change[w.change ?? "edit"]}
+                    {L.changeRequest[w.change ?? "edit"]}
                   </button>
                   {" · "}
-                  {w.status === "pending" ? `${learningStatus(w)} · ${L.askedBy(who(w), when(w.created_at))}` : learningStatus(w)}
+                  {w.status === "pending" ? `${learningStatus(w, nameOf)} · ${L.askedBy(w.source === "dreaming" ? L.source.dreaming : nameOf(w.proposed_by), when(w.created_at))}` : learningStatus(w, nameOf)}
                 </li>
               ))}
             </ul>
@@ -833,10 +840,11 @@ const timeOf = (r: HistoryRow) => whenAt(r.at).split(" ").pop();
 function HistoryList({ base, items, onOpen, onOpenRun }: { base: string; items: Learning[]; onOpen: (id: number) => void; onOpenRun: (run: number) => void }) {
   const [rows, setRows] = useState<HistoryRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [canExport, setCanExport] = useState(false);
   useEffect(() => {
-    get<{ items: HistoryRow[] }>(hubUrl(base, "/api/learnings/history")).then((r) => setRows(r.items), (e) => setError(errText(e, L.loadFailed)));
+    get<{ items: HistoryRow[]; can_export?: boolean }>(hubUrl(base, "/api/learnings/history")).then((r) => (setRows(r.items), setCanExport(r.can_export ?? true)), (e) => setError(errText(e, L.loadFailed)));
   }, [base]);
-  const exportCsv = (
+  const exportCsv = canExport && (
     <Button size="sm" icon={<Download size={14} aria-hidden />} onClick={() => window.open(hubUrl(base, "/api/learnings/history/export"), "_blank")} data-testid="history-export">
       {L.historyExport}
     </Button>

@@ -35,6 +35,25 @@ const approvedCount = (r: DreamRun) => (r.summary?.proposed ?? []).filter((p) =>
 const allDecided = (r: DreamRun) => (r.summary?.proposed ?? []).every((p) => p.status && p.status !== "pending");
 
 /** The run's short result, for its row and its page. */
+/** What a topic's strength rests on, as one sentence: "2 people pointed out a wrong fact or rule in 2 chats."
+ *  The parts come from the server as short phrases; anything unexpected is listed as it came. */
+export function reasonSentence(reasons: string[]): string {
+  const left = [...reasons];
+  const take = (test: (r: string) => boolean) => {
+    const i = left.findIndex(test);
+    return i < 0 ? undefined : left.splice(i, 1)[0];
+  };
+  const who = take((r) => /^\d+ (person|people)$/.test(r));
+  const chats = take((r) => /^in \d+ chats$/.test(r));
+  const how = take((r) => ["said so", "shown, not said", "seen in the chat only"].includes(r));
+  const what = take((r) => ["a wrong fact or rule", "time lost", "friction"].includes(r));
+  if (!who || !what) return reasons.join(", ");
+  const verb = how === "said so" ? "pointed out" : how === "shown, not said" ? "ran into" : "hit";
+  const thing = what === "time lost" ? "lost time" : what;
+  const rest = left.map((r) => r.charAt(0).toUpperCase() + r.slice(1)).join(". ");
+  return `${who.charAt(0).toUpperCase() + who.slice(1)} ${verb} ${thing}${chats ? ` ${chats}` : ""}.${rest ? ` ${rest}.` : ""}`;
+}
+
 function runHeadline(r: DreamRun): { text: string; tone: "ok" | "info" | "muted" | "bad" } {
   const s = r.summary;
   if (going(r)) return { text: D.headline.going, tone: "info" };
@@ -162,7 +181,7 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
   if (!status || !runs) return <p className="text-mute">{t.learning.loading}</p>;
 
   const opened = open !== null ? runs.find((r) => r.id === open) ?? (older?.id === open ? older : undefined) : undefined;
-  if (opened) return <RunPage run={opened} agent={agent} agentName={agentName} onBack={() => setOpen(null)} onOpenLearning={onOpenLearning} onSuggest={onSuggest} />;
+  if (opened) return <RunPage run={opened} agent={agent} agentName={agentName} asked={new Set((status.questions ?? []).map((q) => q.topic))} onBack={() => setOpen(null)} onOpenLearning={onOpenLearning} onSuggest={onSuggest} />;
 
   const now = status.running ?? runs.find(going) ?? null;
   const me = app.user?.email?.toLowerCase();
@@ -328,7 +347,7 @@ function RunKindBadge({ run: r }: { run: DreamRun }) {
 const plainProblem = (r: DreamRun) => (r.problem && !/^(Interrupted|\w*(Error|Exception):)/.test(r.problem) ? r.problem : null);
 
 /** One run: what it read, what it found, what it did, and each topic's progress. */
-function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }: { run: DreamRun; agent?: string; agentName: string; onBack: () => void; onOpenLearning: (id: number) => void; onSuggest?: (title: string) => void }) {
+function RunPage({ run: r, agent, agentName, asked, onBack, onOpenLearning, onSuggest }: { run: DreamRun; agent?: string; agentName: string; asked: Set<string>; onBack: () => void; onOpenLearning: (id: number) => void; onSuggest?: (title: string) => void }) {
   const [all, setAll] = useState(false);
   const nameOf = useNames(undefined, [r.requested_by]);
   const s = r.summary ?? {};
@@ -408,7 +427,7 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
                   {/* Strength against the bar; what it rests on is the hover and the line under it. */}
                   <span role="cell" className="min-w-0" title={(x.reasons ?? []).join(", ")}>
                     <Bar n={pts(x.score)} of={pts(x.need_score)} scale bare />
-                    {(x.reasons ?? []).length > 0 && <span className="block text-[12px] text-mute">{x.reasons!.join(", ")}</span>}
+                    {(x.reasons ?? []).length > 0 && <span className="block text-[12px] text-mute">{reasonSentence(x.reasons!)}</span>}
                   </span>
                   <span role="cell" className="tabular-nums text-secondary">{D.seenBy(x.seen, x.people)}
                     {/* Strong enough but short of a floor the hub set: say which. */}
@@ -421,10 +440,13 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
                 </>)}
                 <span role="cell" className="flex items-center justify-end gap-3">
                   {x.state ? <span className={cx("hz-status", x.state === "rejected" ? "is-bad" : "is-warn")}><i aria-hidden />{D.state[x.state]}</span>
+                    : asked.has(x.topic) ? <span className="hz-status is-warn" data-testid="dreaming-topic-asked"><i aria-hidden />{D.needsAnswer}</span>
                     : x.ready && <span className="hz-status is-ok"><i aria-hidden />{D.ready}</span>}
+                  {/* A question about it waits: answer it first, on the Dreaming page. */}
+                  {!x.state && asked.has(x.topic) && <Button size="sm" onClick={onBack} data-testid="dreaming-topic-answer">{D.answer}</Button>}
                   {/* One learning a topic: Suggest only while nothing about it is waiting or decided. */}
                   {x.state && x.learning_id && <Button size="sm" onClick={() => onOpenLearning(x.learning_id!)} data-testid="dreaming-topic-open">{D.open}</Button>}
-                  {!x.state && x.topic !== "unknown" && onSuggest && (
+                  {!x.state && !asked.has(x.topic) && x.topic !== "unknown" && onSuggest && (
                     <Button size="sm" onClick={() => onSuggest(cap(x.topic))} data-testid="dreaming-topic-suggest">{D.suggest}</Button>
                   )}
                 </span>

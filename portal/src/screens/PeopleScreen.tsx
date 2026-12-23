@@ -810,7 +810,7 @@ function PersonDrawer({
           ) : null}
 
           {panel === "delete" && (
-            <div className="agent-access">
+            <div className="agent-access hz-danger-zone">
               <Text strong>Delete {name}?</Text>
               <Paragraph style={{ margin: 0 }}>
                 They can no longer sign in, their API keys end and all their access is removed. Their chats,
