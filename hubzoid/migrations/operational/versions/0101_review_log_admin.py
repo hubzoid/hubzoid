@@ -1,9 +1,9 @@
 """Whether a chat read was an organization administrator's. Revision op_0101.
 
-``hz_review_log.reviewer_admin`` is 1 when the reader held organization-wide
-Manage access at the time of the read. Those reads stay in the owner's
-"Who read what" log and its CSV, and are left out of each person's
-"Who opened your chats". Rows written before this revision read 0, so they
+``hz_review_log.reviewer_admin`` is 1 when the reader was an organization
+administrator (``manage_access`` for the whole organization) at the time of
+the read. Those reads stay in the owner's "Who read what" log and its CSV,
+and are left out of each person's "Who opened your chats". Rows written before this revision read 0, so they
 stay listed as they were. Additive: an older Hubzoid ignores the column.
 
 Revision ID: op_0101

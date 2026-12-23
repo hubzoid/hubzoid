@@ -16,8 +16,8 @@ on this agent. On every call:
 
 While anyone holds the permission, every chat with this agent shows a notice.
 
-A read by an organization administrator (organization-wide Manage access at
-the time) is logged like any other and shows in the owner's log, marked. It is
+A read by an organization administrator (``manage_access`` for the whole
+organization at the time) is logged like any other and shows in the owner's log, marked. It is
 left out of "Who opened your chats": only an administrator can grant the
 permission, so administrators see each other's reads instead.
 """
@@ -69,9 +69,10 @@ def may_review(hub_dir: Path, email: str) -> bool:
 
 
 def is_admin(hub_dir: Path, email: str) -> bool:
-    """Whether `email` is an organization administrator now: organization-wide
-    Manage access, the only people who can grant the permission. If the check
-    fails the read counts as anyone's, so it stays listed to the person."""
+    """Whether `email` is an organization administrator now (``manage_access``
+    for the whole organization), the only people who can grant the permission.
+    If the check fails the read counts as anyone's, so it stays listed to the
+    person."""
     from ..access import store_for
     from ..access.store import MANAGE_ACCESS, ORG
 

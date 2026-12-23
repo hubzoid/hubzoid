@@ -41,8 +41,9 @@ Their reads are logged like everyone else's, and the owner's log marks them
 **admin**. They are left out of each person's **Who opened your chats**, which
 says so. Administrators see each other's reads in the log instead.
 
-"Administrator" means organization-wide **Manage access** at the moment of
-the read. Reads logged before 2.2.7 are listed to the person as they were.
+"Administrator" means organization administration (`manage_access` for the
+whole organization) at the moment of the read. **Agent manager** on one agent
+doesn't count. Reads logged before 2.2.7 are listed to the person as they were.
 
 ## Opting out
 
