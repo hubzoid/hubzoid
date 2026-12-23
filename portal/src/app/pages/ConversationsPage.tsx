@@ -37,12 +37,16 @@ function Start() {
     if (start !== undefined) return;
     let gone = false;
     void (async () => {
+      // An agent whose chats they can read first; owning only its read log
+      // (an administrator without Read other people's chats) is the fallback.
+      let owned: string | null = null;
       for (const a of agents) {
         const n = await get<Notice_>(hubUrl(a.api_base, "/api/review/notice")).catch(() => null);
         if (gone) return;
-        if (n?.can_review || n?.owner) return setStart(a.id);
+        if (n?.can_review) return setStart(a.id);
+        if (n?.owner && owned === null) owned = a.id;
       }
-      setStart(null);
+      setStart(owned);
     })();
     return () => {
       gone = true;

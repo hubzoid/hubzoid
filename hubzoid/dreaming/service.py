@@ -1168,7 +1168,7 @@ def propose(hub_dir: Path, topic: str, planned: dict, run: dict, incs: list[dict
     except ls.LearningError as exc:
         if exc.code == "already_known":
             _set_topic(hub_dir, topic, "gathering")
-            return {"topic": topic, "skipped": "the file already says this"}
+            return {"topic": topic, "skipped": "the file already says this", "resolved": True}
         return {"topic": topic, "skipped": exc.message}
     _set_topic(hub_dir, topic, "proposed", learning_id=ch["id"])
     result = {"topic": topic, "learning_id": ch["id"], "title": ch["title"], "path": ch["path"]}
@@ -1185,8 +1185,9 @@ def propose(hub_dir: Path, topic: str, planned: dict, run: dict, incs: list[dict
             calls = [0]
 
             def ask(system, reference, prompt):
-                calls[0] += 2          # the answer and its grade
-                return check._answer(hub_dir, system, reference, prompt, subject=ACTOR)
+                text = check._answer(hub_dir, system, reference, prompt, subject=ACTOR)
+                calls[0] += 2          # the answer and its grade; a refused answer made neither
+                return text
 
             c = check.run(hub_dir, ch["id"], actor=ACTOR, limit=min(cases, check.DEFAULT_LIMIT), answer=ask)
             run["model_calls"] = int(run.get("model_calls") or 0) + calls[0]
@@ -1685,19 +1686,25 @@ def review_chat(hub_dir: Path, conversation_id: str, *, requested_by: str) -> di
 def _line_like(hub_dir: Path, path: str, answer: str) -> str | None:
     """The file's line that says nearly the same as the answer ("open 9:00 to
     17:00" for "open 9:00 to 18:00"), so the answer replaces it rather than
-    standing beside it. Only a close match that is there once."""
+    standing beside it. Only a close match that is there once, and only when
+    no other line is about as close: with "Branch A opens at 9:00" and "Branch
+    B opens at 9:00", an answer about branch C replaces neither."""
     from difflib import SequenceMatcher
 
     from ..learnings import service as ls, view
 
-    lines = [ln.strip() for ln in view.body(hub_dir, path, ls.file_body(hub_dir, path) or "").splitlines()]
-    best, ratio = None, 0.8
-    for ln in lines:
-        if ln and not ln.startswith("#") and ln != answer and lines.count(ln) == 1:
-            r = SequenceMatcher(None, ln.lower(), answer.lower(), autojunk=False).ratio()
-            if r > ratio:
-                best, ratio = ln, r
-    return best
+    text = view.body(hub_dir, path, ls.file_body(hub_dir, path) or "")
+    scored = []
+    for ln in {ln.strip() for ln in text.splitlines()}:
+        # Once in the file, as the edit will look for it (a passage, not a line).
+        if ln and not ln.startswith("#") and ln != answer and text.count(ln) == 1:
+            scored.append((SequenceMatcher(None, ln.lower(), answer.lower(), autojunk=False).ratio(), ln))
+    scored.sort(reverse=True)
+    if not scored or scored[0][0] <= 0.8:
+        return None
+    if len(scored) > 1 and scored[1][0] > 0.8 and scored[0][0] - scored[1][0] < 0.03:
+        return None                      # two lines fit about as well: keep both, add the answer
+    return scored[0][1]
 
 
 def answer_question(hub_dir: Path, topic: str, text: str, *, actor: str) -> dict:
@@ -1731,9 +1738,9 @@ def answer_question(hub_dir: Path, topic: str, text: str, *, actor: str) -> dict
         planned = {"path": path or f"knowledge/{slug}.md",
                    "edit": {"kind": "correct" if old else "add", "find_text": old, "new_text": clean,
                             "title": f"About {topic}"}}
-    _set_topic(hub_dir, topic, "gathering")
-    res = propose(hub_dir, topic, planned, run, incs or [{"accounts": {actor}}])
-    return res
+    # The question stays open until the answer is a learning (or the file
+    # already says it): an edit the learnings refuse keeps it, to answer again.
+    return propose(hub_dir, topic, planned, run, incs or [{"accounts": {actor}}])
 
 
 def explain(hub_dir: Path, topic: str, *, viewer: str) -> dict:

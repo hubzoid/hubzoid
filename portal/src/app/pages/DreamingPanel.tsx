@@ -469,9 +469,10 @@ function Question({ base, topic, question, onAnswered }: { base: string; topic: 
   const send = async () => {
     setBusy(true);
     try {
-      const out = await post<{ learning_id?: number; skipped?: string }>(hubUrl(base, `/api/dreaming/questions/${enc(topic)}`), { text });
+      const out = await post<{ learning_id?: number; skipped?: string; resolved?: boolean }>(hubUrl(base, `/api/dreaming/questions/${enc(topic)}`), { text });
       toast(out.learning_id ? D.answered : D.answerNoLearning(out.skipped ?? ""), out.learning_id ? undefined : "error");
-      onAnswered(out.learning_id ?? null);
+      // A refused answer keeps the question and what was typed, to change and send again.
+      if (out.learning_id || out.resolved) onAnswered(out.learning_id ?? null);
     } catch (e) {
       toast(errText(e, t.learning.unknownOutcome), "error");
     } finally {

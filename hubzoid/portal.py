@@ -640,18 +640,29 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
 
         def method_of(account) -> str:
             """What signs them in now: Google while the whole organization uses
-            it, and nothing yet for someone who never used their first link."""
+            it; a password only while they have one (one reset or never set
+            isn't, whenever they last signed in); else a sign-in they linked,
+            or nothing yet until they use their link."""
             how = userlib.sign_in_of(account)
             if how != "password":
                 return how
             if google_org:
                 return "google"
-            return "password" if account["has_password"] or account["last_login_at"] else "invited"
+            if account["has_password"]:
+                return "password"
+            return "google" if str(account["id"]) in linked else "invited"
 
+        linked: set[str] = set()
         try:
+            import sqlalchemy as sa
+
+            from .auth.schema import identities
+
             google_org = auth_settings.google_sign_in(hub_dir)
             accounts = {userlib.normalize_email(u["email"]): u
                         for u in userlib.list_users(hub_dir) if u.get("email") and not u.get("deleted_at")}
+            with userlib.store(hub_dir).engine.connect() as conn:
+                linked = {str(r[0]) for r in conn.execute(sa.select(identities.c.user_id).distinct())}
         except Exception as exc:  # noqa: BLE001 — sign-in facts are extra; the list stands without them
             log.warning("people: could not read accounts for sign-in facts: %s", exc)
             accounts = {}

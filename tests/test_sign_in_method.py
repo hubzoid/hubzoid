@@ -365,3 +365,26 @@ def test_someone_elses_old_link_never_takes_the_account_from_its_owner(org, idp)
     now = st.get(user["id"])
     assert now["has_password"] and now["password_enabled"], "Meera's sign-in ended Ana's password"
     assert st.get(user["id"])["auth_epoch"] == user["auth_epoch"], "and Ana's keys"
+
+
+def test_the_count_of_people_without_a_password_is_only_those_on_their_own_google(org, idp):  # noqa: F811
+    """Turning Google-only off says how many have no password and keep using
+    Google: not someone on Microsoft, or someone with no way in at all."""
+    boss = account(org, "boss@example.com", role="admin")
+    st = users.store(org)
+    st.link_identity(provider="google", issuer=idp.issuer, subject="boss", user_id=boss["id"],
+                     email="boss@example.com")
+    for email, provider, linked in (("moved@example.com", "google", "moved@example.com"),
+                                    ("ms@example.com", "microsoft", "ms@example.com"),
+                                    ("other@example.com", "google", "someone.else@example.com"),
+                                    ("none@example.com", None, None)):
+        u = users.create(org, email=email, name="X", role="user", password=None)
+        st.set_password_enabled(u["id"], False)
+        if provider:
+            st.link_identity(provider=provider, issuer="https://idp.example", subject=email, user_id=u["id"],
+                             email=linked)
+    idp.claims = claims("boss@example.com", "boss")
+    c = client(org)
+    sign_in(c, provider="google")
+    body = c.get("/api/auth/sign-in-method").json()
+    assert body["google_only"] == 1, body

@@ -185,6 +185,53 @@ def test_an_answer_replaces_the_line_it_corrects(hub):
     assert dream._line_like(hub, path, "Refunds need a photo of the receipt.") is None
 
 
+def test_an_answer_never_replaces_one_of_two_lines_that_fit_as_well(hub):
+    (hub / "knowledge" / "hours.md").write_text("# Hours\n\nBranch A opens at 09:00.\nBranch B opens at 09:00.\n")
+    assert dream._line_like(hub, "knowledge/hours.md", "Branch C opens at 09:00.") is None
+    assert dream._line_like(hub, "knowledge/hours.md", "Branch A opens at 10:00.") == "Branch A opens at 09:00."
+
+
+def test_an_answer_the_learnings_refuse_keeps_the_question(hub, monkeypatch):
+    """A refused edit (here a passage that isn't in the file) leaves the
+    question open, so the reviewer can answer again."""
+    fake = FakeModel(plan={"edit": {"kind": "none"}, "question": "What is the new limit?"})
+    monkeypatch.setattr(runtime, "complete_once", fake)
+    for i, who in enumerate(["ana", "ben", "cy"]):
+        signals.record(hub, "rating_down", account_id=f"u_{who}", email=f"{who}@example.org",
+                       conversation_id=None, message_id=f"r{i}", topic="pricing")
+    dream.run_now(hub, requested_by="admin@localhost")
+    fake.plan = {**PLAN, "edit": {**PLAN["edit"], "find_text": "A line the file never had."}}
+    res = dream.answer_question(hub, "pricing", "The limit is 5,000 since March.", actor="admin@localhost")
+    assert "learning_id" not in res and res["skipped"] and not res.get("resolved")
+    assert [q["topic"] for q in dream.open_questions(hub)] == ["pricing"]
+    fake.plan = PLAN
+    res = dream.answer_question(hub, "pricing", "The limit is 5,000 since March.", actor="admin@localhost")
+    assert ls.get(hub, res["learning_id"])["status"] == "pending" and dream.open_questions(hub) == []
+
+
+def test_an_eval_answer_refused_by_a_spending_limit_counts_no_call(hub, monkeypatch):
+    """The proposal stands, its check says why in plain words, and the run's
+    count of model calls doesn't grow for calls that were never made."""
+    from hubzoid.budgets import BudgetError
+    from hubzoid.signals import check
+
+    (hub / "evals").mkdir(exist_ok=True)
+    for old in (hub / "evals").glob("*.md"):
+        old.unlink()
+    (hub / "evals" / "limit.md").write_text("---\ncontains: [\"5,000\"]\n---\nWhat order size needs a check?\n")
+
+    def refused(*_a, **_k):
+        raise BudgetError("budget_exceeded", "This agent reached its spending limit for today.")
+
+    monkeypatch.setattr(check, "_answer", refused)
+    run = {"id": None, "dry_run": False, "model_calls": 0, "chats_read": 0, "started": time.time()}
+    res = dream.propose(hub, "pricing", {"path": "knowledge/pricing.md", "edit": PLAN["edit"]}, run,
+                        [{"accounts": {"a"}}])
+    assert res["learning_id"] and run["model_calls"] == 0, (res, run)
+    row = next(r for r in check.latest(hub, res["learning_id"])["cases"] if r["case"] == "limit")
+    assert row["error"] == "This agent reached its spending limit for today."
+
+
 def test_rate_limit_pauses_and_scheduler_waits(hub, monkeypatch):
     fake = FakeModel(fail="429 rate limit reached")
     monkeypatch.setattr(runtime, "complete_once", fake)
