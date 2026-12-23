@@ -1165,16 +1165,23 @@ def build_router(hub_dir: Path) -> APIRouter:
     def _sign_ins_of(target: dict) -> dict:
         from . import settings as auth_settings
 
+        usable = ways_in(hub_dir, target)
+        linked = [{"provider": i["provider"], "email": i.get("email") or "",
+                   "matches": _link_matches(i.get("email"), target["email"]),
+                   "usable": usable(i["provider"])}
+                  for i in users.store(hub_dir).identities_for(target["id"])]
+        google_org = auth_settings.google_sign_in(hub_dir)
         return {
-            "linked": [{"provider": i["provider"], "email": i.get("email") or "",
-                        "matches": _link_matches(i.get("email"), target["email"]),
-                        "usable": usable(i["provider"])}
-                       for usable in [ways_in(hub_dir, target)]
-                       for i in users.store(hub_dir).identities_for(target["id"])],
+            "linked": linked,
             # A password that signs in here now: none while everyone uses Google.
             "password": bool(target["password_enabled"] and target["has_password"]
                              and password_login_open(hub_dir)),
-            "google_org": auth_settings.google_sign_in(hub_dir),
+            "google_org": google_org,
+            # No password sign-in and nothing linked that works, on an account
+            # already used, so no provider attaches to it by email either: only
+            # an administrator's switch back to a password lets them in.
+            "no_way_in": bool(not target["password_enabled"] and not target.get("managed_by") and not google_org
+                              and target.get("last_login_at") and not any(i["usable"] for i in linked)),
         }
 
     @router.get("/api/people/{account_id}/sign-ins")

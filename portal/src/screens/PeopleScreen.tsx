@@ -395,6 +395,8 @@ function PersonDrawer({
     manageAccount && person ? `/accounts/${encodeURIComponent(person.subject)}` : null,
   );
   const [panel, setPanel] = useState<"" | "password" | "delete">("");
+  // The account that has no way to sign in (its last one was unlinked), or "".
+  const [noWayIn, setNoWayIn] = useState("");
   const [password, setPassword] = useState("");
   const [shown, setShown] = useState("");
   // Hubzoid accounts: a reset gives a one-time link instead of a password.
@@ -726,6 +728,8 @@ function PersonDrawer({
   // Their sign-in, when Hubzoid doesn't hold a password for them.
   const passwordHelp =
     info.data?.sign_in === "directory" ? "Signs in through your company directory, which manages their password."
+    : info.data?.sign_in === "google" && !!noWayIn && noWayIn === person?.owui_id
+      ? `${name} has no way to sign in. Switch back to password to get a one-time link to send them.`
     : info.data?.sign_in === "google" ? "Signs in with Google, which manages their password."
     : "People here sign in with Google, so there is no password to reset.";
   const googleOrganization = me.sign_in?.method === "google";
@@ -974,6 +978,7 @@ function PersonDrawer({
                   name={name}
                   email={person.subject}
                   confirmItsYou={confirmItsYou}
+                  onInfo={(id, signIns) => setNoWayIn(signIns?.no_way_in ? id : "")}
                   onChanged={() => {
                     info.reload();
                     data.reload();
@@ -1258,6 +1263,8 @@ type SignIns = {
   linked: { provider: string; email: string; matches: boolean; usable?: boolean }[];
   password: boolean;
   google_org: boolean;
+  /** Nothing signs them in until an administrator switches them back to a password. */
+  no_way_in?: boolean;
 };
 const PROVIDER_NAMES: Record<string, string> = { google: "Google", microsoft: "Microsoft" };
 
@@ -1265,12 +1272,13 @@ const PROVIDER_NAMES: Record<string, string> = { google: "Google", microsoft: "M
  *  whose email isn't theirs: whoever owns it signs in as them. Unlink ends the
  *  sessions it started; when it is their only way in, the question says what
  *  happens next before anything changes. */
-function LinkedSignIns({ accountId, name, email, confirmItsYou, onChanged }: {
+function LinkedSignIns({ accountId, name, email, confirmItsYou, onChanged, onInfo }: {
   accountId: string;
   name: string;
   email: string;
   confirmItsYou: (options: { password?: boolean; code?: boolean }) => Promise<boolean>;
   onChanged: () => void;
+  onInfo: (accountId: string, info: SignIns | null) => void;
 }) {
   const { modal, message } = App.useApp();
   const base = `/api/people/${encodeURIComponent(accountId)}`;
@@ -1282,7 +1290,11 @@ function LinkedSignIns({ accountId, name, email, confirmItsYou, onChanged }: {
     fetch(base + "/sign-ins", { credentials: "same-origin", headers: { accept: "application/json" },
                                 signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
-      .then((body: SignIns | null) => !controller.signal.aborted && setInfo(body))
+      .then((body: SignIns | null) => {
+        if (controller.signal.aborted) return;
+        setInfo(body);
+        onInfo(accountId, body);
+      })
       .catch(() => undefined);
     return () => controller.abort();
   }, [base, rev]);

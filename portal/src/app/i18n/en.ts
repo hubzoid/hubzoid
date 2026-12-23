@@ -137,7 +137,7 @@ export const en = {
       saml_provider_error: "Your company's sign-in reported a problem. Try again in a moment.",
       saml_unavailable: "Company sign-in isn't available on this server right now.",
       managed_account: "This account signs in through your company directory. Use that button instead.",
-      not_linked: "That email already has an account here. Sign in the usual way, then link this provider in Settings > Security.",
+      not_linked: "That email already has an account here. Sign in the usual way, then link this provider in Settings > Security. If you can't, ask an administrator.",
       linked_elsewhere: "That sign-in already belongs to another account.",
       email_mismatch: "The account you picked has a different email from yours, so it wasn't linked. Pick the one with your own email.",
       google_not_confirmed:
