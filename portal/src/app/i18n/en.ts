@@ -1416,7 +1416,7 @@ export const en = {
     readOnly: "Read only. Tool details, files and Memory are hidden.",
     toolFailed: "failed",
     logTitle: "Who read what",
-    logEmpty: "Nobody has read any chats.",
+    logEmpty: "No one has opened other people's chats yet. When someone does, it shows here.",
     logExport: "Download CSV",
     myReads: "Who opened your chats",
     myReadsEmpty: "Nobody.",

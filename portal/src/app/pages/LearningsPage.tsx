@@ -596,7 +596,7 @@ function LearningDetail({ base, id, items, canSuggest, agentName, back, onOpen, 
   };
   return (
     <div className="flex flex-col gap-3" data-testid="learning-detail">
-      <button type="button" className="self-start text-[13px] text-secondary hover:text-ink" onClick={onBack} data-testid="learning-back">
+      <button type="button" className="hz-link-btn self-start" onClick={onBack} data-testid="learning-back">
         ← {back}
       </button>
       {error && <Notice tone="error">{error}</Notice>}
@@ -644,7 +644,7 @@ function LearningDetail({ base, id, items, canSuggest, agentName, back, onOpen, 
             <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13px] text-secondary" data-testid="learning-earlier">
               {[...waitingAll, ...earlier].map((w) => (
                 <li key={w.id}>
-                  <button type="button" className="hz-link-btn !p-0" onClick={() => onOpen(w.id)}>
+                  <button type="button" className="hz-inline-link" onClick={() => onOpen(w.id)}>
                     {L.change[w.change ?? "edit"]}
                   </button>
                   {" · "}
