@@ -54,7 +54,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
 from . import LOCAL_OWNER_EMAIL, passwords
-from .schema import engine_for, identities, links, ready, sessions, users
+from .schema import engine_for, identities, links, lock_account, ready, sessions, users
 
 log = logging.getLogger("hubzoid.auth")
 
@@ -92,6 +92,14 @@ class InvalidAccount(ValueError):
 
 def normalize_email(email: str | None) -> str:
     return (email or "").strip().lower()
+
+
+def link_is_foreign(linked_email: str | None, account_email: str | None) -> bool:
+    """Whether a linked sign-in carries another email than its account's: it
+    may be someone else's (linked before links had to match), or the account
+    was renamed since. Without a stored email nothing says so."""
+    linked = normalize_email(linked_email)
+    return bool(linked) and linked != normalize_email(account_email)
 
 
 def _public(row) -> dict | None:
@@ -413,6 +421,7 @@ class UserStore:
         user_id = str(user_id)
         now = time.time()
         with self.engine.begin() as conn:
+            lock_account(conn, user_id)
             row = conn.execute(sa.select(users.c.status).where(users.c.id == user_id)).first()
             if row is None or row[0] == DELETED:
                 return False
@@ -443,6 +452,7 @@ class UserStore:
 
         user_id = str(user_id)
         with self.engine.begin() as conn:
+            lock_account(conn, user_id)
             if conn.execute(sa.select(conversations.c.id).where(
                     conversations.c.owner_id == user_id).limit(1)).first():
                 return False
@@ -521,6 +531,65 @@ class UserStore:
         except IntegrityError as exc:
             raise AccountExists("This sign-in is already linked to an account.") from exc
 
+    def connect_provider(self, user_id: str, *, provider: str, issuer: str, subject: str,
+                         email: str, only_unused: bool = False) -> dict | None:
+        """Make this external sign-in the account's way in, in one transaction:
+        linked, password off, and every session, key and unused link ended.
+        None, changing nothing, when the account is gone, managed by a company
+        directory, has another email now or already has an external sign-in,
+        or, with ``only_unused``, was signed in to or given a password.
+        Raises AccountExists when the sign-in belongs to someone."""
+        try:
+            with self.engine.begin() as conn:
+                lock_account(conn, user_id)
+                row = conn.execute(sa.select(users).where(users.c.id == str(user_id))).first()
+                m = row._mapping if row else None
+                if (m is None or m["status"] == DELETED or m["managed_by"]
+                        or m["email"] != normalize_email(email)
+                        or (only_unused and (m["last_login_at"] is not None or m["password_hash"]))
+                        or conn.execute(sa.select(identities.c.user_id).where(
+                            identities.c.user_id == str(user_id))).first()):
+                    if m is not None and conn.execute(sa.select(identities.c.user_id).where(
+                            identities.c.issuer == issuer, identities.c.subject == subject)).first():
+                        raise AccountExists("This sign-in is already linked to an account.")
+                    return None
+                now = time.time()
+                conn.execute(identities.insert().values(
+                    provider=provider, issuer=issuer, subject=subject, user_id=str(user_id),
+                    email=normalize_email(email), created_at=now, last_login_at=now))
+                self._end_password(conn, user_id, now)
+        except IntegrityError as exc:
+            raise AccountExists("This sign-in is already linked to an account.") from exc
+        return self.get(user_id)
+
+    def _end_password(self, conn, user_id: str, now: float) -> None:
+        """Password off, and every session, key and unused link ended."""
+        self._update(conn, user_id, password_hash=None, password_enabled=0)
+        self._revoke(conn, user_id, now, credentials=True)
+        conn.execute(links.delete().where(links.c.user_id == str(user_id),
+                                          links.c.used_at.is_(None)))
+
+    def end_password_sign_in(self, user_id: str) -> dict | None:
+        """The same for an account that already has its external sign-in. Does
+        nothing once its password is off, so later sign-ins end no session."""
+        with self.engine.begin() as conn:
+            lock_account(conn, user_id)
+            row = conn.execute(sa.select(users.c.password_hash, users.c.password_enabled)
+                               .where(users.c.id == str(user_id))).first()
+            if row is not None and (row[0] or row[1]):
+                self._end_password(conn, user_id, time.time())
+        return self.get(user_id)
+
+    def google_administrators(self) -> list[str]:
+        """The emails of active administrators who have signed in with their
+        own Google (a link under another email is someone else's way in)."""
+        with self.engine.connect() as conn:
+            return list(conn.execute(sa.select(users.c.email).where(
+                users.c.role == "admin", users.c.status == "active",
+                identities.c.user_id == users.c.id, identities.c.provider == "google",
+                sa.func.lower(identities.c.email) == sa.func.lower(users.c.email),
+                identities.c.last_login_at.is_not(None)).distinct()).scalars())
+
     def touch_identity(self, issuer: str, subject: str, email: str | None) -> None:
         with self.engine.begin() as conn:
             conn.execute(identities.update().where(
@@ -557,6 +626,68 @@ class UserStore:
         with self.engine.begin() as conn:
             conn.execute(identities.delete().where(
                 identities.c.issuer == issuer, identities.c.subject == subject))
+
+    def unlink_provider(self, user_id: str, provider: str, *,
+                        keep_token_hash: str | None = None, allow_last: bool = False,
+                        password_usable: bool = True, usable=None) -> dict:
+        """Take a provider's sign-in off an account, in one transaction, and
+        end the sessions that signed in with it (except ``keep_token_hash``,
+        the session making the change, which has just confirmed it's the
+        account's owner). Returns ``{"sessions_ended", "credentials_ended"}``. Raises KeyError
+        when the account has no sign-in from this provider, and
+        InvalidAccount when it is the account's only way in (no password
+        sign-in and no other provider), unless ``allow_last`` (an administrator
+        who was told). Only ways that work now count: ``password_usable`` is
+        False while password sign-in is off here, and ``usable(provider)`` says
+        whether another linked provider can still sign in.
+
+        A sign-in linked under another email (``link_is_foreign``) may have
+        belonged to someone else, who was this account whenever they used it,
+        so every API key and MCP grant made meanwhile stops too
+        (``auth_epoch``, as Sign out everywhere: work queued under the old
+        counter stops as well): nothing tells theirs from the owner's. A
+        renamed account's own link looks the same and is treated the same."""
+        with self.engine.begin() as conn:
+            lock_account(conn, user_id)
+            row = conn.execute(sa.select(users.c.password_hash, users.c.password_enabled, users.c.email)
+                               .where(users.c.id == str(user_id))).first()
+            if row is None:
+                raise KeyError(user_id)
+            links_ = conn.execute(sa.select(identities.c.provider, identities.c.email).where(
+                identities.c.user_id == str(user_id))).all()
+            mine = [p for p, _e in links_]
+            if provider not in mine:
+                raise KeyError(provider)
+            others = [p for p in mine if p != provider and (usable is None or usable(p))]
+            foreign = any(p == provider and link_is_foreign(e, row[2]) for p, e in links_)
+            if not others and not (row[0] and row[1] and password_usable) and not allow_last:
+                raise InvalidAccount("This is your only way to sign in. Set a password "
+                                     "first, or ask an administrator.")
+            conn.execute(identities.delete().where(identities.c.user_id == str(user_id),
+                                                   identities.c.provider == provider))
+            q = sessions.update().where(sessions.c.user_id == str(user_id),
+                                        sessions.c.method == provider,
+                                        sessions.c.revoked_at.is_(None))
+            if keep_token_hash:
+                q = q.where(sessions.c.token_hash != keep_token_hash)
+            ended = conn.execute(q.values(revoked_at=time.time())).rowcount
+            if foreign:
+                conn.execute(users.update().where(users.c.id == str(user_id))
+                             .values(auth_epoch=users.c.auth_epoch + 1))
+            return {"sessions_ended": ended, "credentials_ended": foreign}
+
+    def mismatched_links(self) -> list[dict]:
+        """Sign-ins linked to a live account under another email (made before
+        links had to match, or the provider's email changed since):
+        ``{"user_id", "email", "provider", "linked_email"}``, by account email."""
+        with self.engine.connect() as conn:
+            rows = conn.execute(sa.select(users.c.id, users.c.email, identities.c.provider,
+                                          identities.c.email)
+                                .where(identities.c.user_id == users.c.id,
+                                       users.c.status != DELETED)).fetchall()
+        out = [{"user_id": r[0], "email": r[1], "provider": r[2], "linked_email": r[3]}
+               for r in rows if link_is_foreign(r[3], r[1])]
+        return sorted(out, key=lambda m: (m["email"], m["provider"]))
 
     def identities_for(self, user_id: str) -> list[dict]:
         with self.engine.connect() as conn:

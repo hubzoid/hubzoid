@@ -10,6 +10,8 @@ a gateway reads the same values:
   * ``mfa_required``: who must use two-step sign-in: ``none`` (the default),
     ``admins`` or ``all``. ``HUBZOID_MFA_REQUIRED`` gives the default
     before anyone sets it.
+  * ``sign_in_method``: ``any`` (the default: each account's own way) or
+    ``google``: everyone who would use a password signs in with Google.
 
 Reads are cached per process for a few seconds; a write clears the cache.
 """
@@ -100,6 +102,29 @@ def set_mfa_policy(hub_dir: Path, policy: str, *, actor: str) -> str:
 def mfa_required_for(hub_dir: Path, role: str) -> bool:
     policy = mfa_policy(hub_dir)
     return policy == "all" or (policy == "admins" and role == "admin")
+
+
+# ---- how people sign in ------------------------------------------------------------
+
+SIGN_IN_METHODS = ("any", "google")
+
+
+def google_sign_in(hub_dir: Path, env=None) -> bool:
+    """Whether this organization signs in with Google: no password form, no
+    one-time links, no sign-up, and an existing account connects to Google at
+    its next sign-in (``auth.oidc``). Microsoft, single sign-on and company
+    directories are not affected. Off again while Google isn't configured on
+    the server, so removing its settings never locks everyone out."""
+    from . import oidc
+
+    return get(hub_dir, "sign_in_method") == "google" and oidc.provider("google", env) is not None
+
+
+def set_sign_in_method(hub_dir: Path, method: str, *, actor: str) -> str:
+    if method not in SIGN_IN_METHODS:
+        raise ValueError("Choose any or google.")
+    put(hub_dir, "sign_in_method", method, actor=actor)
+    return method
 
 
 def clear_cache() -> None:

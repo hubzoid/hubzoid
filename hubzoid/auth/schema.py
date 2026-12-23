@@ -139,6 +139,14 @@ def ready(engine: Engine) -> Engine:
     return engine
 
 
+def lock_account(conn, user_id: str) -> None:
+    """Hold the account's row until ``conn``'s transaction ends. A write that
+    changes nothing, because SQLite takes no lock for FOR UPDATE. A transaction
+    that changes an account's links or sessions calls this first, so two of them
+    wait for each other instead of deadlocking."""
+    conn.execute(users.update().where(users.c.id == str(user_id)).values(id=users.c.id))
+
+
 def engine_for(hub_dir: Path) -> Engine:
     """The deployment's shared operational store, migrated."""
     from ..db import operational_engine
