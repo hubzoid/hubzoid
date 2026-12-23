@@ -106,8 +106,9 @@ managers. A hub can open suggesting to everyone who uses it
 Every learning in use has **Edit** and **Stop using** on its page. Stop
 using asks first. A reviewer's stop applies at once; anyone else's waits for
 review. An edit always waits for review, and the current text stays in use
-until it is approved. Either one shows as a strip on the learning's row in
-the list, never as a second learning. **Undo** right after your own **Add**
+until it is approved. Whatever waits for a reviewer is in their **To review**
+tab and nowhere else in the list, each with **Review** and **Reject**, and
+marked New learning, Edit or Stop using. **Undo** right after your own **Add**
 takes effect at once. Under any answer,
 **Report as wrong** records a correction and, if the answer was based on a
 learning, a reviewer sees it there and can retire it.

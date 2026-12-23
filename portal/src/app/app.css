@@ -3871,9 +3871,29 @@ button.hz-line-main:focus-visible { outline: 2px solid var(--hz-accent); outline
 .hz-learn-card { border: 1px solid var(--hz-line); border-radius: 12px; padding: 4px 16px; }
 .hz-learn-row { display: flex; width: 100%; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 4px; text-align: left; border-radius: 8px; }
 .hz-learn-row:hover { background: var(--hz-hover); }
+/* What kind of change a learning row is: a colour, an icon and the word. */
+.hz-kind { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 26px; padding: 0 10px 0 8px; border: 1px solid; border-radius: 7px; font-size: .8929rem; font-weight: 600; line-height: 1; white-space: nowrap; }
+.hz-kind.is-new { color: var(--hz-success); background: var(--hz-success-soft); border-color: color-mix(in srgb, var(--hz-success) 45%, transparent); }
+.hz-kind.is-edit { color: var(--hz-warning); background: var(--hz-warning-soft); border-color: color-mix(in srgb, var(--hz-warning) 45%, transparent); }
+.hz-kind.is-retire { color: var(--hz-danger); background: var(--hz-danger-soft); border-color: color-mix(in srgb, var(--hz-danger) 45%, transparent); }
+.hz-kind.is-agent { color: var(--hz-ink); background: var(--hz-active); border-color: var(--hz-line); }
+/* To review: one card per item, ending in Reject and Review. */
+.hz-review-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; container-type: inline-size; }
+.hz-review-row { display: grid; grid-template-columns: 132px minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; padding: 14px 16px; border: 1px solid var(--hz-line); border-radius: 12px; background: var(--hz-raised, transparent); }
+.hz-review-row > .hz-kind { justify-self: start; }
+.hz-review-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.hz-review-acts { display: flex; gap: 8px; }
+.hz-review-acts .hz-btn-secondary { border-color: color-mix(in srgb, var(--hz-ink) 32%, transparent); }
+.hz-review-reject { grid-column: 2 / -1; padding-top: 8px; }
+.hz-review-title { margin: 0; font-size: 1rem; font-weight: 600; color: var(--hz-ink); overflow-wrap: anywhere; }
+.hz-review-text { margin: 0; font-size: .9286rem; color: var(--hz-secondary); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+@container (max-width: 560px) {
+  .hz-review-row { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+  .hz-review-reject { grid-column: 1; }
+  .hz-review-acts > * { flex: 1; }
+}
 /* Learnings (HUB-216): tabs, then a list built like Agents: a find box, filter
-   tabs with counts, one row per learning with a status dot. A change waiting
-   on a learning is a yellow strip under its row. */
+   tabs with counts, one row per learning with a status dot. */
 .hz-learn-tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--hz-line-soft, var(--hz-line)); }
 .hz-learn-tabs button { position: relative; padding: 8px 0 10px; font-size: .9643rem; color: var(--hz-mute); }
 .hz-learn-tabs button:hover { color: var(--hz-ink); }
@@ -3891,8 +3911,6 @@ button.hz-line-main:focus-visible { outline: 2px solid var(--hz-accent); outline
 .hz-learn-title > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hz-learn-preview { display: block; margin-top: 2px; font-size: .8571rem; color: var(--hz-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hz-learn-who { display: flex; flex-direction: column; gap: 2px; font-size: .8929rem; min-width: 0; }
-.hz-learn-waiting { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 12px 10px; padding: 8px 12px; border: 1px dashed color-mix(in srgb, var(--hz-warning) 55%, transparent); border-radius: 10px; background: var(--hz-warning-soft, color-mix(in srgb, var(--hz-warning) 10%, transparent)); font-size: .8929rem; color: var(--hz-ink); }
-.hz-learn-waiting-tag { color: var(--hz-warning); font-weight: 500; }
 .hz-learn-panel { padding: 14px 16px; border: 1px solid var(--hz-line); border-radius: 12px; background: var(--hz-raised, transparent); }
 @container (max-width: 640px) {
   .hz-learn-grid { grid-template-columns: minmax(0, 1fr) auto; }

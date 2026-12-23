@@ -164,18 +164,17 @@ export function ChangeView({ base, item, compact = false }: { base: string; item
 }
 
 /** Approve is one tap. Reject asks for an optional reason first. */
-export function LearningDecide({ item, url, onDone, onStale }: { item: Learning; url: string; onDone: (c: Learning) => void; onStale?: () => void }) {
-  const [busy, setBusy] = useState<string | null>(null);
+/** Approve or reject exactly the text on screen. */
+export function useLearningDecision(item: Learning, url: string, onDone: (c: Learning) => void, onStale?: () => void) {
+  const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [rejecting, setRejecting] = useState(false);
-  const [note, setNote] = useState("");
-  const decide = async (decision: "approve" | "reject") => {
+  const decide = async (decision: "approve" | "reject", note?: string) => {
     setBusy(decision);
     setFailure(null);
     try {
       onDone(await post<Learning>(`${url}/decision`, { decision, revision: item.revision, digest: item.digest, note: note || undefined }));
     } catch (e) {
-      // The text changed since it was shown: show the latest, never approve it blind.
+      // The text changed since it was shown: show the latest, never decide on it blind.
       if (e instanceof ApiError && e.status === 409 && /changed|digest|revision|binding/i.test(`${e.code} ${e.message}`)) {
         setFailure(L.changed);
         onStale?.();
@@ -184,33 +183,48 @@ export function LearningDecide({ item, url, onDone, onStale }: { item: Learning;
       setBusy(null);
     }
   };
+  return { busy, failure, decide };
+}
+
+/** The optional reason, then Reject. The same in To review and on a learning's page. */
+export function RejectForm({ decision, onCancel }: { decision: ReturnType<typeof useLearningDecision>; onCancel: () => void }) {
+  const [note, setNote] = useState("");
+  return (
+    <form className="hz-decide" onSubmit={(e) => (e.preventDefault(), void decision.decide("reject", note))}>
+      <input className="hz-input text-[13px]" placeholder={L.note} value={note} onChange={(e) => setNote(e.target.value)} aria-label={L.note} data-testid="learning-note" autoFocus />
+      <div className="hz-request-actions">
+        <Button size="sm" type="submit" variant="danger" loading={decision.busy === "reject"} disabled={!!decision.busy} data-testid="learning-reject-confirm">
+          {L.reject}
+        </Button>
+        <Button size="sm" variant="ghost" disabled={!!decision.busy} onClick={onCancel}>
+          {t.memory.cancel}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+export function LearningDecide({ item, url, onDone, onStale }: { item: Learning; url: string; onDone: (c: Learning) => void; onStale?: () => void }) {
+  const decision = useLearningDecision(item, url, onDone, onStale);
+  const { busy, failure, decide } = decision;
+  const [rejecting, setRejecting] = useState(false);
   return (
     <div className="hz-decide" data-testid="learning-decide">
-      {rejecting && (
-        <input className="hz-input text-[13px]" placeholder={L.note} value={note} onChange={(e) => setNote(e.target.value)} aria-label={L.note} data-testid="learning-note" autoFocus />
-      )}
-      <div className="hz-request-actions">
-        {rejecting ? (
-          <>
-            <Button size="sm" loading={busy === "reject"} disabled={!!busy} onClick={() => decide("reject")} data-testid="learning-reject-confirm">
-              {L.reject}
-            </Button>
-            <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => setRejecting(false)}>
-              {t.memory.cancel}
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button size="sm" variant="primary" loading={busy === "approve"} disabled={!!busy} onClick={() => decide("approve")} data-testid="learning-approve">
+      {rejecting ? (
+        <RejectForm decision={decision} onCancel={() => setRejecting(false)} />
+      ) : (
+        <>
+          <div className="hz-request-actions">
+            <Button size="sm" variant="primary" loading={busy === "approve"} disabled={!!busy} onClick={() => void decide("approve")} data-testid="learning-approve">
               {L.approve}
             </Button>
             <Button size="sm" disabled={!!busy} onClick={() => setRejecting(true)} data-testid="learning-reject">
               {L.reject}
             </Button>
-          </>
-        )}
-      </div>
-      {!rejecting && <p className="m-0 text-[12.5px] text-mute">{L.reachNote}</p>}
+          </div>
+          <p className="m-0 text-[12.5px] text-mute">{L.reachNote}</p>
+        </>
+      )}
       {failure && (
         <p className="m-0 text-[12.5px] text-danger" role="alert" data-testid="learning-decide-error">
           {failure}

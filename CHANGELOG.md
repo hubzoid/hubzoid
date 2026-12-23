@@ -20,9 +20,11 @@ made again, and an organization can have everyone sign in with Google
 - **The Learnings page reads like the Agents list** (HUB-216). A find box,
   filter tabs with counts (In use is the default), and one row per learning
   with its note, who suggested it and a coloured status: Waiting for review,
-  In use, Stopped or Rejected. An edit or a stop waiting on a learning shows
-  as a strip on its row instead of a second "Retire:" or "Edit:" learning.
-  To review, Dreaming and History are tabs.
+  In use, Stopped or Rejected. An edit or a stop is no longer a second
+  "Retire:" or "Edit:" learning. To review, Dreaming and History are tabs.
+- **Everything to review is in To review**, and only there. Each item is
+  marked New learning, Edit or Stop using in its own colour, shows its text
+  and the reason, and has Review and Reject.
 - **Titles are short and plain.** A learning saved from a chat or an offer
   takes the first heading or line of its text as its title, not its first
   300 characters, with no Markdown marks and nothing cut mid-word. Code, file

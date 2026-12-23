@@ -27,7 +27,7 @@ const run = (id, more) => ({
 });
 const summary = (more) => ({ result: "not enough evidence", proposed: [], questions: [], progress: [], new: { signals: 2, chats: 4 }, ...more });
 
-async function open(browser, hash, { runs = [], items, delay = 0 } = {}) {
+async function open(browser, hash, { runs = [], items, inbox = [], delay = 0 } = {}) {
   const page = await browser.newPage();
   const asked = [];
   await page.route("**/api/agents", async (r) => {
@@ -43,7 +43,14 @@ async function open(browser, hash, { runs = [], items, delay = 0 } = {}) {
     if (one) return json(r, list.find((c) => c.id === Number(one[1])) ?? {}, 200);
     if (p === "/api/learning/settings") return json(r, { switches: [], can_change: true, publish: { on: false, waiting: 0 }, database: "", dreaming_nudge: null });
     if (p === "/api/learnings") return json(r, { items: list, can_review: true, can_suggest: true, on: true });
-    if (p === "/api/learnings/inbox") return json(r, { items: [] });
+    if (p === "/api/learnings/inbox") return json(r, { items: inbox });
+    const decided = p.match(/^\/api\/learnings\/(\d+)\/decision$/);
+    if (decided) {
+      const c = inbox.find((x) => x.id === Number(decided[1]));
+      asked.push(JSON.stringify(r.request().postDataJSON()));
+      inbox.splice(inbox.indexOf(c), 1);
+      return json(r, { ...c, status: "rejected" });
+    }
     if (p === "/api/dreaming/runs") return json(r, { runs });
     if (p === "/api/dreaming")
       return json(r, { on: true, schedule: "weekly", last_run: null, next_due: null, paused_until: null, nudge: null, waiting_proposals: 0, questions: [], limits: { min_incidents: 3, min_people: 2 } });
@@ -141,6 +148,42 @@ const text = async (page, id) => (await page.getByTestId(id).innerText()).replac
       assert.deepEqual(await rows.evaluateAll((all) => all.map((x) => x.dataset.status)), ["approved", "retired"]);
       const row = await rows.first().innerText();
       assert(/today/i.test(row) && row.includes("Ask for __AC__ and 0.8 * 5 in *.csv files"), row);
+      await page.close();
+    }
+    // What waits is in To review and nowhere else, marked by kind, with Review and Reject on each.
+    {
+      const waits = { status: "pending", decided_by: null, target_status: "approved" };
+      const items = [
+        learning("alpha", 9, { ...waits, target_status: null }), learning("alpha", 8, { ...waits, change: "edit", undoes: 6, why: "New rule" }),
+        learning("alpha", 7, { ...waits, change: "retire", undoes: 6 }), learning("alpha", 6),
+      ];
+      const { page, asked } = await open(browser, "learnings?filter=all", { items, inbox: items.slice(0, 3).map((c) => ({ ...c, type: "learning" })) });
+      await page.getByTestId("learning-row").first().waitFor();
+      assert.equal(await page.getByTestId("learning-row").count(), 1);
+      assert.equal(await page.getByTestId("learnings-filter-pending").count(), 0);
+      assert(!/waiting/i.test(await page.getByTestId("learning-list").innerText()));
+      await page.getByTestId("learnings-tab-inbox").click();
+      const rows = page.getByTestId("inbox-row");
+      await rows.first().waitFor();
+      const badges = page.getByTestId("inbox-list").getByTestId("learning-change-tag");
+      assert.deepEqual(await badges.allInnerTexts(), ["New learning", "Edit", "Stop using"]);
+      assert.equal(new Set(await badges.evaluateAll((all) => all.map((x) => getComputedStyle(x).color))).size, 3);
+      await rows.nth(1).getByTestId("inbox-reject").click();
+      await page.getByTestId("learning-note").fill("Not yet");
+      await page.getByTestId("learning-reject-confirm").click();
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid="inbox-row"]').length === 2);
+      assert.deepEqual(JSON.parse(asked.find((a) => a.startsWith("{"))), { decision: "reject", revision: 1, digest: "d", note: "Not yet" });
+      await rows.first().getByTestId("inbox-review").click();
+      await page.getByTestId("learning-approve").waitFor();
+      assert.match(await page.getByTestId("learning-back").innerText(), /To review/);
+      await page.close();
+    }
+    // Someone who can't review finds what they asked for under Waiting.
+    {
+      const mine = learning("alpha", 8, { status: "pending", change: "edit", undoes: 6, mine: true, can_review: false });
+      const { page } = await open(browser, "learnings?filter=pending", { items: [mine, learning("alpha", 6)] });
+      await page.getByTestId("learning-row").first().waitFor();
+      assert.deepEqual(await page.getByTestId("learning-row").evaluateAll((all) => all.map((x) => x.dataset.status)), ["pending"]);
       await page.close();
     }
     console.log("app-learnings: ok");

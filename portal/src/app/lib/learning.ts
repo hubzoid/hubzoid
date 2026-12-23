@@ -247,14 +247,6 @@ export function plainLine(text: string): string {
     .trim();
 }
 
-/** A learning as one row of the list: every edit or stop waiting on it sits
- *  on the row, never as a second learning. A change of a change counts for the
- *  learning at the end of the chain. A decided edit or stop is history of the
- *  learning it changed, which already shows the result. A change whose
- *  learning isn't in the list (someone else's, for a person who sees only
- *  their own) stays its own row, decided or not, so its outcome isn't lost. */
-export type LearningRow = Learning & { waiting?: Learning[] };
-
 /** The learning in ``items`` that a change finally changes (itself when it changes nothing listed). */
 function rootIn(byId: Map<number, Learning>, c: Learning): number {
   let cur = c;
@@ -280,21 +272,15 @@ export function decidedOn(items: Learning[], id: number): Learning[] {
     .sort((a, b) => b.id - a.id);
 }
 
-export function foldChanges(items: Learning[]): LearningRow[] {
-  const byId = new Map(items.map((c) => [c.id, c]));
-  const waiting = new Map<number, Learning[]>();
-  const out: LearningRow[] = [];
-  for (const c of items) {
-    if (c.undoes && byId.has(c.undoes)) {
-      if (c.status === "pending") {
-        const root = rootIn(byId, c);
-        waiting.set(root, [...(waiting.get(root) ?? []), c]);
-      }
-      continue;
-    }
-    out.push(c);
-  }
-  return out.map((c) => (waiting.has(c.id) ? { ...c, waiting: waiting.get(c.id) } : c));
+/** The rows of the Learnings list. What this person can decide (``toReview``) is
+ *  in To review and nowhere else. A decided edit or stop is history of the
+ *  learning it changed, which already shows the result. One still waiting for
+ *  somebody else, or whose learning isn't in the list, keeps its own row, so
+ *  the person who asked for it can find it. */
+export function listRows(items: Learning[], toReview: number[]): Learning[] {
+  const listed = new Set(items.map((c) => c.id));
+  const review = new Set(toReview);
+  return items.filter((c) => (c.status === "pending" ? !review.has(c.id) : !(c.undoes && listed.has(c.undoes))));
 }
 
 /** What a row's status means for the learning: an approved stop has stopped it,

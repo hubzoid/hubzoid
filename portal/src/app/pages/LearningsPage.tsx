@@ -1,22 +1,22 @@
 // Settings > Learnings: what the team taught this agent, built like the
 // Agents list: a find box, filter tabs with counts and one row per learning.
-// An edit or a stop waiting on a learning sits on its row, never as a second
-// learning. To review, Dreaming and History are tabs. Settings sit folded at
+// What a reviewer can decide is in To review and nowhere else. To review,
+// Dreaming and History are tabs. Settings sit folded at
 // the bottom, for admins only. The same API as `hubzoid learnings` and
 // `hubzoid dreaming`.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Search } from "lucide-react";
+import { CircleStop, FilePen, Pencil, Plus, Search } from "lucide-react";
 import { enc, get, hubUrl, post, put } from "../lib/api";
 import { t } from "../i18n/en";
 import { Button, Notice, cx } from "../components/ui";
 import { Fold } from "../components/Fold";
 import { toast } from "../components/toast";
-import { ChangeView, LearningDecide, errText, fileName, learningStatus, useLearning, useLearningUndo } from "../chat/LearningChange";
+import { ChangeView, LearningDecide, RejectForm, errText, fileName, learningStatus, useLearning, useLearningDecision, useLearningUndo } from "../chat/LearningChange";
 import { MarkdownBlock } from "../chat/Markdown";
 import { hashQuery, useAgentChoice, useAgentsLoading } from "./MemoryPage";
 import { DreamingPanel } from "./DreamingPanel";
 import { displayName } from "../lib/format";
-import { changedAt, clip, flagText, foldChanges, plainLine, shortName, shownStatus, statusTone, waitingOn, decidedOn, when, whenAt, whenFull, type HistoryRow, type InboxItem, type Learning, type LearningRow, type LearningSettings, type Publish, type TryResult } from "../lib/learning";
+import { changedAt, clip, flagText, listRows, plainLine, shortName, shownStatus, statusTone, waitingOn, decidedOn, when, whenAt, whenFull, type HistoryRow, type InboxItem, type Learning, type LearningSettings, type Publish, type TryResult } from "../lib/learning";
 
 const L = t.learning;
 const TABS = ["all", "inbox", "dreamingRuns", "history"] as const;
@@ -104,7 +104,7 @@ function Learnings() {
 
   const reviewer = !!list?.can_review;
   const current: Tab = !reviewer && tab !== "all" ? "all" : tab;
-  const rows = useMemo(() => foldChanges(list?.items ?? []), [list]);
+  const rows = useMemo(() => listRows(list?.items ?? [], (inbox ?? []).filter((c) => c.type === "learning").map((c) => c.id)), [list, inbox]);
   const counts = useMemo(() => {
     const n: Record<Filter, number> = { approved: 0, pending: 0, retired: 0, dreaming: 0, all: rows.length };
     for (const c of rows) {
@@ -144,7 +144,7 @@ function Learnings() {
       {list && !list.on && <p className="m-0 text-[13px] text-mute">{L.off}</p>}
       {nudge && !openId && current === "all" && <DreamingNudge base={base} text={nudge.text} onDone={load} />}
       {openId ? (
-        <LearningDetail key={`${base}:${openId}`} base={base} id={openId} items={list?.items ?? []} canSuggest={canSuggest} agentName={agentName}
+        <LearningDetail key={`${base}:${openId}`} base={base} id={openId} items={list?.items ?? []} canSuggest={canSuggest} agentName={agentName} back={L.tabs[current]}
           onOpen={(id) => show(id)} onBack={() => (show(null), void load())} onChanged={() => void load()} />
       ) : (
         list && (
@@ -163,7 +163,7 @@ function Learnings() {
               <SuggestForm key={suggest.title} base={base} initialTitle={suggest.title} onClose={() => setSuggest(null)} onDone={() => (setSuggest(null), void load())} />
             )}
             {current === "inbox" ? (
-              <InboxList items={inbox ?? []} hub={agent?.hub} onOpen={(id) => show(id)} />
+              <InboxList base={base} items={inbox ?? []} hub={agent?.hub} onOpen={(id) => show(id)} onChanged={() => void load()} />
             ) : current === "history" ? (
               <HistoryList base={base} items={list.items} onOpen={(id) => show(id)} />
             ) : current === "dreamingRuns" ? (
@@ -210,8 +210,6 @@ function Learnings() {
   );
 }
 
-const capital = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
-
 const who = (c: Learning) => (c.source === "dreaming" ? L.source.dreaming : shortName(c.proposed_by));
 
 /** The title to show: short and plain, without a "Retire: " / "Edit: " prefix, which becomes a tag. */
@@ -234,19 +232,25 @@ export function StatusDot({ status, label }: { status: string; label?: string })
   );
 }
 
-/** A small tag for a change to another learning (stop using it, edit it). */
-function ChangeTag({ c }: { c: Learning }) {
-  if (!c.change) return null;
+const KINDS = { new: Plus, edit: Pencil, retire: CircleStop, agent: FilePen } as const;
+
+/** What kind of change this is, by colour, icon and word: a new learning, an
+ *  edit, a stop, or a change to the agent itself. */
+function KindBadge({ kind, label }: { kind: keyof typeof KINDS; label?: string }) {
+  const Icon = KINDS[kind];
   return (
-    <span className="hz-tag is-quiet" data-testid="learning-change-tag">
-      {L.change[c.change]}
+    <span className={cx("hz-kind", `is-${kind}`)} data-testid="learning-change-tag">
+      <Icon size={13} strokeWidth={2.25} aria-hidden />
+      {label ?? (kind === "edit" || kind === "retire" ? L.change[kind] : L.newTag)}
     </span>
   );
 }
 
-/** One row: title and a preview line, who suggested it, its status and when it changed.
- *  An edit or stop waiting on it shows as a strip under it. */
-function LearningListRow({ c, onOpen }: { c: LearningRow; onOpen: (id: number) => void }) {
+/** The badge of a change to another learning (stop using it, edit it). */
+const ChangeTag = ({ c }: { c: Learning }) => (c.change ? <KindBadge kind={c.change} /> : null);
+
+/** One row: title and a preview line, who suggested it, its status and when it changed. */
+function LearningListRow({ c, onOpen }: { c: Learning; onOpen: (id: number) => void }) {
   const label = labelOf(c);
   const changed = changedAt(c);
   return (
@@ -275,60 +279,88 @@ function LearningListRow({ c, onOpen }: { c: LearningRow; onOpen: (id: number) =
           </span>
         </span>
       </div>
-      {c.waiting?.map((w) => <WaitingStrip key={w.id} change={w} onOpen={() => onOpen(w.id)} />)}
     </div>
   );
 }
 
-/** "Change waiting · Stop using it · asked by ana, today [Review]". */
-function WaitingStrip({ change, onOpen }: { change: Learning; onOpen: () => void }) {
-  const kind = change.change ?? "edit";
+/** Everything that waits for this reviewer, in one place. Each row says what
+ *  kind of change it is, what it says and why, with Review and Reject. */
+function InboxList({ base, items, hub, onOpen, onChanged }: { base: string; items: InboxItem[]; hub?: string; onOpen: (id: number) => void; onChanged: () => void }) {
+  if (items.length === 0) {
+    return (
+      <div className="hz-inbox-none" data-testid="inbox-empty">
+        <strong>{L.inboxEmpty}</strong>
+      </div>
+    );
+  }
   return (
-    <div className="hz-learn-waiting" data-testid="learning-waiting">
-      <span className="hz-learn-waiting-tag">{L.changeWaiting}</span>
-      <span className="min-w-0 flex-1">
-        {L.changeLine[kind]} · {L.askedBy(who(change), when(change.created_at))}
-      </span>
-      <Button size="sm" variant="ghost" onClick={onOpen} data-testid="learning-waiting-open">
-        {L.review}
-      </Button>
-    </div>
-  );
-}
-
-function InboxList({ items, hub, onOpen }: { items: InboxItem[]; hub?: string; onOpen: (id: number) => void }) {
-  if (items.length === 0) return <p className="m-0 text-mute" data-testid="inbox-empty">{L.inboxEmpty}</p>;
-  return (
-    <ul className="m-0 flex list-none flex-col p-0" data-testid="inbox-list">
+    <ul className="hz-review-list" data-testid="inbox-list">
       {items.map((c) =>
         c.type === "learning" ? (
-          <li key={`l${c.id}`} className="border-b border-line last:border-0">
-            <button type="button" className="hz-learn-row" onClick={() => onOpen(c.id)} data-testid="learning-row">
-              <span className="flex items-center gap-1.5 text-[13.5px] text-ink">
-                <span className="hz-tag is-quiet">{c.change ? L.change[c.change] : L.newTag}</span>
-                <span title={labelOf(c)}>{labelOf(c)}</span>
-              </span>
-              <span className="hz-learn-meta" title={whenFull(c.created_at)}>
-                {fileName(c.path)} · {who(c)} · {when(c.created_at)}
-                {c.flags.length > 0 ? <span className="text-danger"> · {L.flags}</span> : null}
-              </span>
-            </button>
-          </li>
+          <InboxRow key={`l${c.id}`} base={base} c={c} onOpen={() => onOpen(c.id)} onChanged={onChanged} />
         ) : (
-          <li key={`h${c.id}`} className="border-b border-line last:border-0">
-            <a className="hz-learn-row" href={hub ? `/settings#/agents/${enc(hub)}/changes?id=${c.id}` : `/settings#/me/proposals?id=${c.id}`} data-testid="inbox-hub-change">
-              <span className="flex items-center gap-1.5 text-[13.5px] text-ink">
-                <span className="hz-tag is-quiet">{L.hubChange(c.id)}</span>
-                <span>{c.title}</span>
-              </span>
-              <span className="hz-learn-meta">
+          <li key={`h${c.id}`} className="hz-review-row">
+            <KindBadge kind="agent" label={L.hubChange(c.id)} />
+            <div className="hz-review-main">
+              <p className="hz-review-title">{c.title}</p>
+              <p className="hz-learn-meta m-0">
                 {shortName(c.proposed_by)} · {when(c.created_at)}
-              </span>
-            </a>
+              </p>
+            </div>
+            <div className="hz-review-acts">
+              <a className="hz-btn hz-btn-primary" aria-label={L.reviewNamed(c.title)} data-testid="inbox-hub-change"
+                href={hub ? `/settings#/agents/${enc(hub)}/changes?id=${c.id}` : `/settings#/me/proposals?id=${c.id}`}>
+                {L.review}
+              </a>
+            </div>
           </li>
         ),
       )}
     </ul>
+  );
+}
+
+function InboxRow({ base, c, onOpen, onChanged }: { base: string; c: Learning; onOpen: () => void; onChanged: () => void }) {
+  const [rejecting, setRejecting] = useState(false);
+  const decision = useLearningDecision(c, hubUrl(base, `/api/learnings/${c.id}`), () => (toast(L.rejectedNamed(labelOf(c))), onChanged()), onChanged);
+  const label = labelOf(c);
+  // The whole text, not the list's preview, which leaves out words the title has. Only a heading that is the title goes.
+  const text = plainLine((c.new_text ?? c.find_text ?? "").split("\n").map((ln) => ln.replace(/^\s*#{1,6}\s+/, ""))
+    .filter((ln, i) => i > 0 || plainLine(ln) !== label).join("\n"));
+  const note = fileName(c.path);
+  return (
+    <li className="hz-review-row" data-testid="inbox-row">
+      <KindBadge kind={c.change ?? "new"} />
+      <div className="hz-review-main">
+        <p className="hz-review-title">{label}</p>
+        {text && text !== label && <p className="hz-review-text" title={text}>{text}</p>}
+        <p className="hz-learn-meta m-0" title={whenFull(c.created_at)}>
+          {[note.toLowerCase() === label.toLowerCase() ? "" : note, who(c), when(c.created_at)].filter(Boolean).join(" · ")}
+          {c.why ? ` · ${L.why}: ${c.why}` : ""}
+          {c.flags.length > 0 ? <span className="text-danger"> · {L.flags}</span> : null}
+        </p>
+      </div>
+      {!rejecting && (
+        <div className="hz-review-acts">
+          <Button onClick={() => setRejecting(true)} aria-label={L.rejectNamed(label)} data-testid="inbox-reject">
+            {L.reject}
+          </Button>
+          <Button variant="primary" onClick={onOpen} aria-label={L.reviewNamed(label)} data-testid="inbox-review">
+            {L.review}
+          </Button>
+        </div>
+      )}
+      {(rejecting || decision.failure) && (
+        <div className="hz-review-reject">
+          {rejecting && <RejectForm decision={decision} onCancel={() => setRejecting(false)} />}
+          {decision.failure && (
+            <p className="m-0 text-[12.5px] text-danger" role="alert">
+              {decision.failure}
+            </p>
+          )}
+        </div>
+      )}
+    </li>
   );
 }
 
@@ -502,6 +534,8 @@ type DetailProps = {
   items: Learning[];
   canSuggest: boolean;
   agentName: string;
+  /** Where the back link goes, by name: the tab this was opened from. */
+  back: string;
   onOpen: (id: number) => void;
   onBack: () => void;
   onChanged: () => void;
@@ -510,7 +544,7 @@ type DetailProps = {
 /** One learning. In use: Edit and Stop using, unless a change already waits on
  *  it, which the page says instead. Waiting: what it changes, Try it, Approve
  *  or Reject. An edit or a stop names the learning it changes. */
-function LearningDetail({ base, id, items, canSuggest, agentName, onOpen, onBack, onChanged }: DetailProps) {
+function LearningDetail({ base, id, items, canSuggest, agentName, back, onOpen, onBack, onChanged }: DetailProps) {
   const { item, setItem, error, load, url } = useLearning(base, id);
   const undo = useLearningUndo(item, url, setItem);
   const [mode, setMode] = useState<"edit" | "stop" | null>(null);
@@ -530,14 +564,14 @@ function LearningDetail({ base, id, items, canSuggest, agentName, onOpen, onBack
   return (
     <div className="flex flex-col gap-3" data-testid="learning-detail">
       <button type="button" className="self-start text-[13px] text-secondary hover:text-ink" onClick={onBack} data-testid="learning-back">
-        ← {L.back}
+        ← {back}
       </button>
       {error && <Notice tone="error">{error}</Notice>}
       {item && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <h3 className="m-0 flex min-w-0 items-center gap-1.5 text-[16px] font-medium text-ink">
-              <ChangeTag c={item} />
+            <h3 className="m-0 flex min-w-0 items-center gap-2.5 text-[16px] font-medium text-ink">
+              {pending && !item.change ? <KindBadge kind="new" /> : <ChangeTag c={item} />}
               <span>{labelOf(item)}</span>
             </h3>
             <div className="flex flex-wrap items-center gap-2">
@@ -576,27 +610,17 @@ function LearningDetail({ base, id, items, canSuggest, agentName, onOpen, onBack
               </button>
             </p>
           )}
-          {waitingAll.map((w) => (
-            <div key={w.id} className="hz-learn-waiting" data-testid="learning-waiting">
-              <span className="hz-learn-waiting-tag">{L.changeWaits[w.change ?? "edit"]}</span>
-              <span className="min-w-0 flex-1 text-secondary">
-                {L.changeWaitsNote[w.change ?? "edit"]} {capital(L.askedBy(who(w), when(w.created_at)))}.
-              </span>
-              <Button size="sm" variant="ghost" onClick={() => onOpen(w.id)} data-testid="learning-waiting-open">
-                {L.review}
-              </Button>
-            </div>
-          ))}
-          {/* What became of earlier edits and stops, so a refused or withdrawn one isn't simply gone. */}
-          {earlier.length > 0 && (
+          {/* The edits and stops of this learning: the ones still waiting, then what became of earlier
+              ones, so a refused or withdrawn one isn't simply gone. */}
+          {waitingAll.length + earlier.length > 0 && (
             <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13px] text-secondary" data-testid="learning-earlier">
-              {earlier.map((w) => (
+              {[...waitingAll, ...earlier].map((w) => (
                 <li key={w.id}>
                   <button type="button" className="hz-link-btn !p-0" onClick={() => onOpen(w.id)}>
                     {L.change[w.change ?? "edit"]}
                   </button>
                   {" · "}
-                  {learningStatus(w)}
+                  {w.status === "pending" ? `${learningStatus(w)} · ${L.askedBy(who(w), when(w.created_at))}` : learningStatus(w)}
                 </li>
               ))}
             </ul>
@@ -693,7 +717,7 @@ function EditLearning({ url, item, onCancel, onDone }: { url: string; item: Lear
       <h4 className="m-0 text-[14px] font-medium text-ink">{L.editTitle}</h4>
       <textarea className="hz-input min-h-[140px] text-[13.5px]" maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} aria-label={L.suggestText} data-testid="learning-edit-text" />
       <input className="hz-input text-[13px]" placeholder={L.editWhy} value={why} onChange={(e) => setWhy(e.target.value)} aria-label={L.editWhy} data-testid="learning-edit-why" />
-      <p className="m-0 text-[12.5px] text-mute">{L.changeWaitsNote.edit}</p>
+      <p className="m-0 text-[12.5px] text-mute">{L.editNote}</p>
       <div className="flex gap-2">
         <Button size="sm" variant="primary" loading={busy} disabled={!text.trim() || text.trim() === (item.new_text ?? "").trim()} onClick={send} data-testid="learning-edit-send">
           {L.editSend}
