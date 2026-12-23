@@ -313,7 +313,7 @@ installation. Installing from PyPI tests the published version instead.
   administrator grants **Use this agent** (or a capability that includes it)
   in Settings. Organization-wide admin rights alone do not grant chat.
 - **Settings says you can't manage access:** use an Administrator account,
-  or ask one for **Manage access** on the agent.
+  or ask one for **Agent manager** on the agent.
 - **`hubzoid run` refuses `--host 0.0.0.0`:** that is local mode protecting
   you. Turn sign-in on first ([authentication](auth.md)).
 - **The port is busy:** each running hub needs a unique public port **and**

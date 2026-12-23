@@ -422,7 +422,7 @@ the management API. Never turn this on for an exposed deployment.
 |---|---|
 | Grant has no effect | Correct deployment manifest? Matching signup email? Account blocked? |
 | Agent not visible | The person's **Use this agent** grant, a blocked account, `hubzoid doctor` |
-| Settings shows no Team & deployment sections | The account needs organization administration or Manage access on an agent |
+| Settings shows no Team & deployment sections | The account needs organization administration or Agent manager on an agent |
 | **Tool calls** or **Sign-in events** is empty with a note about `HUBZOID_AUDIT` | Set `HUBZOID_AUDIT=db` or `both` in the deployment's settings. Earlier events were not kept |
 | **Sign-in events** or an export of access changes is refused | It needs an organization administrator |
 | Usage shows no change against the previous period | Recording started inside that previous period, so there is nothing to compare |

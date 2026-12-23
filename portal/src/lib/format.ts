@@ -132,7 +132,7 @@ export function capabilityLabel(
 ) {
   if (catalog?.[permission]) return catalog[permission].label;
   if (permission === USE_HUB) return "Use this agent";
-  if (permission === MANAGE_ACCESS) return "Manage access";
+  if (permission === MANAGE_ACCESS) return "Agent manager";
   return humanize(permission).replace(/^\w/, (c) => c.toUpperCase());
 }
 
