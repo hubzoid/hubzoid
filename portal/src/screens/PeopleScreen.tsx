@@ -1210,7 +1210,7 @@ function LinkedSignIns({ accountId, name, email, confirmItsYou, onChanged }: {
             {PROVIDER_NAMES[l.provider] ?? "Single sign-on"}{l.email ? ` (${l.email})` : ""}
             {!l.matches && (
               <Tooltip title={`Not ${name}'s email. Whoever owns this account signs in as ${name}.`}>
-                <Tag color="warning" style={{ marginInlineStart: 8 }} data-testid="person-link-mismatch">Different email</Tag>
+                <span tabIndex={0} style={{ marginInlineStart: 10 }} data-testid="person-link-mismatch"><StatusDot color="gold" label="Different email" /></span>
               </Tooltip>
             )}
           </span>
