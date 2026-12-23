@@ -45,6 +45,8 @@ def mount(app: FastAPI, ctx) -> None:
         email = (getattr(user, "email", "") or "").lower()
         out["can_review"] = bool(email) and await db(service.may_review, hub_dir, email)
         out["owner"] = _owner(user)
+        # An administrator's reads go only in the owner's log, so the page tells them so.
+        out["admin"] = bool(email) and await db(service.is_admin, hub_dir, email)
         return out
 
     @app.get("/api/review/conversations")

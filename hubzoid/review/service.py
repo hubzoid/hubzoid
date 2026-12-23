@@ -15,6 +15,11 @@ on this agent. On every call:
 * secrets are masked by the existing scrubbers.
 
 While anyone holds the permission, every chat with this agent shows a notice.
+
+A read by an organization administrator (``manage_access`` for the whole
+organization at the time) is logged like any other and shows in the owner's log, marked. It is
+left out of "Who opened your chats": only an administrator can grant the
+permission, so administrators see each other's reads instead.
 """
 from __future__ import annotations
 
@@ -63,15 +68,31 @@ def may_review(hub_dir: Path, email: str) -> bool:
     return ls._can(hub_dir, email, PERMISSION)
 
 
+def is_admin(hub_dir: Path, email: str) -> bool:
+    """Whether `email` is an organization administrator now (``manage_access``
+    for the whole organization), the only people who can grant the permission.
+    If the check fails the read counts as anyone's, so it stays listed to the
+    person."""
+    from ..access import store_for
+    from ..access.store import MANAGE_ACCESS, ORG
+
+    try:
+        return bool(email) and store_for(Path(hub_dir)).can(email, ORG, MANAGE_ACCESS)
+    except Exception:  # noqa: BLE001
+        log.warning("review: could not check whether the reader is an administrator", exc_info=True)
+        return False
+
+
 def _log(conn, hub_dir: Path, *, reviewer: str, via: str, credential: str, action: str, query: str | None = None,
-         conversations: list[str] = (), owners: list[str] = (), messages: int = 0) -> None:
+         conversations: list[str] = (), owners: list[str] = (), messages: int = 0, admin: bool = False) -> None:
     from ..learnings.store import hub_id, review_log
 
     conn.execute(review_log.insert().values(
         hub_id=hub_id(hub_dir), at=time.time(), reviewer=reviewer[:320], via=(via or "app")[:24],
         credential=(credential or "")[:120] or None, action=action, query=(query or "")[:500] or None,
         conversation_ids_json=json.dumps(list(conversations)) if conversations else None,
-        owner_ids_json=json.dumps(sorted(set(owners))) if owners else None, message_count=int(messages)))
+        owner_ids_json=json.dumps(sorted(set(owners))) if owners else None, message_count=int(messages),
+        reviewer_admin=1 if admin else 0))
 
 
 def _refuse(hub_dir: Path, reviewer: str, via: str, credential: str, why: str) -> None:
@@ -162,6 +183,7 @@ def list_chats(hub_dir: Path, *, reviewer: str, via: str = "app", credential: st
 
     reviewer = (reviewer or "").lower()
     _check(hub_dir, reviewer, via, credential)
+    admin = is_admin(hub_dir, reviewer)
     limit = max(1, min(int(limit or PAGE), 100))
     with ensure(hub_dir).begin() as c:
         q = _eligible(c, hub_dir)
@@ -187,7 +209,7 @@ def list_chats(hub_dir: Path, *, reviewer: str, via: str = "app", credential: st
         # Logged before anything is returned, in the same transaction: no log row, no answer.
         _log(c, hub_dir, reviewer=reviewer, via=via, credential=credential, action="search" if query else "list",
              query=" ".join(x for x in (query, f"filter:{flt}" if flt else None) if x) or None,
-             conversations=[i["id"] for i in items], owners=[r.owner_id for r in page])
+             conversations=[i["id"] for i in items], owners=[r.owner_id for r in page], admin=admin)
     return {"chats": items, "next_before": page[-1].updated_at if more and page else None, "notice": NOTICE}
 
 
@@ -199,6 +221,7 @@ def read_chat(hub_dir: Path, conversation_id: str, *, reviewer: str, via: str = 
 
     reviewer = (reviewer or "").lower()
     _check(hub_dir, reviewer, via, credential)
+    admin = is_admin(hub_dir, reviewer)
     with ensure(hub_dir).begin() as c:
         r = c.execute(_eligible(c, hub_dir).where(convs.c.id == conversation_id)).first()
         if r is None:
@@ -221,7 +244,7 @@ def read_chat(hub_dir: Path, conversation_id: str, *, reviewer: str, via: str = 
                         "failed": m.role == "assistant" and (m.status == "failed" or bool(m.error)),
                         "tools": tools})
         _log(c, hub_dir, reviewer=reviewer, via=via, credential=credential, action="read",
-             conversations=[r.id], owners=[r.owner_id], messages=len(out))
+             conversations=[r.id], owners=[r.owner_id], messages=len(out), admin=admin)
     return {"id": r.id, "title": _scrub(r.title or "Untitled chat"), "owner": r.owner_email, "source": r.source,
             "messages": out, "notice": NOTICE,
             "note": "Read only. Tool arguments, tool results, attachments and Memory are never shown."}
@@ -239,15 +262,18 @@ def read_log(hub_dir: Path, *, viewer: str, owner_only: bool, limit: int = 200) 
     out = [{"id": r.id, "at": r.at, "reviewer": r.reviewer, "via": r.via, "credential": r.credential,
             "action": r.action, "query": r.query,
             "conversations": json.loads(r.conversation_ids_json) if r.conversation_ids_json else [],
-            "owners": json.loads(r.owner_ids_json) if r.owner_ids_json else [], "messages": r.message_count}
+            "owners": json.loads(r.owner_ids_json) if r.owner_ids_json else [], "messages": r.message_count,
+            "admin": bool(r.reviewer_admin)}
            for r in rows]
     return out
 
 
 def my_reads(hub_dir: Path, account_id: str, limit: int = 200) -> list[dict]:
     """When my own chats were opened, and by whom. A page that showed other
-    people's chats too counts only mine."""
-    rows = [r for r in read_log(hub_dir, viewer="", owner_only=True, limit=5000) if account_id in r["owners"]]
+    people's chats too counts only mine. An administrator's reads are left out:
+    they are in the owner's log."""
+    rows = [r for r in read_log(hub_dir, viewer="", owner_only=True, limit=5000)
+            if account_id in r["owners"] and not r["admin"]]
     ids = sorted({cid for r in rows for cid in r["conversations"]})
     own: set[str] = set()
     if ids:
@@ -267,9 +293,10 @@ def my_reads(hub_dir: Path, account_id: str, limit: int = 200) -> list[dict]:
 def export_log(hub_dir: Path) -> str:
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(["id", "at", "reviewer", "via", "credential", "action", "query", "conversations", "messages"])
+    w.writerow(["id", "at", "reviewer", "via", "credential", "action", "query", "conversations", "messages", "admin"])
     for r in read_log(hub_dir, viewer="", owner_only=True, limit=5000):
         cells = [r["id"], time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(r["at"])), r["reviewer"], r["via"],
-                 r["credential"] or "", r["action"], r["query"] or "", " ".join(r["conversations"]), r["messages"]]
+                 r["credential"] or "", r["action"], r["query"] or "", " ".join(r["conversations"]), r["messages"],
+                 "yes" if r["admin"] else "no"]
         w.writerow([("'" + c) if isinstance(c, str) and c[:1] in ("=", "+", "-", "@") else c for c in cells])
     return out.getvalue()
