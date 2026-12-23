@@ -869,15 +869,15 @@ function PersonDrawer({
                       ? <When value={new Date(person.last_sign_in * 1000).toISOString()} />
                       : <Text type="secondary">Never</Text> }]
                   : []),
-                ...(me.org_admin && !isService(person.subject)
+                ...(person.can_edit_name && !isService(person.subject)
                   ? [
                       {
-                        key: "phone",
-                        label: "Phone",
+                        key: "name",
+                        label: "Name",
                         children: (
-                          <PhoneEditor
+                          <NameEditor
                             subject={person.subject}
-                            phone={person.phone ?? null}
+                            name={person.display ?? ""}
                             onSaved={() => {
                               data.reload();
                               onChanged();
@@ -886,6 +886,40 @@ function PersonDrawer({
                         ),
                       },
                     ]
+                  : []),
+                ...((me.org_admin || person.can_edit_details) && !isService(person.subject)
+                  ? [
+                      {
+                        key: "phone",
+                        label: "Phone",
+                        children: (
+                          <PhoneEditor
+                            subject={person.subject}
+                            phone={person.phone ?? null}
+                            setBy={person.phone_set_by ?? null}
+                            canConfirm={!!me.org_admin}
+                            onSaved={() => {
+                              data.reload();
+                              onChanged();
+                            }}
+                          />
+                        ),
+                      },
+                    ]
+                  : !isService(person.subject)
+                    ? [
+                        {
+                          key: "details",
+                          label: "Name and phone",
+                          children: (
+                            <Text type="secondary">
+                              {person.subject === me.subject
+                                ? "Change your name in Account > Profile. An organization administrator manages your phone."
+                                : "Their access goes beyond what you can give, so an organization administrator manages their name and phone."}
+                            </Text>
+                          ),
+                        },
+                      ]
                   : []),
               ]}
             />
@@ -1042,10 +1076,14 @@ function PersonDrawer({
 
 
 /** The number a person's WhatsApp and Telegram messages come from: a sender
- *  with this number is them. Organization administrators only. */
-function PhoneEditor({ subject, phone, onSaved }: {
+ *  with this number is them. Organization administrators, and agent managers
+ *  for people only in agents they manage. A number a manager set (`setBy`)
+ *  works only in that manager's agents until an administrator confirms it. */
+function PhoneEditor({ subject, phone, setBy, canConfirm, onSaved }: {
   subject: string;
   phone: string | null;
+  setBy: string | null;
+  canConfirm: boolean;
   onSaved: () => void;
 }) {
   const { message } = App.useApp();
@@ -1070,20 +1108,51 @@ function PhoneEditor({ subject, phone, onSaved }: {
     }
   }
 
+  async function confirm() {
+    setBusy(true);
+    setError("");
+    try {
+      await request(`/accounts/${encodeURIComponent(subject)}/phone/confirm`, { phone });
+      message.success("Phone number confirmed. It now works in every agent they can use.");
+      onSaved();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : errorText(e));
+      // Someone changed the number meanwhile: show the current one.
+      if (e instanceof ApiError && e.code === "phone_changed") onSaved();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!editing)
     return (
-      <Space wrap>
-        {phone ? <span className="identity">+{phone}</span> : <Text type="secondary">None</Text>}
-        <Button
-          size="small"
-          onClick={() => {
-            setValue(phone ? "+" + phone : "");
-            setError("");
-            setEditing(true);
-          }}
-        >
-          {phone ? "Change" : "Add"}
-        </Button>
+      <Space direction="vertical" size={4}>
+        <Space wrap>
+          {phone ? <span className="identity">+{phone}</span> : <Text type="secondary">None</Text>}
+          <Button
+            size="small"
+            disabled={busy}
+            onClick={() => {
+              setValue(phone ? "+" + phone : "");
+              setError("");
+              setEditing(true);
+            }}
+          >
+            {phone ? "Change" : "Add"}
+          </Button>
+          {phone && setBy && canConfirm && (
+            <Button size="small" type="primary" loading={busy} onClick={() => void confirm()}>
+              Confirm
+            </Button>
+          )}
+        </Space>
+        {phone && setBy && (
+          <Text type="secondary">
+            Set by <span className="identity">{setBy}</span>. It works only in agents they manage until an
+            organization administrator confirms it.
+          </Text>
+        )}
+        {error && <Text type="danger" role="alert">{error}</Text>}
       </Space>
     );
   return (
@@ -1107,13 +1176,83 @@ function PhoneEditor({ subject, phone, onSaved }: {
       </Space>
       <Text type="secondary" id="phone-help">
         With the country code. WhatsApp and Telegram messages from this number are theirs. Leave it
-        empty to remove it.
+        empty to remove it.{!canConfirm && " It works in agents you manage until an organization administrator confirms it."}
       </Text>
       {error && <Text type="danger" role="alert">{error}</Text>}
     </Space>
   );
 }
 
+/** A person's name, for organization administrators and for agent managers of
+ *  people only in agents they manage. */
+function NameEditor({ subject, name, onSaved }: {
+  subject: string;
+  name: string;
+  onSaved: () => void;
+}) {
+  const { message } = App.useApp();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save() {
+    if (!value.trim()) {
+      setError("Enter their name.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await request(`/accounts/${encodeURIComponent(subject)}/name`, { name: value.trim() });
+      message.success("Name saved.");
+      setEditing(false);
+      onSaved();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!editing)
+    return (
+      <Space wrap>
+        {name ? <span>{name}</span> : <Text type="secondary">None</Text>}
+        <Button
+          size="small"
+          onClick={() => {
+            setValue(name);
+            setError("");
+            setEditing(true);
+          }}
+        >
+          Change
+        </Button>
+      </Space>
+    );
+  return (
+    <Space direction="vertical" size={4} style={{ width: "100%" }}>
+      <Space wrap>
+        <Input
+          aria-label="Name"
+          maxLength={200}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onPressEnter={() => void save()}
+          style={{ maxWidth: 260 }}
+        />
+        <Button type="primary" size="small" loading={busy} onClick={() => void save()}>
+          Save
+        </Button>
+        <Button size="small" disabled={busy} onClick={() => setEditing(false)}>
+          Cancel
+        </Button>
+      </Space>
+      {error && <Text type="danger" role="alert">{error}</Text>}
+    </Space>
+  );
+}
 
 type SignIns = {
   linked: { provider: string; email: string; matches: boolean }[];

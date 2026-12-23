@@ -425,15 +425,15 @@ def with_lines(hub_dir: Path, rows: list[dict]) -> list[dict]:
             continue
         change, title = checks.change_of(ch.get("title") or "")
         target = chs.get(ch["undoes"]) if ch.get("undoes") else None
+        mine = revs.get(ch["id"], [])
+        rev = 1 if r["action"] == "suggested" else (r["detail"] or {}).get("revision") or ch["revision"]
+        now_ = next((x for x in mine if x.revision == rev), None)   # its text at this event, not its latest
         if target:
             # An edit or a stop is about the text in use when it was decided (or now, while it waits).
             was = [x for x in revs.get(target["id"], []) if x.at < (ch.get("decided_at") or float("inf"))]
             old, back = (was[-1].new_text, was[-1].find_text) if was else (target["new_text"], target["find_text"])
-            new = back if change == "retire" else ch["new_text"]
+            new = back if change == "retire" else (now_.new_text if now_ else ch["new_text"])
         else:
-            mine = revs.get(ch["id"], [])
-            rev = 1 if r["action"] == "suggested" else (r["detail"] or {}).get("revision") or ch["revision"]
-            now_ = next((x for x in mine if x.revision == rev), None)
             old, new = (now_.find_text, now_.new_text) if now_ else (ch["find_text"], ch["new_text"])
             if r["action"] == "edited":
                 old = next((x.new_text for x in mine if x.revision == rev - 1), old)
@@ -604,7 +604,10 @@ def suggest(hub_dir: Path, *, actor: str, via: str, path: str, kind: str, title:
 
 # -- decide ------------------------------------------------------------------------------
 def decide(hub_dir: Path, lid: int, *, actor: str, decision: str, revision=None, digest: str | None = None,
-           note: str | None = None, via: str = "app", credential: str = "", human: bool = True) -> dict:
+           note: str | None = None, via: str = "app", credential: str = "", human: bool = True,
+           target_revision=None) -> dict:
+    """``target_revision``: for a stop or an edit, the revision of the learning
+    it changes that the person had on screen; a newer one is refused."""
     hub_dir = Path(hub_dir)
     actor = (actor or "").strip().lower()
     ch = get(hub_dir, lid)
@@ -662,6 +665,8 @@ def decide(hub_dir: Path, lid: int, *, actor: str, decision: str, revision=None,
         raise _wrap(exc)
     resolve(hub_dir, ch["path"])
     target = get(hub_dir, ch["undoes"]) if ch.get("undoes") else None
+    if target is not None and target_revision is not None and int(target_revision) != target["revision"]:
+        raise LearningError("This changed since you opened it. Read it again.", code="revision_conflict", status=409)
     if target is None and state(hub_dir, ch) == view.NEEDS_REVIEW:
         raise LearningError("The file has changed, so this no longer fits. Reject it or suggest it again.", code="needs_review", status=409)
     with ensure(hub_dir).begin() as c:
@@ -686,10 +691,15 @@ def _apply_to_target(hub_dir: Path, c, ch: dict, target: dict, actor: str, t: fl
                      target_published: bool) -> None:
     """An approved edit becomes a new revision of the learning it edits. An
     approved retire stops the learning and, if its text reached the file, the
-    retire itself (an opposite learning) takes it back out."""
+    retire itself (an opposite learning) takes it back out. ``target`` was read
+    before this transaction, so an edit approved in between refuses it."""
+    def update_target(**values) -> None:
+        if c.execute(learnings.update().where(learnings.c.id == target["id"],
+                                              learnings.c.revision == target["revision"]).values(**values)).rowcount != 1:
+            raise LearningError("This changed since you opened it. Read it again.", code="revision_conflict", status=409)
+
     if ch["title"].startswith("Retire: "):
-        c.execute(learnings.update().where(learnings.c.id == target["id"])
-                  .values(status="retired", updated_at=t, decided_by=actor, decided_at=t))
+        update_target(status="retired", updated_at=t, decided_by=actor, decided_at=t)
         if not target_published:
             # Its text never reached the file: stopping it is the whole change.
             c.execute(learnings.update().where(learnings.c.id == ch["id"]).values(joined_into=target["id"]))
@@ -697,9 +707,8 @@ def _apply_to_target(hub_dir: Path, c, ch: dict, target: dict, actor: str, t: fl
     # Edit: fold into the target as a new revision; the edit row is kept for history.
     rev = target["revision"] + 1
     dg = digest_of(target["path"], ch["kind"], ch["find_text"], ch["new_text"], rev)
-    c.execute(learnings.update().where(learnings.c.id == target["id"])
-              .values(kind=ch["kind"], find_text=ch["find_text"], new_text=ch["new_text"], why=ch["why"] or target["why"],
-                      revision=rev, digest=dg, updated_at=t))
+    update_target(kind=ch["kind"], find_text=ch["find_text"], new_text=ch["new_text"], why=ch["why"] or target["why"],
+                  revision=rev, digest=dg, updated_at=t)
     c.execute(learning_revisions.insert().values(learning_id=target["id"], revision=rev, find_text=ch["find_text"],
                                                  new_text=ch["new_text"], why=ch["why"], by=actor, at=t))
     c.execute(learnings.update().where(learnings.c.id == ch["id"]).values(joined_into=target["id"]))

@@ -184,10 +184,12 @@ export type DreamStatus = {
   /** The run in progress, if any. It can run while the schedule is off (Run now). */
   running?: DreamRun | null;
   questions?: { topic: string; question: string }[];
-  limits: { max_chats: number; max_model_calls: number; min_incidents: number; min_people: number; evidence_days: number };
+  limits: { max_chats: number; max_model_calls: number; min_incidents: number; min_people: number; evidence_days: number; min_score?: number };
 };
 
 export type DreamTopic = { topic: string; seen: number; people: number; need_seen: number; need_people: number; ready: boolean; chat?: string | null;
+  /** Evidence strength 0 to 1 against the bar, and what it rests on. An older run has none. */
+  score?: number; need_score?: number; reasons?: string[];
   /** What became of the learning about it since the run. None: still open. */
   state?: "proposed" | "approved" | "rejected"; learning_id?: number; learning?: string };
 

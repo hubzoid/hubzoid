@@ -4007,13 +4007,14 @@ a.hz-by:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .hz-chat-row.is-head { padding-block: 8px; font-size: .8214rem; font-weight: 500; color: var(--hz-mute); }
 .hz-hist-day { padding: 16px 16px 6px; font-size: .9286rem; font-weight: 600; color: var(--hz-ink); border-bottom: 1px solid var(--hz-line-soft, var(--hz-line)); }
 .hz-hist-row { display: grid; grid-template-columns: 48px 130px 160px minmax(0, 1fr) 68px; gap: 20px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--hz-line-soft, var(--hz-line)); font-size: .9286rem; }
-.hz-dream-topic { display: grid; grid-template-columns: minmax(0, 1fr) 150px 150px 240px; gap: 20px; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--hz-line-soft, var(--hz-line)); font-size: .9286rem; }
+.hz-dream-topic { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 260px) 150px 240px; gap: 20px; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--hz-line-soft, var(--hz-line)); font-size: .9286rem; }
 .hz-dream-run.is-link, .hz-hist-row.is-link { cursor: pointer; transition: background-color 120ms var(--hz-ease); }
 .hz-dream-run.is-link:hover, .hz-hist-row.is-link:hover { background: var(--hz-hover); }
 .hz-dream-run.is-head, .hz-hist-row.is-head, .hz-dream-topic.is-head { padding-block: 8px; font-size: .8214rem; font-weight: 500; color: var(--hz-mute); }
 .hz-dream-bar { display: flex; align-items: center; gap: 10px; font-size: .8571rem; color: var(--hz-secondary); }
-.hz-dream-bar-track { flex: 1; height: 6px; border-radius: 999px; background: var(--hz-viz-track, var(--hz-active)); overflow: hidden; }
-.hz-dream-bar-track > span { display: block; height: 100%; border-radius: 999px; background: var(--hz-accent); }
+.hz-dream-bar-track { position: relative; flex: 1; height: 6px; border-radius: 999px; background: var(--hz-viz-track, var(--hz-active)); overflow: hidden; }
+.hz-dream-bar-mark { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--hz-ink); }
+.hz-dream-bar-track > span:not(.hz-dream-bar-mark) { display: block; height: 100%; border-radius: 999px; background: var(--hz-accent); }
 @media (max-width: 860px) {
   .hz-dream-run { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 12px; padding: 14px 12px; }
   .hz-dream-run.is-head, .hz-hist-row.is-head, .hz-chat-row.is-head { display: none; }

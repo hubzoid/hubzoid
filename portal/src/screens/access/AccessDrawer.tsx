@@ -494,7 +494,7 @@ export function AccessDrawer({
         name: newName.trim(),
         sign_in: google ? "google" : "password",
         ...(google || links ? {} : { password }),
-        ...(me?.org_admin && newPhone.trim() ? { phone: newPhone.trim() } : {}),
+        ...(newPhone.trim() ? { phone: newPhone.trim() } : {}),
         grants: accountGrants(d),
       });
       setOutcome({ type: "created", created });
@@ -932,24 +932,22 @@ export function AccessDrawer({
                       </Text>
                     )}
                   </div>
-                  {me?.org_admin && (
-                    <div className="field">
-                      <label className="field-label" htmlFor="new-account-phone">
-                        Phone <Text type="secondary">(optional)</Text>
-                      </label>
-                      <Input
-                        id="new-account-phone"
-                        autoComplete="off"
-                        inputMode="tel"
-                        placeholder="+91 98000 00001"
-                        value={newPhone}
-                        onChange={(e) => setNewPhone(e.target.value)}
-                      />
-                      <Text type="secondary" className="field-help">
-                        With the country code. Their WhatsApp and Telegram messages come from this number.
-                      </Text>
-                    </div>
-                  )}
+                  <div className="field">
+                    <label className="field-label" htmlFor="new-account-phone">
+                      Phone <Text type="secondary">(optional)</Text>
+                    </label>
+                    <Input
+                      id="new-account-phone"
+                      autoComplete="off"
+                      inputMode="tel"
+                      placeholder="+91 98000 00001"
+                      value={newPhone}
+                      onChange={(e) => setNewPhone(e.target.value)}
+                    />
+                    <Text type="secondary" className="field-help">
+                      With the country code. Their WhatsApp and Telegram messages come from this number.{!me?.org_admin && " It works in agents you manage until an organization administrator confirms it."}
+                    </Text>
+                  </div>
                   <NewUserSignIn
                     id="new-account-password"
                     signIn={signIn}

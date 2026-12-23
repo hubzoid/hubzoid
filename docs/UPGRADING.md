@@ -25,15 +25,21 @@ describe those releases as they were.
 
 ## Upgrading to 2.2.7
 
-No database change. Upgrade the package and restart.
+Back up the operational database, upgrade the package and restart every server.
+The first 2.2.7 start adds database columns and a table (nothing is moved or removed). A
+2.2.6 server that is already running keeps working meanwhile, but one that
+restarts refuses to start ("upgraded by a newer Hubzoid"), so finish the
+upgrade on every server. To go back to 2.2.6, restore the backup.
 
 | What changes | What to do |
 |---|---|
 | **The Learnings page has one row per learning**, with To review, Dreaming and History as tabs. "Retire" is now **Stop using**, and a reviewer's stop applies at once after they confirm it. | Nothing. Learnings and titles stay as they are stored. |
 | **Dreaming's numbers start with the next run.** A run from before 2.2.7 kept its topics only as sentences, so "Close to a suggestion" shows a dash until then. | Nothing, or press **Run now** under Learnings, Dreaming. |
+| **Dreaming suggests sooner.** It weighs how strong the evidence is (`min_score`, 0.70) instead of waiting for 3 corrections from 2 people. `min_incidents` and `min_people` are now optional floors of 1. A hub that sets them keeps them. | Nothing, or set `min_incidents: 3` and `min_people: 2` under `learning.dreaming` to keep the old minimum too. See [How strong is the evidence](dreaming.md#how-strong-is-the-evidence). |
 | **"Open the chat" on a Dreaming topic needs Read other people's chats.** A reviewer without it no longer gets the chat's id. | Give that permission to reviewers who should read the chats behind a topic. |
 | **Adding someone who already has an account gives them the access you reviewed.** It used to stop at "already has an account". | Nothing. The API still answers 409 `account_exists`. |
 | **People who manage an agent see People & access in Settings**, for the people who hold access to their agents. | Nothing. |
+| **Agent managers can change the name and phone of people who use only their agents.** A number they record works only in agents they manage until an organization administrator confirms it in People. | Nothing. |
 | **An organization can have everyone sign in with Google.** Off by default. | Nothing, unless you want it: see [Everyone signs in with Google](auth.md#everyone-signs-in-with-google), and note `hubzoid admin sign-in-method any`, the way back. |
 
 ## Upgrading to 2.2.6

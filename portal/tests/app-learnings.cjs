@@ -131,6 +131,26 @@ const text = async (page, id) => (await page.getByTestId(id).innerText()).replac
       await page.close();
     }
 
+    // A run that weighed evidence shows its strength against the bar and what it rests on.
+    {
+      const scored = { ...topic, seen: 1, people: 1, need_seen: 1, need_people: 1, score: 0.62, need_score: 0.7,
+        reasons: ["1 person", "a wrong fact or rule"] };
+      const vague = { ...scored, topic: "unknown", reasons: ["1 person", "shown, not said"] };
+      const { page } = await open(browser, "learnings?agent=alpha&tab=dreamingRuns", { runs: [run(1, { summary: summary({ topics: [scored, vague] }) })] });
+      await page.getByTestId("dreaming-run-open").click();
+      await page.getByTestId("dreaming-topic").first().waitFor();
+      const row = (await page.getByTestId("dreaming-topic").first().innerText()).replace(/\s+/g, " ");
+      const unclear = (await page.getByTestId("dreaming-topic").nth(1).innerText()).replace(/\s+/g, " ");
+      assert.match(unclear, /^No clear subject/);      // no bar and no Suggest: it never becomes one by itself
+      assert.ok(!/62|Suggest/.test(unclear), unclear);
+      assert.match(row, /\b62\b/);
+      assert.equal(await page.getByLabel("62. Needs strength 70").count(), 1);
+      assert.match(row, /a wrong fact or rule/);
+      assert.match(row, /Once · 1 person/);
+      assert.match(await page.getByTestId("dreaming-topics").innerText(), /Strength[\s\S]*Needs strength 70|Needs strength 70[\s\S]*Strength/);
+      await page.close();
+    }
+
     // The card's numbers come from the last run over the team's chats, and never read "0" for one that didn't count.
     const old = run(1, { summary: summary({ progress: ["pricing: seen twice", "refunds: seen once"] }) });
     // A raw program error stays on the run's page; the row says what happened in words. The row opens the run.

@@ -19,8 +19,13 @@ const going = (r: DreamRun) => r.state === "queued" || r.state === "running";
 const ts = (v: number | null | undefined) => (v ? v * 1000 : Date.now());
 const minutes = (r: DreamRun) => Math.max(0, Math.floor((Date.now() - ts(r.started_at ?? r.created_at)) / 60_000));
 
-/** A topic one correction or one person short of the bar. */
-const close = (x: DreamTopic) => !x.state && !x.ready && x.need_seen > 0 && x.seen + 1 >= x.need_seen && x.people + 1 >= x.need_people;
+/** A topic close to the bar: within 10 points of strength and at most one short of any floor
+ *  (an older run has no strength: one correction or one person short). */
+const nearFloors = (x: DreamTopic) => x.seen + 1 >= x.need_seen && x.people + 1 >= x.need_people;
+const close = (x: DreamTopic) => !x.state && !x.ready && x.topic !== "unknown" && (x.score !== undefined && x.need_score !== undefined
+  ? x.score + 0.1 >= x.need_score && nearFloors(x)
+  : x.need_seen > 0 && nearFloors(x));
+const pts = (v: number) => Math.round(v * 100);
 
 /** The topics still worth watching: one whose learning was approved since is done. */
 const watchedTopics = (r?: DreamRun) => (r?.summary?.topics ?? []).filter((x) => x.state !== "approved");
@@ -224,7 +229,7 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
         <Stat n={last?.summary?.proposed?.length ?? 0} label={D.stats.suggested} />
         <Stat n={watched} label={D.stats.watching} />
         <Stat n={counted ? topics.filter(close).length : null} label={D.stats.close}
-          hint={`${D.bar(bar.need_people, bar.need_seen)}${onSuggest ? D.barHint : ""}`} />
+          hint={`${status.limits.min_score !== undefined ? D.barScore : D.bar(bar.need_people, bar.need_seen)}${onSuggest ? D.barHint : ""}`} />
         <Stat n={status.waiting_proposals} label={D.stats.waiting} onClick={status.waiting_proposals > 0 ? onOpenInbox : undefined} />
       </ul>
 
@@ -330,8 +335,10 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
   const took = r.finished_at && r.started_at ? Math.round((r.finished_at - r.started_at) / 60) : null;
   // One bar for the whole table only when every topic has the same one (a topic only one person
   // raised on a hub one person uses needs fewer: its own row says so).
+  const scored = topics.some((x) => x.score !== undefined);
   const bars = new Set(topics.filter((x) => x.need_seen > 0).map((x) => `${x.need_seen}/${x.need_people}`));
-  const need = bars.size === 1 ? topics.find((x) => x.need_seen > 0) : undefined;
+  const need = !scored && bars.size === 1 ? topics.find((x) => x.need_seen > 0) : undefined;
+  const needScore = scored ? topics.find((x) => x.need_score !== undefined)?.need_score : undefined;
   const shown = all ? topics : topics.slice(0, 8);
   const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
   return (
@@ -374,29 +381,47 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h4 className="m-0 text-[13.5px] font-medium text-ink">{D.topics}</h4>
             {need && <span className="text-[12.5px] text-mute">{D.needs(need.need_seen, need.need_people)}</span>}
+            {needScore !== undefined && <span className="text-[12.5px] text-mute" title={D.barScore}>{D.needsScore(pts(needScore))}</span>}
           </div>
           <div className="hz-dream-topics" role="table" aria-label={D.topics}>
             <div className="hz-dream-topic is-head" role="row">
               <span role="columnheader">{D.topicCols.topic}</span>
-              <span role="columnheader">{D.topicCols.corrections}</span>
-              <span role="columnheader">{D.topicCols.people}</span>
+              <span role="columnheader">{scored ? D.topicCols.strength : D.topicCols.corrections}</span>
+              <span role="columnheader">{scored ? D.topicCols.seen : D.topicCols.people}</span>
               <span />
             </div>
             {shown.map((x) => (
               <div key={x.topic} className="hz-dream-topic" role="row" data-testid="dreaming-topic">
                 <span role="cell" className="min-w-0">
-                  <span className="block font-semibold text-ink">{cap(x.topic)}</span>
+                  <span className="block font-semibold text-ink">{x.topic === "unknown" ? D.noSubject : cap(x.topic)}</span>
                   {/* A teammate's chat is read through Review conversations (logged), never as a member. */}
                   {x.chat && <a className="text-[12.5px]" href={`/settings#/me/conversations?${agent ? `agent=${enc(agent)}&` : ""}id=${enc(x.chat)}`}>{D.openChat}</a>}
                 </span>
-                <Bar n={x.seen} of={x.need_seen} />
-                <Bar n={x.people} of={x.need_people} />
+                {x.topic === "unknown" ? (<>
+                  {/* Trouble with no subject, such as a thumbs down with no words: it never becomes a suggestion by itself. */}
+                  <span role="cell" className="text-[12px] text-mute">{D.noSubjectHint}</span>
+                  <span role="cell" className="tabular-nums text-secondary">{D.seenBy(x.seen, x.people)}</span>
+                </>) : x.score !== undefined && x.need_score !== undefined ? (<>
+                  {/* Strength against the bar; what it rests on is the hover and the line under it. */}
+                  <span role="cell" className="min-w-0" title={(x.reasons ?? []).join(", ")}>
+                    <Bar n={pts(x.score)} of={pts(x.need_score)} scale bare />
+                    {(x.reasons ?? []).length > 0 && <span className="block text-[12px] text-mute">{x.reasons!.join(", ")}</span>}
+                  </span>
+                  <span role="cell" className="tabular-nums text-secondary">{D.seenBy(x.seen, x.people)}
+                    {/* Strong enough but short of a floor the hub set: say which. */}
+                    {!x.ready && x.topic !== "unknown" && x.score >= x.need_score && (x.seen < x.need_seen || x.people < x.need_people) && (
+                      <span className="block text-[12px] text-mute">{D.needsFloor(Math.max(0, x.need_seen - x.seen), Math.max(0, x.need_people - x.people))}</span>)}
+                  </span>
+                </>) : (<>
+                  <Bar n={x.seen} of={x.need_seen} />
+                  <Bar n={x.people} of={x.need_people} />
+                </>)}
                 <span role="cell" className="flex items-center justify-end gap-3">
                   {x.state ? <span className={cx("hz-status", x.state === "rejected" ? "is-bad" : "is-warn")}><i aria-hidden />{D.state[x.state]}</span>
                     : x.ready && <span className="hz-status is-ok"><i aria-hidden />{D.ready}</span>}
                   {/* One learning a topic: Suggest only while nothing about it is waiting or decided. */}
                   {x.state && x.learning_id && <Button size="sm" onClick={() => onOpenLearning(x.learning_id!)} data-testid="dreaming-topic-open">{D.open}</Button>}
-                  {!x.state && onSuggest && (
+                  {!x.state && x.topic !== "unknown" && onSuggest && (
                     <Button size="sm" onClick={() => onSuggest(cap(x.topic))} data-testid="dreaming-topic-suggest">{D.suggest}</Button>
                   )}
                 </span>
@@ -425,12 +450,15 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
   );
 }
 
-function Bar({ n, of }: { n: number; of: number }) {
-  const pct = of > 0 ? Math.min(100, Math.round((n / of) * 100)) : 0;
+/** Counts fill toward their bar. A strength (``scale``) is drawn on 0 to 100 with
+ *  a mark at the bar, so 90 and 70 don't both look full. */
+function Bar({ n, of, bare, scale }: { n: number; of: number; bare?: boolean; scale?: boolean }) {
+  const pct = scale ? Math.min(100, Math.max(0, n)) : of > 0 ? Math.min(100, Math.round((n / of) * 100)) : 0;
   return (
-    <span role="cell" className="hz-dream-bar" aria-label={of ? D.of(n, of) : String(n)}>
-      <span className="hz-dream-bar-track"><span style={{ width: `${pct}%` }} /></span>
-      <span className="tabular-nums">{of ? D.of(n, of) : n}</span>
+    <span role={bare ? undefined : "cell"} className="hz-dream-bar" aria-label={scale ? `${n}. ${D.needsScore(of)}` : of ? D.of(n, of) : String(n)}>
+      <span className="hz-dream-bar-track"><span style={{ width: `${pct}%` }} />
+        {scale && of > 0 && <i className="hz-dream-bar-mark" style={{ left: `${Math.min(100, of)}%` }} aria-hidden />}</span>
+      <span className="tabular-nums">{of && !scale ? D.of(n, of) : n}</span>
     </span>
   );
 }

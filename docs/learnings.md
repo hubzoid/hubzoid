@@ -311,8 +311,9 @@ learning:
     max_chats: 100
     max_pending: 20
     evidence_days: 30
-    min_incidents: 3
-    min_people: 2
+    min_score: 0.70          # evidence strength a topic needs (docs/dreaming.md)
+    min_incidents: 1         # optional floors under the strength
+    min_people: 1
     max_model_calls: 40
     model: ""                # empty means the agent's own model
 ```

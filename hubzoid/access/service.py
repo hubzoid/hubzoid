@@ -858,8 +858,13 @@ class AccessService:
 
     def create_account(self, actor: Actor, *, email: str, name: str, password: str | None = None,
                        grants: list[tuple[str, str]], sign_in: str | None = None,
-                       request_id: str | None = None) -> dict:
+                       request_id: str | None = None, phone: str | None = None) -> dict:
         """Create a chat login (role `user`), bind it and apply initial grants.
+
+        An optional `phone` is recorded with the binding, in the same
+        transaction. An agent manager may give one too: the new person holds
+        only access the manager could give, so their number is recorded as
+        that manager's (`set_phone`).
 
         `sign_in` is "password" (the caller's password) or "google" (Google
         sign-in only; see `_new_password`); None is the organization's way.
@@ -882,10 +887,15 @@ class AccessService:
         links = self.links_mode()
         if sign_in is None:
             sign_in = "google" if not password and self._google_organization() else "password"
+        by_hub = self._group_grants(grants)
+        # Someone who already has an account is told so first: how a new account
+        # would sign in (its password, Google's domains) doesn't apply to them.
+        scope, replace = self._check_new_account(actor, email, by_hub)
         secret = self._new_password(email, password, sign_in)
         wants_link = links and sign_in == "password" and not secret
-        by_hub = self._group_grants(grants)
-        scope, replace = self._check_new_account(actor, email, by_hub)
+        digits = self.check_phone(email, phone, name_holder=scope.org_admin) if phone else ""
+        phone_set_by = self._actor_account(actor) if digits and not scope.org_admin else None
+        phone_release = self._gone_holder(email, digits) if digits else None
         directory = self.accounts()
         from .accounts import AccountError
 
@@ -925,7 +935,9 @@ class AccessService:
         self._record_sign_in(email, sign_in)
         try:
             revision = self._bind_with_grants(actor, email, created, name, by_hub,
-                                              replace=replace, request_id=request_id)
+                                              replace=replace, request_id=request_id,
+                                              phone=digits, phone_set_by=phone_set_by,
+                                              phone_release=phone_release)
         except Exception as exc:  # noqa: BLE001 — the account exists: report exactly that
             if isinstance(exc, Denied):
                 reason = exc.message
@@ -947,7 +959,10 @@ class AccessService:
             self._teammate_added()
         return dict(
             subject=email, owui_id=created["id"], name=name, role="user", sign_in=sign_in,
-            grants={h: sorted(p) for h, p in by_hub.items()}, revision=revision, **link,
+            grants={h: sorted(p) for h, p in by_hub.items()}, revision=revision,
+            **({"phone": digits, "phone_set_by": actor.subject if phone_set_by else None}
+               if digits else {}),
+            **link,
         )
 
     def _sign_in_link(self, directory, created: dict, actor: Actor) -> dict:
@@ -964,7 +979,9 @@ class AccessService:
 
     def _bind_with_grants(self, actor: Actor, email: str, created: dict, name: str,
                           by_hub: dict[str, set[str]], *, replace: bool,
-                          request_id: str | None) -> int:
+                          request_id: str | None, phone: str | None = None,
+                          phone_set_by: str | None = None,
+                          phone_release: str | None = None) -> int:
         """Bind the new account and apply its grants in one transaction, with
         the authority check re-run against the revision it writes on."""
         gs = self.store
@@ -981,6 +998,7 @@ class AccessService:
                     email, owui_id=created["id"], display=name, grants=planned,
                     actor=actor.subject, expected_revision=base, replace=replace,
                     surface=actor.surface, request_id=request_id,
+                    phone=phone, phone_set_by=phone_set_by, phone_release=phone_release,
                 )
             except RevisionConflict:
                 continue
@@ -1271,7 +1289,9 @@ class AccessService:
         # recorded when it created the account.
         sign_in = account.get("sign_in") or self._sign_in_of(identity["subject"])
         return dict(subject=identity["subject"], name=account.get("name"),
-                    role=account.get("role"), sign_in=sign_in, phone=identity.get("phone"),
+                    role=account.get("role"), sign_in=sign_in,
+                    **self.phone_view(self.store.manager_phone(identity["subject"]),
+                                      identity.get("phone"), viewer=actor),
                     **_role_view(self._console_admin(identity["subject"]), account.get("role")))
 
     def _console_admin(self, subject: str) -> bool:
@@ -1442,7 +1462,7 @@ class AccessService:
         self._audit(actor, "account_password_reset", subject=identity["subject"], hub=ORG)
         return result
 
-    def check_phone(self, subject: str, phone: str | None) -> str:
+    def check_phone(self, subject: str, phone: str | None, *, name_holder: bool = True) -> str:
         """The digits `phone` would be stored as for `subject`, or Denied when
         it is not a number or someone else has it. A number held by someone
         whose account is gone is free (`set_phone` takes it from them). The
@@ -1454,6 +1474,8 @@ class AccessService:
             raise Denied(422, "invalid_phone", str(exc))
         owner = self._phone_holder(subject, digits)
         if owner and not self._holder_gone(owner):
+            if not name_holder:
+                raise Denied(409, "phone_taken", "This number already belongs to someone else.")
             identity = self.store.identity(owner) or {}
             who = f"{identity['display']} ({owner})" if identity.get("display") else owner
             raise Denied(409, "phone_taken",
@@ -1462,15 +1484,26 @@ class AccessService:
         return digits
 
     def _phone_holder(self, subject: str, digits: str) -> str | None:
-        """Who else has these digits recorded, if anyone."""
-        owner = self.store.subject_for_phone(digits) if digits else None
-        return owner if owner and owner != normalize(subject) else None
+        """Who else has these digits recorded, confirmed or set by an agent
+        manager, if anyone."""
+        others = self.store.phone_holders(digits) - {normalize(subject)} if digits else set()
+        return min(others) if others else None
+
+    def _gone_holder(self, subject: str, digits: str) -> str | None:
+        """The other holder of `digits` when their account is gone, which the
+        write then releases; None otherwise. Only a holder checked here is
+        released: if the number went to a live person since, the write's own
+        check in its transaction refuses it (PhoneTaken)."""
+        owner = self._phone_holder(subject, digits) if digits else None
+        return owner if owner and self._holder_gone(owner) else None
 
     def _holder_gone(self, owner: str) -> bool:
         """Whether a number's holder no longer has an account, so the number
         can go to someone else: deleted (`account_removed`), its chat account
         gone from the account directory, or a record that was never a
-        person's account (no email). Unknown counts as not gone."""
+        person's account (no email). Unknown counts as not gone, and so does
+        someone known only by email (given access or invited before they have
+        an account): the number was given to them and waits for them."""
         if "@" not in owner or self.store.account_removed(owner):
             return True
         identity = self.store.identity(owner) or {}
@@ -1481,23 +1514,165 @@ class AccessService:
         except Exception:  # noqa: BLE001 — the directory can't say: keep it theirs
             return False
 
+    # ---- a person's details: name and phone -------------------------------------
+
+    def _may_edit_details(self, actor: Actor, scope: Scope, subject: str,
+                          grants: list[tuple[str, str, str]] | None = None, *,
+                          suspended: bool | None = None,
+                          ceilings: dict[str, frozenset[str]] | None = None) -> bool:
+        """Whether `actor` may change this person's name and phone. Organization
+        administrators: any person. An agent manager: someone else, not blocked,
+        whose access is all in agents they manage and within what they could
+        give there (`_holds_beyond`), with at least one grant in one of them.
+        Anyone holding more is someone else's to manage, so their details,
+        which sign them in everywhere, stay with organization administrators.
+        `grants`, `suspended` and `ceilings` let a caller checking many people
+        read each once (`editable_details`)."""
+        subject = normalize(subject)
+        if not subject or subject == EVERYONE or "@" not in subject \
+                or subject.startswith("workflow:"):
+            return False
+        if scope.org_admin:
+            return True
+        if subject == normalize(actor.subject):
+            return False
+        if self.store.is_suspended(subject) if suspended is None else suspended:
+            return False
+        held = [g for g in (self.store.list_grants() if grants is None else grants)
+                if g[0] == subject]
+        if not any(h in scope.hubs for _s, h, _p in held):
+            return False
+        ceilings = {} if ceilings is None else ceilings
+        for _s, hub, perm in held:
+            if hub == ORG or hub not in scope.hubs:
+                return False
+            if hub not in ceilings:
+                ceilings[hub] = self._ceiling(actor, scope, hub)
+            if perm not in ceilings[hub]:
+                return False
+        return True
+
+    def editable_details(self, actor: Actor, subjects, snapshot: "PeopleSnapshot") -> set[str]:
+        """The subjects among `subjects` whose details `actor` may change, from
+        one People snapshot: no reads per person."""
+        scope = self.scope(actor)
+        if not scope.any:
+            return set()
+        by_subject: dict[str, list] = {}
+        for g in snapshot.grants:
+            by_subject.setdefault(g[0], []).append(g)
+        ceilings: dict[str, frozenset[str]] = {}
+        return {normalize(s) for s in subjects
+                if self._may_edit_details(actor, scope, s, by_subject.get(normalize(s), []),
+                                          suspended=snapshot.blocked(s),
+                                          ceilings=ceilings)}
+
+    def _details_target(self, actor: Actor, subject: str) -> Scope:
+        """The guard for a change to someone's name or phone. One refusal for
+        every reason, so a manager learns nothing about access they can't see."""
+        scope = self._require_scope(actor)
+        if not self._may_edit_details(actor, scope, subject):
+            raise Denied(403, "cannot_edit_details",
+                         "Only an organization administrator can change this person's details.")
+        return scope
+
+    def _actor_account(self, actor: Actor) -> str:
+        """The acting manager's account id, which their numbers are recorded
+        against (it stays the same if their email changes)."""
+        account = (self.store.identity(actor.subject) or {}).get("owui_id")
+        if not account:
+            raise Denied(409, "no_account",
+                         "Your account isn't linked yet. Sign out and in again, then retry.")
+        return str(account)
+
     def set_phone(self, actor: Actor, subject: str, phone: str | None) -> dict:
         """Record or clear the number a person's WhatsApp and Telegram messages
-        come from (organization administrators, their own included)."""
-        self.require_org_admin(actor, "Only administrators can change a user's phone number.")
+        come from. Organization administrators: anyone, their own included, and
+        the number is confirmed. An agent manager: people only in agents they
+        manage (`_may_edit_details`); their number matches senders only in
+        agents they manage until an organization administrator confirms it."""
         subject = normalize(subject)
         if not subject or subject == EVERYONE or "@" not in subject:
             raise Denied(422, "invalid_subject", "Choose a person's account.")
-        digits = self.check_phone(subject, phone)
+        scope = self._details_target(actor, subject)
+        set_by = None if scope.org_admin else self._actor_account(actor)
+        digits = self.check_phone(subject, phone, name_holder=scope.org_admin)
         try:
-            digits = self.store.set_phone(subject, phone, actor=actor.subject,
+            digits = self.store.set_phone(subject, phone, actor=actor.subject, set_by=set_by,
                                           surface=actor.surface,
-                                          release=self._phone_holder(subject, digits))
+                                          release=self._gone_holder(subject, digits))
         except PhoneTaken as exc:
             raise Denied(409, "phone_taken", str(exc))
         except ValueError as exc:
             raise Denied(422, "invalid_phone", str(exc))
-        return dict(subject=subject, phone=digits or None)
+        return dict(subject=subject, phone=digits or None,
+                    phone_set_by=actor.subject if (digits and set_by) else None)
+
+    def confirm_phone(self, actor: Actor, subject: str, phone: str | None = None) -> dict:
+        """Confirm the number an agent manager set (organization
+        administrators), so it matches in every agent the person can use.
+        `phone`, the number the administrator was shown, must still be the one
+        waiting; otherwise 409 `phone_changed` and nothing is confirmed."""
+        self.require_org_admin(actor, "Only administrators can confirm a phone number.")
+        subject = normalize(subject)
+        try:
+            expected = phone_digits(phone) if phone else None
+        except ValueError as exc:
+            raise Denied(422, "invalid_phone", str(exc))
+        try:
+            digits = self.store.confirm_phone(subject, actor=actor.subject, expected=expected,
+                                              surface=actor.surface)
+        except PhoneTaken as exc:
+            raise Denied(409, "phone_taken", str(exc))
+        if digits is None:
+            if expected and self.store.manager_phone(subject):
+                raise Denied(409, "phone_changed",
+                             "The number changed since you opened this person. "
+                             "Check it, then confirm again.")
+            raise Denied(409, "nothing_to_confirm",
+                         "This person has no number waiting to be confirmed.")
+        return dict(subject=subject, phone=digits, phone_set_by=None)
+
+    def phone_view(self, manager_phone: dict | None, confirmed: str | None,
+                   setter_of=None, *, viewer: Actor | None = None) -> dict:
+        """A person's number for Settings: `phone` and, for a number an agent
+        manager set, `phone_set_by`: that manager's email, read now, for an
+        organization administrator or the manager themselves; "another agent
+        manager" for any other `viewer`. A confirmed number wins. `setter_of`
+        maps a manager's account id to their email; by default it is read from
+        the store."""
+        if manager_phone and not confirmed:
+            setter_of = setter_of or self.store.subject_for_account
+            setter = setter_of(manager_phone["set_by"])
+            if viewer is not None and setter != normalize(viewer.subject) \
+                    and not self.scope(viewer).org_admin:
+                setter = "another agent manager"
+            return dict(phone=manager_phone["phone"], phone_set_by=setter or "a former manager")
+        return dict(phone=confirmed, phone_set_by=None)
+
+    def set_name(self, actor: Actor, subject: str, name: str) -> dict:
+        """Change a person's name (organization administrators; an agent
+        manager for people only in agents they manage). The account directory
+        holds the name; the access identity's copy follows it."""
+        subject = normalize(subject)
+        name = (name or "").strip()
+        if not name or len(name) > 200:
+            raise Denied(422, "invalid_name", "Enter a name of at most 200 characters.")
+        self._details_target(actor, subject)
+        identity = self.store.identity(subject) or {}
+        if not identity.get("owui_id"):
+            raise Denied(409, "no_account",
+                         "No account is linked to this person yet. Refresh accounts first.")
+        directory = self.accounts()
+        account = self._live_account(directory, identity)
+        if account.get("managed"):
+            raise Denied(409, "directory_managed",
+                         "Your company directory manages this person's name. Change it there.")
+        self._directory_call(directory.update, identity["owui_id"], name=name)
+        self.store.upsert_identity(email=subject, owui_id=identity["owui_id"], display=name,
+                                   pending=account.get("role") == "pending")
+        self._audit(actor, "account_name", subject=subject, hub=ORG)
+        return dict(subject=subject, name=name)
 
     def approve_account(self, actor: Actor, subject: str) -> None:
         identity = self._account_target(actor, subject)

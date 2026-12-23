@@ -1,0 +1,1 @@
+export{a as copyText}from"./App-Cd4AhcKC.js";

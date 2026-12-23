@@ -307,7 +307,9 @@ def test_a_manager_lists_their_people_and_how_they_sign_in_only(hub, svc):  # no
     assert "outside@example.com" not in {p["subject"] for p in people}
     priya = next(p for p in people if p["subject"] == "priya@example.com")
     assert priya["sign_in"] == "password"
-    assert not {"two_step", "last_sign_in", "phone"} & set(priya)
+    assert not {"two_step", "last_sign_in"} & set(priya)
+    # Priya's access is all in the manager's agent, so her name and phone are theirs to change.
+    assert priya["can_edit_details"] is True and priya["phone"] is None
     # Account actions stay with organization administrators.
     c = client(hub, MANAGER)
     assert c.get("/portal/api/accounts/priya@example.com").status_code == 403
