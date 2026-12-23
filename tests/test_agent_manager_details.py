@@ -225,3 +225,51 @@ def test_people_offers_no_edits_for_an_unavailable_account(api):
     row = _row(api.as_(DELEGATE), ANA)
     assert row["can_edit_details"] is False
     assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 403
+
+
+def test_an_agent_open_to_everyone_counts_as_one_they_use(api):
+    """Ana can also use ops through Everyone signed in, which the manager
+    doesn't manage: her details are an administrator's. A reader, who gets
+    only what is granted by name, isn't in ops."""
+    _manager_account(api)
+    _person(api, ANA, [("finance", "use_hub")])
+    api.gs.grant("*", "ops", "use_hub", actor="test", carry_over_public=True)
+    dele = api.as_(DELEGATE)
+    r = _phone(dele, ANA, NUMBER)
+    assert r.status_code == 403 and r.json()["code"] == "cannot_edit_details", r.text
+    assert _row(dele, ANA)["can_edit_details"] is False
+    api.gs.set_reader(ANA, True)
+    assert _phone(dele, ANA, NUMBER).status_code == 200
+    assert _row(dele, ANA)["can_edit_details"] is True
+
+
+def test_a_grant_made_while_saving_is_checked_again(api, monkeypatch):
+    """A grant in another agent between the check and the write: the write
+    sees the new access and refuses."""
+    from hubzoid.access.store import GrantStore
+
+    _manager_account(api)
+    _person(api, ANA, [("finance", "use_hub")])
+    real = GrantStore.set_phone
+    granted = []
+
+    def racing(self, *a, **k):
+        if not granted:
+            granted.append(1)
+            api.gs.grant(ANA, "ops", "use_hub", actor="test")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(GrantStore, "set_phone", racing)
+    r = _phone(api.as_(DELEGATE), ANA, NUMBER)
+    assert r.status_code == 403 and r.json()["code"] == "cannot_edit_details", r.text
+    assert api.gs.identity(ANA)["phone"] is None
+
+
+def test_a_replaced_account_does_not_keep_the_earlier_persons_number(api):
+    _manager_account(api)
+    _person(api, ANA, [("finance", "use_hub")])
+    assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 200
+    api.gs.bind_new_account(ANA, owui_id="another-account", display="Ana 2",
+                            grants={"finance": [("grant", "use_hub")]}, actor=ROOT,
+                            replace=True)
+    assert api.gs.identity(ANA)["phone"] is None and api.gs.subject_for_phone(NUMBER) is None

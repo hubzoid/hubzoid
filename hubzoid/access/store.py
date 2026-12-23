@@ -920,6 +920,9 @@ class GrantStore:
                     conn.execute(
                         text("DELETE FROM hz_grants WHERE subject=:s"), {"s": subject}
                     )
+                    # Nor the earlier person's phone number.
+                    conn.execute(text("UPDATE hz_identities SET phone=NULL WHERE subject=:s"),
+                                 {"s": subject})
                     self._meta_set(conn, "suspended:" + subject, "1")
                     self._audit(
                         conn, "owui-identity", "account_replaced", subject, ORG, None
@@ -986,19 +989,23 @@ class GrantStore:
 
     def set_phone(self, subject: str, phone: str | None, *, actor: str,
                   surface: str | None = None, request_id: str | None = None,
-                  release: str | None = None) -> str:
+                  release: str | None = None, expected_revision: int | None = None) -> str:
         """Record (or with an empty `phone`, clear) the phone number a person's
         WhatsApp and Telegram messages come from. One number belongs to one
         person: PhoneTaken when someone else has it, unless their account is
         gone (`_account_removed`) or they are `release`, someone the caller
         found has no account any more; either gives the number up here.
-        Returns the stored digits."""
+        RevisionConflict when access changed since `expected_revision`, the
+        revision the caller's permission check read. Returns the stored digits."""
         subject = normalize(subject)
         if not subject or subject == EVERYONE or "@" not in subject:
             raise ValueError("a person is required")
         digits = phone_digits(phone)
         try:
             with self._engine.begin() as conn:
+                if expected_revision is not None \
+                        and self._read_revision_locked(conn) != expected_revision:
+                    raise RevisionConflict("Access changed while the number was being saved.")
                 self._ensure_identity(conn, subject)
                 if digits:
                     self._take_phone(conn, digits, subject, actor, surface, request_id, release)
@@ -1136,6 +1143,9 @@ class GrantStore:
                         "administrator must re-create it."
                     )
                 conn.execute(text("DELETE FROM hz_grants WHERE subject=:s"), {"s": subject})
+                # The earlier person's phone number isn't the new account's.
+                conn.execute(text("UPDATE hz_identities SET phone=NULL WHERE subject=:s"),
+                             {"s": subject})
                 self._audit(conn, actor, "account_replaced", subject, ORG, None,
                             surface, request_id)
             fields = {"s": subject, "o": owui_id, "d": display or None, "t": time.time()}

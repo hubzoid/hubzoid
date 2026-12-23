@@ -53,7 +53,7 @@ Or take a `pg_dump -Fc` of the database yourself. 2.2.7 reads the hub's
 | **"Open the chat" on a Dreaming topic needs Read other people's chats.** A reviewer without it no longer gets the chat's id. | Give that permission to reviewers who should read the chats behind a topic. |
 | **Adding someone who already has an account gives them the access you reviewed.** It used to stop at "already has an account". | Nothing. The API still answers 409 `account_exists`. |
 | **People who manage an agent see People & access in Settings**, for the people who hold access to their agents. | Nothing. |
-| **Agent managers can change the name and phone of people who use only their agents.** A number they record works only in agents they manage until an organization administrator confirms it in People. | Nothing. |
+| **Agent managers can change the name and phone of people who use only their agents.** A number they record works at once, in every agent the person uses. | Nothing. |
 | **An organization can have everyone sign in with Google.** Off by default. | Nothing, unless you want it: see [Everyone signs in with Google](auth.md#everyone-signs-in-with-google), and note `hubzoid admin sign-in-method any`, the way back. |
 
 ## Upgrading to 2.2.6

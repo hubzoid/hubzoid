@@ -1513,15 +1513,19 @@ class AccessService:
     def _may_edit_details(self, actor: Actor, scope: Scope, subject: str,
                           grants: list[tuple[str, str, str]] | None = None, *,
                           suspended: bool | None = None,
-                          ceilings: dict[str, frozenset[str]] | None = None) -> bool:
+                          ceilings: dict[str, frozenset[str]] | None = None,
+                          open_hubs: set[str] | None = None,
+                          reader: bool | None = None) -> bool:
         """Whether `actor` may change this person's name and phone. Organization
         administrators: any person. An agent manager: someone else, not blocked,
         whose access is all in agents they manage and within what they could
         give there (`_holds_beyond`), with at least one grant in one of them.
         Anyone holding more is someone else's to manage, so their details,
         which sign them in everywhere, stay with organization administrators.
-        `grants`, `suspended` and `ceilings` let a caller checking many people
-        read each once (`editable_details`)."""
+        An agent open to everyone signed in counts as one they use (unless they
+        are a reader, who gets only what is granted to them by name).
+        `grants`, `suspended`, `ceilings`, `open_hubs` and `reader` let a
+        caller checking many people read each once (`editable_details`)."""
         subject = normalize(subject)
         if not subject or subject == EVERYONE or "@" not in subject \
                 or subject.startswith("workflow:"):
@@ -1532,9 +1536,14 @@ class AccessService:
             return False
         if self.store.is_suspended(subject) if suspended is None else suspended:
             return False
-        held = [g for g in (self.store.list_grants() if grants is None else grants)
-                if g[0] == subject]
+        everything = self.store.list_grants() if grants is None or open_hubs is None else None
+        held = [g for g in (everything if grants is None else grants) if g[0] == subject]
         if not any(h in scope.hubs for _s, h, _p in held):
+            return False
+        if open_hubs is None:
+            open_hubs = {h for s_, h, _p in everything if s_ == EVERYONE}
+        if open_hubs - set(scope.hubs) and not (
+                self.store.is_reader(subject) if reader is None else reader):
             return False
         ceilings = {} if ceilings is None else ceilings
         for _s, hub, perm in held:
@@ -1556,10 +1565,12 @@ class AccessService:
         for g in snapshot.grants:
             by_subject.setdefault(g[0], []).append(g)
         ceilings: dict[str, frozenset[str]] = {}
+        open_hubs = {h for _s, h, _p in by_subject.get(EVERYONE, [])}
         return {normalize(s) for s in subjects
                 if self._may_edit_details(actor, scope, s, by_subject.get(normalize(s), []),
                                           suspended=snapshot.blocked(s),
-                                          ceilings=ceilings)}
+                                          ceilings=ceilings, open_hubs=open_hubs,
+                                          reader=normalize(s) in snapshot.readers)}
 
     def _details_target(self, actor: Actor, subject: str) -> Scope:
         """The guard for a change to someone's name or phone. One refusal for
@@ -1579,17 +1590,25 @@ class AccessService:
         subject = normalize(subject)
         if not subject or subject == EVERYONE or "@" not in subject:
             raise Denied(422, "invalid_subject", "Choose a person's account.")
-        scope = self._details_target(actor, subject)
-        digits = self.check_phone(subject, phone, name_holder=scope.org_admin)
-        try:
-            digits = self.store.set_phone(subject, phone, actor=actor.subject,
-                                          surface=actor.surface,
-                                          release=self._gone_holder(subject, digits))
-        except PhoneTaken as exc:
-            raise Denied(409, "phone_taken", str(exc))
-        except ValueError as exc:
-            raise Denied(422, "invalid_phone", str(exc))
-        return dict(subject=subject, phone=digits or None)
+        for _attempt in range(3):
+            # The check and the write describe the same access: a grant made
+            # meanwhile (another agent) makes the write retry the check.
+            base = self.store.revision()
+            scope = self._details_target(actor, subject)
+            digits = self.check_phone(subject, phone, name_holder=scope.org_admin)
+            try:
+                digits = self.store.set_phone(subject, phone, actor=actor.subject,
+                                              surface=actor.surface,
+                                              release=self._gone_holder(subject, digits),
+                                              expected_revision=base)
+            except RevisionConflict:
+                continue
+            except PhoneTaken as exc:
+                raise Denied(409, "phone_taken", str(exc))
+            except ValueError as exc:
+                raise Denied(422, "invalid_phone", str(exc))
+            return dict(subject=subject, phone=digits or None)
+        raise Denied(409, "conflict", "Access kept changing while saving. Try again.")
 
     def set_name(self, actor: Actor, subject: str, name: str) -> dict:
         """Change a person's name (organization administrators; an agent

@@ -286,8 +286,10 @@ A phone number is how WhatsApp and Telegram messages are matched to a person.
 A number an agent manager records (on the person, or on **Add user**) is the
 person's number at once, in every agent they use, exactly as if an organization
 administrator had recorded it. It stays theirs if they're later given another
-agent, so whoever gives someone a new agent can check their number on People.
-Activity records who set each number.
+agent. Activity records who set each number. An agent open to **Everyone signed
+in** counts as one the person uses, so its managers' agreement is needed too:
+only an organization administrator changes the details of someone who can use
+an open agent the manager doesn't manage.
 
 Managers see a phone number only for people whose details they manage. A
 person sees their own number, read only, on **Account > Profile**. Nobody
