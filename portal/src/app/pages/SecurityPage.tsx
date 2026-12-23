@@ -24,9 +24,10 @@ type Security = {
   mfa_policy: string;
   mfa_required: boolean;
   has_password: boolean;
+  password_usable?: boolean;
   sessions: Device[];
   api_keys: Key[];
-  linked: { provider: string; email: string; matches?: boolean }[];
+  linked: { provider: string; email: string; matches?: boolean; usable?: boolean }[];
   providers: { id: string; name: string }[];
 };
 
@@ -438,11 +439,14 @@ function Keys({ keys, reload, run }: { keys: Key[]; reload: () => void; run: Run
 function Methods({ data, run, reload }: { data: Security; run: Run; reload: () => void }) {
   const linked = new Set(data.linked.map((l) => l.provider));
   const back = encodeURIComponent("/settings#/me/security");
-  const [unlinking, setUnlinking] = useState<{ provider: string; name: string; email: string } | null>(null);
+  const [unlinking, setUnlinking] = useState<{ provider: string; name: string; email: string; mine: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const nameOf = (id: string) => data.providers.find((p) => p.id === id)?.name ?? id;
-  // Unlinking can't remove the last way in: a password, or another provider.
-  const canUnlink = (provider: string) => data.has_password || data.linked.some((l) => l.provider !== provider);
+  // Unlinking can't remove the last way in that works now: a password that signs in
+  // here, or another provider that is still set up.
+  const passwordWorks = data.password_usable ?? data.has_password;
+  const canUnlink = (provider: string) =>
+    passwordWorks || data.linked.some((l) => l.provider !== provider && l.usable !== false);
   // Adding a sign-in confirms it's you first, then goes to the provider.
   const link = (id: string) =>
     void run(() => post("/api/me/identity-links/check"))
@@ -470,7 +474,7 @@ function Methods({ data, run, reload }: { data: Security; run: Run; reload: () =
         open={!!unlinking}
         onOpenChange={(o) => !o && setUnlinking(null)}
         title={S.unlinkTitle(unlinking?.name ?? "")}
-        body={S.unlinkBody(unlinking?.name ?? "", unlinking?.email ?? "")}
+        body={S.unlinkBody(unlinking?.name ?? "", unlinking?.email ?? "", unlinking?.mine ?? true)}
         confirmLabel={S.unlink}
         onConfirm={() => void unlink()}
       />
@@ -489,14 +493,15 @@ function Methods({ data, run, reload }: { data: Security; run: Run; reload: () =
             </span>
             {canUnlink(l.provider) ? (
               <Button size="sm" className="flex-none" loading={busy}
-                onClick={() => setUnlinking({ provider: l.provider, name: nameOf(l.provider), email: l.email })}>
+                onClick={() => setUnlinking({ provider: l.provider, name: nameOf(l.provider), email: l.email,
+                                              mine: l.matches !== false })}>
                 {S.unlink}
               </Button>
             ) : null}
           </li>
         ))}
       </ul>
-      {data.linked.length > 0 && !data.has_password && data.linked.length === 1 && (
+      {data.linked.length > 0 && data.linked.every((l) => !canUnlink(l.provider)) && (
         <p className="m-0 text-[12.5px] text-mute">{S.unlinkLast}</p>
       )}
       <div className="flex flex-wrap gap-2">

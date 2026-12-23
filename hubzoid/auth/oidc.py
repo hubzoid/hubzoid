@@ -589,7 +589,10 @@ def account_for(hub_dir: Path, p: Provider, claims: Mapping,
                 if user is None:
                     raise SignInRefused("unavailable")
         st.touch_identity(issuer, subject, email or user["email"])
-        if p.id == "google" and (user["password_enabled"] or user["has_password"]):
+        if (p.id == "google" and (user["password_enabled"] or user["has_password"])
+                and verified and email == users.normalize_email(user["email"])):
+            # Only the account's own Google: a link made under another email
+            # (before links had to match) must not shut its owner out.
             from . import settings as auth_settings
 
             if user["status"] == "active" and auth_settings.google_sign_in(Path(hub_dir), env):

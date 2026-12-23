@@ -94,6 +94,14 @@ def normalize_email(email: str | None) -> str:
     return (email or "").strip().lower()
 
 
+def link_is_foreign(linked_email: str | None, account_email: str | None) -> bool:
+    """Whether a linked sign-in carries another email than its account's: it
+    may be someone else's (linked before links had to match), or the account
+    was renamed since. Without a stored email nothing says so."""
+    linked = normalize_email(linked_email)
+    return bool(linked) and linked != normalize_email(account_email)
+
+
 def _public(row) -> dict | None:
     if row is None:
         return None
@@ -573,11 +581,13 @@ class UserStore:
         return self.get(user_id)
 
     def google_administrators(self) -> list[str]:
-        """The emails of active administrators who have signed in with Google."""
+        """The emails of active administrators who have signed in with their
+        own Google (a link under another email is someone else's way in)."""
         with self.engine.connect() as conn:
             return list(conn.execute(sa.select(users.c.email).where(
                 users.c.role == "admin", users.c.status == "active",
                 identities.c.user_id == users.c.id, identities.c.provider == "google",
+                sa.func.lower(identities.c.email) == sa.func.lower(users.c.email),
                 identities.c.last_login_at.is_not(None)).distinct()).scalars())
 
     def touch_identity(self, issuer: str, subject: str, email: str | None) -> None:
@@ -618,27 +628,39 @@ class UserStore:
                 identities.c.issuer == issuer, identities.c.subject == subject))
 
     def unlink_provider(self, user_id: str, provider: str, *,
-                        keep_token_hash: str | None = None, allow_last: bool = False) -> int:
+                        keep_token_hash: str | None = None, allow_last: bool = False,
+                        password_usable: bool = True, usable=None) -> dict:
         """Take a provider's sign-in off an account, in one transaction, and
         end the sessions that signed in with it (except ``keep_token_hash``,
         the session making the change, which has just confirmed it's the
-        account's owner). Returns how many sessions ended. Raises KeyError
+        account's owner). Returns ``{"sessions_ended", "credentials_ended"}``. Raises KeyError
         when the account has no sign-in from this provider, and
         InvalidAccount when it is the account's only way in (no password
         sign-in and no other provider), unless ``allow_last`` (an administrator
-        who was told)."""
+        who was told). Only ways that work now count: ``password_usable`` is
+        False while password sign-in is off here, and ``usable(provider)`` says
+        whether another linked provider can still sign in.
+
+        A sign-in linked under another email (``link_is_foreign``) may have
+        belonged to someone else, who was this account whenever they used it,
+        so every API key and MCP grant made meanwhile stops too
+        (``auth_epoch``, as Sign out everywhere: work queued under the old
+        counter stops as well): nothing tells theirs from the owner's. A
+        renamed account's own link looks the same and is treated the same."""
         with self.engine.begin() as conn:
             lock_account(conn, user_id)
-            row = conn.execute(sa.select(users.c.password_hash, users.c.password_enabled)
+            row = conn.execute(sa.select(users.c.password_hash, users.c.password_enabled, users.c.email)
                                .where(users.c.id == str(user_id))).first()
             if row is None:
                 raise KeyError(user_id)
-            mine = conn.execute(sa.select(identities.c.provider).where(
-                identities.c.user_id == str(user_id))).scalars().all()
+            links_ = conn.execute(sa.select(identities.c.provider, identities.c.email).where(
+                identities.c.user_id == str(user_id))).all()
+            mine = [p for p, _e in links_]
             if provider not in mine:
                 raise KeyError(provider)
-            others = [p for p in mine if p != provider]
-            if not others and not (row[0] and row[1]) and not allow_last:
+            others = [p for p in mine if p != provider and (usable is None or usable(p))]
+            foreign = any(p == provider and link_is_foreign(e, row[2]) for p, e in links_)
+            if not others and not (row[0] and row[1] and password_usable) and not allow_last:
                 raise InvalidAccount("This is your only way to sign in. Set a password "
                                      "first, or ask an administrator.")
             conn.execute(identities.delete().where(identities.c.user_id == str(user_id),
@@ -648,7 +670,11 @@ class UserStore:
                                         sessions.c.revoked_at.is_(None))
             if keep_token_hash:
                 q = q.where(sessions.c.token_hash != keep_token_hash)
-            return conn.execute(q.values(revoked_at=time.time())).rowcount
+            ended = conn.execute(q.values(revoked_at=time.time())).rowcount
+            if foreign:
+                conn.execute(users.update().where(users.c.id == str(user_id))
+                             .values(auth_epoch=users.c.auth_epoch + 1))
+            return {"sessions_ended": ended, "credentials_ended": foreign}
 
     def mismatched_links(self) -> list[dict]:
         """Sign-ins linked to a live account under another email (made before
@@ -660,7 +686,7 @@ class UserStore:
                                 .where(identities.c.user_id == users.c.id,
                                        users.c.status != DELETED)).fetchall()
         out = [{"user_id": r[0], "email": r[1], "provider": r[2], "linked_email": r[3]}
-               for r in rows if r[3] and normalize_email(r[3]) != normalize_email(r[1])]
+               for r in rows if link_is_foreign(r[3], r[1])]
         return sorted(out, key=lambda m: (m["email"], m["provider"]))
 
     def identities_for(self, user_id: str) -> list[dict]:
