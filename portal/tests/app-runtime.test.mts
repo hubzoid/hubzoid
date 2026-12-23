@@ -2,7 +2,7 @@
 //   node --experimental-strip-types --no-warnings tests/app-runtime.test.mts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ADAPTER_FIELDS, UNBOUND_FIELDS, deleteGate, forgetSentDrafts, laneFor, sendQueue, settleWithin } from "../src/app/chat/runtime-rules.ts";
+import { ADAPTER_FIELDS, UNBOUND_FIELDS, deleteGate, forgetSentDrafts, laneFor, noAnswer, sendQueue, sendWithKey, settleWithin } from "../src/app/chat/runtime-rules.ts";
 import { LIVE_TIMING, LiveStream, type Clock, type StreamLike } from "../src/app/chat/live.ts";
 import { documentOf } from "../src/app/chat/doc-links.ts";
 import { DocumentAnnouncer } from "../src/app/chat/doc-announcer.ts";
@@ -329,6 +329,39 @@ function harness(opts: { running?: boolean; changed?: boolean; reload?: () => Pr
   late.answer(late.ask(), "event", chart);
   assert.deepEqual(late.answer(stale, "prime", [{ artifact_id: "a1", current_version_id: "v9" }]), { show: false, open: null });
   assert.equal(late.answer(late.ask(), "settle", chart).open, null);
+}
+
+// a_send_with_no_answer_goes_again_with_the_same_key
+{
+  const keys: string[] = [];
+  const waits: number[] = [];
+  const sleep = async (ms: number) => { waits.push(ms); };
+  const lost = Object.assign(new Error("network"), { status: 0, code: "network" });
+  const edge503 = Object.assign(new Error("server_error"), { status: 503, code: "server_error" });
+  let calls = 0;
+  const out = await sendWithKey(async (key) => {
+    keys.push(key);
+    calls += 1;
+    if (calls === 1) throw lost;
+    if (calls === 2) throw edge503;
+    return "queued";
+  }, "k_1", [1_000, 3_000, 6_000], sleep);
+  assert.equal(out, "queued");
+  assert.deepEqual(keys, ["k_1", "k_1", "k_1"]);          // never a second key, so never a second message
+  assert.deepEqual(waits, [1_000, 3_000]);
+  // The agent's own answer, even an error, is never sent again.
+  const own = Object.assign(new Error("busy"), { status: 503, code: "model_unavailable" });
+  let tries = 0;
+  await assert.rejects(sendWithKey(async () => { tries += 1; throw own; }, "k_2", [1, 1, 1], sleep), /busy/);
+  assert.equal(tries, 1);
+  const conflict = Object.assign(new Error("conflict"), { status: 409, code: "conflict" });
+  assert.equal(noAnswer(conflict), false);
+  assert.equal(noAnswer(Object.assign(new Error("x"), { status: 409, code: "request_in_progress" })), true);
+  assert.equal(noAnswer(new DOMException("aborted", "AbortError")), false);
+  // Three tries more at most, then the error shows.
+  tries = 0;
+  await assert.rejects(sendWithKey(async () => { tries += 1; throw lost; }, "k_3", [1, 1, 1], sleep));
+  assert.equal(tries, 4);
 }
 
 console.log("app-runtime: ok");

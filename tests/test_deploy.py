@@ -154,7 +154,11 @@ def test_the_public_health_check_says_nothing_about_the_hub(monkeypatch):
             r = client.get(path)
             assert r.status_code == 200 and r.json() == {"status": "ok"}, path
         up["ok"] = False
+        # The root check is the edge's own: it answers while no bridge does.
+        # A hub's own check says that hub is down.
         r = client.get("/healthz")
+        assert r.status_code == 200 and r.json() == {"status": "ok"}
+        r = client.get("/b/sales/healthz")
         assert r.status_code == 503 and r.json() == {"status": "unavailable"}
 
 
@@ -262,7 +266,7 @@ def test_a_hubs_check_follows_the_route_its_requests_take(monkeypatch):
         assert client.get("/b/sales/readyz").status_code == 503
 
 
-def test_the_root_health_check_still_follows_an_explicit_route(monkeypatch):
+def test_the_root_checks_are_the_edges_own_even_with_an_explicit_route(monkeypatch):
     from starlette.testclient import TestClient
 
     from hubzoid import edge
@@ -276,5 +280,5 @@ def test_the_root_health_check_still_follows_an_explicit_route(monkeypatch):
         **kwargs, transport=httpx.MockTransport(bridge)))
     routes = [edge.EdgeRoute("/healthz", "http://dedicated")]
     with TestClient(edge.build_edge_app(default_base="http://desk", routes=routes)) as client:
-        assert client.get("/healthz").status_code == 503
+        assert client.get("/healthz").status_code == 200
         assert client.get("/readyz").status_code == 200
