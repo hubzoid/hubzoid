@@ -141,3 +141,11 @@ def test_upgrade_refuses_when_it_finds_no_database(hub, args):
     result = CliRunner().invoke(cli.app, ["upgrade", str(hub), *args])
     assert result.exit_code == 2 and "Found no operational database" in " ".join(result.output.split())
     assert not (hub / ".hubzoid" / "hub.db").exists()
+
+
+@pytest.mark.parametrize("args", [["--dry-run"], []])
+def test_upgrade_refuses_a_database_named_in_the_env_that_isnt_there(hub, tmp_path, args):
+    (hub / ".env").write_text(f"DATABASE_URL=sqlite:///{tmp_path / 'mistyped.db'}\n")
+    result = CliRunner().invoke(cli.app, ["upgrade", str(hub), *args])
+    assert result.exit_code == 2 and "Found no operational database" in " ".join(result.output.split())
+    assert not (tmp_path / "mistyped.db").exists()

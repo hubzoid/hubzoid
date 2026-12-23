@@ -860,7 +860,7 @@ files with the rollback materials. The default backup excludes secrets and `.env
    also `pg_dump` ([BACKUP.md](BACKUP.md)).
    With a gateway, 0.9.x hubs do not point at the gateway until its first start
    on this version, so this backup holds only the named hub's state and no
-   accounts or chats. Run it for each hub with `--without-database`, and with the gateway stopped also
+   accounts or chats. Run it for each hub (from 2.2.7 on, with `--without-database`), and with the gateway stopped also
    archive its `--data-dir` yourself, for example
    `tar czf pre-upgrade-gateway.tgz -C /srv gateway-data`.
 5. **Check**:

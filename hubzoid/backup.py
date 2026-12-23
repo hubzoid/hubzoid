@@ -116,6 +116,7 @@ class Plan:
     sqlite_paths: set[Path] = field(default_factory=set)
     operational_paths: set[Path] = field(default_factory=set)
     exclude_dirs: set[Path] = field(default_factory=set)  # the scheduled backups folder
+    envs: dict[Path, dict] = field(default_factory=dict)  # each hub's settings (hub_env)
 
 
 def _redact(url: str) -> str:
@@ -126,8 +127,13 @@ def _redact(url: str) -> str:
 def _sqlite_path(url: str) -> Path | None:
     if not url.startswith("sqlite"):
         return None
-    raw = url.split(":///", 1)[1] if ":///" in url else ""
-    return Path(raw).resolve() if raw else None
+    from sqlalchemy.engine import make_url
+
+    try:
+        raw = make_url(url).database or ""      # without ?timeout=... and the like
+    except Exception:  # noqa: BLE001 - not a URL SQLAlchemy reads: no file to name
+        return None
+    return Path(raw).resolve() if raw and raw != ":memory:" else None
 
 
 def _under(path: Path, roots: list[Root]) -> bool:
@@ -141,22 +147,38 @@ _WHERE_KEYS = ("DATABASE_URL", "HUBZOID_OPERATIONAL_DB", "HUBZOID_DBOS_DB", "HUB
 
 
 def hub_env(hub_dir: Path) -> dict[str, str]:
-    """The environment a hub runs with, as far as where its data lives: this
-    process's, with what the hub's own files and secrets set over it. A backup
-    run from a shell that never loaded the hub's .env must still find its
-    PostgreSQL database. Raises BackupError when a named secret can't be read."""
+    """The environment a hub runs with, as far as where its data lives. In the
+    hub's own running process, that environment as it was loaded. Elsewhere
+    (a shell that never loaded the hub's .env, or another hub of a gateway),
+    the environment from before any hub's settings, with this hub's files and
+    secrets over it, as `apply_layers` would; a key set empty there is unset.
+    Raises BackupError when a named secret can't be read."""
     from . import config_secrets
 
+    hub_dir = Path(hub_dir)
+    if str(hub_dir.resolve()) in config_secrets._loads:
+        return dict(os.environ)          # this process runs that hub: what it runs with
     env = dict(os.environ)
-    for key in _WHERE_KEYS:
-        try:
-            value, _layer = config_secrets.resolve_key(Path(hub_dir), key)
-        except config_secrets.SecretFetchError as exc:
-            raise BackupError(f"Could not read {Path(hub_dir).name}'s settings to find its "
-                              f"database: {exc}") from None
-        if value:
-            env[key] = value
-    return env
+    base = config_secrets._base_env or {}
+    for load in config_secrets._loads.values():
+        # What another hub's settings put here (a gateway's first bridge takes
+        # its backups) is not this hub's: back to the environment before them.
+        for values in load.values.values():
+            for key in _WHERE_KEYS:
+                if key in values and env.get(key) == values[key]:
+                    if base.get(key) is None:
+                        env.pop(key, None)
+                    else:
+                        env[key] = base[key]
+    try:
+        layers = config_secrets._layers(hub_dir, env, fetch_secrets=True, strict=True, restricted=False)
+    except config_secrets.SecretFetchError as exc:
+        raise BackupError(f"Could not read {hub_dir.name}'s settings to find its database: {exc}") from None
+    for _layer, _source, values in layers:
+        for key in _WHERE_KEYS:
+            if key in values:
+                env[key] = (values[key] or "").strip()
+    return {k: v for k, v in env.items() if not (k in _WHERE_KEYS and not v)}
 
 
 def plan(hub_dir: Path, *, include_secrets: bool = False) -> Plan:
@@ -185,7 +207,7 @@ def plan(hub_dir: Path, *, include_secrets: bool = False) -> Plan:
     if manifest:
         # The gateway's data folder holds its manifest (and, in Open WebUI mode,
         # Open WebUI's database). The web app mode records no Open WebUI path.
-        located = deployment.manifest_path(hub_dir)
+        located = deployment.manifest_path(hub_dir, hub_env(hub_dir))
         if located is not None:
             gw_data = located.resolve().parent
         elif manifest.get("owui_db"):
@@ -207,7 +229,7 @@ def plan(hub_dir: Path, *, include_secrets: bool = False) -> Plan:
             raise BackupError(f"{backup_schedule.DIR_SETTING}={archives} holds {r.path}, which a backup "
                               "saves. Give the archives a folder of their own, or unset it to use "
                               f"{datadir.STATE}/{BACKUPS_DIR} in the data folder.")
-    out = Plan(hubs=hubs, roots=roots, stores=[], dbos=[], exclude_dirs={archives})
+    out = Plan(hubs=hubs, roots=roots, stores=[], dbos=[], exclude_dirs={archives}, envs=envs)
     urls: list[tuple[str, str, str]] = []
     for key, path in hubs:
         env = envs[path]
@@ -544,7 +566,7 @@ def _one_at_a_time(p: Plan):
     from . import _file_lock
     from .control import deploy
 
-    path = deploy.state_root(p.hubs[0][1]) / datadir.STATE / "backup.lock"
+    path = deploy.state_root(p.hubs[0][1], p.envs.get(p.hubs[0][1])) / datadir.STATE / "backup.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+b") as fh:
         try:

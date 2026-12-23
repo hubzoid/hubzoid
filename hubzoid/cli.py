@@ -2539,14 +2539,15 @@ def upgrade_cmd(
     engine = None
     missing = backup_lib._sqlite_path(url)
     if missing is not None and not missing.exists():
-        if missing == (datadir.state(hub_dirs[0], where) / "hub.db").resolve():
-            # Nothing names a database, and the hub's own file isn't there:
-            # upgrading would make a new, empty one and leave the real one
-            # (often PostgreSQL) as it was.
-            console.print(f"[red]Found no operational database at {escape(str(missing))}.[/red] If the "
-                          "deployment uses PostgreSQL, set DATABASE_URL (or HUBZOID_OPERATIONAL_DB) in the "
-                          "hub's .env or this shell; for a gateway, pass --data-dir. A hub that has never "
-                          "started has nothing to upgrade.")
+        from . import deployment as deployment_lib
+
+        if deployment_lib.read(hub_dirs[0], where).get("operational_url") != url:
+            # Not a gateway's store that hasn't been made yet: upgrading would
+            # make a new, empty database and leave the real one (often
+            # PostgreSQL, or a mistyped path) as it was.
+            console.print(f"[red]Found no operational database at {escape(str(missing))}.[/red] Check "
+                          "DATABASE_URL (or HUBZOID_OPERATIONAL_DB) in the hub's .env or this shell; for a "
+                          "gateway, pass --data-dir. A hub that has never started has nothing to upgrade.")
             raise typer.Exit(2)
         if dry_run:
             console.print(f"  No database at {escape(str(missing))} yet: it would be made at the current schema.")
