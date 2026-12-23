@@ -288,3 +288,42 @@ def test_invalid_phone_does_not_clear_an_existing_assignment(store, invalid):
     with pytest.raises(ValueError):
         store.set_phone('one@example.org', invalid, actor='admin@example.org')
     assert store.subject_for_phone('15550001111') == 'one@example.org'
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
+def test_a_deleted_accounts_number_goes_to_the_next_person(postgres_url, tmp_path, backend):
+    """Deleting an account frees its number; one deleted earlier, still
+    holding it, gives it up to whoever is given it. Blocked people and sign-ups
+    awaiting approval keep theirs."""
+    from sqlalchemy import create_engine, text
+    from hubzoid.access.store import DELETED_MARKER, GrantStore, PhoneTaken
+    engine = create_engine(postgres_url if backend == "postgres" else f"sqlite:///{tmp_path / 'phones.db'}")
+    gs = GrantStore(engine)
+    for n, email in enumerate(("gone@x.org", "old@x.org", "away@x.org", "blocked@x.org", "waiting@x.org")):
+        gs.upsert_identity(email=email, owui_id=f"u{n}", pending=email == "waiting@x.org")
+        gs.set_phone(email, f"+1555000111{n}", actor="admin@x.org")
+    gs.mark_account_removed("gone@x.org", actor="admin@x.org")
+    assert gs.identity("gone@x.org")["phone"] is None and gs.subject_for_phone("15550001110") is None
+    # Deleted by an older release (the number kept), and one gone from the
+    # account directory: either gives the number up.
+    gs.mark_account_removed("old@x.org", actor="admin@x.org")
+    gs.set_metadata(DELETED_MARKER + "old@x.org", "u1")
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE hz_identities SET phone='15550001111' WHERE subject='old@x.org'"))
+        gs._flag(conn, "account_unavailable:away@x.org", True)  # noqa: SLF001 — as a sync finds it gone
+    assert gs.account_removed("old@x.org") and gs.account_removed("away@x.org")
+    gs.set_phone("new@x.org", "15550001111", actor="admin@x.org")
+    gs.set_phone("new2@x.org", "15550001112", actor="admin@x.org")
+    assert gs.subject_for_phone("15550001111") == "new@x.org"
+    assert gs.subject_for_phone("15550001112") == "new2@x.org"
+    assert gs.identity("old@x.org")["phone"] is None and gs.identity("away@x.org")["phone"] is None
+    gs.suspend("blocked@x.org", actor="admin@x.org")
+    for email, digits in (("blocked@x.org", "15550001113"), ("waiting@x.org", "15550001114")):
+        assert not gs.account_removed(email)
+        with pytest.raises(PhoneTaken):
+            gs.set_phone("new3@x.org", digits, actor="admin@x.org")
+        assert gs.subject_for_phone(digits) == email
+    cleared = [r for r in gs.read_access_audit(50) if r["action"] == "phone_clear"]
+    assert {r["subject"] for r in cleared} == {"gone@x.org", "old@x.org", "away@x.org"}
+    assert {r["actor"] for r in cleared} == {"admin@x.org"}
+    engine.dispose()

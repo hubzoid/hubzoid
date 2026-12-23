@@ -615,3 +615,87 @@ def test_google_only_fails_closed_and_belongs_to_the_account_not_the_email(hub, 
     gs.set_metadata(GOOGLE_ONLY_PREFIX + again["id"], True)
     users.store(hub).set_password_enabled(again["id"], True)
     assert oidc.google_only(hub, users.get(hub, again["id"])) is False  # password on: not Google only
+
+
+# ---- unlinking a sign-in ----------------------------------------------------------
+
+def _link(c, provider="oidc"):
+    """The Settings > Security "Link" round trip, for the signed-in browser ``c``."""
+    start = c.get(f"/oauth/{provider}/login", params={"link": "1", "redirect": "/settings"},
+                  follow_redirects=False)
+    assert start.headers["location"].startswith("http://127.0.0.1"), start.headers["location"]
+    at_provider = httpx.get(start.headers["location"], follow_redirects=False)
+    back = urlsplit(at_provider.headers["location"])
+    return c.get(back.path + "?" + back.query, follow_redirects=False).headers["location"]
+
+
+SAME_SITE = {"origin": "http://testserver"}
+
+
+def test_a_wrongly_linked_sign_in_can_be_unlinked_and_its_sessions_end(hub, idp):
+    """Maya links someone else's Google by mistake: until she unlinks it, that
+    person signs in as Maya. Unlinking takes it off, ends the sessions it
+    started (not hers), and is in Activity."""
+    from hubzoid.access import store_for
+
+    idp.claims = {"sub": "meera-sub", "email": "meera@example.com", "email_verified": True}
+    maya, c = _password_session(hub)
+    # A link made before links had to match the account's email.
+    users.store(hub).link_identity(provider="oidc", issuer=idp.issuer, subject="meera-sub",
+                                   user_id=maya["id"], email="meera@example.com")
+    me = c.get("/api/me/security").json()
+    assert me["linked"] == [{"provider": "oidc", "email": "meera@example.com", "matches": False}]
+
+    other = client(hub)  # Meera signs in with her own sign-in, and is Maya
+    assert sign_in(other).headers["location"] == "/c/abc"
+    assert signed_in(other) == maya["email"]
+
+    r = c.delete("/api/me/identity-links/oidc", headers=SAME_SITE)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"unlinked": "oidc", "sessions_ended": 1}
+    assert signed_in(other) is None   # her session ended
+    assert signed_in(c) == maya["email"]  # Maya's own did not
+    assert c.get("/api/me/security").json()["linked"] == []
+    assert error_of(sign_in(client(hub))) == "no_account"  # and she no longer gets in
+    assert store_for(hub).read_access_audit(20, action="sign_in_unlinked")
+
+    assert _link(c) == "/settings?link=email_mismatch"  # it can't be linked again
+    idp.claims = {"sub": "ana-sub", "email": "Ana@Example.com", "email_verified": True}
+    assert _link(c) == "/settings?link=linked"  # the right one can (case ignored)
+    assert c.get("/api/me/security").json()["linked"][0]["matches"] is True
+    assert c.delete("/api/me/identity-links/oidc", headers=SAME_SITE).status_code == 200
+    r = c.delete("/api/me/identity-links/oidc", headers=SAME_SITE)
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "not_linked"
+
+
+def test_unlinking_needs_a_recent_proof_and_never_removes_the_only_way_in(hub, idp, monkeypatch):
+    maya, c = _password_session(hub)
+    assert _link(c) == "/settings?link=linked"
+    monkeypatch.setattr(sessions, "RECENT_SECONDS", -1)
+    r = c.delete("/api/me/identity-links/oidc", headers=SAME_SITE)
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "reauth_required"
+    monkeypatch.setattr(sessions, "RECENT_SECONDS", 600)
+    assert c.delete("/api/me/identity-links/oidc").status_code == 403  # not from another site
+
+    st = users.store(hub)
+    st.set_password_enabled(maya["id"], False, end_sessions=False)  # the provider is now the only way in
+    r = c.delete("/api/me/identity-links/oidc", headers=SAME_SITE)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "last_sign_in"
+    assert [i["provider"] for i in st.identities_for(maya["id"])] == ["oidc"]
+
+
+def test_only_a_sign_in_with_the_accounts_own_verified_email_links(hub, idp):
+    """Picking someone else's account at the provider while linking is refused
+    on the server, as is an email the provider doesn't vouch for."""
+    ana, c = _password_session(hub)
+    st = users.store(hub)
+    idp.claims = {"sub": "meera-sub", "email": "meera@example.com", "email_verified": True}
+    assert _link(c) == "/settings?link=email_mismatch"
+    idp.claims = {"sub": "ana-sub", "email": "ana@example.com", "email_verified": False}
+    assert _link(c) == "/settings?link=email_not_verified"
+    idp.claims = {"sub": "ana-sub"}  # no email at all
+    assert _link(c) == "/settings?link=email_mismatch"
+    assert st.identities_for(ana["id"]) == []
+    idp.claims = {"sub": "ana-sub", "email": " ANA@example.com", "email_verified": "true"}
+    assert _link(c) == "/settings?link=linked"
+    assert [i["subject"] for i in st.identities_for(ana["id"])] == ["ana-sub"]

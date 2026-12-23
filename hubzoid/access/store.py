@@ -52,6 +52,9 @@ USE_HUB = "use_hub"
 MANAGE_ACCESS = "manage_access"
 # hz_meta key holding the account scheduled workflows run as by default.
 WORKFLOW_DEFAULT_KEY = "workflow_default_user"
+# Set (to the account's chat id) when the Console deletes an account;
+# ``access.service.DELETED_PREFIX`` is the same key.
+DELETED_MARKER = "account_deleted:"
 
 
 # Direct-grants model: a request (sub, dom, act) is allowed if any policy row
@@ -970,6 +973,18 @@ class GrantStore:
             text("SELECT subject FROM hz_manager_phones WHERE phone=:p"), {"p": digits})}
         return holders
 
+    def _take_phone(self, conn, digits: str, subject: str, actor: str,
+                    surface: str | None, request_id: str | None) -> None:
+        """Make `digits` free for `subject`, or raise PhoneTaken. A deleted
+        account doesn't keep its number: it goes to whoever is given it now
+        (numbers recorded before deletions freed them)."""
+        others = self._phone_holders(conn, digits) - {subject}
+        for holder in others:
+            if self._account_removed(conn, holder):
+                self._clear_phone(conn, holder, actor, surface, request_id)
+        if self._phone_holders(conn, digits) - {subject}:
+            raise PhoneTaken("This number already belongs to someone else.")
+
     def set_phone(self, subject: str, phone: str | None, *, actor: str,
                   set_by: str | None = None,
                   surface: str | None = None, request_id: str | None = None) -> str:
@@ -992,8 +1007,8 @@ class GrantStore:
         try:
             with self._engine.begin() as conn:
                 self._ensure_identity(conn, subject)
-                if digits and self._phone_holders(conn, digits) - {subject}:
-                    raise PhoneTaken("This number already belongs to someone else.")
+                if digits:
+                    self._take_phone(conn, digits, subject, actor, surface, request_id)
                 conn.execute(text("DELETE FROM hz_manager_phones WHERE subject=:s"), {"s": subject})
                 if digits and set_by:
                     conn.execute(text("UPDATE hz_identities SET phone=NULL WHERE subject=:s"),
@@ -1089,6 +1104,43 @@ class GrantStore:
         """The person whose confirmed phone number this is, or None."""
         match = self.phone_match(phone)
         return match[0] if match and match[1] is None else None
+
+    def account_removed(self, subject: str) -> bool:
+        """Whether the subject's account is gone (see `_account_removed`)."""
+        with self._engine.connect() as conn:
+            return self._account_removed(conn, normalize(subject))
+
+    def _account_removed(self, conn, subject: str) -> bool:
+        """Whether the subject's account is gone: deleted from the Console, or
+        no longer in the chat app at all. An account awaiting approval or
+        blocked by an administrator is not gone."""
+        import json
+
+        if self._meta_get(conn, "account_unavailable:" + subject) != "1":
+            return False
+        row = conn.execute(text("SELECT owui_id, pending FROM hz_identities WHERE subject=:s"),
+                           {"s": subject}).fetchone()
+        if not row or not row[0]:
+            return False
+        marker = self._meta_get(conn, DELETED_MARKER + subject)
+        try:
+            if marker and json.loads(marker) == row[0]:
+                return True
+        except ValueError:
+            pass
+        return not int(row[1] or 0)
+
+    def _clear_phone(self, conn, subject, actor, surface=None, request_id=None) -> None:
+        """Forget the subject's phone number, if they have one, whether an
+        administrator or an agent manager recorded it."""
+        cleared = conn.execute(
+            text("UPDATE hz_identities SET phone=NULL WHERE subject=:s AND phone IS NOT NULL"),
+            {"s": subject},
+        ).rowcount
+        cleared += conn.execute(text("DELETE FROM hz_manager_phones WHERE subject=:s"),
+                                {"s": subject}).rowcount
+        if cleared:
+            self._audit(conn, actor, "phone_clear", subject, ORG, None, surface, request_id)
 
     @per_request(copy=True)
     def identity(self, subject: str) -> dict | None:
@@ -1189,8 +1241,7 @@ class GrantStore:
             self._meta_set(conn, "account_unavailable:" + subject, "0")
             self._audit(conn, actor, "account_create", subject, ORG, None, surface, request_id)
             if digits:
-                if self._phone_holders(conn, digits) - {subject}:
-                    raise PhoneTaken("This number already belongs to someone else.")
+                self._take_phone(conn, digits, subject, actor, surface, request_id)
                 conn.execute(text("DELETE FROM hz_manager_phones WHERE subject=:s"), {"s": subject})
                 if phone_set_by:
                     conn.execute(text("UPDATE hz_identities SET phone=NULL WHERE subject=:s"),
@@ -1219,11 +1270,13 @@ class GrantStore:
                              surface: str | None = None,
                              request_id: str | None = None) -> None:
         """Record that the subject's chat account was deleted: it is unavailable
-        until an account is bound to it again. Grants are removed separately
-        (`revoke_all`) before the account itself is deleted."""
+        until an account is bound to it again. Their phone number is freed, so
+        it can be given to someone else (or their next account). Grants are
+        removed separately (`revoke_all`) before the account itself is deleted."""
         subject = normalize(subject)
         with self._engine.begin() as conn:
             self._meta_set(conn, "account_unavailable:" + subject, "1")
+            self._clear_phone(conn, subject, actor, surface, request_id)
             self._audit(conn, actor, "account_delete", subject, ORG, None, surface, request_id)
             self._bump_revision(conn)
         self._refresh_if_stale()

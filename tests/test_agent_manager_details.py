@@ -168,3 +168,38 @@ def test_people_shows_a_phone_only_to_whoever_manages_it(api):
     assert "phone" not in _row(dele, "ben@x.org")
     root = _row(api.as_(ROOT), "ben@x.org")
     assert root["phone"] == "919800000003" and root["can_edit_details"] is True
+
+
+def test_deleting_an_account_frees_a_managers_number_too(api):
+    """A number an agent manager recorded goes when the account is deleted,
+    like a confirmed one, and can then be given to someone else."""
+    _manager_account(api)
+    _person(api, ANA, [("finance", "use_hub")])
+    assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 200
+    root = api.as_(ROOT)
+    r = root.request("DELETE", f"/portal/api/accounts/{ANA}", json={"confirm_email": ANA})
+    assert r.status_code == 200, r.text
+    assert api.gs.manager_phone(ANA) is None and api.gs.phone_match(NUMBER) is None
+    assert _phone(root, "bo@x.org", NUMBER).status_code == 200
+    assert api.gs.subject_for_phone(NUMBER) == "bo@x.org"
+
+
+def test_a_managers_number_left_on_a_deleted_account_is_free(api):
+    """Should a deleted account still hold a manager's number, giving the
+    number to someone takes it from them, for a new account too."""
+    _manager_account(api)
+    _person(api, ANA, [("finance", "use_hub")])
+    root = api.as_(ROOT)
+    r = root.request("DELETE", f"/portal/api/accounts/{ANA}", json={"confirm_email": ANA})
+    assert r.status_code == 200, r.text
+    with api.gs.engine.begin() as conn:
+        from sqlalchemy import text
+
+        conn.execute(text("INSERT INTO hz_manager_phones (subject, phone, set_by, created) "
+                          "VALUES (:s, :p, 'x', 0)"), {"s": ANA, "p": NUMBER})
+    r = api.as_(DELEGATE).post("/portal/api/accounts", json=dict(
+        email="cara@x.org", name="Cara", password=PASSWORD, phone=NUMBER,
+        grants=[dict(hub="finance", permission="use_hub")]))
+    assert r.status_code == 200, r.text
+    assert api.gs.manager_phone(ANA) is None
+    assert api.gs.manager_phone("cara@x.org")["phone"] == NUMBER

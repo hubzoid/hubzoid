@@ -218,7 +218,7 @@ MICROSOFT_CLIENT_TENANT_ID=<your tenant id>   # default: common
 Microsoft does not send `email_verified`. Hubzoid counts a Microsoft email as
 verified only when the ID token carries `xms_edov` (the email's domain is
 verified by its owner). Without it, a Microsoft sign-in cannot attach to an
-existing account by email and cannot pass `OAUTH_ALLOWED_DOMAINS`. It can
+existing account by email, cannot be linked under Account, Security, and cannot pass `OAUTH_ALLOWED_DOMAINS`. It can
 still sign in to an account it is already linked to, for example one moved
 from Open WebUI.
 

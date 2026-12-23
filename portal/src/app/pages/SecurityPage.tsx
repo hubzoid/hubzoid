@@ -2,7 +2,7 @@
 // personal API keys, sign-in methods, and "sign out everywhere".
 import { Select } from "../components/Select";
 import { useEffect, useState, type FormEvent } from "react";
-import { Copy, KeyRound, LogOut, MonitorSmartphone, ShieldCheck } from "lucide-react";
+import { Copy, KeyRound, LogOut, MonitorSmartphone, ShieldCheck, TriangleAlert } from "lucide-react";
 import { t } from "../i18n/en";
 import { del, get, post } from "../lib/api";
 import { useApp } from "../lib/app-context";
@@ -26,7 +26,7 @@ type Security = {
   has_password: boolean;
   sessions: Device[];
   api_keys: Key[];
-  linked: { provider: string; email: string }[];
+  linked: { provider: string; email: string; matches?: boolean }[];
   providers: { id: string; name: string }[];
 };
 
@@ -72,7 +72,7 @@ export default function SecurityPage() {
         <Keys keys={data.api_keys} reload={load} run={reauth.run} />
       </Section>
       <Section title={S.linked} description={S.linkedHelp}>
-        <Methods data={data} run={reauth.run} />
+        <Methods data={data} run={reauth.run} reload={load} />
       </Section>
       <Section title={S.revokeAll} description={S.revokeAllHelp}>
         <Button
@@ -435,24 +435,70 @@ function Keys({ keys, reload, run }: { keys: Key[]; reload: () => void; run: Run
   );
 }
 
-function Methods({ data, run }: { data: Security; run: Run }) {
+function Methods({ data, run, reload }: { data: Security; run: Run; reload: () => void }) {
   const linked = new Set(data.linked.map((l) => l.provider));
   const back = encodeURIComponent("/settings#/me/security");
+  const [unlinking, setUnlinking] = useState<{ provider: string; name: string; email: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const nameOf = (id: string) => data.providers.find((p) => p.id === id)?.name ?? id;
+  // Unlinking can't remove the last way in: a password, or another provider.
+  const canUnlink = (provider: string) => data.has_password || data.linked.some((l) => l.provider !== provider);
   // Adding a sign-in confirms it's you first, then goes to the provider.
   const link = (id: string) =>
     void run(() => post("/api/me/identity-links/check"))
       .then(() => location.assign(`/oauth/${encodeURIComponent(id)}/login?link=1&redirect=${back}`))
       .catch((e) => (e as { code?: string })?.code !== "reauth_cancelled" && toast(describeError(e), "error"));
+  const unlink = async () => {
+    if (!unlinking) return;
+    const target = unlinking;
+    // Close the question first: confirming it's you may open its own dialog.
+    setUnlinking(null);
+    setBusy(true);
+    try {
+      await run(() => del(`/api/me/identity-links/${encodeURIComponent(target.provider)}`));
+      toast(S.unlinkDone(target.name));
+      reload();
+    } catch (e) {
+      if ((e as { code?: string })?.code !== "reauth_cancelled") toast(describeError(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="space-y-2 text-[13.5px]">
-      <ul className="m-0 list-none space-y-1.5 p-0">
+      <ConfirmDialog
+        open={!!unlinking}
+        onOpenChange={(o) => !o && setUnlinking(null)}
+        title={S.unlinkTitle(unlinking?.name ?? "")}
+        body={S.unlinkBody(unlinking?.name ?? "", unlinking?.email ?? "")}
+        confirmLabel={S.unlink}
+        onConfirm={() => void unlink()}
+      />
+      <ul className="m-0 list-none space-y-1.5 p-0" data-testid="sign-in-methods">
         {data.has_password && <li className="text-ink">{S.passwordMethod}</li>}
         {data.linked.map((l) => (
-          <li key={l.provider} className="text-ink">
-            {S.linkedTo(data.providers.find((p) => p.id === l.provider)?.name ?? l.provider, l.email)}
+          <li key={l.provider} className="flex items-center gap-3 text-ink">
+            <span className="min-w-0 flex-1">
+              {S.linkedTo(nameOf(l.provider), l.email)}
+              {l.matches === false && (
+                <span className="mt-0.5 flex items-center gap-1.5 text-[12.5px] text-warning" data-testid="link-mismatch">
+                  <TriangleAlert size={13} aria-hidden className="flex-none" />
+                  {S.linkMismatch}
+                </span>
+              )}
+            </span>
+            {canUnlink(l.provider) ? (
+              <Button size="sm" className="flex-none" loading={busy}
+                onClick={() => setUnlinking({ provider: l.provider, name: nameOf(l.provider), email: l.email })}>
+                {S.unlink}
+              </Button>
+            ) : null}
           </li>
         ))}
       </ul>
+      {data.linked.length > 0 && !data.has_password && data.linked.length === 1 && (
+        <p className="m-0 text-[12.5px] text-mute">{S.unlinkLast}</p>
+      )}
       <div className="flex flex-wrap gap-2">
         {data.providers.filter((p) => !linked.has(p.id)).map((p) => (
           <Button key={p.id} size="sm" onClick={() => link(p.id)}>

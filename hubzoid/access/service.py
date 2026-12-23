@@ -75,6 +75,7 @@ from .. import capabilities, deployment
 from ..read_once import per_request
 from .identity import normalize
 from .store import (
+    DELETED_MARKER,
     EVERYONE,
     MANAGE_ACCESS,
     NO_NEW_EVERYONE,
@@ -149,7 +150,7 @@ def google_only_token() -> str:
     import uuid
 
     return uuid.uuid4().hex
-DELETED_PREFIX = "account_deleted:"
+DELETED_PREFIX = DELETED_MARKER  # "account_deleted:"
 ROLES = ("user", "admin")
 
 
@@ -1456,13 +1457,14 @@ class AccessService:
 
     def check_phone(self, subject: str, phone: str | None) -> str:
         """The digits `phone` would be stored as for `subject`, or Denied when
-        it is not a number or someone else has it. Writes nothing."""
+        it is not a number or someone else has it. A deleted account's number
+        is free (`set_phone` takes it from them). Writes nothing."""
         try:
             digits = phone_digits(phone)
         except ValueError as exc:
             raise Denied(422, "invalid_phone", str(exc))
         match = self.store.phone_match(digits) if digits else None
-        if match and match[0] != normalize(subject):
+        if match and match[0] != normalize(subject) and not self.store.account_removed(match[0]):
             raise Denied(409, "phone_taken", "This number already belongs to someone else.")
         return digits
 
@@ -1740,11 +1742,11 @@ class AccessService:
         """Delete a user: every grant (`revoke_all`), then their account. The
         account becomes a tombstone that keeps their chats; its sessions, keys,
         sign-ins and personal connections end, and their share links stop.
-        Kept: the identity row (marked removed, so the email inherits nothing
-        and only an organization administrator can re-create it), Activity
-        history, usage records and artifacts they saved (their public links
-        stop working with the owner's access). The last administrator on either
-        side can't be deleted."""
+        Their phone number is freed. Kept: the identity row (marked removed,
+        so the email inherits nothing and only an organization administrator
+        can re-create it), Activity history, usage records and artifacts they
+        saved (their public links stop working with the owner's access). The
+        last administrator on either side can't be deleted."""
         identity = self._account_target(actor, subject)
         directory = self.accounts()
         account = self._live_account(directory, identity)

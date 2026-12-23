@@ -16,7 +16,7 @@ import { humanTool, toolLabel } from "../chat/parts";
 
 const R = t.review;
 const FILTERS = ["all", "correction", "rating_down", "failed", "finding"] as const;
-type Notice_ = { active: boolean; text: string | null; can_review: boolean; owner: boolean };
+type Notice_ = { active: boolean; text: string | null; can_review: boolean; owner: boolean; admin?: boolean };
 type Chat = { id: string; title: string; owner: string; messages: { id: string; role: string; text: string; at: number; failed: boolean; tools: { name: string; failed: boolean }[] }[]; note: string };
 
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError && e.hasServerMessage ? e.message : fallback);
@@ -58,6 +58,9 @@ function Conversations() {
                 {R.logTitle}
               </button>
             </div>
+          )}
+          {view !== "log" && me.can_review && (
+            <p className="m-0 text-[13px] text-secondary" data-testid="review-seen">{me.admin ? R.seenAdmin : R.seen}</p>
           )}
           {view === "log" ? <ReadLog base={base} /> : me.can_review ? <Chats key={base} base={base} first={unknown ? null : link.id} onLeave={() => link.id && leave(ref ?? null)} /> : <Notice tone="info">{R.noRight}</Notice>}
         </>
@@ -225,7 +228,10 @@ function ReadLog({ base }: { base: string }) {
           </div>
           {rows.map((r) => (
             <div key={r.id} className="hz-chat-row is-log" role="row" data-testid="review-log-row">
-              <span role="cell" className="min-w-0"><By actor={r.reviewer} /></span>
+              <span role="cell" className="min-w-0">
+                <By actor={r.reviewer} />
+                {r.admin && <span className="text-mute" data-testid="review-log-admin"> · {R.adminTag}</span>}
+              </span>
               <span role="cell" className={cx("hz-cap min-w-0", r.action === "refused" ? "text-danger" : "text-ink")}>
                 {R.action[r.action] ?? r.action} {R.chats(r.conversations.length)}
                 <span className="text-mute">

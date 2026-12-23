@@ -65,5 +65,5 @@ def log_cmd(hub: Path = HUB, limit: int = typer.Option(50, "--limit"), as_json: 
     def human(o):
         for r in o["items"]:
             typer.echo(f"{_when(r['at'])}  {r['reviewer']:<28} {r['action']:<7} {r['via']:<4} "
-                       f"{len(r['conversations'])} chats  {r['query'] or ''}")
+                       f"{len(r['conversations'])} chats  {'(admin) ' if r['admin'] else ''}{r['query'] or ''}")
     cc.emit(out, as_json, human=human)

@@ -848,6 +848,29 @@ def build_router(hub_dir: Path) -> APIRouter:
         need_recent(request)
         return JSONResponse({"ok": True}, headers=_NO_STORE)
 
+    @router.delete("/api/me/identity-links/{provider_id}")
+    def unlink(provider_id: str, request: Request, user: AuthUser = Depends(same_site_user)):
+        """Take a provider sign-in (such as Google) off your account, for
+        example one linked to the wrong Google account. Confirm it's you
+        first. Every session that signed in with it ends, except this one.
+        Refused when it is your only way to sign in."""
+        if user.via_key:
+            raise error(403, "key_not_allowed", "An API key can't remove a sign-in.")
+        require_accounts()
+        need_recent(request)
+        token = sessionlib.current_token(request)
+        try:
+            ended = users.store(hub_dir).unlink_provider(
+                user.id, provider_id, keep_token_hash=sessionlib.digest(token) if token else None)
+        except KeyError:
+            raise error(404, "not_linked", "That sign-in isn't linked to your account.")
+        except users.InvalidAccount as exc:
+            raise error(409, "last_sign_in", exc.message)
+        except SQLAlchemyError:
+            raise _unavailable()
+        _audit(hub_dir, user.email, "sign_in_unlinked", subject=user.email, detail=provider_id[:32])
+        return JSONResponse({"unlinked": provider_id, "sessions_ended": ended}, headers=_NO_STORE)
+
     @router.get("/api/me/security")
     def my_security(request: Request, user: AuthUser = Depends(signed_in)):
         from . import api_keys, mfa
@@ -866,7 +889,8 @@ def build_router(hub_dir: Path) -> APIRouter:
                 "sessions": ([] if local_mode() else
                              sessionlib.list_sessions(hub_dir, user.id, sessionlib.current_token(request))),
                 "api_keys": api_keys.list_for(hub_dir, user.id),
-                "linked": [{"provider": i["provider"], "email": i.get("email") or ""}
+                "linked": [{"provider": i["provider"], "email": i.get("email") or "",
+                            "matches": users.normalize_email(i.get("email")) == users.normalize_email(user.email)}
                            for i in users.store(hub_dir).identities_for(user.id)],
                 "providers": oidc.public_list(),
             }
