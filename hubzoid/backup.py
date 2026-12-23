@@ -1046,7 +1046,13 @@ def _upgrade_and_count(engine, migrations, inspect, text) -> dict:
     out: dict = {"problems": []}
     try:
         migrations.upgrade(engine, "operational")
+        # A backup from a newer Hubzoid that says this one keeps working on it
+        # is used as it is, not upgraded: say which.
         out["upgraded"] = True
+        out["schema"] = migrations.state(engine, "operational")
+        if out["schema"] == "newer":
+            out["upgraded"] = False
+            out["revision"] = migrations.current(engine, "operational")
         names = set(inspect(engine).get_table_names())
         with engine.connect() as c:
             out["rows"] = {t: c.execute(text(f"SELECT COUNT(*) FROM {t}")).scalar_one()
