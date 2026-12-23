@@ -612,10 +612,12 @@ def delete(hub_dir, cid: str, *, actor: str, expected_revision: str | None = Non
     return write(hub_dir, cid, actor=actor, expected_revision=expected_revision)
 
 
-def stored_definitions(hub_dir, *, eng=None) -> list[dict]:
+def stored_definitions(hub_dir, *, eng=None, env=None) -> list[dict]:
     """Connectors defined in the database before 2.0 (Settings, 1.2 to 1.3),
     with their secrets decrypted, for ``hubzoid upgrade`` to write into files
-    and .env. Never shown or logged."""
+    and .env. Never shown or logged. `env` is the hub's own environment (its
+    deployment key and data folder); given, no key file is ever created.
+    ``unreadable`` names each secret the key could not decrypt."""
     out = []
     with (eng if eng is not None else engine(hub_dir)).connect() as conn:
         rows = [_row(r) for r in conn.execute(text(_SELECT + " WHERE created_by IS NOT NULL ORDER BY id"))
@@ -627,17 +629,21 @@ def stored_definitions(hub_dir, *, eng=None) -> list[dict]:
         except Exception:  # noqa: BLE001 - the table may already be gone
             pass
     for row in rows:
-        def dec(value):
+        unreadable: list[str] = []
+
+        def dec(value, field):
             if not value:
                 return None
             try:
-                return secretbox.decrypt_text(Path(hub_dir), value)
+                return secretbox.decrypt_text(Path(hub_dir), value, env, create=env is None)
             except secretbox.SecretKeyError:
+                unreadable.append(field)
                 return None
         out.append({**{k: row[k] for k in ("id", "name", "url", "auth_type", "client_id", "scopes",
                                            "tool_allowlist", "enabled", "shared_header")},
-                    "client_secret": dec(row["client_secret_enc"]), "shared_secret": dec(row["shared_secret_enc"]),
-                    "hubs": sorted(agents.get(row["id"], []))})
+                    "client_secret": dec(row["client_secret_enc"], "client_secret"),
+                    "shared_secret": dec(row["shared_secret_enc"], "shared_secret"),
+                    "hubs": sorted(agents.get(row["id"], [])), "unreadable": unreadable})
     return out
 
 
