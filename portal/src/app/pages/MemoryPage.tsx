@@ -342,6 +342,7 @@ function MyReads({ base }: { base: string }) {
           ))}
         </ul>
       )}
+      {rows && <p className="m-0 text-[12.5px] text-mute" data-testid="my-reads-admins">{R.myReadsAdmins}</p>}
     </section>
   );
 }

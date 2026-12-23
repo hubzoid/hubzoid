@@ -15,7 +15,8 @@ agent, read only, with every read logged and announced.
 3. The holder opens **Settings → Conversations**, filters or searches, and
    reads a chat.
 4. Each person sees who read their chats, and when, in **Settings → Memory →
-   Privacy → Who opened your chats**.
+   Privacy → Who opened your chats**. Reads by organization administrators
+   are the exception: see [Administrators' reads](#administrators-reads).
 
 ## The rules
 
@@ -30,6 +31,20 @@ agent, read only, with every read logged and announced.
   a shared chat when anyone in it opted out.
 - **Secrets are masked** by the same scrubbers the rest of Hubzoid uses.
 
+## Administrators' reads
+
+Being an administrator doesn't let you read chats. An organization
+administrator needs the grant like anyone else, though they can give it to
+themselves.
+
+Their reads are logged like everyone else's, and the owner's log marks them
+**admin**. They are left out of each person's **Who opened your chats**, which
+says so. Administrators see each other's reads in the log instead.
+
+"Administrator" means organization administration (`manage_access` for the
+whole organization) at the moment of the read. **Agent manager** on one agent
+doesn't count. Reads logged before 2.2.7 are listed to the person as they were.
+
 ## Opting out
 
 Each person can turn off **Use my chats and feedback to improve this
@@ -42,7 +57,8 @@ The owner sees, in **Settings → Conversations → Who read what**:
 
 - who holds the grant,
 - every list, search and read: who, which chats, when, and how (app, CLI,
-  API or MCP), never the secret itself,
+  API or MCP), never the secret itself, with administrators' reads marked
+  **admin**,
 - **Download CSV**.
 
 ## API
@@ -53,7 +69,7 @@ The owner sees, in **Settings → Conversations → Who read what**:
 | `GET /api/review/conversations` | List, with `?q=`, `?filter=`, `?before=`, `?limit=` |
 | `GET /api/review/conversations/{id}` | Read one chat |
 | `GET /api/review/log`, `/log/export` | The read log (owner) |
-| `GET /api/review/my-reads` | Who read your chats |
+| `GET /api/review/my-reads` | Who read your chats, without administrators' reads |
 | `GET /api/review/holders` | Who holds the grant |
 
 ## CLI

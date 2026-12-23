@@ -326,7 +326,7 @@ The capability `connector_<id>` gates use on Console-managed hubs. See
 administrators only. A grant may name `group:<id>`, and `can(email, hub,
 permission)` is true when the email, one of its groups, or an existing
 "Everyone signed in" grant holds it. Groups hold agent access only, never
-Manage access.
+Agent manager.
 
 ## 7. Frontend
 

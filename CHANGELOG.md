@@ -13,7 +13,9 @@ says what each run read, found and did
 ([#223](https://github.com/hubzoid/hubzoid/pull/223)). Adding someone who
 already has an account gives them the access, an invitation that ran out can be
 made again, and an organization can have everyone sign in with Google
-([#225](https://github.com/hubzoid/hubzoid/pull/225)). No database change.
+([#225](https://github.com/hubzoid/hubzoid/pull/225)). One added column
+(`hz_review_log.reviewer_admin`, migration `op_0101`), so an older version
+keeps working during an upgrade.
 
 ### Changed
 
@@ -41,6 +43,13 @@ made again, and an organization can have everyone sign in with Google
   setting says what was turned on or off. `GET /api/learnings/history` carries
   `title`, `path`, `change` and `lines`.
 - **Conversations** lists chats, and who read them, the same way.
+- **Administrators' chat reads stay in the owner's log.** A read of someone's
+  chats by an organization administrator is still logged, and marked admin in
+  Who read what and its CSV, but no longer listed in that person's Who opened
+  your chats, which now says so. A reader who is an administrator is told this
+  on the Conversations page. Reads logged before this release are listed as
+  they were. `GET /api/review/log` rows carry `admin`, and
+  `GET /api/review/notice` carries `admin` for the caller.
 - **Titles are short and plain.** A learning saved from a chat or an offer
   takes the first heading or line of its text as its title, not its first
   300 characters, with no Markdown marks and nothing cut mid-word. Code, file
@@ -85,6 +94,14 @@ made again, and an organization can have everyone sign in with Google
 - **People who manage an agent have People in Settings**, and can open the
   profile of anyone who holds access to their agents, with how that person
   signs in.
+- **Manage access is now called Agent manager.** It runs an agent's settings,
+  people, runs and schedules. The `manage_access` id and everyone's access are
+  unchanged.
+- **Buttons look like buttons.** Quiet buttons get a soft fill, and Download
+  the export is a button. Account, Profile shows Sign out near the top, the
+  password fields only after Change password, and your phone number, read-only.
+- **Schedules fit the page.** The last result starts with its state (Updated,
+  Failed) and the rest wraps under it, so nothing is cut off at the right.
 - Sign-in messages say what to do next: a wrong password also points to the
   other sign-in buttons when there are any, and an expired link says to ask the
   person who sent it.
@@ -103,6 +120,12 @@ made again, and an organization can have everyone sign in with Google
   from Add user or `POST /portal/api/accounts/{email}/invitation`. The earlier
   link stops working. Organization administrators can use it, and so can the
   manager who invited them.
+- **Unlink a sign-in** under Account, Security
+  ([#228](https://github.com/hubzoid/hubzoid/pull/228)), such as a Google
+  account linked by mistake. It asks for a recent sign-in, ends the sessions
+  that used it, and never takes away the last way into an account. Linking now
+  needs the provider's verified copy of your own email (for Microsoft, the
+  `xms_edov` claim); a link made earlier with another email shows a warning.
 
 ### Fixed
 

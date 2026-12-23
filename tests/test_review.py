@@ -60,7 +60,7 @@ def test_review_needs_the_permission_and_logs_every_read(client, monkeypatch):
     rev, ana, owner = who("rev"), who("ana"), who("owner")
 
     assert client.get("/api/review/notice", headers=ana).json() == {"active": False, "text": None, "can_review": False,
-                                                                   "owner": False}
+                                                                   "owner": False, "admin": False}
     r = client.get("/api/review/conversations", headers=rev)
     assert r.status_code == 403 and r.json()["detail"]["code"] == "permission_denied"
     assert [x["action"] for x in review.read_log(client.hub, viewer="", owner_only=True)] == ["refused"]
@@ -94,6 +94,36 @@ def test_review_needs_the_permission_and_logs_every_read(client, monkeypatch):
     monkeypatch.setattr(review, "_log", broken)
     with pytest.raises(RuntimeError):
         review.read_chat(client.hub, cid, reviewer=REV)
+
+
+def test_an_admins_reads_stay_in_the_owners_log_and_out_of_who_opened_your_chats(client):
+    from hubzoid import access
+
+    gs = access.store_for(client.hub)
+    gs.grant("owner@example.org", "*", "manage_access", actor="t")          # organization administrator
+    for email in (REV, "owner@example.org"):
+        gs.grant(email, client.hub.name, "review_conversations", actor="owner@example.org")
+    cid = _chat(client, "ana", "Where is the refund policy?")
+    rev, ana, owner = who("rev"), who("ana"), who("owner")
+
+    assert client.get("/api/review/notice", headers=owner).json()["admin"] is True
+    assert client.get("/api/review/notice", headers=rev).json()["admin"] is False
+    assert client.get(f"/api/review/conversations/{cid}", headers=owner).status_code == 200
+    assert [x["reviewer"] for x in client.get("/api/review/my-reads", headers=ana).json()["items"]] == []
+    assert client.get(f"/api/review/conversations/{cid}", headers=rev).status_code == 200
+
+    log = client.get("/api/review/log", headers=owner).json()["items"]
+    assert [(x["reviewer"], x["admin"]) for x in log] == [(REV, False), ("owner@example.org", True)]
+    mine = client.get("/api/review/my-reads", headers=ana).json()["items"]
+    assert [x["reviewer"] for x in mine] == [REV]
+    rows = client.get("/api/review/log/export", headers=owner).text.splitlines()
+    assert rows[0].endswith(",admin") and rows[1].endswith(",no") and rows[2].endswith(",yes")
+
+    # No longer an administrator: later reads are listed to the person, earlier ones stay as logged.
+    gs.revoke("owner@example.org", "*", "manage_access", actor="t")
+    assert client.get(f"/api/review/conversations/{cid}", headers=owner).status_code == 200
+    mine = client.get("/api/review/my-reads", headers=ana).json()["items"]
+    assert [x["reviewer"] for x in mine] == ["owner@example.org", REV]
 
 
 def test_left_out_temporary_deleted_and_opted_out(client):
