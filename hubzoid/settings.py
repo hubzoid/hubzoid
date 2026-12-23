@@ -152,15 +152,18 @@ Environment variables explicitly supported:
                          25 MiB (26214400).
   HUB_LOG_LEVEL          info | debug | warning. Default: info.
   REASONING_EFFORT       low | medium | high | xhigh | max. Optional. Maps to
-                         the backend's reasoning control: OpenAI/Azure, Codex
-                         and LiteLLM get the level as `reasoning_effort`;
-                         Claude gets it as its effort setting (a level the
-                         model lacks falls to the nearest one below it), plus
-                         a thinking budget for older models that only think
-                         with one (xhigh and max use high's). Not every OpenAI
-                         model takes xhigh or max. Unset = the model's own
-                         default. Any other value is logged as an error and not
-                         applied, and `hubzoid doctor` fails on it.
+                         the backend's reasoning control. Claude through
+                         Claude Code (claude-local, Bedrock) gets it as its
+                         effort setting, where a level the model lacks falls
+                         to the nearest one below it, plus a thinking budget
+                         for older models that only think with one (xhigh and
+                         max use high's). OpenAI/Azure and other LiteLLM
+                         models get `reasoning_effort` and Codex the turn's
+                         `effort`; these refuse a level the model lacks (e.g.
+                         xhigh on anthropic/claude-sonnet-4-6, max on some
+                         OpenAI models). Unset = the model's own default. Any
+                         other value is logged as an error and not applied,
+                         and `hubzoid doctor` fails on it.
   SHOW_THINKING          off | indicator | full. Claude backend only. Controls
                          how Claude's thinking is surfaced in chat. Opus already
                          thinks by default but hides the text, leaving a dead

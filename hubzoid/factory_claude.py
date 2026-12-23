@@ -274,9 +274,18 @@ def tool_free_options(system: str, model_pin: str | None = None, model: str | No
     if model_pin is not None:
         opts["model"] = model_pin
     child_env = _child_env(model)
+    _pin_effort(child_env, effort)
     if child_env:
         opts["env"] = child_env
     return claude_options(**opts)
+
+
+def _pin_effort(child_env: dict[str, str], effort: str | None) -> None:
+    """With a hub-chosen effort, set CLAUDE_CODE_EFFORT_LEVEL to it too: the CLI
+    ranks an inherited one above --effort, so a host's `max` would otherwise
+    override a call's `low`. Unset, whatever the host has is left alone."""
+    if effort:
+        child_env["CLAUDE_CODE_EFFORT_LEVEL"] = effort
 
 
 _billing_logged = False
@@ -615,6 +624,7 @@ def build_claude_runtime(hub_dir: Path, *, extra_tools: dict | None = None,
         include_partial_messages=True,  # token-level deltas via StreamEvent
     )
     child_env = _child_env(hub_model)
+    _pin_effort(child_env, settings.reasoning_effort)
     if agent_defs:
         # A delegate answers within the turn, as on the other backends.
         child_env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = "1"

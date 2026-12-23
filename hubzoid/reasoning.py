@@ -1,10 +1,11 @@
 """Translate one hub-level REASONING_EFFORT knob onto each backend.
 
-The levels are low, medium, high, xhigh and max. OpenAI/Azure reasoning models,
-Codex and LiteLLM take the level as a string. Claude takes it twice: as its own
-effort setting (Claude Code clamps a level a model doesn't offer to the nearest
-one below it), and as a thinking token budget for older models that only think
-with a budget. Unset (None) means hubzoid passes nothing and the model's own
+The levels are low, medium, high, xhigh and max. OpenAI/Azure reasoning models
+and other LiteLLM models get it as `reasoning_effort`, Codex as the turn's
+`effort`; those providers can refuse a level a model lacks. Claude through
+Claude Code (claude-local, Bedrock) takes it twice: as its own effort setting,
+which Claude Code clamps to the nearest level the model offers below it, and as
+a thinking token budget for older models that only think with a budget. Unset (None) means hubzoid passes nothing and the model's own
 default applies: Azure keeps its built-in default effort, Claude runs at its
 own default.
 """
@@ -58,8 +59,8 @@ def claude_thinking_budget(effort: str | None) -> int | None:
 # thinks by default but returns the text "omitted" (signature-only), so the UI
 # shows a dead spinner during the reasoning gap. These modes control what we do
 # about that:
-#   off       -> surface nothing (legacy behaviour; only an explicit
-#                REASONING_EFFORT budget is applied, with no display).
+#   off       -> surface nothing (legacy behaviour; a REASONING_EFFORT level
+#                still sets the effort and its budget, with no display).
 #   indicator -> show a content-free "Thinking…" panel for the duration of the
 #                reasoning, without exposing the reasoning text. Default.
 #   full      -> stream the model's summarized reasoning text into the panel.
