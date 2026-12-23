@@ -3972,6 +3972,14 @@ a.hz-by:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .hz-learnings .hz-btn-secondary, .hz-decide-bar .hz-btn-secondary { border-color: color-mix(in srgb, var(--hz-ink) 32%, transparent); }
 .hz-review-reject { grid-column: 2 / -1; padding-top: 8px; }
 .hz-review-title { margin: 0; font-size: 1rem; font-weight: 600; color: var(--hz-ink); overflow-wrap: anywhere; }
+/* What a change does, in one line: the lines themselves are in the details. */
+.hz-review-what { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 3px 0 0; font-size: .9286rem; color: var(--hz-secondary); }
+.hz-review-what > svg { flex: none; color: var(--hz-mute); }
+.hz-review-what > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hz-hist-row .hz-review-what { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hz-review-why { margin: 2px 0 0; font-size: .9286rem; color: var(--hz-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* Approve and Reject stay in reach under a long change, on a phone too. */
+.hz-learnings .hz-decide { position: sticky; bottom: 0; z-index: 2; margin-top: 4px; padding: 10px 0 12px; background: var(--hz-bg); border-top: 1px solid var(--hz-line); }
 @container (max-width: 560px) {
   .hz-review-row { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
   .hz-review-reject { grid-column: 1; }

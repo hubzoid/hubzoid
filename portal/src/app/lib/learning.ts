@@ -379,3 +379,18 @@ export const justKept = (item: Learning) => {
   const at = typeof item.decided_at === "number" ? item.decided_at * 1000 : Date.parse(String(item.decided_at ?? ""));
   return item.status === "approved" && !!item.mine && item.decided_by === item.proposed_by && Date.now() - at < 10 * 60_000;
 };
+
+/** One plain line on what a change does, for a list: "Changes 8 lines in pricing.md". */
+export function whatChanges(rows: ChangeRow[] | undefined, path: string | null | undefined, file?: Changes["file"]): string {
+  const W = t.learning.whatChanges;
+  const name = (path ?? "").split("/").pop() || (path ?? "");
+  const lines = (rows ?? []).filter((r) => (r.sign === "+" || r.sign === "-") && r.text.trim());
+  const added = lines.filter((r) => r.sign === "+").length;
+  const removed = lines.length - added;
+  if (!lines.length || !name) return "";
+  if (file === "removed") return W.goneFile(name);
+  if (file === "new") return W.newFile(added, name);
+  const line = lines[0].line ?? null;
+  if (added && removed) return W.change(Math.max(added, removed), line, name);
+  return added ? W.add(added, line, name) : W.remove(removed, line, name);
+}

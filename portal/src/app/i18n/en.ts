@@ -1256,6 +1256,16 @@ export const en = {
     undone: "Undone",
     review: "Review",
     reviewNamed: (title: string) => `Review ${title}`,
+    viewDetails: "View details",
+    viewDetailsNamed: (title: string) => `View details: ${title}`,
+    // One plain line in a list on what a change does; the details show the lines themselves.
+    whatChanges: {
+      add: (n: number, line: number | null, file: string) => (n === 1 && line ? `Adds line ${line} to ${file}` : `Adds ${n} ${n === 1 ? "line" : "lines"} to ${file}`),
+      remove: (n: number, line: number | null, file: string) => (n === 1 && line ? `Removes line ${line} from ${file}` : `Removes ${n} ${n === 1 ? "line" : "lines"} from ${file}`),
+      change: (n: number, line: number | null, file: string) => (n === 1 && line ? `Changes line ${line} in ${file}` : `Changes ${n} ${n === 1 ? "line" : "lines"} in ${file}`),
+      newFile: (n: number, file: string) => `Adds a new note, ${file}, with ${n} ${n === 1 ? "line" : "lines"}`,
+      goneFile: (file: string) => `Removes the note ${file}`,
+    },
     rejectNamed: (title: string) => `Reject ${title}`,
     rejectedNamed: (title: string) => `Rejected: ${title}`,
     hide: "Hide",

@@ -4,6 +4,7 @@
 // choices, your own feedback and who opened your chats.
 import { Select } from "../components/Select";
 import { displayName } from "../lib/format";
+import { useNames } from "../lib/people";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, del, get, hubUrl, patch, post, put } from "../lib/api";
 import { useApp } from "../lib/app-context";
@@ -11,7 +12,7 @@ import { t } from "../i18n/en";
 import { Button, ConfirmDialog, Notice } from "../components/ui";
 import { Fold } from "../components/Fold";
 import { toast } from "../components/toast";
-import { shortName, when, whenAt, whenFull, type MemoryEntry, type Signal } from "../lib/learning";
+import { when, whenAt, whenFull, type MemoryEntry, type Signal } from "../lib/learning";
 
 const M = t.memory;
 const R = t.review;
@@ -323,6 +324,7 @@ function MySignals({ base }: { base: string }) {
 function MyReads({ base }: { base: string }) {
   const [rows, setRows] = useState<Read[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const nameOf = useNames(base, rows?.map((r) => r.reviewer) ?? []);
   useEffect(() => {
     setRows(null);
     setFailed(false);
@@ -337,7 +339,7 @@ function MyReads({ base }: { base: string }) {
         <ul className="m-0 flex list-none flex-col p-0 text-[13px]">
           {rows.map((r, i) => (
             <li key={i} className="border-b border-line py-1.5 text-secondary last:border-0" data-testid="my-read" title={whenFull(r.at)}>
-              {whenAt(r.at)} · {shortName(r.reviewer)} {R.action[r.action] ?? r.action} {R.chats(r.chats)}
+              {whenAt(r.at)} · {nameOf(r.reviewer)} {R.action[r.action] ?? r.action} {R.chats(r.chats)}
             </li>
           ))}
         </ul>

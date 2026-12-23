@@ -11,7 +11,8 @@ import { t } from "../i18n/en";
 import { Button, Notice, Tip, cx } from "../components/ui";
 import { toast } from "../components/toast";
 import { useApp } from "../lib/app-context";
-import { runKind, shortName, statusTone, when, whenAt, whenFull, type DreamRun, type DreamStatus, type DreamTopic } from "../lib/learning";
+import { useNames } from "../lib/people";
+import { runKind, statusTone, when, whenAt, whenFull, type DreamRun, type DreamStatus, type DreamTopic } from "../lib/learning";
 
 const D = t.dreaming;
 const errText = (e: unknown, fallback: string) => (e instanceof ApiError && e.hasServerMessage ? e.message : fallback);
@@ -92,6 +93,7 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
   const [busy, setBusy] = useState<string | null>(null);
   // A run a link names may be older than the list.
   const [older, setOlder] = useState<DreamRun | null>(null);
+  const nameOf = useNames(base, [status?.running?.requested_by, ...(runs ?? []).map((r) => r.requested_by)]);
 
   const load = useCallback(async () => {
     try {
@@ -169,7 +171,7 @@ export function DreamingPanel({ base, agent, agentName, canChange, onChanged, on
       ? D.goingWeekly(D.minutes(minutes(now)))
       : !now.requested_by || now.requested_by.toLowerCase() === me
         ? D.goingMine(D.minutes(minutes(now)))
-        : D.goingOther(shortName(now.requested_by), D.minutes(minutes(now)))
+        : D.goingOther(nameOf(now.requested_by), D.minutes(minutes(now)))
     : null;
   // The last finished run over the team's chats gives the numbers: not a preview, one chat or one subject.
   const last = runs.find((r) => r.state === "done" && runKind(r) !== "preview" && runKind(r) !== "chat" && !r.focus);
@@ -328,6 +330,7 @@ const plainProblem = (r: DreamRun) => (r.problem && !/^(Interrupted|\w*(Error|Ex
 /** One run: what it read, what it found, what it did, and each topic's progress. */
 function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }: { run: DreamRun; agent?: string; agentName: string; onBack: () => void; onOpenLearning: (id: number) => void; onSuggest?: (title: string) => void }) {
   const [all, setAll] = useState(false);
+  const nameOf = useNames(undefined, [r.requested_by]);
   const s = r.summary ?? {};
   const h = runHeadline(r);
   const kind = runKind(r);
@@ -350,7 +353,7 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
         <div>
           <h3 className="m-0 flex flex-wrap items-center gap-2.5 text-[16px] font-medium text-ink"><RunKindBadge run={r} />{D.runOn(whenFull(r.started_at ?? r.created_at))}</h3>
           <p className="m-0 mt-1.5 text-[13px] text-mute">
-            {[kind === "weekly" ? D.startedWeekly : D.startedBy(shortName(r.requested_by) || "—"),
+            {[kind === "weekly" ? D.startedWeekly : D.startedBy(nameOf(r.requested_by) || "—"),
               took !== null ? D.took(took) : null, kind !== "preview" ? D.calls(r.model_calls ?? s.model_calls ?? 0) : null].filter(Boolean).join(" · ")}
           </p>
         </div>

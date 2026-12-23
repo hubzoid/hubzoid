@@ -7,7 +7,8 @@ import { FileText } from "lucide-react";
 import { ApiError, enc, get, hubUrl, post } from "../lib/api";
 import { t } from "../i18n/en";
 import { Button, cx } from "../components/ui";
-import { shortName, when, type ChangeRow, type Changes, type Learning, shownStatus } from "../lib/learning";
+import { when, type ChangeRow, type Changes, type Learning, shownStatus } from "../lib/learning";
+import { nameFromAddress } from "../lib/people";
 
 const L = t.learning;
 
@@ -37,7 +38,7 @@ export function useLearning(base: string, id: number) {
 }
 
 /** "Waiting for review", or "In use · approved by Ravi, 5 Dec". The files state only when it is a problem. */
-export function learningStatus(c: Learning, nameOf: (who: string) => string = shortName): string {
+export function learningStatus(c: Learning, nameOf: (who: string) => string = nameFromAddress): string {
   // An approved stop reads "Stopped". An approved edit is a decision, not a learning in use.
   const word = c.change === "edit" && c.status === "approved" ? L.editMade : L.status[shownStatus(c)] ?? c.status;
   const verb = L.decidedVerb[c.status];

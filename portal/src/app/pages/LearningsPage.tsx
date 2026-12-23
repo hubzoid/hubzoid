@@ -9,15 +9,16 @@ import { Check, CircleStop, Download, FilePen, FileText, FlaskConical, Pencil, P
 import { ApiError, enc, get, hubUrl, post, put } from "../lib/api";
 import { t } from "../i18n/en";
 import { By, ByAgent, DREAMING_ACTOR } from "../components/By";
+import { NamesBase, nameFromAddress } from "../lib/people";
 import { Button, Notice, cx } from "../components/ui";
 import { Fold } from "../components/Fold";
 import { toast } from "../components/toast";
-import { ChangeDiff, ChangeRows, ChangeView, LearningDecide, RejectForm, errText, learningStatus, useLearning, useLearningDecision, useLearningUndo } from "../chat/LearningChange";
+import { ChangeDiff, ChangeView, LearningDecide, errText, learningStatus, useLearning, useLearningUndo } from "../chat/LearningChange";
 import { MarkdownBlock } from "../chat/Markdown";
 import { hashQuery, useAgentChoice, useAgentsLoading } from "./MemoryPage";
 import { DreamingPanel } from "./DreamingPanel";
 import { displayName } from "../lib/format";
-import { changedAt, undoOf, flagText, listRows, plainLine, shortName, shownStatus, statusTone, waitingOn, decidedOn, when, whenAt, whenFull, type HistoryRow, type InboxItem, type Learning, type LearningSettings, type Publish, type TryResult } from "../lib/learning";
+import { changedAt, undoOf, flagText, listRows, plainLine, shownStatus, whatChanges, statusTone, waitingOn, decidedOn, when, whenAt, whenFull, type HistoryRow, type InboxItem, type Learning, type LearningSettings, type Publish, type TryResult } from "../lib/learning";
 
 const L = t.learning;
 const TABS = ["all", "inbox", "dreamingRuns", "history"] as const;
@@ -134,6 +135,7 @@ function Learnings() {
 
   return (
     <ByAgent.Provider value={ref}>
+    <NamesBase.Provider value={base}>
     <div className="hz-learnings flex flex-col gap-4" data-testid="learnings">
       <div className="flex flex-wrap items-center gap-3">
         {picker}
@@ -167,7 +169,7 @@ function Learnings() {
               <SuggestForm key={suggest.title} base={base} initialTitle={suggest.title} onClose={() => setSuggest(null)} onDone={() => (setSuggest(null), void load())} />
             )}
             {current === "inbox" ? (
-              <InboxList base={base} items={inbox ?? []} hub={agent?.hub} onOpen={(id) => show(id)} onChanged={() => void load()} />
+              <InboxList items={inbox ?? []} hub={agent?.hub} onOpen={(id) => show(id)} />
             ) : current === "history" ? (
               <HistoryList base={base} items={list.items} onOpen={(id) => show(id)} onOpenRun={(run) => show(null, "dreamingRuns", undefined, undefined, run)} />
             ) : current === "dreamingRuns" ? (
@@ -212,11 +214,12 @@ function Learnings() {
       )}
       {settings?.can_change && !openId && !route.run && <SettingsFold base={base} settings={settings} onChange={load} />}
     </div>
+    </NamesBase.Provider>
     </ByAgent.Provider>
   );
 }
 
-const who = (c: Learning) => (c.source === "dreaming" ? L.source.dreaming : shortName(c.proposed_by));
+const who = (c: Learning) => (c.source === "dreaming" ? L.source.dreaming : nameFromAddress(c.proposed_by));
 
 /** The title to show: short and plain, without a "Retire: " / "Edit: " prefix, which becomes a tag. */
 const labelOf = (c: Learning) => c.label || c.title || L.cardTitle(c.id);
@@ -313,7 +316,7 @@ function LearningListRow({ c, onOpen }: { c: Learning; onOpen: (id: number) => v
 
 /** Everything that waits for this reviewer, in one place. Each row says what
  *  kind of change it is, what it says and why, with Review and Reject. */
-function InboxList({ base, items, hub, onOpen, onChanged }: { base: string; items: InboxItem[]; hub?: string; onOpen: (id: number) => void; onChanged: () => void }) {
+function InboxList({ items, hub, onOpen }: { items: InboxItem[]; hub?: string; onOpen: (id: number) => void }) {
   if (items.length === 0) {
     return (
       <div className="hz-inbox-none" data-testid="inbox-empty">
@@ -325,7 +328,7 @@ function InboxList({ base, items, hub, onOpen, onChanged }: { base: string; item
     <ul className="hz-review-list" data-testid="inbox-list">
       {items.map((c) =>
         c.type === "learning" ? (
-          <InboxRow key={`l${c.id}`} base={base} c={c} onOpen={() => onOpen(c.id)} onChanged={onChanged} />
+          <InboxRow key={`l${c.id}`} c={c} onOpen={() => onOpen(c.id)} />
         ) : (
           <li key={`h${c.id}`} className="hz-review-row">
             <KindBadge kind="agent" label={L.hubChange(c.id)} />
@@ -336,9 +339,9 @@ function InboxList({ base, items, hub, onOpen, onChanged }: { base: string; item
               </p>
             </div>
             <div className="hz-review-acts">
-              <a className="hz-btn hz-btn-primary" aria-label={L.reviewNamed(c.title)} data-testid="inbox-hub-change"
+              <a className="hz-btn hz-btn-primary" aria-label={L.viewDetailsNamed(c.title)} data-testid="inbox-hub-change"
                 href={hub ? `/settings#/agents/${enc(hub)}/changes?id=${c.id}` : `/settings#/me/proposals?id=${c.id}`}>
-                {L.review}
+                {L.viewDetails}
               </a>
             </div>
           </li>
@@ -348,46 +351,31 @@ function InboxList({ base, items, hub, onOpen, onChanged }: { base: string; item
   );
 }
 
-function InboxRow({ base, c, onOpen, onChanged }: { base: string; c: Learning; onOpen: () => void; onChanged: () => void }) {
-  const [rejecting, setRejecting] = useState(false);
-  const decision = useLearningDecision(c, hubUrl(base, `/api/learnings/${c.id}`), () => (toast(L.rejectedNamed(labelOf(c))), onChanged()), onChanged);
+function InboxRow({ c, onOpen }: { c: Learning; onOpen: () => void }) {
   const label = labelOf(c);
-  const lines = c.changes?.rows.filter((r) => (r.sign === "+" || r.sign === "-") && r.text.trim()) ?? [];
+  const what = whatChanges(c.changes?.rows, c.changes?.path ?? c.path, c.changes?.file);
   return (
     <li className="hz-review-row" data-testid="inbox-row">
       <KindBadge kind={c.change ?? "new"} />
       <div className="hz-review-main">
         <p className="hz-review-title">{label}</p>
         <ByLine c={c} />
-        <FilePath path={c.path} note={c.changes?.file === "new" ? L.fileNew : c.changes?.file === "removed" ? L.fileGone : undefined} />
-        {lines.length > 0 && <ChangeRows rows={lines} limit={4} numbers={false} />}
+        <p className="hz-review-what" title={c.changes?.path ?? c.path} data-testid="inbox-what">
+          <FileText size={13} aria-hidden />
+          <span>{what || c.path}</span>
+        </p>
         {(c.why || c.flags.length > 0) && (
-          <p className="m-0 mt-1 text-[13px] text-secondary">
+          <p className="hz-review-why">
             {c.why && <><span className="text-mute">{L.why}: </span>{c.why}</>}
             {c.flags.length > 0 && <span className="text-danger">{c.why ? " · " : ""}{L.flags}</span>}
           </p>
         )}
       </div>
-      {!rejecting && (
-        <div className="hz-review-acts">
-          <Button onClick={() => setRejecting(true)} aria-label={L.rejectNamed(label)} data-testid="inbox-reject">
-            {L.reject}
-          </Button>
-          <Button variant="primary" onClick={onOpen} aria-label={L.reviewNamed(label)} data-testid="inbox-review">
-            {L.review}
-          </Button>
-        </div>
-      )}
-      {(rejecting || decision.failure) && (
-        <div className="hz-review-reject">
-          {rejecting && <RejectForm decision={decision} onCancel={() => setRejecting(false)} />}
-          {decision.failure && (
-            <p className="m-0 text-[12.5px] text-danger" role="alert">
-              {decision.failure}
-            </p>
-          )}
-        </div>
-      )}
+      <div className="hz-review-acts">
+        <Button variant="primary" onClick={onOpen} aria-label={L.viewDetailsNamed(label)} data-testid="inbox-review">
+          {L.viewDetails}
+        </Button>
+      </div>
     </li>
   );
 }
@@ -899,10 +887,10 @@ function HistoryList({ base, items, onOpen, onOpenRun }: { base: string; items: 
                     {label && (
                       <>
                         <span className="block truncate font-semibold text-ink" title={label}>{label}</span>
-                        <FilePath path={r.path ?? c?.path ?? ""} />
+                        {!(r.lines && r.lines.length > 0) && <FilePath path={r.path ?? c?.path ?? ""} />}
                       </>
                     )}
-                    {r.lines && r.lines.length > 0 && <ChangeRows rows={r.lines} limit={4} numbers={false} />}
+                    {r.lines && r.lines.length > 0 && <span className="hz-review-what">{whatChanges(r.lines, r.path ?? c?.path)}</span>}
                     {r.kind === "setting" && r.title && <span className="text-ink">{L.settingTurned(r.title, r.detail?.after)}</span>}
                     {found !== null && <span className="text-ink">{r.detail?.dry_run ? t.dreaming.headline.preview : found ? t.dreaming.headline.proposed(found) : t.dreaming.headline.none}</span>}
                     {r.kind === "hub_change" && r.title && <span className="text-ink" data-testid="history-change">{L.agentChange(r.title)}</span>}
