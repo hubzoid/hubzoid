@@ -1,9 +1,37 @@
 # Console design baseline
 
-The Console follows the current Studio identity: Inter body text, JetBrains Mono
-commands, warm light canvas, dark ink and the original orange accent. Small text
-and filled buttons use the stronger `#B5471F` accent. Semantic colors identify
-success, warning, error and information with accompanying words or icons.
+The Console and the chat app follow the Hubzoid app theme from Hubzoid Studio:
+Inter body text, JetBrains Mono commands, a white page, dark ink and the original
+orange accent. Small text and filled buttons in light mode use the stronger
+`#B5471F` accent. Semantic colours identify success, warning, error and
+information with accompanying words or icons. Information is orange, never blue.
+
+## Where the colours come from
+
+`hubzoid/chat/hubzoid-theme.json` is the built-in theme: a byte copy of Studio's
+`hubzoid-theme-app.json` export, with light, dark and black (OLED) palettes of the
+35 tokens in `hubzoid/chat/theme.py`. Change the theme in Studio
+(`tokens/tokens.json`, app part), build Studio, and copy the file here.
+`tests/test_chat_theme_source.py` checks the file's shape and contrast, and that
+the places below still read it.
+
+- `hubzoid/chat/theme.py` loads it as `BUILTIN`. A deployment whose
+  `branding/theme.json` overrides colours in a mode keeps filling that mode from
+  `LEGACY`, the palette it was checked against before Studio's export, so its
+  look does not move under it. Modes without colour overrides get `BUILTIN`.
+- `portal/src/lib/theme.ts` builds the Console's Ant Design base theme from the
+  same file. The active theme from `/api/chat/theme` is layered on top.
+- `portal/src/app/app.css` and `portal/src/portal.css` hold the first-paint
+  values (before `/api/chat/theme` answers). The test fails if they differ from
+  the built-in theme.
+- Built-in cards (`hubzoid/apps/config.py`), the connect pages
+  (`hubzoid/connect_journey/pages.py`) and the offline page
+  (`hubzoid/chat/devices.py`) take their colours from the theme by role. The
+  offline page uses the deployment's active theme.
+
+Colours that are not theme colours stay where they are and say why: the logo
+orange (`--hz-brand`), chart neutrals, the white behind artifact frames, and
+third-party sign-in logos.
 
 `portal/src/lib/theme.ts` maps these tokens to Ant Design. `portal.css` owns the
 shell and small layout overrides, including Ant Design 6 alert title classes.
@@ -17,21 +45,16 @@ Studio snapshots. Builds do not read sibling repositories or request web fonts.
 The build emits both font license notices under `portal_dist/licenses/`, so they
 also accompany the fonts in wheels and deployed installations.
 
-## Dark theme
+## Dark and black themes
 
-Studio supplies `dark` (#151516), `darkRaised` (#222224), `darkLine` (#3C3C40),
-`darkText` (#FAFAF8) and `darkMuted` (#B5B5BC). Console already uses those base
-colors. The Studio PNG wordmark includes transparent padding; Console now shows
-the original mark at its readable size instead of shrinking that padding into
-the compact header. Dark warning helper text uses #E6BF72 and is checked against
-its rendered background at a minimum contrast ratio of 4.5:1.
-
-The dark palette retains Studio's
-charcoal base, uses the original #E5572A orange with dark #0B0B0C button text,
-replaces pale status-tag backgrounds with deep tinted backgrounds, and keeps
-secondary text at #B5B5BC. For success, use #A1D8B6 on #183328; for warning,
-#E6BF72 on #352B19. This avoids the generated pastel orange and bright light-mode
-tags in a dark shell. These colors are applied to semantic tokens and Ant Design preset tags.
+Dark uses a neutral near-black page (#111113), panels (#151516), raised menus
+(#222224), quiet lines (#29292E), Signal Orange (#E5572A) with near-black
+button text, and secondary text at #B5B5BC. Status pairs are deep tinted
+backgrounds with light text, for example success #9FD0AE on #17261C and warning
+#E6C283 on #2B2518. Black (OLED) keeps dark's colours on true black surfaces.
+Ant Design's preset tags use the same status pairs in every mode. The Studio PNG
+wordmark includes transparent padding; Console shows the original mark at its
+readable size instead of shrinking that padding into the compact header.
 
 ## Admin Console navigation and access forms
 

@@ -263,14 +263,24 @@ self.addEventListener("activate", (e) => {
 });
 """
 
-OFFLINE_SHELL = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+def offline_shell(resolved: dict) -> str:
+    """The page the service worker shows when the network is gone, in the deployment's
+    theme: light, or dark when the device prefers dark."""
+    def colours(mode: str) -> str:
+        p = resolved["palettes"][mode]
+        return (f"--bg:{p['canvas']};--ink:{p['text']};--mute:{p['mutedText']};"
+                f"--raised:{p['elevated']};--line:{p['border']}")
+
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Offline</title>
-<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
-background:#1c1c1b;color:#ececea;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-main{max-width:360px;padding:24px;text-align:center}button{margin-top:12px;padding:6px 14px;border-radius:7px;
-border:1px solid #2f2f2d;background:#232322;color:#ececea}</style></head>
+<style>:root{{{colours("light")};color-scheme:light}}
+@media (prefers-color-scheme:dark){{:root{{{colours("dark")};color-scheme:dark}}}}
+body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}}
+main{{max-width:360px;padding:24px;text-align:center}}button{{margin-top:12px;padding:6px 14px;border-radius:7px;
+border:1px solid var(--line);background:var(--raised);color:var(--ink)}}</style></head>
 <body><main><h1 style="font-size:18px;margin:0 0 8px">You're offline</h1>
-<p style="margin:0;color:#9d9d97">Nothing is sent while offline. Your chats are safe on the server.</p>
+<p style="margin:0;color:var(--mute)">Nothing is sent while offline. Your chats are safe on the server.</p>
 <button onclick="location.reload()">Try again</button></main></body></html>"""
 
 

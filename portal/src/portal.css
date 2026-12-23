@@ -34,9 +34,21 @@
   --line: #e7e6e2;
   --accent: #b5471f;
   --subtle: #fafaf8;
-  --subtle-border: #edece8;
-  --avatar-bg: #f1f0ec;
-  --avatar-ink: #0b0b0c;
+  --subtle-border: #f1f0ed;
+  --avatar-bg: var(--subtle-border);
+  --avatar-ink: var(--ink);
+  /* first paint before the server's tokens arrive; tests/test_chat_theme_source.py checks these */
+  --hz-accent: #b5471f;
+  --hz-accent-ink: #ffffff;
+  --hz-success: #276444;
+  --hz-success-soft: #eaf4ed;
+  --hz-warning: #805500;
+  --hz-warning-soft: #fff5da;
+  --hz-danger: #a3322a;
+  --hz-danger-solid: #a3322a;
+  --hz-danger-soft: #fbedea;
+  --hz-info: #b5471f;
+  --hz-info-soft: #fff0e9;
 }
 
 :root[data-theme="dark"] {
@@ -44,12 +56,21 @@
   --canvas: #151516;
   --ink: #fafaf8;
   --mute: #b5b5bc;
-  --line: #3c3c40;
+  --line: #29292e;
   --accent: #f28b66;
-  --subtle: #222224;
-  --subtle-border: #3c3c40;
-  --avatar-bg: #1f1f23;
-  --avatar-ink: #fafaf8;
+  --subtle: #151516;
+  --subtle-border: #1f1f22;
+  --hz-accent: #e5572a;
+  --hz-accent-ink: #0b0b0c;
+  --hz-success: #9fd0ae;
+  --hz-success-soft: #17261c;
+  --hz-warning: #e6c283;
+  --hz-warning-soft: #2b2518;
+  --hz-danger: #f0a09a;
+  --hz-danger-solid: #f0a09a;
+  --hz-danger-soft: #2e1c1b;
+  --hz-info: #f28b66;
+  --hz-info-soft: #2b1f1a;
 }
 
 html,
@@ -89,13 +110,33 @@ body {
   vertical-align: middle;
 }
 
-/* Studio's light status pairs. AntD's
-   named color presets otherwise bypass our semantic tokens. */
-:root[data-theme="light"] .ant-tag.ant-tag-green:not(.ant-tag-disabled) { color: #276444; background: #eaf4ed; border-color: #eaf4ed; }
-:root[data-theme="light"] .ant-tag.ant-tag-gold:not(.ant-tag-disabled) { color: #805500; background: #fff5da; border-color: #fff5da; }
-:root[data-theme="light"] .ant-tag.ant-tag-red:not(.ant-tag-disabled) { color: #a3322a; background: #fbedea; border-color: #fbedea; }
-:root[data-theme="light"] .ant-tag.ant-tag-blue:not(.ant-tag-disabled),
-:root[data-theme="light"] .ant-tag.ant-tag-processing:not(.ant-tag-disabled) { color: #b5471f; background: #fbede7; border-color: #fbede7; }
+/* Ant Design's named preset tags bypass the semantic theme tokens: give them the theme's
+   status pairs. Running and in-progress tags use the accent, as information does: no blue. */
+.ant-tag.ant-tag-green:not(.ant-tag-disabled),
+.ant-tag.ant-tag-success:not(.ant-tag-disabled) {
+  color: var(--hz-success); background: var(--hz-success-soft);
+  border-color: color-mix(in srgb, var(--hz-success) 20%, var(--hz-success-soft));
+}
+.ant-tag.ant-tag-gold:not(.ant-tag-disabled),
+.ant-tag.ant-tag-warning:not(.ant-tag-disabled),
+.ant-tag.ant-tag-orange:not(.ant-tag-disabled) {
+  color: var(--hz-warning); background: var(--hz-warning-soft);
+  border-color: color-mix(in srgb, var(--hz-warning) 20%, var(--hz-warning-soft));
+}
+.ant-tag.ant-tag-red:not(.ant-tag-disabled),
+.ant-tag.ant-tag-error:not(.ant-tag-disabled) {
+  color: var(--hz-danger); background: var(--hz-danger-soft);
+  border-color: color-mix(in srgb, var(--hz-danger) 20%, var(--hz-danger-soft));
+}
+.ant-tag.ant-tag-blue:not(.ant-tag-disabled),
+.ant-tag.ant-tag-processing:not(.ant-tag-disabled) {
+  color: var(--hz-info); background: var(--hz-info-soft);
+  border-color: color-mix(in srgb, var(--hz-info) 20%, var(--hz-info-soft));
+}
+/* Light tags have no visible border. */
+:root[data-theme="light"] .ant-tag:not(.ant-tag-disabled):is(.ant-tag-green, .ant-tag-success, .ant-tag-gold, .ant-tag-warning, .ant-tag-orange, .ant-tag-red, .ant-tag-error, .ant-tag-blue, .ant-tag-processing) {
+  border-color: transparent;
+}
 
 .eyebrow {
   font-size: 11px;
@@ -373,8 +414,8 @@ body .ant-alert .ant-alert-icon {
 }
 
 .hz-avatar.everyone.ant-avatar {
-  background: var(--accent);
-  color: #fff;
+  background: var(--hz-accent);
+  color: var(--hz-accent-ink);
   border-color: transparent;
 }
 
@@ -755,7 +796,7 @@ body .ant-alert .ant-alert-icon {
 }
 
 .op-done {
-  color: #3f9142;
+  color: var(--hz-success);
 }
 
 .op-failed {
@@ -821,28 +862,6 @@ body .ant-alert .ant-alert-icon { font-size: 16px; align-self: flex-start; margi
 @media (max-width: 767px) {
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat-grid > :last-child { grid-column: 1 / -1; }
-}
-
-/* Ant Design's named preset tags bypass semantic theme tokens. */
-:root[data-theme="dark"] .ant-tag-green,
-:root[data-theme="dark"] .ant-tag-success {
-  color: #a1d8b6; background: #183328; border-color: #315b43;
-}
-:root[data-theme="dark"] .ant-tag-gold,
-:root[data-theme="dark"] .ant-tag-warning,
-:root[data-theme="dark"] .ant-tag-orange {
-  color: #e6bf72; background: #352b19; border-color: #67512c;
-}
-:root[data-theme="dark"] .ant-tag-red,
-:root[data-theme="dark"] .ant-tag-error {
-  color: #ffb4b4; background: #3c2023; border-color: #754049;
-}
-/* Running and in-progress tags use the accent, as information does: no blue. */
-:root[data-theme="dark"] .ant-tag-blue,
-:root[data-theme="dark"] .ant-tag-processing,
-:root[data-theme="dark"] .ant-tag.ant-tag-blue:not(.ant-tag-disabled),
-:root[data-theme="dark"] .ant-tag.ant-tag-processing:not(.ant-tag-disabled) {
-  color: #f28b66; background: #2b1f1a; border-color: #5a3324;
 }
 
 /* Compact capability selection; explanations stay available to pointer and keyboard users. */
@@ -988,12 +1007,12 @@ body .ant-alert .ant-alert-icon { font-size: 16px; align-self: flex-start; margi
 .eval-score { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px; margin: 4px 0 20px; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
 .eval-score-main { display: flex; align-items: center; gap: 12px; }
 .eval-score-value { font-size: 32px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
-.eval-score-value.good { color: #2f7d4f; }
-.eval-score-value.bad { color: #c0392b; }
+.eval-score-value.good { color: var(--hz-success); }
+.eval-score-value.bad { color: var(--hz-danger); }
 .eval-trend { display: flex; align-items: flex-end; gap: 4px; height: 40px; }
 .eval-bar { display: block; width: 10px; border-radius: 2px; }
-.eval-bar.good, .eval-dot.good { background: #3f9a63; }
-.eval-bar.bad, .eval-dot.bad { background: #d9534f; }
+.eval-bar.good, .eval-dot.good { background: var(--hz-success); }
+.eval-bar.bad, .eval-dot.bad { background: var(--hz-danger-solid); }
 .eval-score-lists { display: grid; gap: 4px; }
 .eval-dots { display: inline-flex; gap: 3px; vertical-align: middle; }
 .eval-dot { width: 8px; height: 8px; border-radius: 50%; }
@@ -1008,12 +1027,12 @@ body .ant-alert .ant-alert-icon { font-size: 16px; align-self: flex-start; margi
   list-style: none;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--line, #e7e5e0);
+  border: 1px solid var(--line);
   border-radius: 10px;
   overflow: hidden;
 }
 .pick-list li + li {
-  border-top: 1px solid var(--line, #e7e5e0);
+  border-top: 1px solid var(--line);
 }
 .pick-row {
   display: flex;
@@ -1034,7 +1053,7 @@ body .ant-alert .ant-alert-icon { font-size: 16px; align-self: flex-start; margi
   outline: none;
 }
 .pick-row:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--accent, #b4451f);
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .pick-text {
   display: flex;
@@ -1274,7 +1293,7 @@ body .ant-alert .ant-alert-icon { font-size: 16px; align-self: flex-start; margi
   border: 0;
   border-top: 1px solid var(--subtle-border);
   background: transparent;
-  color: var(--mute, #6b6b6b);
+  color: var(--mute);
   font: inherit;
   font-size: 12.5px;
   text-align: left;

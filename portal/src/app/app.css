@@ -34,20 +34,20 @@
   --hz-bg: #ffffff;
   --hz-canvas: #fafaf8;
   --hz-raised: #ffffff;
-  --hz-sunken: #f2f2f0;
-  --hz-hover: #e7e6e2;
-  --hz-active: #dddcda;
+  --hz-sunken: #f2f2ef;
+  --hz-hover: #f1f0ed;
+  --hz-active: #dad9d5;
   --hz-ink: #0b0b0c;
-  --hz-body: #242426;
-  --hz-mute: #5e5e65;
+  --hz-body: #232324;
+  --hz-mute: #6b6b70;
   --hz-line: #e7e6e2;
-  --hz-line-soft: #efefec;
-  --hz-input: #89898f;
+  --hz-line-soft: #f1f0ed;
+  --hz-input: #8a8a8d;
   --hz-accent: #b5471f;
-  --hz-accent-active: #7d2e18;
+  --hz-accent-active: #7d2e14;
   --hz-accent-hover: #913617;
   --hz-accent-ink: #ffffff;
-  --hz-accent-soft: #f8e8df;
+  --hz-accent-soft: #fff0e9;
   --hz-accent-text: #b5471f;
   --hz-brand: #e5572a;
   /* Charts: neutrals carry the data, --hz-brand marks the one series that matters. */
@@ -55,17 +55,17 @@
   --hz-viz-soft: #c9c8c3;
   --hz-viz-track: #ecebe7;
   --hz-viz-spark: #8a8a90;
-  --hz-danger: #b3312c;
+  --hz-danger: #a3322a;
   --hz-danger-ink: #ffffff;
-  --hz-danger-solid: #b3312c;
-  --hz-danger-soft: #fbeae7;
-  --hz-success: #286841;
-  --hz-success-soft: #eaf4ec;
-  --hz-warning: #795416;
-  --hz-warning-soft: #faf0db;
+  --hz-danger-solid: #a3322a;
+  --hz-danger-soft: #fbedea;
+  --hz-success: #276444;
+  --hz-success-soft: #eaf4ed;
+  --hz-warning: #805500;
+  --hz-warning-soft: #fff5da;
   --hz-info: #b5471f;
-  --hz-info-soft: #fbede7;
-  --hz-code-bg: #f3f2ef;
+  --hz-info-soft: #fff0e9;
+  --hz-code-bg: #fafaf8;
   --hz-overlay: rgb(24 24 19 / 0.25);
   --hz-focus: #6b6b70;
   --hz-shadow-pop: 0 8px 28px rgb(36 36 33 / 0.1);
@@ -78,17 +78,17 @@
   --hz-bg: #111113;
   --hz-canvas: #151516;
   --hz-raised: #222224;
-  --hz-sunken: #222224;
-  --hz-hover: #222224;
-  --hz-active: #2c2c30;
+  --hz-sunken: #1d1d20;
+  --hz-hover: #1f1f22;
+  --hz-active: #36363a;
   --hz-ink: #fafaf8;
-  --hz-body: #ebebe9;
+  --hz-body: #e3e3e1;
   --hz-mute: #b5b5bc;
   --hz-line: #29292e;
-  --hz-line-soft: #232327;
-  --hz-input: #6b6b70;
+  --hz-line-soft: #1f1f22;
+  --hz-input: #929299;
   --hz-accent: #e5572a;
-  --hz-accent-active: #de5126;
+  --hz-accent-active: #ce5b37;
   --hz-accent-hover: #f06a40;
   --hz-accent-ink: #0b0b0c;
   --hz-accent-soft: #2b1f1a;
@@ -99,8 +99,8 @@
   --hz-viz-track: #2a2a2e;
   --hz-viz-spark: #8a8a92;
   --hz-danger: #f0a09a;
-  --hz-danger-ink: #0b0b0c;
-  --hz-danger-solid: #e0716a;
+  --hz-danger-ink: #111113;
+  --hz-danger-solid: #f0a09a;
   --hz-danger-soft: #2e1c1b;
   --hz-success: #9fd0ae;
   --hz-success-soft: #17261c;
@@ -108,7 +108,7 @@
   --hz-warning-soft: #2b2518;
   --hz-info: #f28b66;
   --hz-info-soft: #2b1f1a;
-  --hz-code-bg: #111111;
+  --hz-code-bg: #151516;
   --hz-overlay: rgb(0 0 0 / 0.55);
   --hz-focus: #b5b5bc;
   --hz-shadow-pop: 0 8px 28px rgb(0 0 0 / 0.35);
@@ -1099,6 +1099,7 @@
   .hz-artifact-edit:hover { background: color-mix(in srgb, var(--hz-ink) 11%, transparent); color: var(--hz-ink); }
   .hz-artifact-body { flex: 1; min-height: 0; overflow: auto; background: var(--hz-canvas); }
   .hz-artifact-body:fullscreen { background: var(--hz-canvas); }
+  /* Artifact pages are drawn for a white page, whatever the app theme. */
   .hz-artifact-frame { display: block; width: 100%; height: 100%; min-height: 360px; border: 0; background: #fff; }
   .hz-artifact-framebox { display: flex; flex-direction: column; height: 100%; }
   .hz-artifact-framebox .hz-artifact-frame { flex: 1; height: auto; }
@@ -1227,7 +1228,7 @@
     padding: 0 5px;
     border-radius: 9px;
     background: var(--hz-accent);
-    color: #fff;
+    color: var(--hz-accent-ink);
     font-weight: 600;
     text-align: center;
     line-height: 18px;
@@ -1981,11 +1982,11 @@
   }
   .hz-diff .is-add {
     color: var(--hz-ink);
-    background: color-mix(in srgb, #2f9e5b 16%, transparent);
+    background: color-mix(in srgb, var(--hz-success) 16%, transparent);
   }
   .hz-diff .is-del {
     color: var(--hz-mute);
-    background: color-mix(in srgb, #d14343 14%, transparent);
+    background: color-mix(in srgb, var(--hz-danger) 14%, transparent);
     text-decoration: line-through;
     text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
   }
@@ -3889,13 +3890,13 @@ button.hz-line-main:focus-visible { outline: 2px solid var(--hz-accent); outline
 .hz-cdiff-n { padding-right: 10px; text-align: right; color: var(--hz-mute); opacity: .75; user-select: none; font-variant-numeric: tabular-nums; }
 .hz-cdiff-s { text-align: center; font-weight: 700; user-select: none; }
 .hz-cdiff-t { white-space: pre-wrap; overflow-wrap: anywhere; }
-.hz-cdiff-rows li.is-add { color: var(--hz-ink); background: color-mix(in srgb, #2f9e5b 17%, transparent); box-shadow: inset 3px 0 0 #2f9e5b; }
-.hz-cdiff-rows li.is-del { color: var(--hz-ink); background: color-mix(in srgb, #d14343 17%, transparent); box-shadow: inset 3px 0 0 #d14343; }
+.hz-cdiff-rows li.is-add { color: var(--hz-ink); background: color-mix(in srgb, var(--hz-success) 17%, transparent); box-shadow: inset 3px 0 0 var(--hz-success); }
+.hz-cdiff-rows li.is-del { color: var(--hz-ink); background: color-mix(in srgb, var(--hz-danger) 17%, transparent); box-shadow: inset 3px 0 0 var(--hz-danger); }
 .hz-cdiff-rows li.is-add .hz-cdiff-s { color: var(--hz-success); }
 .hz-cdiff-rows li.is-del .hz-cdiff-s { color: var(--hz-danger); }
 .hz-cdiff-rows li mark { color: inherit; border-radius: 3px; padding: 1px 0; }
-.hz-cdiff-rows li.is-add mark { background: color-mix(in srgb, #2f9e5b 42%, transparent); }
-.hz-cdiff-rows li.is-del mark { background: color-mix(in srgb, #d14343 42%, transparent); }
+.hz-cdiff-rows li.is-add mark { background: color-mix(in srgb, var(--hz-success) 42%, transparent); }
+.hz-cdiff-rows li.is-del mark { background: color-mix(in srgb, var(--hz-danger) 42%, transparent); }
 .hz-cdiff-rows.is-plain { padding: 0; margin-top: 4px; border-radius: 6px; overflow: hidden; }
 .hz-cdiff-rows.is-plain li { grid-template-columns: 26px minmax(0, 1fr); }
 .hz-cdiff-foot { margin: 0; padding: 8px 12px; border-top: 1px solid var(--hz-line); font-size: .8571rem; color: var(--hz-secondary); }
