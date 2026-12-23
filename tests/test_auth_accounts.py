@@ -86,8 +86,9 @@ def test_directory_is_hubzoid_accounts(hub, monkeypatch):
 def test_protocol_shapes_and_errors(hub):
     directory = accountlib.HubzoidAccounts(hub)
     created = directory.create(email="Ana@Example.com", name="Ana", password=None)
-    assert set(created) == {"id", "email", "name", "role", "sign_in"}
+    assert set(created) == {"id", "email", "name", "role", "sign_in", "managed"}
     assert (created["email"], created["role"], created["sign_in"]) == ("ana@example.com", "user", "password")
+    assert created["managed"] is False      # no company directory holds this account
     assert directory.get(created["id"]) == created
     assert directory.find("ANA@example.com") == created
     assert directory.get("missing") is None and directory.find("x@example.com") is None
