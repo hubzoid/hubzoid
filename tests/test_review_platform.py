@@ -261,7 +261,7 @@ def test_backup_keeps_attachments_named_like_secrets_or_temporary_files(tmp_path
     live.commit()
     try:
         assert (hub / ".hubzoid" / "extra.db-wal").exists()
-        bk.backup(hub, tmp_path / "b.tar.gz", wait=0)
+        bk.backup(hub, tmp_path / "b.tar.gz", wait=0, without_database=True)  # file selection only
     finally:
         live.close()
     rels = _rels(tmp_path / "b.tar.gz")
@@ -282,7 +282,7 @@ def test_backup_keeps_attachments_named_like_secrets_or_temporary_files(tmp_path
 
 def test_secrets_mode_adds_credentials_and_still_leaves_temporary_files_out(tmp_path):
     hub = _deployment_with_lookalikes(tmp_path)
-    bk.backup(hub, tmp_path / "s.tar.gz", wait=0, include_secrets=True)
+    bk.backup(hub, tmp_path / "s.tar.gz", wait=0, include_secrets=True, without_database=True)
     rels = _rels(tmp_path / "s.tar.gz")
     assert {"secret.key", "artifact_secret", "chats/c1/uploads/report.tmp"} <= rels
     assert "deployment.123.tmp" not in rels
@@ -291,7 +291,7 @@ def test_secrets_mode_adds_credentials_and_still_leaves_temporary_files_out(tmp_
 def test_restore_carries_over_only_the_real_credential_files(tmp_path):
     hub = _deployment_with_lookalikes(tmp_path)
     key = (hub / ".hubzoid" / "secret.key").read_bytes()
-    bk.backup(hub, tmp_path / "b.tar.gz", wait=0)
+    bk.backup(hub, tmp_path / "b.tar.gz", wait=0, without_database=True)
     later = hub / ".hubzoid" / "chats" / "c2" / "uploads"  # attached after the backup
     later.mkdir(parents=True)
     (later / "secret.key").write_text("attached later")
@@ -304,6 +304,6 @@ def test_an_archive_written_inside_a_saved_folder_leaves_itself_out(tmp_path):
     hub = _hub(tmp_path)
     (hub / "output").mkdir()
     (hub / "output" / "report.txt").write_text("report")
-    bk.backup(hub, hub / "output" / "b.tar.gz", wait=0)
+    bk.backup(hub, hub / "output" / "b.tar.gz", wait=0, without_database=True)
     rels = _rels(hub / "output" / "b.tar.gz")
     assert "report.txt" in rels and not any(r.startswith("b.tar.gz") for r in rels)

@@ -615,3 +615,257 @@ def test_google_only_fails_closed_and_belongs_to_the_account_not_the_email(hub, 
     gs.set_metadata(GOOGLE_ONLY_PREFIX + again["id"], True)
     users.store(hub).set_password_enabled(again["id"], True)
     assert oidc.google_only(hub, users.get(hub, again["id"])) is False  # password on: not Google only
+
+
+# ---- unlinking a sign-in ----------------------------------------------------------
+
+def _link(c, provider="oidc"):
+    """The Settings > Security "Link" round trip, for the signed-in browser ``c``."""
+    start = c.get(f"/oauth/{provider}/login", params={"link": "1", "redirect": "/settings"},
+                  follow_redirects=False)
+    assert start.headers["location"].startswith("http://127.0.0.1"), start.headers["location"]
+    at_provider = httpx.get(start.headers["location"], follow_redirects=False)
+    back = urlsplit(at_provider.headers["location"])
+    return c.get(back.path + "?" + back.query, follow_redirects=False).headers["location"]
+
+
+SAME_SITE = {"origin": "http://testserver"}
+
+
+def test_a_wrongly_linked_sign_in_can_be_unlinked_and_its_sessions_end(hub, idp):
+    """Maya links someone else's Google by mistake: until she unlinks it, that
+    person signs in as Maya. Unlinking takes it off, ends the sessions it
+    started (not hers), and is in Activity."""
+    from hubzoid.access import store_for
+
+    idp.claims = {"sub": "meera-sub", "email": "meera@example.com", "email_verified": True}
+    maya, c = _password_session(hub)
+    # A link made before links had to match the account's email.
+    users.store(hub).link_identity(provider="oidc", issuer=idp.issuer, subject="meera-sub",
+                                   user_id=maya["id"], email="meera@example.com")
+    me = c.get("/api/me/security").json()
+    assert me["linked"] == [{"provider": "oidc", "email": "meera@example.com", "matches": False,
+                             "usable": True}]
+
+    other = client(hub)  # Meera signs in with her own sign-in, and is Maya
+    assert sign_in(other).headers["location"] == "/c/abc"
+    assert signed_in(other) == maya["email"]
+
+    r = c.delete("/api/me/identity-links/oidc", headers=SAME_SITE)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"unlinked": "oidc", "sessions_ended": 1, "credentials_ended": True}
+    assert signed_in(other) is None   # her session ended
+    assert signed_in(c) == maya["email"]  # Maya's own did not
+    assert c.get("/api/me/security").json()["linked"] == []
+    assert error_of(sign_in(client(hub))) == "no_account"  # and she no longer gets in
+    assert store_for(hub).read_access_audit(20, action="sign_in_unlinked")
+
+    assert _link(c) == "/settings?link=email_mismatch"  # it can't be linked again
+    idp.claims = {"sub": "ana-sub", "email": "Ana@Example.com", "email_verified": True}
+    assert _link(c) == "/settings?link=linked"  # the right one can (case ignored)
+    assert c.get("/api/me/security").json()["linked"][0]["matches"] is True
+    from hubzoid.auth import api_keys
+
+    key = c.post("/api/me/api-keys", json={"name": "k", "preset": "read"}, headers=SAME_SITE).json()["key"]
+    r = c.delete("/api/me/identity-links/oidc", headers=SAME_SITE)
+    assert r.status_code == 200 and r.json()["credentials_ended"] is False  # her own: keys stay
+    assert api_keys.resolve(hub, key) is not None
+    r = c.delete("/api/me/identity-links/oidc", headers=SAME_SITE)
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "not_linked"
+
+
+def test_unlinking_needs_a_recent_proof_and_never_removes_the_only_way_in(hub, idp, monkeypatch):
+    maya, c = _password_session(hub)
+    assert _link(c) == "/settings?link=linked"
+    monkeypatch.setattr(sessions, "RECENT_SECONDS", -1)
+    r = c.delete("/api/me/identity-links/oidc", headers=SAME_SITE)
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "reauth_required"
+    monkeypatch.setattr(sessions, "RECENT_SECONDS", 600)
+    assert c.delete("/api/me/identity-links/oidc").status_code == 403  # not from another site
+
+    st = users.store(hub)
+    st.set_password_enabled(maya["id"], False, end_sessions=False)  # the provider is now the only way in
+    r = c.delete("/api/me/identity-links/oidc", headers=SAME_SITE)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "last_sign_in"
+    assert [i["provider"] for i in st.identities_for(maya["id"])] == ["oidc"]
+
+
+def test_only_a_sign_in_with_the_accounts_own_verified_email_links(hub, idp):
+    """Picking someone else's account at the provider while linking is refused
+    on the server, as is an email the provider doesn't vouch for."""
+    ana, c = _password_session(hub)
+    st = users.store(hub)
+    idp.claims = {"sub": "meera-sub", "email": "meera@example.com", "email_verified": True}
+    assert _link(c) == "/settings?link=email_mismatch"
+    idp.claims = {"sub": "ana-sub", "email": "ana@example.com", "email_verified": False}
+    assert _link(c) == "/settings?link=email_not_verified"
+    idp.claims = {"sub": "ana-sub"}  # no email at all
+    assert _link(c) == "/settings?link=email_mismatch"
+    assert st.identities_for(ana["id"]) == []
+    idp.claims = {"sub": "ana-sub", "email": " ANA@example.com", "email_verified": "true"}
+    assert _link(c) == "/settings?link=linked"
+    assert [i["subject"] for i in st.identities_for(ana["id"])] == ["ana-sub"]
+
+
+def test_an_administrator_sees_and_unlinks_a_link_with_another_email(hub, idp):
+    """Before everyone moves to Google, an administrator finds the links made
+    under another email and takes them off. Their sessions end; nobody is cut
+    off without the administrator saying so."""
+    from tests.test_auth_routes import PASSWORD
+
+    boss = existing(hub, email="boss@example.com", role="admin", password=PASSWORD)
+    admin = client(hub)
+    assert admin.post("/api/auth/login", json={"email": boss["email"], "password": PASSWORD},
+                      headers=SAME_SITE).status_code == 200
+    ana = existing(hub, password=PASSWORD)
+    st = users.store(hub)
+    st.link_identity(provider="oidc", issuer=idp.issuer, subject="meera-sub", user_id=ana["id"],
+                     email="Meera@example.com")
+    idp.claims = {"sub": "meera-sub", "email": "meera@example.com", "email_verified": True}
+    meera = client(hub)
+    assert sign_in(meera).headers["location"] == "/c/abc" and signed_in(meera) == "ana@example.com"
+
+    seen = admin.get(f"/api/people/{ana['id']}/sign-ins").json()
+    assert seen["linked"] == [{"provider": "oidc", "email": "meera@example.com", "matches": False,
+                               "usable": True}]
+    assert seen["password"] is True
+    assert admin.get("/api/auth/sign-in-method").json()["mismatched"] == [
+        {"id": ana["id"], "email": "ana@example.com", "provider": "oidc", "linked_email": "meera@example.com"}]
+
+    r = admin.delete(f"/api/people/{ana['id']}/identity-links/oidc", headers=SAME_SITE)
+    assert r.status_code == 200, r.text
+    assert r.json()["sessions_ended"] == 1 and r.json()["linked"] == []
+    assert r.json()["credentials_ended"] is True
+    assert signed_in(meera) is None
+    assert admin.get("/api/auth/sign-in-method").json()["mismatched"] == []
+    assert admin.delete(f"/api/people/{boss['id']}/identity-links/oidc",
+                        headers=SAME_SITE).json()["detail"]["code"] == "self_change"
+
+    _, someone = _password_session_for(hub, "ben@example.com")
+    assert someone.get(f"/api/people/{ana['id']}/sign-ins").status_code == 403
+    assert someone.delete(f"/api/people/{ana['id']}/identity-links/oidc",
+                          headers=SAME_SITE).status_code == 403
+
+
+def test_an_administrator_unlinks_someones_only_way_in_only_when_told(hub, idp):
+    from tests.test_auth_routes import PASSWORD
+
+    boss = existing(hub, email="boss@example.com", role="admin", password=PASSWORD)
+    admin = client(hub)
+    admin.post("/api/auth/login", json={"email": boss["email"], "password": PASSWORD}, headers=SAME_SITE)
+    ana = existing(hub, password_enabled=False)
+    st = users.store(hub)
+    st.link_identity(provider="oidc", issuer=idp.issuer, subject="x", user_id=ana["id"],
+                     email="meera@example.com")
+    url = f"/api/people/{ana['id']}/identity-links/oidc"
+    r = admin.delete(url, headers=SAME_SITE)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "last_sign_in"
+    assert st.identities_for(ana["id"])
+    r = admin.delete(url, params={"last": "true"}, headers=SAME_SITE)
+    assert r.status_code == 200 and r.json()["linked"] == [] and r.json()["password"] is False
+    assert admin.delete(url, params={"last": "true"}, headers=SAME_SITE).status_code == 404
+
+
+def _password_session_for(hub, email):
+    from tests.test_auth_routes import PASSWORD
+    user = existing(hub, email=email, password=PASSWORD)
+    c = client(hub)
+    assert c.post("/api/auth/login", json={"email": email, "password": PASSWORD},
+                  headers=SAME_SITE).status_code == 200
+    return user, c
+
+
+def test_unlinking_a_wrong_link_also_ends_what_its_owner_made(hub, idp):
+    """Whoever owned a wrongly linked sign-in was the account for a while: an
+    API key they made then must stop with the link, or they keep a way in."""
+    from hubzoid.auth import api_keys
+    from tests.test_auth_routes import PASSWORD
+
+    boss = existing(hub, email="boss@example.com", role="admin", password=PASSWORD)
+    admin = client(hub)
+    assert admin.post("/api/auth/login", json={"email": boss["email"], "password": PASSWORD},
+                      headers=SAME_SITE).status_code == 200
+    ana = existing(hub, password=PASSWORD)
+    users.store(hub).link_identity(provider="oidc", issuer=idp.issuer, subject="meera-sub",
+                                   user_id=ana["id"], email="meera@example.com")
+    idp.claims = {"sub": "meera-sub", "email": "meera@example.com", "email_verified": True}
+    meera = client(hub)
+    assert sign_in(meera).headers["location"] == "/c/abc" and signed_in(meera) == "ana@example.com"
+    made = meera.post("/api/me/api-keys", json={"name": "mine", "preset": "read"}, headers=SAME_SITE)
+    assert made.status_code == 201, made.text
+    key = made.json()["key"]
+    assert api_keys.resolve(hub, key) is not None
+
+    r = admin.delete(f"/api/people/{ana['id']}/identity-links/oidc", headers=SAME_SITE)
+    assert r.status_code == 200, r.text
+    assert signed_in(meera) is None
+    assert api_keys.resolve(hub, key) is None, "the key made through the wrong link still works"
+
+
+def test_unlinking_counts_only_ways_in_that_work_now(hub, idp, monkeypatch):
+    """A stored password is no way in while password sign-in is off, and a
+    provider no longer set up on the server is none either: unlinking the last
+    working one is refused (an administrator can still, when told). A link
+    without an email isn't flagged as someone else's."""
+    from tests.test_auth_routes import PASSWORD
+
+    from hubzoid.auth import api_keys
+
+    ana, c = _password_session(hub)
+    assert _link(c) == "/settings?link=linked"
+    st = users.store(hub)
+    for sub in ("ms-0", "ms-1"):  # no email stored: nothing says it is someone else's
+        st.link_identity(provider="microsoft", issuer="https://login.example/ms", subject=sub,
+                         user_id=ana["id"], email=None)
+        if sub == "ms-0":
+            key = c.post("/api/me/api-keys", json={"name": "k", "preset": "read"},
+                         headers=SAME_SITE).json()["key"]
+            r = c.delete("/api/me/identity-links/microsoft", headers=SAME_SITE)
+            assert r.status_code == 200 and r.json()["credentials_ended"] is False, r.text
+            assert api_keys.resolve(hub, key) is not None, "her key survives"
+    me = c.get("/api/me/security").json()
+    assert me["password_usable"] is True
+    assert {(x["provider"], x["matches"], x["usable"]) for x in me["linked"]} == {
+        ("oidc", True, True), ("microsoft", True, False)}   # Microsoft isn't set up here
+
+    monkeypatch.setenv("ENABLE_LOGIN_FORM", "false")  # the password no longer signs in
+    assert c.get("/api/me/security").json()["password_usable"] is False
+    r = c.delete("/api/me/identity-links/oidc", headers=SAME_SITE)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "last_sign_in", r.text
+
+    boss = existing(hub, email="boss@example.com", role="admin", password=PASSWORD)
+    monkeypatch.delenv("ENABLE_LOGIN_FORM")
+    admin = client(hub)
+    assert admin.post("/api/auth/login", json={"email": boss["email"], "password": PASSWORD},
+                      headers=SAME_SITE).status_code == 200
+    monkeypatch.setenv("ENABLE_LOGIN_FORM", "false")
+    seen = admin.get(f"/api/people/{ana['id']}/sign-ins").json()
+    assert seen["password"] is False
+    url = f"/api/people/{ana['id']}/identity-links/oidc"
+    assert admin.delete(url, headers=SAME_SITE).json()["detail"]["code"] == "last_sign_in"
+    assert admin.delete(url, params={"last": "true"}, headers=SAME_SITE).status_code == 200
+
+
+def test_an_administrator_is_told_when_nothing_signs_someone_in(hub, idp, monkeypatch):
+    """A password-less account whose last linked sign-in was taken off: no
+    provider attaches to an account already used, so only a switch back to a
+    password lets them in, and the administrator's page says so."""
+    from tests.test_auth_routes import PASSWORD
+
+    boss = existing(hub, email="boss@example.com", role="admin", password=PASSWORD)
+    admin = client(hub)
+    assert admin.post("/api/auth/login", json={"email": boss["email"], "password": PASSWORD},
+                      headers=SAME_SITE).status_code == 200
+    monkeypatch.setenv("OAUTH_MERGE_ACCOUNTS_BY_EMAIL", "true")
+    ana = existing(hub, password_enabled=False)
+    seen = lambda: admin.get(f"/api/people/{ana['id']}/sign-ins").json()  # noqa: E731
+    assert seen()["no_way_in"] is False   # invited: the provider still attaches by email
+
+    idp.claims = {"sub": "ana-sub", "email": "ana@example.com", "email_verified": True}
+    c = client(hub)
+    assert sign_in(c).headers["location"] == "/c/abc" and signed_in(c) == "ana@example.com"
+    assert seen()["no_way_in"] is False
+    r = admin.delete(f"/api/people/{ana['id']}/identity-links/oidc", params={"last": "true"}, headers=SAME_SITE)
+    assert r.status_code == 200 and r.json()["linked"] == [], r.text
+    assert seen()["no_way_in"] is True
+    assert "not_linked" in sign_in(client(hub)).headers["location"]

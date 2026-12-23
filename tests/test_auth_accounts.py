@@ -86,8 +86,9 @@ def test_directory_is_hubzoid_accounts(hub, monkeypatch):
 def test_protocol_shapes_and_errors(hub):
     directory = accountlib.HubzoidAccounts(hub)
     created = directory.create(email="Ana@Example.com", name="Ana", password=None)
-    assert set(created) == {"id", "email", "name", "role", "sign_in"}
+    assert set(created) == {"id", "email", "name", "role", "sign_in", "managed"}
     assert (created["email"], created["role"], created["sign_in"]) == ("ana@example.com", "user", "password")
+    assert created["managed"] is False      # no company directory holds this account
     assert directory.get(created["id"]) == created
     assert directory.find("ANA@example.com") == created
     assert directory.get("missing") is None and directory.find("x@example.com") is None
@@ -344,6 +345,18 @@ def test_an_existing_account_switches_to_google_only_and_back(hub, owner, monkey
     assert back["sign_in"] == "password" and back["link"].startswith("/auth/set-password?token=")
     assert service.account_info(actor(), "ana@example.com")["sign_in"] == "password"
     assert links.inspect(hub, back["link"].split("token=", 1)[1])["valid"]
+
+
+def test_an_existing_account_is_found_before_googles_domains(hub, owner, monkeypatch):
+    """Where new accounts sign in with Google, someone outside its domains who
+    already has an account is still recognised, so their access can be added."""
+    service = AccessService(hub)
+    service.create_account(actor(), email="bo@example.com", name="Bo", grants=[])
+    _google(monkeypatch, domains="example.org")
+    for email, code in (("bo@example.com", "account_exists"), ("new@example.com", "google_domain")):
+        with pytest.raises(Denied) as exc:
+            service.create_account(actor(), email=email, name="Bo", grants=[], sign_in="google")
+        assert exc.value.code == code
 
 
 def test_google_only_switch_is_refused_where_it_cant_work(hub, owner, monkeypatch):

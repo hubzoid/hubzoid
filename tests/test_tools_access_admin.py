@@ -324,7 +324,7 @@ def test_explain_access_gives_the_source(dep, monkeypatch):
         f"{ROOT}. Account: no chat account yet (awaiting sign-up).",
         "Organization administrator: manages access in every agent.",
         "In ops:",
-        "- Manage access (manage_access): organization administrator",
+        "- Agent manager (manage_access): organization administrator",
     ]
     assert "Account: unavailable in the chat app." in gone
     assert "They can use none of this while their chat account is unavailable." in gone

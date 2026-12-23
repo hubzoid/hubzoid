@@ -227,6 +227,40 @@ def test_long_titles_are_cut_at_a_word():
     assert checks.change_of("Retire: Edit: Prices") == ("retire", "Prices")
 
 
+def test_titles_are_short_plain_headlines():
+    """HUB-216: a learning saved without a title takes the first heading or
+    line of its text, and an older title that is the start of the text is
+    shown made again from it. Nothing stored changes."""
+    from hubzoid.learnings import checks
+
+    text = ("Some context first.\n\n## Reporting a price: 0 is not the same as not set\n\n"
+            "The `price` field on an **event.inventory** reads 0.0 when nobody filled it in.")
+    assert checks.title_from(text) == "Reporting a price: 0 is not the same as not set"
+    assert checks.title_from("- **Use** [the form](https://x.example) for refunds\nmore") == "Use the form for refunds"
+    long = checks.title_from("word " * 40)
+    assert len(long) <= checks.SHORT_TITLE and long.endswith("word…")
+    old = checks.clip("## Reporting a price: 0 is not the same as not set\nThe `price` field reads 0.0.")
+    assert checks.display_title(old, "## Reporting a price: 0 is not the same as not set\nThe `price` field reads 0.0.") \
+        == "Reporting a price: 0 is not the same as not set"
+    assert checks.display_title("Second check for **big** orders") == "Second check for big orders"
+    # Never half a word, even with no space where the cut falls; markdown fully gone; never empty.
+    ident = "Use the " + "very_long_identifier_" + "a" * 70 + " for exports"
+    assert checks.title_from(ident).rstrip("…").split()[-1] in ident.split()
+    assert checks.title_from("Use " + "x" * 120) == "Use " + "x" * 120
+    assert checks.title_from("## Pricing ##") == "Pricing"
+    assert checks.title_from("See [the form][refunds] now") == "See the form now"
+    assert checks.title_from("Use [the form](https://x.example/a_(b)) here") == "Use the form here"
+    assert checks.display_title("**", "## Refunds\n\nWithin 7 days.") == "Refunds"
+    assert checks.display_title("**") == "Learning"
+
+
+def test_old_raw_title_is_shown_clean(hub):
+    text = "## Pricing rule\n\nOrders over 5,000 need a second check by finance."
+    ch = _suggest(hub, kind="add", title=text[:300], find_text=None, new_text=text)
+    shown = ls.public(hub, ch, full=False)
+    assert shown["title"].startswith("## Pricing rule") and shown["label"] == "Pricing rule"
+
+
 def test_expiry_after_the_limit(hub, monkeypatch):
     ch = _suggest(hub)
     import hubzoid.learnings.service as mod
@@ -258,7 +292,7 @@ def test_limits_come_from_the_deployment_file_with_a_per_hub_override(tmp_path):
         "  hubs:\n    team/hub-a:\n      locked: [knowledge/legal]\n      dreaming: {min_people: 3}\n")
     a, b = sw.limits(tmp_path / "team" / "hub-a"), sw.limits(tmp_path / "team" / "hub-b")
     assert (a.dreaming_schedule, a.max_chats, a.min_people, a.locked) == ("daily", 50, 3, ["knowledge/legal"])
-    assert (b.dreaming_schedule, b.max_chats, b.min_people, b.locked) == ("daily", 50, 2, [])
+    assert (b.dreaming_schedule, b.max_chats, b.min_people, b.locked) == ("daily", 50, 1, [])
     from hubzoid import deployfile
 
     deployfile.load(tmp_path / "hubzoid.yaml")   # the new shape is a valid deployment file
@@ -277,6 +311,14 @@ def test_log_export_keeps_spreadsheet_formulas_inert(hub):
     last = dict(zip(rows[0], rows[-1]))
     assert last["actor"].startswith("'=") and last["target"].startswith("'+")
     assert last["action"] == "suggest" and last["via"] == "api"
+
+
+def test_what_people_do_with_their_own_memory_is_not_in_the_history(hub):
+    activity.record(hub, actor="ana@example.org", via="chat", action="memory_saved", kind="memory", target=7)
+    activity.record(hub, actor="rev@example.org", via="app", action="approved", kind="learning", target=1)
+    assert [r["action"] for r in activity.history(hub)] == ["approved"]
+    assert activity.history(hub, kind="memory") == []
+    assert "memory_saved" not in activity.export_csv(hub) and "approved" in activity.export_csv(hub)
 
 
 # -- publisher ---------------------------------------------------------------------------------
@@ -507,3 +549,151 @@ def test_a_note_is_found_by_its_name_folder_or_learning(hub):
         assert ls.resolve_note(hub, "Holidays") == "knowledge/_learned/holidays.md"
     finally:
         v.virtual_files = real
+
+
+def test_cleaning_a_title_keeps_what_it_says():
+    """Markdown marks go only in pairs; an operator, a file pattern, code or a
+    comparison keeps every character, and a made title always fits."""
+    from hubzoid.learnings import checks
+
+    for text in ("price * 0.8 * qty", "*.csv and *.txt files", "> 5,000 needs a check", "__init__.py holds it",
+                 "2**3 is 8", "arr[0][1] is a cell", "order_line_id is the key"):
+        assert checks.title_from(text) == text
+    assert checks.title_from("Edit `__init__.py`, not `a*b`") == "Edit __init__.py, not a*b"
+    assert checks.title_from("> **Use** *the* _form_ ~~now~~") == "Use the form now"
+    assert checks.title_from("***Always*** ask") == "Always ask"
+    assert checks.display_title("**Refunds take 7") == "Refunds take 7"     # cut inside bold
+    for n in (298, 299, 300, 301):
+        assert len(checks.title_from("x" * n + " then more")) <= checks.MAX_TITLE
+
+
+# -- what a learning does to its file, as a reviewer sees it -------------------------------------
+def _signs(hub, lid):
+    c = ls.public(hub, ls.get(hub, lid))["changes"]
+    return [(r["sign"], r["text"]) for r in c["rows"] if r["sign"] in "+-"], c["file"]
+
+
+def _approve(hub, ch):
+    return ls.decide(hub, ch["id"], actor=REV, decision="approve", revision=ch["revision"], digest=ch["digest"])
+
+
+def test_stop_is_a_clean_undo_of_a_new_note(hub):
+    car = _suggest(hub, path="knowledge/car.md", kind="add", title="Car", find_text=None, new_text="The car is red.")
+    assert _signs(hub, car["id"]) == ([("+", "The car is red.")], "new")
+    _approve(hub, car)
+    assert "The car is red." in view.virtual_files(hub)["knowledge/car.md"]
+    stop = ls.change(hub, car["id"], actor=ANA, action="retire")
+    assert _signs(hub, stop["id"]) == ([("-", "The car is red.")], "removed")
+    _approve(hub, stop)
+    assert view.virtual_files(hub) == {} and view.approved_for(hub, "knowledge/car.md") == []
+    assert _signs(hub, stop["id"]) == ([("-", "The car is red.")], "removed")       # and after it was approved
+
+
+def test_an_edit_shows_the_text_in_use_and_a_stop_brings_back_the_old_line(hub):
+    new = "Orders over 5,000 need a second check."
+    ch = _suggest(hub)
+    assert _signs(hub, ch["id"]) == ([("-", PRICE), ("+", new)], "same")
+    _approve(hub, ch)
+    third = "Orders over 7,000 need a second check."
+    ed = ls.change(hub, ch["id"], actor=ANA, action="edit", new_text=third)
+    assert _signs(hub, ed["id"])[0] == [("-", new), ("+", third)]     # from the learning in use, not the first text
+    _approve(hub, ed)
+    assert _signs(hub, ed["id"])[0] == [("-", new), ("+", third)]
+    stop = ls.change(hub, ch["id"], actor=ANA, action="retire")
+    c = ls.public(hub, stop)["changes"]
+    assert [(r["sign"], r["line"], r["text"]) for r in c["rows"]] == [
+        (" ", 6, "# Pricing"), (" ", 7, ""), ("-", 8, third), ("+", 8, PRICE)]
+    raw = (hub / "knowledge" / "pricing.md").read_text().split("\n")
+    assert raw[7] == PRICE and raw[5] == "# Pricing"                    # the file's own line numbers
+    _approve(hub, stop)
+    assert view.body(hub, hub / "knowledge" / "pricing.md", f"# Pricing\n\n{PRICE}\n") == f"# Pricing\n\n{PRICE}\n"
+
+
+def test_a_title_never_says_what_an_edit_took_out(hub):
+    ch = _suggest(hub, kind="add", title="Quotes are valid for 30 days", find_text=None, new_text="A quote is valid for 30 days.")
+    _approve(hub, ch)
+    _approve(hub, ls.change(hub, ch["id"], actor=ANA, action="edit", new_text="A quote is valid for 45 days."))
+    assert ls.public(hub, ls.get(hub, ch["id"]))["label"] == "A quote is valid for 45 days."
+    ch = _suggest(hub, title="Second check")                 # a title the edit doesn't touch stays
+    _approve(hub, ch)
+    _approve(hub, ls.change(hub, ch["id"], actor=ANA, action="edit", new_text="Orders over 7,000 need a second check."))
+    assert ls.public(hub, ls.get(hub, ch["id"]))["label"] == "Second check"
+
+
+def test_history_keeps_the_lines_of_each_step(hub):
+    from hubzoid.learnings import log as activity
+
+    ch = _suggest(hub, kind="add", title="Quotes are valid for 30 days", find_text=None, new_text="A quote is valid for 30 days.")
+    _approve(hub, ch)
+    _approve(hub, ls.change(hub, ch["id"], actor=ANA, action="edit", new_text="A quote is valid for 45 days."))
+    _approve(hub, ls.change(hub, ch["id"], actor=ANA, action="retire"))
+    rows = ls.with_lines(hub, activity.history(hub, kind="learning"))[::-1]
+    old, new = "A quote is valid for 30 days.", "A quote is valid for 45 days."
+    want = [(None, [("+", old)])] * 2 + [("edit", [("-", old), ("+", new)])] * 2 + [("retire", [("-", new)])] * 2
+    assert [(r["change"], [(x["sign"], x["text"]) for x in r["lines"]]) for r in rows] == want
+    assert rows[1]["title"] == "Quotes are valid for 30 days" and rows[1]["path"] == ch["path"]
+    _approve(hub, _suggest(hub))      # one that replaces a passage of the file
+    assert [x["sign"] for x in ls.with_lines(hub, activity.history(hub, kind="learning"))[0]["lines"]] == ["-", "+"]
+
+
+def test_history_keeps_a_waiting_edits_earlier_text(hub):
+    from hubzoid.learnings import log as activity
+
+    ch = _suggest(hub, kind="add", title="Quotes", find_text=None, new_text="A quote is valid for 30 days.")
+    _approve(hub, ch)
+    ed = ls.change(hub, ch["id"], actor=ANA, action="edit", new_text="A quote is valid for 45 days.")
+    ls.change(hub, ed["id"], actor=ANA, action="edit", new_text="A quote is valid for 60 days.")
+    later, first = ls.with_lines(hub, activity.history(hub, kind="learning"))[:2]
+    assert [x["text"] for x in first["lines"]] == ["A quote is valid for 30 days.", "A quote is valid for 45 days."]
+    assert later["lines"][-1]["text"] == "A quote is valid for 60 days."
+
+
+def test_changes_of_a_learning_whose_text_is_in_the_file(hub):
+    ch = _suggest(hub, kind="add", title="VAT", find_text=None, new_text="Prices are without VAT.")
+    _approve(hub, ch)
+    note = hub / "knowledge" / "pricing.md"
+    note.write_text(note.read_text() + "\nPrices are without VAT.\n")      # published
+    ed = ls.change(hub, ch["id"], actor=ANA, action="edit", new_text="Prices include VAT.")
+    assert _signs(hub, ed["id"])[0] == [("-", "Prices are without VAT."), ("+", "Prices include VAT.")]
+    ls.change(hub, ed["id"], actor=ANA, action="withdraw")
+    stop = ls.change(hub, ch["id"], actor=ANA, action="retire")
+    assert _signs(hub, stop["id"]) == ([("-", "Prices are without VAT.")], "same")
+    _approve(hub, stop)
+    assert _signs(hub, stop["id"]) == ([("-", "Prices are without VAT.")], "same")
+    assert view.body(hub, note, "# Pricing\n\nPrices are without VAT.\n").strip() == "# Pricing"
+
+
+def test_changes_say_when_a_learning_no_longer_fits(hub):
+    ch = _suggest(hub)
+    note = hub / "knowledge" / "pricing.md"
+    note.write_text(note.read_text().replace(PRICE, "Ask finance."))
+    c = ls.public(hub, ls.get(hub, ch["id"]))["changes"]
+    assert c["fits"] is False and c["rows"] == []
+
+
+def test_try_it_on_a_stop_answers_without_the_learning(hub, monkeypatch):
+    from hubzoid import runtime
+    from hubzoid.learnings import try_it
+
+    asked = {}
+    monkeypatch.setattr(runtime, "complete_once", lambda _hub, spec, **_: asked.update(spec) or {"text": "ok"})
+    car = _suggest(hub, path="knowledge/car.md", kind="add", title="Car", find_text=None, new_text="The car is red.")
+    try_it.preview(hub, car["id"], "What colour?", viewer=REV)
+    assert "The car is red." in asked["prompt"]
+    _approve(hub, car)
+    stop = ls.change(hub, car["id"], actor=ANA, action="retire")
+    try_it.preview(hub, stop["id"], "What colour?", viewer=REV)
+    assert "The car is red." not in asked["prompt"]
+
+
+def test_changes_never_seem_to_skip_a_line(hub):
+    """Text added at the end of a file goes after a blank line. That line is
+    shown, so the numbers run on; so it is when the text is taken out again."""
+    ch = _suggest(hub, kind="add", find_text=None, new_text="Shipping is free over 75.", title="Shipping")
+    rows = lambda x: [(r["sign"], r["line"], r["text"]) for r in ls.public(hub, x)["changes"]["rows"]]  # noqa: E731
+    around = [(" ", 6, "# Pricing"), (" ", 7, ""), (" ", 8, PRICE), (" ", 9, "")]
+    assert rows(ls.get(hub, ch["id"])) == [*around, ("+", 10, "Shipping is free over 75.")]
+    assert ls.public(hub, ls.get(hub, ch["id"]))["changes"]["added"] == 1
+    ls.decide(hub, ch["id"], actor=REV, decision="approve", revision=ch["revision"], digest=ch["digest"])
+    stop = ls.change(hub, ch["id"], actor=ANA, action="retire")
+    assert rows(stop) == [*around, ("-", 10, "Shipping is free over 75.")]

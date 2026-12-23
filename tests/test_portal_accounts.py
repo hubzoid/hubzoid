@@ -258,6 +258,112 @@ def test_phone_numbers_for_whatsapp_and_telegram(api):
     assert root.post("/portal/api/accounts/bob@x.org/phone", json={"phone": ""}).json()["phone"] is None
 
 
+def _with_phone(api, email, phone, role="user"):
+    uid = api.owui.add_user(email, email.split("@")[0].title(), role=role)
+    api.gs.upsert_identity(email=email, owui_id=uid, pending=role == "pending")
+    api.gs.set_phone(email, phone, actor=ROOT)
+    return uid
+
+
+def _delete(client, email):
+    return client.request("DELETE", f"/portal/api/accounts/{email}",
+                          json={"confirm_email": email})
+
+
+def test_deleting_an_account_frees_its_phone_number(api):
+    """A deleted person's number can be given to someone else, such as the
+    same person's remaining account."""
+    _with_phone(api, "bob@x.org", "919800000001")
+    root = api.as_(ROOT)
+    assert _delete(root, "bob@x.org").status_code == 200
+    assert api.gs.identity("bob@x.org")["phone"] is None
+    assert api.gs.subject_for_phone("919800000001") is None
+    r = root.post("/portal/api/accounts/bob2@x.org/phone", json={"phone": "+91 98000 00001"})
+    assert r.status_code == 200 and r.json()["phone"] == "919800000001", r.text
+    actions = [(e["action"], e["subject"]) for e in api.gs.read_access_audit(20)]
+    assert ("phone_clear", "bob@x.org") in actions
+
+
+def test_a_number_kept_by_an_earlier_deletion_is_free(api):
+    """Accounts deleted before deletion freed numbers still hold them: giving
+    the number to someone takes it from the deleted account, for a new
+    account too."""
+    _with_phone(api, "bob@x.org", "919800000001")
+    _with_phone(api, "eve@x.org", "919800000002")
+    root = api.as_(ROOT)
+    assert _delete(root, "bob@x.org").status_code == 200
+    assert _delete(root, "eve@x.org").status_code == 200
+    with api.gs.engine.begin() as conn:  # as an older release left them
+        from sqlalchemy import text
+
+        conn.execute(text("UPDATE hz_identities SET phone='919800000001' WHERE subject='bob@x.org'"))
+        conn.execute(text("UPDATE hz_identities SET phone='919800000002' WHERE subject='eve@x.org'"))
+    r = root.post(f"/portal/api/accounts/{ROOT}/phone", json={"phone": "919800000001"})
+    assert r.status_code == 200, r.text
+    assert api.gs.identity("bob@x.org")["phone"] is None
+    assert api.gs.subject_for_phone("919800000001") == ROOT
+    r = root.post("/portal/api/accounts", json=dict(
+        email="cara@x.org", name="Cara", password=PASSWORD, phone="919800000002",
+        grants=[dict(hub="finance", permission="use_hub")]))
+    assert r.status_code == 200 and r.json()["phone"] == "919800000002", r.text
+    assert api.gs.identity("eve@x.org")["phone"] is None
+
+
+def test_clearing_a_deleted_accounts_number_directly(api):
+    """An organization administrator can also clear the number on the deleted
+    account itself (an empty number)."""
+    _with_phone(api, "bob@x.org", "919800000001")
+    root = api.as_(ROOT)
+    assert _delete(root, "bob@x.org").status_code == 200
+    with api.gs.engine.begin() as conn:
+        from sqlalchemy import text
+
+        conn.execute(text("UPDATE hz_identities SET phone='919800000001' WHERE subject='bob@x.org'"))
+    r = root.post("/portal/api/accounts/bob@x.org/phone", json={"phone": ""})
+    assert r.status_code == 200 and r.json()["phone"] is None, r.text
+    assert api.gs.subject_for_phone("919800000001") is None
+
+
+def test_a_number_held_by_an_account_gone_from_the_directory_is_free(api):
+    """An account removed outside People (its record never marked deleted)
+    gives its number up too, as does a record that was never anyone's account."""
+    uid = _with_phone(api, "bob@x.org", "919800000001")
+    del api.owui.users[uid]  # deleted in the account directory itself
+    api.gs.upsert_identity(phone="919800000002")  # a record keyed by its number
+    root = api.as_(ROOT)
+    for digits in ("919800000001", "919800000002"):
+        r = root.post(f"/portal/api/accounts/{ROOT}/phone", json={"phone": digits})
+        assert r.status_code == 200 and r.json()["phone"] == digits, r.text
+        assert api.gs.subject_for_phone(digits) == ROOT
+    assert api.gs.identity("bob@x.org")["phone"] is None
+
+
+def test_a_taken_number_names_who_has_it(api):
+    """Organization administrators see whose number it is, so they can remove
+    it there."""
+    _with_phone(api, "bob@x.org", "919800000001")
+    api.gs.upsert_identity(email="bob@x.org", display="Bob Lee")
+    r = api.as_(ROOT).post(f"/portal/api/accounts/{ROOT}/phone", json={"phone": "919800000001"})
+    assert r.status_code == 409 and r.json()["code"] == "phone_taken"
+    assert "Bob Lee (bob@x.org)" in r.json()["detail"], r.text
+
+
+@pytest.mark.parametrize("state", ["blocked", "pending"])
+def test_a_blocked_or_pending_accounts_number_stays_theirs(api, state):
+    """Only a deleted account gives its number up: blocking someone or a
+    sign-up awaiting approval keeps it."""
+    _with_phone(api, "bob@x.org", "919800000001", role="pending" if state == "pending" else "user")
+    if state == "blocked":
+        api.gs.suspend("bob@x.org", actor=ROOT)
+    r = api.as_(ROOT).post(f"/portal/api/accounts/{ROOT}/phone", json={"phone": "919800000001"})
+    assert r.status_code == 409 and r.json()["code"] == "phone_taken"
+    assert api.gs.identity("bob@x.org")["phone"] == "919800000001"
+    from hubzoid.access.store import PhoneTaken
+
+    with pytest.raises(PhoneTaken):
+        api.gs.set_phone(ROOT, "919800000001", actor=ROOT)
+
+
 def test_add_user_records_their_phone(api):
     root = api.as_(ROOT)
     r = root.post("/portal/api/accounts", json=dict(
