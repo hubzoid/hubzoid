@@ -299,7 +299,7 @@ export function AccessGiven({
           <Paragraph style={{ margin: 0 }}>
             {unsure
               ? "The earlier link may have stopped working. Make a new one to send them."
-              : "They haven’t signed in yet. An earlier link still works until it expires. A new link replaces it."}
+              : "They haven’t signed in yet. If the earlier link has expired or is lost, make a new one. It replaces the earlier link."}
           </Paragraph>
           <div>
             <Button icon={<Link2 size={16} />} loading={busy} onClick={() => void renew()}>
@@ -878,6 +878,7 @@ export function AccountDrawer({
                       ? "Normal user role, sets their own password with a one-time sign-in link"
                       : "Normal user role, signs in with this email and the password you set"}
                 </li>
+                {phone.trim() && <li>Phone {phone.trim()}</li>}
               </ul>
             </div>
             <div className="section">

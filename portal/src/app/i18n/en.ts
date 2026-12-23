@@ -255,8 +255,8 @@ export const en = {
     linkDone: "Linked. You can now sign in with it.",
     unlink: "Unlink",
     unlinkTitle: (name: string) => `Unlink ${name}?`,
-    unlinkBody: (name: string, email: string) =>
-      `You won't be able to sign in with ${email ? `${name} (${email})` : name} any more, and anyone signed in with it is signed out. You can link the right account again afterwards.`,
+    unlinkBody: (name: string, email: string, mine = true) =>
+      `You won't be able to sign in with ${email ? `${name} (${email})` : name} any more, and anyone signed in with it is signed out.${mine ? "" : " Your API keys and assistant connections stop too, because whoever owns it could have made them."} You can link the right account again afterwards.`,
     unlinkDone: (name: string) => `${name} unlinked.`,
     linkMismatch: "Its email isn't this account's email. Unlink it unless you're sure it's yours.",
     unlinkLast: "This is your only way to sign in, so it can't be unlinked. Set a password first, or ask an administrator.",
@@ -364,6 +364,9 @@ export const en = {
     personal: "Someone whose email Google doesn't manage should link Google in Settings, Security before you do this.",
     turnOn: "Move everyone to Google",
     done: "Saved.",
+    backTitle: "Each person signs in their own way again",
+    noPassword: (n: number) =>
+      `${n === 1 ? "1 person has" : `${n} people have`} no password now, because they signed in with Google while it was the only way. They can keep using Google. To give someone a password again, open them in People.`,
   },
 
   peopleSecurity: {
@@ -1409,6 +1412,7 @@ export const en = {
     answer: "Answer",
     answerPlaceholder: "Type the right answer",
     answered: "Thanks. Your answer is now a learning to review.",
+    answerNoLearning: (why: string) => `Your answer didn't become a learning${why ? `: ${why.replace(/\.$/, "")}` : ""}.`,
     waiting: (n: number) => (n === 1 ? "1 suggestion to review" : `${n} suggestions to review`),
     reviewChat: "Check this chat",
     reviewed: (n: number) => `${n} ${n === 1 ? "issue" : "issues"} found`,

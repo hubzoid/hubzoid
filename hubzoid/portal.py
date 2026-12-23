@@ -635,9 +635,21 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
         administrators only) adds when they last signed in and whether two-step
         sign-in is on."""
         from .auth import mfa
+        from .auth import settings as auth_settings
         from .auth import users as userlib
 
+        def method_of(account) -> str:
+            """What signs them in now: Google while the whole organization uses
+            it, and nothing yet for someone who never used their first link."""
+            how = userlib.sign_in_of(account)
+            if how != "password":
+                return how
+            if google_org:
+                return "google"
+            return "password" if account["has_password"] or account["last_login_at"] else "invited"
+
         try:
+            google_org = auth_settings.google_sign_in(hub_dir)
             accounts = {userlib.normalize_email(u["email"]): u
                         for u in userlib.list_users(hub_dir) if u.get("email") and not u.get("deleted_at")}
         except Exception as exc:  # noqa: BLE001 — sign-in facts are extra; the list stands without them
@@ -647,7 +659,7 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
                 for p in people}
         for person in people:
             account = mine.get(userlib.normalize_email(person["subject"]))
-            person["sign_in"] = userlib.sign_in_of(account) if account else None
+            person["sign_in"] = method_of(account) if account else None
             # The name lives on the account; a company directory owns a
             # directory-managed one.
             person["can_edit_name"] = bool(person.get("can_edit_details") and account

@@ -13,7 +13,7 @@ export function resultSummary(raw: string): string {
   const value = resultValue(raw);
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const row = value as Record<string, unknown>;
-    for (const key of ["summary", "title", "message", "result", "status"])
+    for (const key of ["summary", "answer", "title", "message", "result", "status"])
       if (typeof row[key] === "string") return row[key] as string;
     // A few plain values read as labelled pairs ("checked: 12 · low: 3"), not bare numbers (F21).
     const pairs = Object.entries(row).filter(([, v]) => ["number", "boolean", "string"].includes(typeof v));

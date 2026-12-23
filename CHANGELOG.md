@@ -106,7 +106,7 @@ database.
   is unchanged: `POST /portal/api/accounts` still answers 409 `account_exists`.
 - **People who manage an agent have People in Settings**, and can open the
   profile of anyone who holds access to their agents, with how that person
-  signs in.
+  signs in now, or that they haven't used their sign-in link yet.
 - **Manage access is now called Agent manager.** It runs an agent's settings,
   people, runs and schedules. The `manage_access` id and everyone's access are
   unchanged.
@@ -132,7 +132,9 @@ database.
 - **How people sign in**, one setting for the organization (Settings,
   Organization, Sign-in). Off by default. On, everyone who would use a password
   signs in with Google: no password form, links or sign-up. Existing people
-  move over at their next sign-in and keep their account, chats and access. An
+  move over at their next sign-in with their own Google and keep their
+  account, chats and access. A Google account linked earlier under another
+  email never ends the account's password. An
   administrator must be signed in with Google to turn it on, and `hubzoid admin
   sign-in-method any` turns it off from the server. Nobody joins by signing
   in with any provider, and people who already use Microsoft or single sign-on
@@ -144,7 +146,10 @@ database.
 - **Unlink a sign-in** under Account, Security
   ([#228](https://github.com/hubzoid/hubzoid/pull/228)), such as a Google
   account linked by mistake. It asks for a recent sign-in, ends the sessions
-  that used it, and never takes away the last way into an account. Linking now
+  that used it (and, for one linked under another email, every API key and
+  assistant connection, since whoever owned it may have made them), and never
+  takes away the last way into an account that still works (a password while
+  password sign-in is off, or a provider no longer set up, doesn't count). Linking now
   needs the provider's verified copy of your own email (for Microsoft, the
   `xms_edov` claim); a link made earlier with another email shows a warning.
   Administrators see each person's linked sign-ins in People, flagged when the
@@ -157,6 +162,13 @@ database.
 - A Dreaming run on Claude could stop with `error_max_turns` when the model
   wrote something before its structured result, or had to correct it.
 - Try it on a stop answers without the learning, as an approval would.
+- What people save or forget in their own memory is no longer in a learning
+  reviewer's History or its CSV.
+- A spending limit reads in plain words in Try it and Dreaming, and a call it
+  refused isn't counted as a model call.
+- An answer to a Dreaming question always becomes a learning to review.
+- Connecting an outside account comes back to Settings, Connected accounts.
+  `/account/connections` opens it too.
 - An edited learning no longer keeps a title that says what the edit took out
   ("Quotes are valid for 30 days" over a text that says 45).
 - The password fields on the set-password page have a visible border.

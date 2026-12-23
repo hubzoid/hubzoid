@@ -282,3 +282,17 @@ def test_a_topics_chat_needs_the_right_to_read_chats(client, monkeypatch):
     assert chat(client.get("/api/dreaming/runs/1", headers=rev).json()) is None
     access.store_for(client.hub).grant(REV, client.hub.name, "review_conversations", actor="t")
     assert chat(client.get("/api/dreaming/runs", headers=rev).json()["runs"][0]) == "c1"
+
+
+def test_try_it_says_a_spending_limit_in_plain_words(client, monkeypatch):
+    from hubzoid import runtime
+    from hubzoid.budgets import BudgetError
+
+    lid = _suggest(client, who("ana")).json()["id"]
+
+    def refuse(*_a, **_k):
+        raise BudgetError("budget_exceeded", "This agent has reached its daily limit.", status=429)
+
+    monkeypatch.setattr(runtime, "complete_once", refuse)
+    r = client.post(f"/api/learnings/{lid}/try", headers=who("rev"), json={"question": "Who checks 5,000?"})
+    assert r.status_code == 429 and r.json()["detail"]["message"] == "This agent has reached its daily limit."

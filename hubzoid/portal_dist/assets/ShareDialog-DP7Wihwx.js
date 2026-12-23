@@ -1,0 +1,1 @@
+export{a as copyText}from"./App-mk0hXBDY.js";

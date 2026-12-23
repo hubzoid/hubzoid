@@ -479,15 +479,17 @@ function SectionBody({ item }: { item: Item }) {
           <NotificationsForm />
         </>
       );
-    case "connections":
+    case "connections": {
+      const note = new URLSearchParams(location.hash.split("?")[1] ?? ""); // what the sign-in at the other service came back with
       return (
         <>
           <Heading title={S.connectedAccounts} lede={S.connectionsLede} />
           <Suspense fallback={<PageSpinner />}>
-            <ConnectionsPage connected={null} connector={null} error={null} />
+            <ConnectionsPage connected={note.get("connected")} connector={note.get("connector")} error={note.get("error")} />
           </Suspense>
         </>
       );
+    }
     case "sources":
       return (
         <Suspense fallback={<PageSpinner />}>

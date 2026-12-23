@@ -382,6 +382,24 @@ def test_webhook_view_shows_counts_and_failures_never_payloads(client, tmp_path,
     assert client.get("/portal/api/webhooks", params={"hub": client.hub}).status_code == 403
 
 
+def test_people_say_what_signs_someone_in_now(client, tmp_path, monkeypatch):
+    from hubzoid.auth import settings as auth_settings
+    from hubzoid.auth import users
+
+    st = users.store(tmp_path)
+    st.create(email="ada@example.org", name="Ada", password="a long test password")
+    st.create(email="new@example.org", name="New", password=None, password_enabled=True)
+    for who in ("ada@example.org", "new@example.org"):
+        client.gs.grant(who, client.hub, "use_hub")
+
+    def how():
+        return {p["subject"]: p["sign_in"] for p in client.get("/portal/api/people").json()["people"]}
+
+    assert how() == {**how(), "ada@example.org": "password", "new@example.org": "invited"}
+    monkeypatch.setattr(auth_settings, "google_sign_in", lambda *_a, **_k: True)
+    assert how() == {**how(), "ada@example.org": "google", "new@example.org": "google"}
+
+
 def test_people_shows_sign_in_facts_to_organization_admins_only(client, tmp_path):
     from hubzoid.auth import mfa, users
 

@@ -31,7 +31,6 @@ const RequestsPage = lazyChunk(() => import("./pages/RequestsPage"));
 const SharePage = lazyChunk(() => import("./pages/SharePage"));
 const SignInPage = lazyChunk(() => import("./pages/SignInPage"));
 const SetPasswordPage = lazyChunk(() => import("./pages/SetPasswordPage"));
-const ConnectionsPage = lazyChunk(() => import("./pages/ConnectionsPage"));
 const NotFoundPage = lazyChunk(() => import("./pages/NotFoundPage"));
 const SettingsPage = lazyChunk(() => import("./pages/SettingsPage"));
 
@@ -326,7 +325,7 @@ export default function App() {
   else if (route.name === "sources") page = <RedirectTo to="/settings#/me/sources" />;
   else if (route.name === "workspace") page = <RedirectTo to="/settings#/workspace" />;
   else if (route.name === "connections")
-    page = <ConnectionsPage connected={route.connected} connector={route.connector} error={route.error} />;
+    page = <RedirectTo to={`/settings#/me/connections${window.location.search}`} />;
   else page = <NotFoundPage />;
 
   const activeId = route.name === "conversation" ? route.id : null;

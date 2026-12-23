@@ -102,6 +102,14 @@ label.block > .hz-select, .hz-set-main form .hz-select { width: 100%; }
   border-color: var(--hz-input);
 }
 .hz-native-popup { font-size: .9286rem; }
+/* A "…" menu has an edge and a shadow like a select's list, so it doesn't
+   read as loose text on the page. */
+.hz-native-popup.ant-dropdown .ant-dropdown-menu {
+  background: var(--hz-raised);
+  border: 1px solid var(--hz-line);
+  border-radius: var(--hz-radius-control, 8px);
+  box-shadow: var(--hz-shadow-pop);
+}
 .hz-native-popup.ant-select-dropdown {
   background: var(--hz-raised);
   border: 1px solid var(--hz-line);

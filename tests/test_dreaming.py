@@ -165,6 +165,18 @@ def test_no_fact_becomes_a_question_and_the_answer_a_card(hub, monkeypatch):
     assert ls.get(hub, res["learning_id"])["status"] == "pending"
 
 
+def test_an_answer_is_kept_when_the_model_only_asks_again(hub, monkeypatch):
+    fake = FakeModel(plan={"edit": {"kind": "none"}, "question": "What is the new limit?"})
+    monkeypatch.setattr(runtime, "complete_once", fake)
+    for i, who in enumerate(["ana", "ben", "cy"]):
+        signals.record(hub, "rating_down", account_id=f"u_{who}", email=f"{who}@example.org",
+                       conversation_id=None, message_id=f"r{i}", topic="pricing")
+    dream.run_now(hub, requested_by="admin@localhost")
+    res = dream.answer_question(hub, "pricing", "Refunds need a photo of the receipt.", actor="admin@localhost")
+    made = ls.get(hub, res["learning_id"])
+    assert made["status"] == "pending" and "photo of the receipt" in made["new_text"]
+
+
 def test_rate_limit_pauses_and_scheduler_waits(hub, monkeypatch):
     fake = FakeModel(fail="429 rate limit reached")
     monkeypatch.setattr(runtime, "complete_once", fake)
@@ -403,6 +415,19 @@ def test_a_long_chat_keeps_its_end():
     assert kept[0]["id"] == "m0" and kept[-1]["id"] == "m29"
     gap = [ln for ln in kept if ln["id"] is None]
     assert len(gap) == 1 and "left out" in gap[0]["text"] and sum(len(ln["text"]) for ln in kept) < 6200
+
+
+def test_a_call_a_spending_limit_refused_is_not_counted(hub, monkeypatch):
+    from hubzoid.budgets import BudgetError
+
+    def refuse(*_a, **_k):
+        raise BudgetError("budget_exceeded", "This agent has reached its daily limit.", status=429)
+
+    monkeypatch.setattr(runtime, "complete_once", refuse)
+    run = {"id": None, "dry_run": False, "model_calls": 0, "chats_read": 0, "started": time.time()}
+    with pytest.raises(dream.DreamError) as e:
+        dream._complete(hub, {"prompt": "x"}, run)
+    assert e.value.message == "This agent has reached its daily limit." and run["model_calls"] == 0
 
 
 # -- what the plan review asked for (dreaming-logic/codex-plan-review.md) ------------------------

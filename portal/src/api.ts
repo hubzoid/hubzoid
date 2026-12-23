@@ -270,7 +270,7 @@ export type Person = {
   last_sign_in?: number | null;
   two_step?: boolean | null;
   /** How they sign in; null without an account. */
-  sign_in?: SignIn | null;
+  sign_in?: SignIn | "invited" | null;
 };
 
 // The /people/block response carries the resulting state and a plain-language

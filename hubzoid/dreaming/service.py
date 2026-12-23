@@ -162,6 +162,7 @@ def _clean_sentence(text: str, limit: int = 300) -> str | None:
 def _complete(hub_dir: Path, spec: dict, run: dict) -> dict:
     """One tool-free call, counted against the run's limit. A rate limit pauses Dreaming."""
     from .. import runtime
+    from ..budgets import BudgetError
     from ..learnings import settings as switches
 
     lim = switches.limits(hub_dir)
@@ -174,6 +175,9 @@ def _complete(hub_dir: Path, spec: dict, run: dict) -> dict:
     run["model_calls"] += 1
     try:
         return runtime.complete_once(hub_dir, spec, subject=ACTOR, surface="background", kind="dreaming")
+    except BudgetError as exc:   # refused before it started: no call was made
+        run["model_calls"] -= 1
+        raise DreamError(exc.message, code=exc.code) from exc
     except Exception as exc:  # noqa: BLE001
         msg = str(exc).lower()
         if "rate limit" in msg or "rate_limit" in msg or "429" in msg or "overloaded" in msg:
@@ -1642,11 +1646,13 @@ def answer_question(hub_dir: Path, topic: str, text: str, *, actor: str) -> dict
     incs = incidents(hub_dir, sigs, kept).get(topic, [])
     run = {"id": None, "dry_run": False, "model_calls": 0, "chats_read": 0, "started": time.time()}
     planned = plan(hub_dir, topic, incs, run, answer=clean)
-    if planned.get("edit") is None and planned.get("path") is None:
-        # no file to change: the answer becomes a new note under knowledge/
+    if planned.get("edit") is None:
+        # No file to change, or no edit came of it: the answer itself becomes a
+        # note, in that file or a new one under knowledge/. Asking the same
+        # question again would lose what the reviewer just typed.
         slug = re.sub(r"[^a-z0-9]+", "-", topic).strip("-") or "notes"
-        planned = {"path": f"knowledge/{slug}.md", "edit": {"kind": "add", "new_text": clean,
-                                                             "title": f"About {topic}"}}
+        planned = {"path": planned.get("path") or f"knowledge/{slug}.md",
+                   "edit": {"kind": "add", "new_text": clean, "title": f"About {topic}"}}
     _set_topic(hub_dir, topic, "gathering")
     res = propose(hub_dir, topic, planned, run, incs or [{"accounts": {actor}}])
     return res
