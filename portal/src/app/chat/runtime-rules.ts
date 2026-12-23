@@ -89,3 +89,38 @@ export function settleWithin(
 ): Promise<void> {
   return Promise.race([pending.then(() => undefined, () => undefined), sleep(ms).then(() => undefined)]);
 }
+
+/** How long to wait before each new try of a send that got no answer. */
+export const RESEND_WAITS_MS: readonly number[] = [1_000, 3_000, 6_000];
+
+/** No answer from the agent yet: the connection broke (status 0), the front
+ *  door had nobody to hand the request to (a 502, 503 or 504 that is not the
+ *  agent's own error, which always carries a code of its own), or the first
+ *  try with this key is still being handled. */
+export function noAnswer(error: unknown): boolean {
+  const e = error as { status?: unknown; code?: unknown } | null;
+  if (!e || typeof e.status !== "number") return false;
+  if (e.status === 0) return true;
+  if (e.status === 409 && e.code === "request_in_progress") return true;
+  return (e.status === 502 || e.status === 503 || e.status === 504) && e.code === "server_error";
+}
+
+/** Sends with one Idempotency-Key, and sends again with the same key while
+ *  there is no answer (an edge restarting, a dropped connection), about 10 s
+ *  in all. The server keeps one copy whichever try arrived, so a message is
+ *  never posted twice. Any answer, or an abort, ends it. */
+export async function sendWithKey<T>(
+  send: (key: string) => Promise<T>,
+  key: string,
+  waits: readonly number[] = RESEND_WAITS_MS,
+  sleep: (ms: number) => Promise<unknown> = (n) => new Promise((r) => setTimeout(r, n)),
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await send(key);
+    } catch (error) {
+      if (attempt >= waits.length || !noAnswer(error)) throw error;
+      await sleep(waits[attempt]);
+    }
+  }
+}

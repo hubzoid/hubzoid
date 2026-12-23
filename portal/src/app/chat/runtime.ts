@@ -19,7 +19,7 @@ import { ApiError, enc, get, hubUrl, patch, post, put } from "../lib/api";
 import { randomId } from "../lib/ids";
 import type { ServerMessage, ServerPart } from "../lib/types";
 import { fileRefOf, toRepository, type ConvertContext } from "./convert";
-import { deleteGate, forgetSentDrafts, laneFor, sendQueue, settleWithin } from "./runtime-rules";
+import { deleteGate, forgetSentDrafts, laneFor, sendQueue, sendWithKey, settleWithin } from "./runtime-rules";
 import { LiveStream, type StreamLike } from "./live";
 
 /** The ExternalStoreAdapter fields Hubzoid binds (checked against the pin). */
@@ -350,9 +350,10 @@ export class ConversationFeed {
 
   // -- operations --------------------------------------------------------------------
   async operation<T = Record<string, unknown>>(body: Record<string, unknown>): Promise<T> {
-    const out = await post<T>(this.url(`/api/conversations/${enc(this.conversationId!)}/operations`), { version: 1, ...body }, {
-      headers: { "Idempotency-Key": newKey() },
-    });
+    const url = this.url(`/api/conversations/${enc(this.conversationId!)}/operations`);
+    const out = await sendWithKey((key) => post<T>(url, { version: 1, ...body }, {
+      headers: { "Idempotency-Key": key },
+    }), newKey());
     this.refetchSoon();
     return out;
   }
@@ -363,9 +364,10 @@ export class ConversationFeed {
     const head = s.view.view_head_id;
     const own = s.branches.find((b) => b.writer_actor_id === this.me && b.head_id === head);
     if (own) return own;
-    const made = await post<{ branch: Branch }>(this.url(`/api/conversations/${enc(this.conversationId!)}/branches`), { from_message_id: head }, {
-      headers: { "Idempotency-Key": newKey() },
-    });
+    const url = this.url(`/api/conversations/${enc(this.conversationId!)}/branches`);
+    const made = await sendWithKey((key) => post<{ branch: Branch }>(url, { from_message_id: head }, {
+      headers: { "Idempotency-Key": key },
+    }), newKey());
     this.snapshot = { ...s, branches: [...s.branches, made.branch], view: { ...s.view, branch_id: made.branch.id } };
     return made.branch;
   }
@@ -386,13 +388,14 @@ export class ConversationFeed {
       this.pending = { text, parts, parentId: branch.head_id };
       this.emit();
     }
-    const posting = post(this.url(`/api/conversations/${enc(this.conversationId!)}/queue`), {
+    const url = this.url(`/api/conversations/${enc(this.conversationId!)}/queue`);
+    const body = {
       branch_id: branch.id, content: parts, lane,
       ...(this.webSearch ? { web_search: true } : {}),
       ...(this.model ? { model_selection: { mode: "model", model: this.model } } : {}),
-    }, {
-      headers: { "Idempotency-Key": newKey() },
-    });
+    };
+    // One key for this message, also when it is sent again after no answer.
+    const posting = sendWithKey((key) => post(url, body, { headers: { "Idempotency-Key": key } }), newKey());
     this.posting = posting;
     try {
       await posting;
