@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, get, hubUrl, post } from "../lib/api";
 import { useApp } from "../lib/app-context";
 import { t } from "../i18n/en";
-import { Button, Notice } from "../components/ui";
+import { BackButton, Button, Notice } from "../components/ui";
 import { toast } from "../components/toast";
 import { PageFrame } from "./PageFrame";
 import { DecideButtons, DiffView, statusText, useHubChange, type HubChange } from "../chat/HubChangeCard";
@@ -143,15 +143,17 @@ function ChangeDetail({ base, id, here, onBack }: { base: string; id: number; he
   };
   return (
     <div className="flex flex-col gap-3" data-testid="hub-change-detail">
-      <button type="button" className="self-start text-[13px] text-secondary hover:text-ink" onClick={onBack}>
-        ← {H.back}
-      </button>
-      {error && <Notice tone="error">{error}</Notice>}
-      {change && (
-        <>
+      <div className="hz-detail-head">
+        <BackButton label={H.back} onClick={onBack} testId="hub-change-back" />
+        {change && (
           <h3 className="m-0 text-[15px] font-medium text-ink">
             #{change.id} {change.title}
           </h3>
+        )}
+      </div>
+      {error && <Notice tone="error">{error}</Notice>}
+      {change && (
+        <>
           <p className="m-0 text-[12.5px] text-mute">{H.proposedBy(change.proposed_by, change.proposed_via, change.created_at.replace("T", " ").slice(0, 16))}</p>
           {change.reason && (
             <p className="m-0 text-[13px] text-secondary">

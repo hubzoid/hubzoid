@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { Dialog as RDialog, Tooltip as RTooltip } from "radix-ui";
-import { AlertTriangle, CheckCircle2, Info, Loader2, X, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, Info, Loader2, X, XCircle } from "lucide-react";
 import { t } from "../i18n/en";
 import { displayName, initials } from "../lib/format";
 import { useTheme } from "../lib/theme";
@@ -71,6 +71,16 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   if (!tooltip) return button;
   return <Tip label={label}>{button}</Tip>;
 });
+
+/** The way back from a detail to its list: one clear arrow beside the title, the same on
+ *  every page. Where it goes is its tooltip and its name for screen readers. */
+export function BackButton({ label, onClick, testId }: { label: string; onClick: () => void; testId?: string }) {
+  return (
+    <IconButton label={label} onClick={onClick} className="hz-back-btn" data-testid={testId}>
+      <ArrowLeft size={18} strokeWidth={2.25} aria-hidden />
+    </IconButton>
+  );
+}
 
 export function Tip({ label, children, side = "top" }: { label: string; children: ReactNode; side?: "top" | "bottom" | "left" | "right" }) {
   return (
