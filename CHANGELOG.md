@@ -5,6 +5,27 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+### Fixed
+
+- **An older server can restart during a rolling upgrade.** Each database
+  upgrade records the oldest release that keeps working on it. An older server
+  on such a release starts on the upgraded database and its `/readyz` answers
+  200 (`"schema": "newer"`) instead of 503, so it stays in rotation. A release
+  that removes something older code uses excludes it, and a database that is
+  behind is still not ready. This protects upgrades from this release on:
+  servers on 2.2.7 or older still refuse to start on a database a later release
+  has upgraded.
+- **The edge's `/readyz` answers for the edge.** It used to repeat the first
+  agent's answer, so one agent that was not ready took the only edge out of the
+  load balancer, and the platform replaced it. `hubzoid run` now waits for it
+  when it starts the edge, so an edge whose agents all run elsewhere starts
+  while they are down.
+- **`/b/<agent>/readyz` and `/b/<agent>/healthz` ask that agent.** They asked
+  the first agent instead. An agent the deployment doesn't serve answers 404,
+  and a stopped one 503.
+- **A bridge's `/readyz` checks the hub's own database too,** not only the
+  shared one.
+
 ## [2.2.7]
 
 A Learnings page you can read at a glance, and sign-in that is easier to run.
