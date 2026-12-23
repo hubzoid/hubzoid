@@ -893,7 +893,7 @@ class AccessService:
         scope, replace = self._check_new_account(actor, email, by_hub)
         digits = self.check_phone(email, phone, name_holder=scope.org_admin) if phone else ""
         phone_set_by = self._actor_account(actor) if digits and not scope.org_admin else None
-        phone_release = self._phone_holder(email, digits) if digits else None
+        phone_release = self._gone_holder(email, digits) if digits else None
         directory = self.accounts()
         from .accounts import AccountError
 
@@ -1287,7 +1287,9 @@ class AccessService:
         # recorded when it created the account.
         sign_in = account.get("sign_in") or self._sign_in_of(identity["subject"])
         return dict(subject=identity["subject"], name=account.get("name"),
-                    role=account.get("role"), sign_in=sign_in, phone=identity.get("phone"),
+                    role=account.get("role"), sign_in=sign_in,
+                    **self.phone_view(self.store.manager_phone(identity["subject"]),
+                                      identity.get("phone"), viewer=actor),
                     **_role_view(self._console_admin(identity["subject"]), account.get("role")))
 
     def _console_admin(self, subject: str) -> bool:
@@ -1485,11 +1487,21 @@ class AccessService:
         others = self.store.phone_holders(digits) - {normalize(subject)} if digits else set()
         return min(others) if others else None
 
+    def _gone_holder(self, subject: str, digits: str) -> str | None:
+        """The other holder of `digits` when their account is gone, which the
+        write then releases; None otherwise. Only a holder checked here is
+        released: if the number went to a live person since, the write's own
+        check in its transaction refuses it (PhoneTaken)."""
+        owner = self._phone_holder(subject, digits) if digits else None
+        return owner if owner and self._holder_gone(owner) else None
+
     def _holder_gone(self, owner: str) -> bool:
         """Whether a number's holder no longer has an account, so the number
         can go to someone else: deleted (`account_removed`), its chat account
         gone from the account directory, or a record that was never a
-        person's account (no email). Unknown counts as not gone."""
+        person's account (no email). Unknown counts as not gone, and so does
+        someone known only by email (given access or invited before they have
+        an account): the number was given to them and waits for them."""
         if "@" not in owner or self.store.account_removed(owner):
             return True
         identity = self.store.identity(owner) or {}
@@ -1550,7 +1562,7 @@ class AccessService:
         ceilings: dict[str, frozenset[str]] = {}
         return {normalize(s) for s in subjects
                 if self._may_edit_details(actor, scope, s, by_subject.get(normalize(s), []),
-                                          suspended=normalize(s) in snapshot.suspended,
+                                          suspended=snapshot.blocked(s),
                                           ceilings=ceilings)}
 
     def _details_target(self, actor: Actor, subject: str) -> Scope:
@@ -1586,7 +1598,7 @@ class AccessService:
         try:
             digits = self.store.set_phone(subject, phone, actor=actor.subject, set_by=set_by,
                                           surface=actor.surface,
-                                          release=self._phone_holder(subject, digits))
+                                          release=self._gone_holder(subject, digits))
         except PhoneTaken as exc:
             raise Denied(409, "phone_taken", str(exc))
         except ValueError as exc:
@@ -1594,30 +1606,46 @@ class AccessService:
         return dict(subject=subject, phone=digits or None,
                     phone_set_by=actor.subject if (digits and set_by) else None)
 
-    def confirm_phone(self, actor: Actor, subject: str) -> dict:
+    def confirm_phone(self, actor: Actor, subject: str, phone: str | None = None) -> dict:
         """Confirm the number an agent manager set (organization
-        administrators), so it matches in every agent the person can use."""
+        administrators), so it matches in every agent the person can use.
+        `phone`, the number the administrator was shown, must still be the one
+        waiting; otherwise 409 `phone_changed` and nothing is confirmed."""
         self.require_org_admin(actor, "Only administrators can confirm a phone number.")
         subject = normalize(subject)
         try:
-            digits = self.store.confirm_phone(subject, actor=actor.subject, surface=actor.surface)
+            expected = phone_digits(phone) if phone else None
+        except ValueError as exc:
+            raise Denied(422, "invalid_phone", str(exc))
+        try:
+            digits = self.store.confirm_phone(subject, actor=actor.subject, expected=expected,
+                                              surface=actor.surface)
         except PhoneTaken as exc:
             raise Denied(409, "phone_taken", str(exc))
         if digits is None:
+            if expected and self.store.manager_phone(subject):
+                raise Denied(409, "phone_changed",
+                             "The number changed since you opened this person. "
+                             "Check it, then confirm again.")
             raise Denied(409, "nothing_to_confirm",
                          "This person has no number waiting to be confirmed.")
         return dict(subject=subject, phone=digits, phone_set_by=None)
 
     def phone_view(self, manager_phone: dict | None, confirmed: str | None,
-                   setter_of=None) -> dict:
+                   setter_of=None, *, viewer: Actor | None = None) -> dict:
         """A person's number for Settings: `phone` and, for a number an agent
-        manager set, `phone_set_by` (that manager's email, read now).
-        `setter_of` maps a manager's account id to their email; by default it
-        is read from the store."""
-        if manager_phone:
+        manager set, `phone_set_by`: that manager's email, read now, for an
+        organization administrator or the manager themselves; "another agent
+        manager" for any other `viewer`. A confirmed number wins. `setter_of`
+        maps a manager's account id to their email; by default it is read from
+        the store."""
+        if manager_phone and not confirmed:
             setter_of = setter_of or self.store.subject_for_account
-            return dict(phone=manager_phone["phone"],
-                        phone_set_by=setter_of(manager_phone["set_by"]) or "a former manager")
+            setter = setter_of(manager_phone["set_by"])
+            if viewer is not None and setter != normalize(viewer.subject) \
+                    and not self.scope(viewer).org_admin:
+                setter = "another agent manager"
+            return dict(phone=manager_phone["phone"], phone_set_by=setter or "a former manager")
         return dict(phone=confirmed, phone_set_by=None)
 
     def set_name(self, actor: Actor, subject: str, name: str) -> dict:

@@ -54,6 +54,13 @@ MANAGE_ACCESS = "manage_access"
 WORKFLOW_DEFAULT_KEY = "workflow_default_user"
 # Set (to the account's chat id) when the Console deletes an account;
 # ``access.service.DELETED_PREFIX`` is the same key.
+# A manager's number counts only while the person has no confirmed one: an
+# older process during an upgrade sets the confirmed column without knowing
+# about hz_manager_phones, and the confirmed number then wins.
+_MANAGER_PHONE_LIVE = (
+    "NOT EXISTS (SELECT 1 FROM hz_identities i WHERE i.subject=m.subject "
+    "AND i.phone IS NOT NULL)"
+)
 DELETED_MARKER = "account_deleted:"
 
 
@@ -923,6 +930,8 @@ class GrantStore:
                     conn.execute(
                         text("DELETE FROM hz_grants WHERE subject=:s"), {"s": subject}
                     )
+                    conn.execute(text("DELETE FROM hz_manager_phones WHERE subject=:s"),
+                                 {"s": subject})
                     self._meta_set(conn, "suspended:" + subject, "1")
                     self._audit(
                         conn, "owui-identity", "account_replaced", subject, ORG, None
@@ -970,8 +979,20 @@ class GrantStore:
         holders = {r[0] for r in conn.execute(
             text("SELECT subject FROM hz_identities WHERE phone=:p"), {"p": digits})}
         holders |= {r[0] for r in conn.execute(
-            text("SELECT subject FROM hz_manager_phones WHERE phone=:p"), {"p": digits})}
+            text("SELECT m.subject FROM hz_manager_phones m WHERE m.phone=:p AND "
+                 + _MANAGER_PHONE_LIVE), {"p": digits})}
         return holders
+
+    @staticmethod
+    def _lock_phone(conn, digits: str) -> None:
+        """Serialize writers of one number: its two tables each have their own
+        unique index, so the check across both must not race. Postgres: an
+        advisory lock per number; SQLite: the database write lock."""
+        if conn.engine.dialect.name == "postgresql":
+            conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                         {"key": "hubzoid-phone:" + digits})
+        else:
+            conn.execute(text("UPDATE hz_policy_revision SET rev = rev WHERE id=1"))
 
     def phone_holders(self, digits: str) -> set[str]:
         """Everyone these digits are recorded for (see `_phone_holders`)."""
@@ -985,6 +1006,11 @@ class GrantStore:
         account doesn't keep its number: it goes to whoever is given it now
         (numbers recorded before deletions freed them). So does `release`'s,
         someone the caller found has no account any more."""
+        self._lock_phone(conn, digits)
+        # A manager's number an older process superseded holds nothing.
+        conn.execute(text("DELETE FROM hz_manager_phones WHERE phone=:p AND subject IN "
+                          "(SELECT subject FROM hz_identities WHERE phone IS NOT NULL)"),
+                     {"p": digits})
         others = self._phone_holders(conn, digits) - {subject}
         for holder in others:
             if holder == normalize(release or "") or self._account_removed(conn, holder):
@@ -1040,23 +1066,29 @@ class GrantStore:
             raise
         return digits
 
-    def confirm_phone(self, subject: str, *, actor: str, surface: str | None = None,
-                      request_id: str | None = None) -> str | None:
+    def confirm_phone(self, subject: str, *, actor: str, expected: str | None = None,
+                      surface: str | None = None, request_id: str | None = None) -> str | None:
         """Make the number an agent manager set a confirmed one, which matches
         in every agent the person can use. Returns its digits, or None when
-        there is no manager's number to confirm."""
+        there is no manager's number to confirm, or when it is no longer
+        `expected` (the number the administrator was shown)."""
         subject = normalize(subject)
         try:
             with self._engine.begin() as conn:
                 row = conn.execute(
                     text("SELECT phone FROM hz_manager_phones WHERE subject=:s"), {"s": subject},
                 ).fetchone()
-                if not row:
+                if not row or (expected is not None and row[0] != expected):
                     return None
                 digits = row[0]
+                self._lock_phone(conn, digits)
                 if self._phone_holders(conn, digits) - {subject}:
                     raise PhoneTaken("This number already belongs to someone else.")
-                conn.execute(text("DELETE FROM hz_manager_phones WHERE subject=:s"), {"s": subject})
+                if not conn.execute(
+                    text("DELETE FROM hz_manager_phones WHERE subject=:s AND phone=:p"),
+                    {"s": subject, "p": digits},
+                ).rowcount:
+                    return None
                 conn.execute(text("UPDATE hz_identities SET phone=:p WHERE subject=:s"),
                              {"p": digits, "s": subject})
                 self._audit(conn, actor, "phone_confirmed", subject, ORG, None, surface,
@@ -1071,14 +1103,16 @@ class GrantStore:
         """{subject: {"phone", "set_by"}} for every number an agent manager set."""
         with self._engine.connect() as conn:
             return {r[0]: {"phone": r[1], "set_by": r[2]} for r in conn.execute(
-                text("SELECT subject, phone, set_by FROM hz_manager_phones"))}
+                text("SELECT m.subject, m.phone, m.set_by FROM hz_manager_phones m WHERE "
+                     + _MANAGER_PHONE_LIVE))}
 
     def manager_phone(self, subject: str) -> dict | None:
         """The number an agent manager set for this person, with the manager's
         account id: {"phone", "set_by"}, or None."""
         with self._engine.connect() as conn:
             row = conn.execute(
-                text("SELECT phone, set_by FROM hz_manager_phones WHERE subject=:s"),
+                text("SELECT m.phone, m.set_by FROM hz_manager_phones m WHERE m.subject=:s AND "
+                     + _MANAGER_PHONE_LIVE),
                 {"s": normalize(subject)},
             ).fetchone()
         return {"phone": row[0], "set_by": row[1]} if row else None
@@ -1098,7 +1132,8 @@ class GrantStore:
                 text("SELECT subject FROM hz_identities WHERE phone=:p"), {"p": digits}
             ).fetchmany(2)]
             rows += [(r[0], r[1]) for r in conn.execute(
-                text("SELECT subject, set_by FROM hz_manager_phones WHERE phone=:p"), {"p": digits}
+                text("SELECT m.subject, m.set_by FROM hz_manager_phones m WHERE m.phone=:p AND "
+                     + _MANAGER_PHONE_LIVE), {"p": digits}
             ).fetchmany(2)]
         return rows[0] if len(rows) == 1 else None
 
@@ -1232,6 +1267,9 @@ class GrantStore:
                         "administrator must re-create it."
                     )
                 conn.execute(text("DELETE FROM hz_grants WHERE subject=:s"), {"s": subject})
+                # A manager recorded that number for the earlier account's person.
+                conn.execute(text("DELETE FROM hz_manager_phones WHERE subject=:s"),
+                             {"s": subject})
                 self._audit(conn, actor, "account_replaced", subject, ORG, None,
                             surface, request_id)
             fields = {"s": subject, "o": owui_id, "d": display or None, "t": time.time()}

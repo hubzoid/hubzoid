@@ -869,7 +869,7 @@ function PersonDrawer({
                       ? <When value={new Date(person.last_sign_in * 1000).toISOString()} />
                       : <Text type="secondary">Never</Text> }]
                   : []),
-                ...(person.can_edit_details && !isService(person.subject)
+                ...(person.can_edit_name && !isService(person.subject)
                   ? [
                       {
                         key: "name",
@@ -913,7 +913,9 @@ function PersonDrawer({
                           label: "Name and phone",
                           children: (
                             <Text type="secondary">
-                              They have access you can’t give, such as another agent, so an organization administrator manages their name and phone.
+                              {person.subject === me.subject
+                                ? "Change your name in Account > Profile. An organization administrator manages your phone."
+                                : "Their access goes beyond what you can give, so an organization administrator manages their name and phone."}
                             </Text>
                           ),
                         },
@@ -1110,11 +1112,13 @@ function PhoneEditor({ subject, phone, setBy, canConfirm, onSaved }: {
     setBusy(true);
     setError("");
     try {
-      await request(`/accounts/${encodeURIComponent(subject)}/phone/confirm`, {});
+      await request(`/accounts/${encodeURIComponent(subject)}/phone/confirm`, { phone });
       message.success("Phone number confirmed. It now works in every agent they can use.");
       onSaved();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : errorText(e));
+      // Someone changed the number meanwhile: show the current one.
+      if (e instanceof ApiError && e.code === "phone_changed") onSaved();
     } finally {
       setBusy(false);
     }

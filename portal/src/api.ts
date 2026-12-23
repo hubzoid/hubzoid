@@ -262,6 +262,9 @@ export type Person = {
   phone_set_by?: string | null;
   /** Whether the viewer may change this person's name and phone. */
   can_edit_details?: boolean;
+  /** Whether the viewer may change the name: they may change the details,
+   *  the person has an account, and no company directory manages it. */
+  can_edit_name?: boolean;
   /** Organization administrators only: when they last signed in (seconds)
    *  and whether two-step sign-in is on; null without an account. */
   last_sign_in?: number | null;

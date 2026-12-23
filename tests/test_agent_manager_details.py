@@ -224,3 +224,94 @@ def test_a_manager_is_not_told_who_holds_a_taken_number(api):
     assert r.status_code == 409 and "olu" not in r.text.lower(), r.text
     admin_taken = _phone(api.as_(ROOT), "ben@x.org", NUMBER)
     assert admin_taken.status_code == 409 and "olu@x.org" in admin_taken.text
+
+
+def test_only_a_holder_whose_account_is_gone_gives_a_number_up(api, monkeypatch):
+    """If a live person gets the number between the check and the write, the
+    write refuses instead of taking it from them."""
+    from hubzoid.access.service import AccessService, Actor
+
+    _person(api, "olu@x.org", [("ops", "use_hub")], name="Olu")
+    api.gs.set_phone("olu@x.org", NUMBER, actor=ROOT)
+    # As if the check ran before Olu got the number.
+    monkeypatch.setattr(AccessService, "check_phone",
+                        lambda self, subject, phone, **_k: NUMBER)
+    from hubzoid.access.service import Denied
+
+    with pytest.raises(Denied) as err:
+        api.svc.set_phone(Actor(subject=ROOT, surface="console", via="session"), ANA, NUMBER)
+    assert err.value.code == "phone_taken"
+    assert api.gs.identity("olu@x.org")["phone"] == NUMBER
+
+
+def test_someone_known_only_by_email_keeps_their_number(api):
+    """A number given to someone who has access by email but no account yet
+    waits for them."""
+    api.gs.upsert_identity(email="new@x.org")
+    api.gs.grant("new@x.org", "finance", "use_hub", actor="test")
+    api.gs.set_phone("new@x.org", NUMBER, actor=ROOT)
+    taken = _phone(api.as_(ROOT), ANA, NUMBER)
+    assert taken.status_code == 409 and "new@x.org" in taken.text
+    assert api.gs.identity("new@x.org")["phone"] == NUMBER
+
+
+def test_confirm_is_for_the_number_the_administrator_saw(api):
+    _manager_account(api)
+    _person(api, ANA, [("finance", "use_hub")])
+    assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 200
+    assert _phone(api.as_(DELEGATE), ANA, "919800000002").status_code == 200
+    root = api.as_(ROOT)
+    stale = root.post(f"/portal/api/accounts/{ANA}/phone/confirm", json={"phone": NUMBER})
+    assert stale.status_code == 409 and stale.json()["code"] == "phone_changed", stale.text
+    assert api.gs.identity(ANA)["phone"] is None
+    ok = root.post(f"/portal/api/accounts/{ANA}/phone/confirm", json={"phone": "919800000002"})
+    assert ok.status_code == 200 and api.gs.identity(ANA)["phone"] == "919800000002"
+
+
+def test_a_confirmed_number_wins_over_a_managers_an_older_process_left(api):
+    """An older process during an upgrade sets only the confirmed number. The
+    manager's number it didn't know about then holds nothing."""
+    _manager_account(api)
+    _person(api, ANA, [("finance", "use_hub")])
+    assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 200
+    with api.gs.engine.begin() as conn:
+        from sqlalchemy import text
+
+        conn.execute(text("UPDATE hz_identities SET phone='919800000002' WHERE subject=:s"),
+                     {"s": ANA})
+    assert api.gs.phone_match(NUMBER) is None
+    assert api.gs.phone_match("919800000002") == (ANA, None)
+    row = _row(api.as_(ROOT), ANA)
+    assert row["phone"] == "919800000002" and row["phone_set_by"] is None
+    _person(api, "ben@x.org", [("finance", "use_hub")], name="Ben")
+    assert _phone(api.as_(DELEGATE), "ben@x.org", NUMBER).status_code == 200
+
+
+def test_a_replaced_account_drops_a_managers_number(api):
+    _manager_account(api)
+    _person(api, ANA, [("finance", "use_hub")])
+    assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 200
+    api.gs.bind_new_account(ANA, owui_id="another-account", display="Ana 2",
+                            grants={"finance": [("grant", "use_hub")]}, actor=ROOT,
+                            replace=True)
+    assert api.gs.manager_phone(ANA) is None and api.gs.phone_match(NUMBER) is None
+
+
+def test_people_offers_no_edits_for_an_unavailable_account(api):
+    _manager_account(api)
+    _person(api, ANA, [("finance", "use_hub")])
+    api.gs.upsert_identity(email=ANA, owui_id=api.gs.identity(ANA)["owui_id"], pending=True)
+    row = _row(api.as_(DELEGATE), ANA)
+    assert row["can_edit_details"] is False
+    assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 403
+
+
+def test_another_manager_sees_no_setters_email(api):
+    from hubzoid.access.service import Actor
+
+    view = api.svc.phone_view({"phone": NUMBER, "set_by": "acct"}, None, {"acct": DELEGATE}.get,
+                              viewer=Actor(subject="other@x.org", surface="console", via="session"))
+    assert view == {"phone": NUMBER, "phone_set_by": "another agent manager"}
+    view = api.svc.phone_view({"phone": NUMBER, "set_by": "acct"}, None, {"acct": DELEGATE}.get,
+                              viewer=Actor(subject=DELEGATE, surface="console", via="session"))
+    assert view["phone_set_by"] == DELEGATE

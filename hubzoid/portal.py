@@ -627,7 +627,7 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
             confirmed = person.pop("phone", None)
             if org_admin or person["can_edit_details"]:
                 person.update(service.phone_view(pending.get(person["subject"]), confirmed,
-                                                 setters.get))
+                                                 setters.get, viewer=viewer))
 
     def _sign_in_facts(people: list[dict], *, full: bool) -> None:
         """How each person signs in, from their account; ``None`` where there
@@ -648,6 +648,10 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
         for person in people:
             account = mine.get(userlib.normalize_email(person["subject"]))
             person["sign_in"] = userlib.sign_in_of(account) if account else None
+            # The name lives on the account; a company directory owns a
+            # directory-managed one.
+            person["can_edit_name"] = bool(person.get("can_edit_details") and account
+                                           and not account.get("managed_by"))
         if not full:
             return
         try:
@@ -1395,11 +1399,14 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
 
     @router.post("/accounts/{subject}/phone/confirm")
     @_denied
-    def confirm_phone(subject: str, request: Request, admin=Depends(require_admin)):
+    def confirm_phone(subject: str, request: Request, payload: PhoneRequest | None = None,
+                      admin=Depends(require_admin)):
         """Confirm the number an agent manager set, so it matches in every agent
-        the person can use. Organization administrators."""
+        the person can use. Organization administrators. `phone`, the number
+        they were shown, must still be the one waiting (409 `phone_changed`)."""
         _check_mutation(request, admin)
-        return dict(ok=True, **service.confirm_phone(admin.actor(), subject))
+        return dict(ok=True, **service.confirm_phone(admin.actor(), subject,
+                                                     payload.phone if payload else None))
 
     @router.post("/accounts/{subject}/name")
     @_denied
