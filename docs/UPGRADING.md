@@ -6,6 +6,7 @@ switch and no account sync. A deployment that still needs Open WebUI stays on
 the 1.x line (`pip install "hubzoid<2"`). The sections for 1.x releases below
 describe those releases as they were.
 
+- [Upgrading to 2.2.7](#upgrading-to-227)
 - [Upgrading to 2.2.6](#upgrading-to-226)
 - [Upgrading to 2.2.5](#upgrading-to-225)
 - [Upgrading to 2.2.4](#upgrading-to-224)
@@ -21,6 +22,19 @@ describe those releases as they were.
 - [Upgrading to 1.2: MCP connectors in the Console](#upgrading-to-12-mcp-connectors-in-the-console)
 - [Upgrading to 1.1 from 1.0.x](#upgrading-to-11-from-10x)
 - [Upgrading to 1.0.1 from 0.9.x](#upgrading-to-101-from-09x)
+
+## Upgrading to 2.2.7
+
+No database change. Upgrade the package and restart.
+
+| What changes | What to do |
+|---|---|
+| **The Learnings page has one row per learning**, with To review, Dreaming and History as tabs. "Retire" is now **Stop using**, and a reviewer's stop applies at once after they confirm it. | Nothing. Learnings and titles stay as they are stored. |
+| **Dreaming's numbers start with the next run.** A run from before 2.2.7 kept its topics only as sentences, so "Close to a suggestion" shows a dash until then. | Nothing, or press **Run now** under Learnings, Dreaming. |
+| **"Open the chat" on a Dreaming topic needs Read other people's chats.** A reviewer without it no longer gets the chat's id. | Give that permission to reviewers who should read the chats behind a topic. |
+| **Adding someone who already has an account gives them the access you reviewed.** It used to stop at "already has an account". | Nothing. The API still answers 409 `account_exists`. |
+| **People who manage an agent see People & access in Settings**, for the people who hold access to their agents. | Nothing. |
+| **An organization can have everyone sign in with Google.** Off by default. | Nothing, unless you want it: see [Everyone signs in with Google](auth.md#everyone-signs-in-with-google), and note `hubzoid admin sign-in-method any`, the way back. |
 
 ## Upgrading to 2.2.6
 

@@ -5,6 +5,16 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+## [2.2.7]
+
+A Learnings page you can read at a glance, and sign-in that is easier to run.
+Each learning is one row with its status, Edit and Stop using, and Dreaming
+says what each run read, found and did
+([#223](https://github.com/hubzoid/hubzoid/pull/223)). Adding someone who
+already has an account gives them the access, an invitation that ran out can be
+made again, and an organization can have everyone sign in with Google
+([#225](https://github.com/hubzoid/hubzoid/pull/225)). No database change.
+
 ### Changed
 
 - **The Learnings page reads like the Agents list** (HUB-216). A find box,
@@ -15,8 +25,9 @@ All notable changes to Hubzoid. Versions follow the package version in
   To review, Dreaming and History are tabs.
 - **Titles are short and plain.** A learning saved from a chat or an offer
   takes the first heading or line of its text as its title, not its first
-  300 characters, with no Markdown marks and nothing cut mid-word. Older
-  titles are cleaned when shown, so nothing is migrated.
+  300 characters, with no Markdown marks and nothing cut mid-word. Code, file
+  patterns and formulas keep every character. Older titles are cleaned when
+  shown, so nothing is migrated.
 - **Stop using and Edit** on a learning's page. Stop using (no longer
   "Retire") asks first and, for a reviewer, applies at once, but only to the
   version on screen (`revision` and `digest` are required with `"now": true`;
@@ -32,9 +43,14 @@ All notable changes to Hubzoid. Versions follow the package version in
   Suggest on each, and its own notes under Details (why a ready topic got no
   suggestion). A run that stopped part way never claims nothing was
   suggested. "Open the chat" goes through Review conversations, so a
-  teammate's chat is read in the logged view. Runs carry their kind (preview, manual, weekly) and each
-  topic's numbers (`summary.topics`); the sentences in `summary.progress`
-  stay for the CLI.
+  teammate's chat is read in the logged view, and only people who may read
+  other people's chats get the link. Runs carry their kind (preview, manual,
+  weekly) and each topic's numbers (`summary.topics`); the sentences in
+  `summary.progress` stay for the CLI.
+- **A learning's link names its agent**, so it opens the right one when several
+  agents have a learning with the same number. An edit or a stop says how the
+  learning it changes stands now (`target_status`), and someone who sees only
+  learnings in use no longer gets an old edit of a stopped one.
 - **Clearer lines in chat**: "Correction sent to reviewers. They use it to
   improve <agent>." with Undo, and "Learning suggested: <title> · Waiting for
   review", "Learning added: <title> · In use". A stop or an edit asked in
