@@ -628,22 +628,22 @@ def stored_definitions(hub_dir, *, eng=None, env=None) -> list[dict]:
                 agents.setdefault(cid, []).append(hub)
         except Exception:  # noqa: BLE001 - the table may already be gone
             pass
-    for row in rows:
-        unreadable: list[str] = []
+    def dec(value):
+        """(plain text or None, False when the key couldn't read it)."""
+        if not value:
+            return None, True
+        try:
+            return secretbox.decrypt_text(Path(hub_dir), value, env, create=env is None), True
+        except secretbox.SecretKeyError:
+            return None, False
 
-        def dec(value, field):
-            if not value:
-                return None
-            try:
-                return secretbox.decrypt_text(Path(hub_dir), value, env, create=env is None)
-            except secretbox.SecretKeyError:
-                unreadable.append(field)
-                return None
+    for row in rows:
+        secrets = {field: dec(row[f"{field}_enc"]) for field in ("client_secret", "shared_secret")}
         out.append({**{k: row[k] for k in ("id", "name", "url", "auth_type", "client_id", "scopes",
                                            "tool_allowlist", "enabled", "shared_header")},
-                    "client_secret": dec(row["client_secret_enc"], "client_secret"),
-                    "shared_secret": dec(row["shared_secret_enc"], "shared_secret"),
-                    "hubs": sorted(agents.get(row["id"], [])), "unreadable": unreadable})
+                    **{field: value for field, (value, _ok) in secrets.items()},
+                    "hubs": sorted(agents.get(row["id"], [])),
+                    "unreadable": [field for field, (_value, ok) in secrets.items() if not ok]})
     return out
 
 
