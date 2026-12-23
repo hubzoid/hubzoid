@@ -393,15 +393,19 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
             {shown.map((x) => (
               <div key={x.topic} className="hz-dream-topic" role="row" data-testid="dreaming-topic">
                 <span role="cell" className="min-w-0">
-                  <span className="block font-semibold text-ink">{cap(x.topic)}</span>
+                  <span className="block font-semibold text-ink">{x.topic === "unknown" ? D.noSubject : cap(x.topic)}</span>
                   {/* A teammate's chat is read through Review conversations (logged), never as a member. */}
                   {x.chat && <a className="text-[12.5px]" href={`/settings#/me/conversations?${agent ? `agent=${enc(agent)}&` : ""}id=${enc(x.chat)}`}>{D.openChat}</a>}
                 </span>
-                {x.score !== undefined && x.need_score !== undefined ? (<>
+                {x.topic === "unknown" ? (<>
+                  {/* Trouble with no subject, such as a thumbs down with no words: it never becomes a suggestion by itself. */}
+                  <span role="cell" className="text-[12px] text-mute">{D.noSubjectHint}</span>
+                  <span role="cell" className="tabular-nums text-secondary">{D.seenBy(x.seen, x.people)}</span>
+                </>) : x.score !== undefined && x.need_score !== undefined ? (<>
                   {/* Strength against the bar; what it rests on is the hover and the line under it. */}
                   <span role="cell" className="min-w-0" title={(x.reasons ?? []).join(", ")}>
                     <Bar n={pts(x.score)} of={pts(x.need_score)} scale bare />
-                    {(x.reasons ?? []).length > 0 && <span className="block truncate text-[12px] text-mute">{x.reasons!.join(", ")}</span>}
+                    {(x.reasons ?? []).length > 0 && <span className="block text-[12px] text-mute">{x.reasons!.join(", ")}</span>}
                   </span>
                   <span role="cell" className="tabular-nums text-secondary">{D.seenBy(x.seen, x.people)}
                     {/* Strong enough but short of a floor the hub set: say which. */}
@@ -417,7 +421,7 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
                     : x.ready && <span className="hz-status is-ok"><i aria-hidden />{D.ready}</span>}
                   {/* One learning a topic: Suggest only while nothing about it is waiting or decided. */}
                   {x.state && x.learning_id && <Button size="sm" onClick={() => onOpenLearning(x.learning_id!)} data-testid="dreaming-topic-open">{D.open}</Button>}
-                  {!x.state && onSuggest && (
+                  {!x.state && x.topic !== "unknown" && onSuggest && (
                     <Button size="sm" onClick={() => onSuggest(cap(x.topic))} data-testid="dreaming-topic-suggest">{D.suggest}</Button>
                   )}
                 </span>
@@ -451,10 +455,10 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
 function Bar({ n, of, bare, scale }: { n: number; of: number; bare?: boolean; scale?: boolean }) {
   const pct = scale ? Math.min(100, Math.max(0, n)) : of > 0 ? Math.min(100, Math.round((n / of) * 100)) : 0;
   return (
-    <span role={bare ? undefined : "cell"} className="hz-dream-bar" aria-label={of ? D.of(n, of) : String(n)}>
+    <span role={bare ? undefined : "cell"} className="hz-dream-bar" aria-label={scale ? `${n}. ${D.needsScore(of)}` : of ? D.of(n, of) : String(n)}>
       <span className="hz-dream-bar-track"><span style={{ width: `${pct}%` }} />
         {scale && of > 0 && <i className="hz-dream-bar-mark" style={{ left: `${Math.min(100, of)}%` }} aria-hidden />}</span>
-      <span className="tabular-nums">{of ? D.of(n, of) : n}</span>
+      <span className="tabular-nums">{of && !scale ? D.of(n, of) : n}</span>
     </span>
   );
 }
