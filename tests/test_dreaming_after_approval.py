@@ -66,3 +66,21 @@ def test_what_the_chat_review_found_before_the_approval_is_left_out_too():
     assert not (later["hints"] or later["lessons"] or later["facts_from"] or later["rule"] or later["reviewer"])
     assert later["paths"] == {"docs/pricing.md"} and later["at"] == 300.0
     assert dream._since(inc, 400.0) is None
+
+
+def test_explain_counts_as_the_run_does(hub, monkeypatch):  # noqa: F811
+    _approved_then_corrected_again(hub, monkeypatch)
+    out = dream.explain(hub, "pricing", viewer="admin@localhost")
+    assert out["people"] in (["cy@example.org"], 1), out
+    assert [i["people"] for i in out["incidents"]] == [1]
+
+
+def test_a_persons_weight_and_the_group_lesson_come_from_after_the_approval_only():
+    inc = {**dream._new_incident("pricing|m0", "pricing", 300.0, "c1"), "group_lesson": 1.0,
+           "said": [{"at": 100.0, "people": {"p": 0.9}, "kind": "correction", "evidence": "stated", "severity": 3},
+                    {"at": 300.0, "people": {"p": 0.3}, "kind": "rating", "evidence": "implied", "severity": 2},
+                    {"at": 50.0, "people": {"q": 0.5}, "kind": "finding:x", "evidence": "implied", "severity": 2}]}
+    later = dream._since(inc, 200.0)
+    assert later["weights"] == {"p": 0.3} and "group_lesson" not in later
+    assert dream._since(inc, 300.0) is None            # exactly at the approval is not after it
+    assert dream._since(inc, 0.0)["group_lesson"] == 1.0

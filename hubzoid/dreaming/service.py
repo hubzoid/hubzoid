@@ -748,7 +748,9 @@ def _since(inc: dict, cutoff: float) -> dict | None:
     if not later:
         return None
     out = {**_new_incident(inc["key"], inc["topic"], max(x["at"] for x in later), inc["conversation_id"]),
-           **{k: inc[k] for k in ("file_hint", "group_lesson") if k in inc}, "said": later}
+           **{k: inc[k] for k in ("file_hint",) if k in inc}, "said": later}
+    if "group_lesson" in inc and len(later) == len(inc["said"]):
+        out["group_lesson"] = inc["group_lesson"]  # judged on the same evidence; else the incidents' own
     for x in later:
         for who, w in x["people"].items():
             out["accounts"].add(who)
@@ -856,7 +858,8 @@ def incidents(hub_dir: Path, sigs: list[dict], findings: list[dict],
             # Their own lines that state the answer; plan() reads them live, never from here.
             facts = (f["conversation_id"], list(f["fact_ids"]))
             inc["facts_from"].append(facts)
-        _said(inc, f.get("at") or inc["at"], {who: w for who in (f.get("people") or [f.get("account_hash")])},
+        # A finding with no time of its own can't be shown to come after an approval.
+        _said(inc, f.get("at") or 0, {who: w for who in (f.get("people") or [f.get("account_hash")])},
               kind=f"finding:{f['kind']}", hint=f["summary"], evidence=ev, severity=int(f.get("severity") or 2),
               lesson=_unit(f["lesson"], 1.0) if f.get("lesson") is not None else None,
               rule=bool(f.get("rule")), reviewer=bool(f.get("reviewer")), facts=facts)
@@ -1724,6 +1727,8 @@ def explain(hub_dir: Path, topic: str, *, viewer: str) -> dict:
     sigs = collect_signals(hub_dir, since)
     groups = incidents(hub_dir, sigs, _stored_findings(hub_dir, since, None) if lim.review_chats else [])
     match = {k: v for k, v in groups.items() if t in k or k in t}
+    # As a run counts them: after an approval, only what came since.
+    match = _open_groups(hub_dir, match)[0]
     incs = [i for v in match.values() for i in v]
     ok, line = gate(hub_dir, t, incs) if incs else (False, f"{t}: no incidents in {lim.evidence_days} days")
     st = topic_state(hub_dir, t)
@@ -1733,7 +1738,7 @@ def explain(hub_dir: Path, topic: str, *, viewer: str) -> dict:
         if not i["team_words"] and not i.get("facts_from"):
             left_out.append("An incident with no team member's own words can show a problem, never supply a fact.")
     why_not = None
-    if st["state"] == "approved" and not any(float(i["at"] or 0) > float(st["updated_at"] or 0) for i in incs):
+    if st["state"] == "approved" and not incs:
         why_not = f"Learning #{st['learning_id']} about it is in use. New corrections count afresh."
     elif not ok:
         why_not = "Not enough independent evidence yet. " + line
