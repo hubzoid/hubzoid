@@ -996,7 +996,7 @@ def run(
     probe = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host.strip("[]")
     probe = f"[{probe}]" if ":" in probe else probe
     edge = sup_lib.Unit(name="edge", kind="edge", specs=[edge_spec],
-                        health_url=f"http://{probe}:{ui_port}/healthz")
+                        health_url=f"http://{probe}:{ui_port}/readyz")  # the edge's own: it asks no hub
     sup = _supervisor([unit, edge], state, table={
         "default": f"http://127.0.0.1:{br_port}", "default_fallbacks": [], "routes": routes})
     previous = _install_shutdown_handlers()
@@ -2108,7 +2108,7 @@ def _gateway_web_app_serve(*, gp, procs, bridges, process_env, dep_secret, dep_v
     ]
     probe_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     edge = sup_lib.Unit(name="edge", kind="edge", specs=[sup_lib.Spec(edge_cmd, edge_env, role="edge")],
-                        health_url=f"http://{probe_host}:{ui_port}/healthz")
+                        health_url=f"http://{probe_host}:{ui_port}/readyz")  # the edge's own: it asks no hub
     sup = _supervisor(units + [edge], gw_data, table={
         "default": bridges[0], "default_fallbacks": bridges[1:], "routes": gp.edge_routes()})
     from . import deployfile
@@ -2786,6 +2786,8 @@ def restore_cmd(
                 else:
                     rows = ", ".join(f"{v} {k.removeprefix('hz_')}" for k, v in (d.get("rows") or {}).items())
                     console.print(f"  [green]✓[/green] {name}" + (" upgraded" if d.get("upgraded") else "")
+                                  + (f" used as it is (newer schema {d.get('revision')})"
+                                     if d.get("schema") == "newer" else "")
                                   + (f": {rows}" if rows else ""))
             for line in report["problems"] if not report["databases"] else []:
                 console.print(f"  [red]✗[/red] {escape(line)}")
