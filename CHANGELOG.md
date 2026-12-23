@@ -25,6 +25,12 @@ All notable changes to Hubzoid. Versions follow the package version in
   and a stopped one 503.
 - **A bridge's `/readyz` checks the hub's own database too,** not only the
   shared one.
+- **More than 100 open conversations no longer stall the edge.** Each open
+  conversation keeps a connection from the edge to its agent for its live
+  replies, and the edge allowed only 100, so the 101st held every later page,
+  sign-in and message until one closed, with no limit on the wait. The edge
+  now keeps up to 1,000, and a request that still finds none free within 10
+  seconds is answered 503 with `Retry-After` instead of waiting.
 
 ## [2.2.7]
 
