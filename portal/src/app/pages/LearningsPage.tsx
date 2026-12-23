@@ -224,8 +224,10 @@ const labelOf = (c: Learning) => c.label || c.title || L.cardTitle(c.id);
 /** The first line of the text, plain, for under the title. */
 const previewOf = (c: Learning) => {
   const title = labelOf(c).replace(/…$/, "").toLowerCase();
-  return plainLine((c.new_text ?? c.find_text ?? "").split("\n").filter((ln) => !/^\s*#{1,6}\s/.test(ln)).join("\n"))
-    .replace(new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*`, "i"), "");
+  const line = plainLine((c.new_text ?? c.find_text ?? "").split("\n").filter((ln) => !/^\s*#{1,6}\s/.test(ln)).join("\n"));
+  const rest = line.replace(new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*`, "i"), "");
+  // A title that is the start of a sentence: the whole sentence, not its tail.
+  return /^[a-z]/.test(rest) ? line : rest;
 };
 
 /** A coloured dot and the status word. */
