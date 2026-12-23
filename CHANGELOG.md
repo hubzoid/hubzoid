@@ -13,7 +13,9 @@ says what each run read, found and did
 ([#223](https://github.com/hubzoid/hubzoid/pull/223)). Adding someone who
 already has an account gives them the access, an invitation that ran out can be
 made again, and an organization can have everyone sign in with Google
-([#225](https://github.com/hubzoid/hubzoid/pull/225)). No database change.
+([#225](https://github.com/hubzoid/hubzoid/pull/225)). One added column
+(`hz_review_log.reviewer_admin`, migration `op_0101`), so an older version
+keeps working during an upgrade.
 
 ### Changed
 
@@ -41,6 +43,13 @@ made again, and an organization can have everyone sign in with Google
   setting says what was turned on or off. `GET /api/learnings/history` carries
   `title`, `path`, `change` and `lines`.
 - **Conversations** lists chats, and who read them, the same way.
+- **Administrators' chat reads stay in the owner's log.** A read of someone's
+  chats by an organization administrator is still logged, and marked admin in
+  Who read what and its CSV, but no longer listed in that person's Who opened
+  your chats, which now says so. A reader who is an administrator is told this
+  on the Conversations page. Reads logged before this release are listed as
+  they were. `GET /api/review/log` rows carry `admin`, and
+  `GET /api/review/notice` carries `admin` for the caller.
 - **Titles are short and plain.** A learning saved from a chat or an offer
   takes the first heading or line of its text as its title, not its first
   300 characters, with no Markdown marks and nothing cut mid-word. Code, file

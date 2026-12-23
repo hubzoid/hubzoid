@@ -1583,6 +1583,80 @@ journey("signout", "Sign out from the account menu ends the session", async (ctx
   await sam.context.close();
 });
 
+journey("review", "Reading chats: an admin's reads stay in the owner's log, a reviewer's show to the person", async (ctx) => {
+  // Ada is an organization administrator; Rae is a reviewer who isn't one; Ana writes the chat.
+  const rae = { email: "rae@example.com", password: dummyPassword("rae-review"), name: "Rae Morgan" };
+  const ana = { email: "ana@example.com", password: dummyPassword("ana-member"), name: "Ana Diaz" };
+  await createMember(ctx, rae);
+  await createMember(ctx, ana);
+  const setup = await ctx.admin();
+  const hubKey = (await (await setup.get("/portal/api/hubs")).json()).hubs[0].key;
+  for (const who of [ADMIN, rae]) {
+    const granted = await setup.post("/portal/api/access/grant", {
+      data: { subject: who.email, hub: hubKey, permission: "review_conversations" },
+    });
+    assert.ok(granted.ok(), `grant ${who.email}: ${granted.status()} ${await granted.text()}`);
+  }
+
+  step("Ana has a chat with the agent");
+  const person = await ctx.signedIn(ana);
+  ctx.setDiagnostic(person.page);
+  const c = ctx.chat(person.page);
+  await c.settled();
+  await c.send("Where is the refund policy?");
+  await person.page.waitForURL(/\/c\//);
+  await c.idle();
+
+  const openAnasChat = async (page) => {
+    await page.getByTestId("review-list").waitFor();
+    await page.getByTestId("review-chat-row").filter({ hasText: "ana" }).first().getByTestId("review-chat-open").click();
+    await page.getByTestId("review-chat").getByText("Where is the refund policy?", { exact: true }).waitFor();
+  };
+
+  step("Ada, an admin, is told her reads show only in the owner's log, and opens Ana's chat");
+  const admin = await ctx.signedIn(ADMIN, "/settings#/me/conversations");
+  ctx.setDiagnostic(admin.page);
+  await admin.page.getByTestId("review-seen").getByText("You're an admin, so your reads show only in the owner's log").waitFor();
+  await openAnasChat(admin.page);
+  await ctx.shot(admin.page, "review-01-admin-reads");
+
+  step("Rae, a reviewer who isn't an admin, is told Ana can see it, and opens the chat");
+  const reviewer = await ctx.signedIn(rae, "/settings#/me/conversations");
+  ctx.setDiagnostic(reviewer.page);
+  await reviewer.page.getByTestId("review-seen").getByText("They can see when you opened theirs.").waitFor();
+  await openAnasChat(reviewer.page);
+  await ctx.shot(reviewer.page, "review-02-reviewer-reads");
+
+  step("Ana's Who opened your chats lists Rae, not Ada, and says admins' reads aren't listed");
+  ctx.setDiagnostic(person.page);
+  await person.page.goto(`${ctx.BASE}/settings#/me/memory?privacy=1`);
+  const mine = person.page.getByTestId("my-reads");
+  await mine.getByTestId("my-reads-admins").waitFor();
+  await mine.getByTestId("my-read").first().waitFor();
+  const listed = await mine.getByTestId("my-read").allInnerTexts();
+  assert.ok(listed.length >= 2 && listed.every((t) => /rae/i.test(t) && !/ada/i.test(t)), `Ana's list: ${listed.join(" | ")}`);
+  await ctx.axe(person.page, "who opened your chats");
+  await mine.scrollIntoViewIfNeeded();
+  await ctx.shot(person.page, "review-03-who-opened-your-chats");
+  const reads = (await ctx.apiGet(person.context, "/api/review/my-reads")).json.items;
+  assert.deepEqual([...new Set(reads.map((r) => r.reviewer))], [rae.email]);
+
+  step("Ada's Who read what has every read, hers marked admin");
+  ctx.setDiagnostic(admin.page);
+  await admin.page.goto(`${ctx.BASE}/settings#/me/conversations`);
+  await admin.page.getByTestId("review-log-tab").click();
+  const rows = admin.page.getByTestId("review-log-row");
+  await rows.first().waitFor();
+  const adaRows = rows.filter({ has: admin.page.getByTestId("review-log-admin") });
+  assert.ok((await adaRows.count()) >= 2, "Ada's browse and open are in the log, marked admin");
+  const raeRows = rows.filter({ hasNot: admin.page.getByTestId("review-log-admin") });
+  assert.ok((await raeRows.count()) >= 2, "Rae's browse and open are in the log, not marked");
+  await ctx.axe(admin.page, "who read what");
+  await ctx.shot(admin.page, "review-04-who-read-what");
+
+  for (const s of [person, admin, reviewer]) await s.context.close();
+});
+
 journey("local", "Local mode: no sign-in page and no Sign out", async (ctx) => {
   const { page, context } = await ctx.open();
   ctx.setDiagnostic(page);
