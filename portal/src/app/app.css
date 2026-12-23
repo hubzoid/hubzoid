@@ -116,6 +116,22 @@
   --hz-shadow-dialog: 0 20px 64px rgb(0 0 0 / 0.5);
 }
 
+/* The black theme keeps the dark values above except these (data-theme stays "dark"). */
+:root[data-appearance="oled"] {
+  --hz-bg: #000000;
+  --hz-canvas: #000000;
+  --hz-raised: #141414;
+  --hz-sunken: #0f0f0f;
+  --hz-hover: #131313;
+  --hz-active: #333333;
+  --hz-body: #e1e1df;
+  --hz-line: #262626;
+  --hz-line-soft: #131313;
+  --hz-input: #919197;
+  --hz-danger-ink: #000000;
+  --hz-code-bg: #000000;
+}
+
 /* Derived tones every palette (and every brand) gets the same way. */
 :root {
   --hz-secondary: color-mix(in srgb, var(--hz-ink) 78%, var(--hz-bg));

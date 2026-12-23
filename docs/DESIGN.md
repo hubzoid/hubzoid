@@ -11,14 +11,17 @@ information with accompanying words or icons. Information is orange, never blue.
 `hubzoid/chat/hubzoid-theme.json` is the built-in theme: a byte copy of Studio's
 `hubzoid-theme-app.json` export, with light, dark and black (OLED) palettes of the
 35 tokens in `hubzoid/chat/theme.py`. Change the theme in Studio
-(`tokens/tokens.json`, app part), build Studio, and copy the file here.
-`tests/test_chat_theme_source.py` checks the file's shape and contrast, and that
-the places below still read it.
+(`tokens/tokens.json`, app part), build Studio, copy the file here, and update
+`STUDIO_EXPORT` (Studio commit and sha256) in `tests/test_chat_theme_source.py`.
+That test fails on a hand edit, and checks the file's shape and contrast, the
+first-paint colours of all three modes, and that the places below still read it.
 
 - `hubzoid/chat/theme.py` loads it as `BUILTIN`. A deployment whose
   `branding/theme.json` overrides colours in a mode keeps filling that mode from
   `LEGACY`, the palette it was checked against before Studio's export, so its
-  look does not move under it. Modes without colour overrides get `BUILTIN`.
+  look does not move under it. Black is filled from dark, so dark overrides keep
+  the legacy black too; black-only overrides keep the legacy black and leave dark
+  on `BUILTIN`. Modes without colour overrides get `BUILTIN`.
 - `portal/src/lib/theme.ts` builds the Console's Ant Design base theme from the
   same file. The active theme from `/api/chat/theme` is layered on top.
 - `portal/src/app/app.css` and `portal/src/portal.css` hold the first-paint

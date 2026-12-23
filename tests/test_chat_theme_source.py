@@ -22,6 +22,19 @@ def _palette_digest(palettes: dict) -> str:
     return hashlib.sha256(json.dumps(palettes, sort_keys=True).encode()).hexdigest()
 
 
+# Where hubzoid/chat/hubzoid-theme.json came from: HubzoidStudio's app theme export
+# (public/brand/hubzoid-theme-app.json). Change the theme in Studio, copy the export
+# here byte for byte, then update both values. A hand edit to the copy fails below.
+STUDIO_EXPORT = {
+    "commit": "b245489d76754abc482fe362982da023f1285472",
+    "sha256": "03e4c520734091a7e1a7751a9773e84ee688d3b7c2b27fe37793cc6a6a33a0b7",
+}
+
+
+def test_the_theme_file_is_studios_export_byte_for_byte():
+    assert hashlib.sha256(theme.SOURCE.read_bytes()).hexdigest() == STUDIO_EXPORT["sha256"]
+
+
 def test_the_studio_file_carries_exactly_what_the_sdk_reads():
     data = json.loads(theme.SOURCE.read_text(encoding="utf-8"))
     assert list(data) == ["version", "palettes", "typography", "shape"]
@@ -115,17 +128,61 @@ def _block(css: str, selector: str) -> dict[str, str]:
     return {m.group(1): m.group(2).lower() for m in re.finditer(r"(--[a-z0-9-]+):\s*(#[0-9a-fA-F]{6});", body)}
 
 
-@pytest.mark.parametrize("path", ["portal/src/app/app.css", "portal/src/portal.css"])
-def test_first_paint_colours_are_the_builtin_theme(path):
-    """Before /api/chat/theme answers, the page paints with these. They must be the built-in theme's."""
-    css = (ROOT / path).read_text(encoding="utf-8")
+# Every colour each file paints with before /api/chat/theme answers. A name missing
+# from a block fails the test, so a deleted line can't pass by being left out.
+_APP_FIRST_PAINT = [
+    "--hz-bg", "--hz-canvas", "--hz-raised", "--hz-sunken", "--hz-hover", "--hz-active", "--hz-ink",
+    "--hz-body", "--hz-mute", "--hz-line", "--hz-line-soft", "--hz-input", "--hz-accent",
+    "--hz-accent-active", "--hz-accent-hover", "--hz-accent-ink", "--hz-accent-soft", "--hz-accent-text",
+    "--hz-danger", "--hz-danger-ink", "--hz-danger-solid", "--hz-danger-soft", "--hz-success",
+    "--hz-success-soft", "--hz-warning", "--hz-warning-soft", "--hz-info", "--hz-info-soft",
+    "--hz-code-bg", "--hz-focus",
+]
+_PORTAL_FIRST_PAINT = [
+    "--hz-accent", "--hz-accent-ink", "--hz-success", "--hz-success-soft", "--hz-warning",
+    "--hz-warning-soft", "--hz-danger", "--hz-danger-solid", "--hz-danger-soft", "--hz-info", "--hz-info-soft",
+]
+# The settings console's own names, and the theme variable each one copies.
+_PORTAL_CONSOLE = {
+    "--paper": "--hz-raised", "--canvas": "--hz-canvas", "--ink": "--hz-ink", "--mute": "--hz-mute",
+    "--line": "--hz-line", "--accent": "--hz-accent-text", "--subtle": "--hz-canvas",
+    "--subtle-border": "--hz-line-soft",
+}
+
+
+def _first_paint(css: str) -> dict[str, dict[str, str]]:
+    """What each mode paints with: the black theme sets data-theme="dark" and
+    data-appearance="oled", so it takes the dark block with the oled block on top."""
+    light, dark = _block(css, ":root"), _block(css, ':root[data-theme="dark"]')
+    oled = {**dark, **(_block(css, ':root[data-appearance="oled"]') if ':root[data-appearance="oled"] {' in css else {})}
+    return {"light": light, "dark": dark, "oled": oled}
+
+
+def test_first_paint_colours_are_the_builtin_theme_in_every_mode():
     resolved = theme.resolve()
-    for selector, mode in ((":root", "light"), (':root[data-theme="dark"]', "dark")):
-        expected = {k: v.lower() for k, v in theme.css_variables(resolved, mode).items() if v.startswith("#")}
-        got = _block(css, selector)
-        shared = sorted(set(got) & set(expected))
-        assert shared, (path, selector)
-        assert {k: got[k] for k in shared} == {k: expected[k] for k in shared}, (path, selector)
+    expected = {m: {k: v.lower() for k, v in theme.css_variables(resolved, m).items()} for m in theme.MODES}
+    app = _first_paint((ROOT / "portal/src/app/app.css").read_text(encoding="utf-8"))
+    portal = _first_paint((ROOT / "portal/src/portal.css").read_text(encoding="utf-8"))
+    for mode in theme.MODES:
+        for name in _APP_FIRST_PAINT:
+            assert app[mode].get(name) == expected[mode][name], ("app.css", mode, name)
+        for name in _PORTAL_FIRST_PAINT:
+            assert portal[mode].get(name) == expected[mode][name], ("portal.css", mode, name)
+        # The console's own names are not replaced when the theme loads, and the black
+        # theme keeps the dark console, as it did before.
+        console_mode = "light" if mode == "light" else "dark"
+        for name, source in _PORTAL_CONSOLE.items():
+            assert portal[mode].get(name) == expected[console_mode][source], ("portal.css", mode, name)
+
+
+def test_the_loaded_theme_replaces_every_first_paint_colour():
+    """After /api/chat/theme answers, the page sets its css variables on <html>.
+    Each first-paint colour must be among them, in every mode, so none outlives the load."""
+    payload = theme.public(theme.resolve())
+    for mode in theme.MODES:
+        names = set(payload["css"][mode])
+        assert set(_APP_FIRST_PAINT) <= names, mode
+        assert set(_PORTAL_FIRST_PAINT) <= names, mode
 
 
 def test_cards_connect_pages_and_the_offline_page_take_their_colours_from_the_theme():
