@@ -166,10 +166,8 @@ function MineReports() {
           />
         </Section>
       )}
+      {/* Recent requests says what to do when there is nothing yet: one empty note, not two. */}
       <RecentRuns agents={agents} />
-      {catalog.length === 0 && reports.length === 0 && (
-        <Empty description="No reports yet." />
-      )}
     </div>
   );
 }

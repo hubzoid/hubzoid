@@ -3949,13 +3949,15 @@ a.hz-by:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .hz-learn-row { display: flex; width: 100%; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 4px; text-align: left; border-radius: 8px; }
 .hz-learn-row:hover { background: var(--hz-hover); }
 /* What kind of change a learning row is: a colour, an icon and the word. */
-.hz-kind { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 26px; padding: 0 10px 0 8px; border: 1px solid; border-radius: 7px; font-size: .8929rem; font-weight: 600; line-height: 1; white-space: nowrap; }
+/* A label, sized like Settings' other tags, so it never reads as a button. */
+.hz-kind { display: inline-flex; align-items: center; gap: 5px; flex: none; height: 22px; padding: 0 8px 0 6px; border: 1px solid; border-radius: 6px; font-size: .8214rem; font-weight: 500; line-height: 1; white-space: nowrap; }
+.hz-kind > svg { width: 12px; height: 12px; }
 .hz-kind.is-new { color: var(--hz-success); background: var(--hz-success-soft); border-color: color-mix(in srgb, var(--hz-success) 45%, transparent); }
 .hz-kind.is-edit { color: var(--hz-warning); background: var(--hz-warning-soft); border-color: color-mix(in srgb, var(--hz-warning) 45%, transparent); }
 .hz-kind.is-retire { color: var(--hz-danger); background: var(--hz-danger-soft); border-color: color-mix(in srgb, var(--hz-danger) 45%, transparent); }
 .hz-kind.is-weekly { color: var(--hz-info); background: var(--hz-info-soft); border-color: color-mix(in srgb, var(--hz-info) 45%, transparent); }
-.hz-kind.is-agent { color: var(--hz-ink); background: var(--hz-active); border-color: var(--hz-line); }
-.hz-kind.is-wrap { height: auto; min-height: 26px; padding-block: 5px; line-height: 1.25; white-space: normal; }
+.hz-kind.is-agent { color: var(--hz-secondary); background: transparent; border-color: var(--hz-line); }
+.hz-kind.is-wrap { height: auto; min-height: 22px; padding-block: 5px; line-height: 1.25; white-space: normal; }
 .hz-cap::first-letter { text-transform: uppercase; }
 .hz-cap { display: inline-block; }
 /* To review: one card per item, ending in Reject and Review. */
