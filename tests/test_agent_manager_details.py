@@ -241,6 +241,13 @@ def test_an_agent_open_to_everyone_counts_as_one_they_use(api):
     api.gs.set_reader(ANA, True)
     assert _phone(dele, ANA, NUMBER).status_code == 200
     assert _row(dele, ANA)["can_edit_details"] is True
+    # Nor can a new person be given one: they could use ops too.
+    new = dict(email="cara@x.org", name="Cara", password=PASSWORD,
+               grants=[dict(hub="finance", permission="use_hub")])
+    r = dele.post("/portal/api/accounts", json={**new, "phone": "919800000007"})
+    assert r.status_code == 403 and r.json()["code"] == "cannot_edit_details", r.text
+    assert api.owui.by_email("cara@x.org") is None, "nothing is created"
+    assert dele.post("/portal/api/accounts", json=new).status_code == 200
 
 
 def test_a_grant_made_while_saving_is_checked_again(api, monkeypatch):
