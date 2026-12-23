@@ -313,6 +313,14 @@ def test_log_export_keeps_spreadsheet_formulas_inert(hub):
     assert last["action"] == "suggest" and last["via"] == "api"
 
 
+def test_what_people_do_with_their_own_memory_is_not_in_the_history(hub):
+    activity.record(hub, actor="ana@example.org", via="chat", action="memory_saved", kind="memory", target=7)
+    activity.record(hub, actor="rev@example.org", via="app", action="approved", kind="learning", target=1)
+    assert [r["action"] for r in activity.history(hub)] == ["approved"]
+    assert activity.history(hub, kind="memory") == []
+    assert "memory_saved" not in activity.export_csv(hub) and "approved" in activity.export_csv(hub)
+
+
 # -- publisher ---------------------------------------------------------------------------------
 @pytest.fixture
 def remote(hub, tmp_path):

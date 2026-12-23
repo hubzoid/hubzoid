@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Download, Search } from "lucide-react";
 import { ApiError, enc, get, hubUrl } from "../lib/api";
+import { useApp } from "../lib/app-context";
 import { t } from "../i18n/en";
 import { By, ByAgent } from "../components/By";
 import { Button, Notice, cx } from "../components/ui";
@@ -24,11 +25,34 @@ const errText = (e: unknown, fallback: string) => (e instanceof ApiError && e.ha
 /** ?agent= and ?id= open one chat straight away (a link from a Dreaming topic),
  *  through the same audited view. A chat is on one agent, so a link waits for the agents. */
 export default function ConversationsPage() {
-  return useAgentsLoading() ? <p className="text-mute">{t.loading}</p> : <Conversations />;
+  return useAgentsLoading() ? <p className="text-mute">{t.loading}</p> : <Start />;
 }
 
-function Conversations() {
-  const [link, setLink] = useState(() => ({ agent: hashQuery().get("agent"), id: hashQuery().get("id") }));
+/** With no agent in the link, open the first one whose chats this person can
+ *  read, rather than a page that only says they can't. */
+function Start() {
+  const agents = useApp().agents.list;
+  const [start, setStart] = useState<string | null | undefined>(() => (hashQuery().get("agent") || agents.length < 2 ? null : undefined));
+  useEffect(() => {
+    if (start !== undefined) return;
+    let gone = false;
+    void (async () => {
+      for (const a of agents) {
+        const n = await get<Notice_>(hubUrl(a.api_base, "/api/review/notice")).catch(() => null);
+        if (gone) return;
+        if (n?.can_review || n?.owner) return setStart(a.id);
+      }
+      setStart(null);
+    })();
+    return () => {
+      gone = true;
+    };
+  }, [start, agents]);
+  return start === undefined ? <p className="text-mute">{t.loading}</p> : <Conversations start={start} />;
+}
+
+function Conversations({ start }: { start: string | null }) {
+  const [link, setLink] = useState(() => ({ agent: hashQuery().get("agent") ?? start, id: hashQuery().get("id") }));
   // Once another agent is picked, or the chat is closed, the link has done its work.
   const leave = (agent: string | null) => {
     setLink({ agent, id: null });

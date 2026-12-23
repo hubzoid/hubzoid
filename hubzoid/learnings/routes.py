@@ -30,6 +30,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse
 
 from .. import memories
+from ..budgets import BudgetError
 from ..chat.common import db
 from ..chat.engine_routes import read_json
 from ..control.http import error
@@ -313,7 +314,7 @@ def mount(app: FastAPI, ctx) -> None:
 
         try:
             return await db(preview.preview, hub_dir, lid, str(body.get("question") or ""), viewer=email)
-        except service.LearningError as exc:
+        except (service.LearningError, BudgetError) as exc:   # a spending limit is said in its own words
             raise _err(exc)
 
     # -- memory ----------------------------------------------------------------------------

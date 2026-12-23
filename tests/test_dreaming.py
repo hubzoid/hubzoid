@@ -405,6 +405,19 @@ def test_a_long_chat_keeps_its_end():
     assert len(gap) == 1 and "left out" in gap[0]["text"] and sum(len(ln["text"]) for ln in kept) < 6200
 
 
+def test_a_call_a_spending_limit_refused_is_not_counted(hub, monkeypatch):
+    from hubzoid.budgets import BudgetError
+
+    def refuse(*_a, **_k):
+        raise BudgetError("budget_exceeded", "This agent has reached its daily limit.", status=429)
+
+    monkeypatch.setattr(runtime, "complete_once", refuse)
+    run = {"id": None, "dry_run": False, "model_calls": 0, "chats_read": 0, "started": time.time()}
+    with pytest.raises(dream.DreamError) as e:
+        dream._complete(hub, {"prompt": "x"}, run)
+    assert e.value.message == "This agent has reached its daily limit." and run["model_calls"] == 0
+
+
 # -- what the plan review asked for (dreaming-logic/codex-plan-review.md) ------------------------
 def _batch(lines, cid="c1", owner="u_owner"):
     return [{"conversation_id": cid, "owner": owner, "owner_email": None,
