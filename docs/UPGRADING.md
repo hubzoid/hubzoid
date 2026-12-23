@@ -26,7 +26,7 @@ describe those releases as they were.
 ## Upgrading to 2.2.7
 
 Back up the operational database, upgrade the package and restart every server.
-The first 2.2.7 start adds database columns and a table (nothing is moved or removed). A
+The first 2.2.7 start adds database columns (`op_0101` and `op_0102`; nothing is moved or removed). A
 2.2.6 server that is already running keeps working meanwhile, but one that
 restarts refuses to start ("upgraded by a newer Hubzoid"), so finish the
 upgrade on every server. To go back to 2.2.6, restore the backup.
@@ -52,7 +52,7 @@ Or take a `pg_dump -Fc` of the database yourself. 2.2.7 reads the hub's
 | **Dreaming suggests sooner.** It weighs how strong the evidence is (`min_score`, 0.70) instead of waiting for 3 corrections from 2 people. `min_incidents` and `min_people` are now optional floors of 1. A hub that sets them keeps them. | Nothing, or set `min_incidents: 3` and `min_people: 2` under `learning.dreaming` to keep the old minimum too. See [How strong is the evidence](dreaming.md#how-strong-is-the-evidence). |
 | **"Open the chat" on a Dreaming topic needs Read other people's chats.** A reviewer without it no longer gets the chat's id. | Give that permission to reviewers who should read the chats behind a topic. |
 | **Adding someone who already has an account gives them the access you reviewed.** It used to stop at "already has an account". | Nothing. The API still answers 409 `account_exists`. |
-| **People who manage an agent see People & access in Settings**, for the people who hold access to their agents. | Nothing. |
+| **People who manage an agent see People in Settings**, for the people who hold access to their agents. | Nothing. |
 | **Agent managers can change the name and phone of people who use only their agents.** A number they record works at once, in every agent the person uses. | Nothing. |
 | **An organization can have everyone sign in with Google.** Off by default. | Nothing, unless you want it: see [Everyone signs in with Google](auth.md#everyone-signs-in-with-google), and note `hubzoid admin sign-in-method any`, the way back. |
 

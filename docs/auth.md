@@ -93,7 +93,7 @@ Then create the first administrator. Either:
   Settings.
 
 Restart the hub. `hubzoid run` prints `(sign-in on)` in its ready line.
-Teammates are added in Settings (**People & access → Add user**) or with `hubzoid
+Teammates are added in Settings (**People → Add user**) or with `hubzoid
 admin create`. Nothing is emailed: you share each person's sign-in link
 yourself.
 

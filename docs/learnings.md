@@ -21,9 +21,10 @@ Hubzoid writes it into the file as a normal Git commit.
 Nothing to install. Memory, Learnings, offers, signals and publishing are on
 for every hub. Dreaming is off until the owner turns it on.
 
-1. A manager gives **Suggest learnings** to the people who should teach the
-   agent: **Agents → the agent → Access**, group **Learning**. Reviewers and
-   managers can suggest without it.
+1. An organization administrator gives **Suggest learnings** to the people who
+   should teach the agent: **Agents → the agent → Access**, group **Learning**.
+   A manager who was given it can pass it on. Reviewers and managers can
+   suggest without it.
 2. In a chat, correct the agent: "That's wrong, orders over 5,000 need a
    second check."
 3. Under the answer, one quiet line asks: **Suggest this to the team?**
@@ -344,13 +345,16 @@ that file then counts as the hub's deployment file and hides the real one.
 
 | Permission | Who grants it | What it allows |
 |---|---|---|
-| **Suggest learnings** (`suggest_learnings`) | A manager of the agent | Suggest a change to the agent's knowledge, for a reviewer to approve |
-| **Review learnings** (`review_learnings`) | A manager of the agent | Approve or reject learnings about `knowledge/` |
+| **Suggest learnings** (`suggest_learnings`) | An organization administrator, or a manager of the agent who was given it too | Suggest a change to the agent's knowledge, for a reviewer to approve |
+| **Review learnings** (`review_learnings`) | An organization administrator, or a manager of the agent who was given it too | Approve or reject learnings about `knowledge/` |
 | **Read other people's chats** (`review_conversations`) | An organization administrator only, and it can't be passed on | Read other people's chats with the agent. See [Reviewing conversations](reviewing-conversations.md) |
 
 All three sit in the **Learning** group of **Agents → the agent → Access**.
 
-Managing the agent includes reviewing every learning.
+Managing the agent includes suggesting and reviewing every learning. It doesn't
+include giving these permissions to others: a manager passes on **Suggest
+learnings** or **Review learnings** only when someone gave them that permission
+in the **Learning** group. Without it, the row says **Outside your access**.
 
 ## API
 
