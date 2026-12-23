@@ -134,12 +134,37 @@ def _under(path: Path, roots: list[Root]) -> bool:
     return any(r.kind != "file" and (path == r.path or r.path in path.parents) for r in roots)
 
 
+# Where a hub's databases and state are: set in its .env (or its secret) as often
+# as in the shell, and the hub's own setting wins, as when it runs.
+_WHERE_KEYS = ("DATABASE_URL", "HUBZOID_OPERATIONAL_DB", "HUBZOID_DBOS_DB", "HUBZOID_DATA_DIR",
+               "HUBZOID_DEPLOYMENT")
+
+
+def hub_env(hub_dir: Path) -> dict[str, str]:
+    """The environment a hub runs with, as far as where its data lives: this
+    process's, with what the hub's own files and secrets set over it. A backup
+    run from a shell that never loaded the hub's .env must still find its
+    PostgreSQL database. Raises BackupError when a named secret can't be read."""
+    from . import config_secrets
+
+    env = dict(os.environ)
+    for key in _WHERE_KEYS:
+        try:
+            value, _layer = config_secrets.resolve_key(Path(hub_dir), key)
+        except config_secrets.SecretFetchError as exc:
+            raise BackupError(f"Could not read {Path(hub_dir).name}'s settings to find its "
+                              f"database: {exc}") from None
+        if value:
+            env[key] = value
+    return env
+
+
 def plan(hub_dir: Path, *, include_secrets: bool = False) -> Plan:
     """What a backup of the deployment containing `hub_dir` covers."""
     from . import db, deployment
 
     hub_dir = Path(hub_dir).resolve()
-    manifest = deployment.read(hub_dir)
+    manifest = deployment.read(hub_dir, hub_env(hub_dir))
     hubs = [(h["key"], Path(h["path"]).resolve()) for h in manifest.get("hubs", [])] \
         or [(hub_dir.name.lower(), hub_dir)]
     roots: list[Root] = []
@@ -147,8 +172,9 @@ def plan(hub_dir: Path, *, include_secrets: bool = False) -> Plan:
     def add(path: Path, kind: str, hub: str | None = None) -> None:
         roots.append(Root(f"r{len(roots)}", path, kind, hub))
 
+    envs = {path: hub_env(path) for _key, path in hubs}
     for key, path in hubs:
-        state_root = datadir.root(path)          # HUBZOID_DATA_DIR, or the hub folder
+        state_root = datadir.root(path, envs[path])   # HUBZOID_DATA_DIR, or the hub folder
         for name in STATE_DIRS:
             if (state_root / name).is_dir():
                 add(state_root / name, "state", key)
@@ -184,11 +210,12 @@ def plan(hub_dir: Path, *, include_secrets: bool = False) -> Plan:
     out = Plan(hubs=hubs, roots=roots, stores=[], dbos=[], exclude_dirs={archives})
     urls: list[tuple[str, str, str]] = []
     for key, path in hubs:
-        op = db.operational_url(path)
+        env = envs[path]
+        op = db.operational_url(path, env)
         if op not in out.stores:
             out.stores.append(op)
-        urls += [(key, op, "operational"), (key, db.resolve_url(path), "hub")]
-        dbos = db.dbos_url(path)
+        urls += [(key, op, "operational"), (key, db.resolve_url(path, env), "hub")]
+        dbos = db.dbos_url(path, env)
         out.dbos.append((path.name, dbos))
         urls.append((key, dbos, "dbos"))
     for key, url, role in urls:
@@ -350,7 +377,7 @@ def _waiting_for_people(hub_dir: Path) -> set[str]:
     cutoff = time.time() - PARKED_SETTLE_SECONDS
     engine = None
     try:
-        engine = sa.create_engine(db.sqlalchemy_url(db.operational_url(hub_dir)))
+        engine = sa.create_engine(db.sqlalchemy_url(db.operational_url(hub_dir, hub_env(hub_dir))))
         with engine.connect() as conn:
             for sql in ("SELECT workflow_id FROM hz_hitl_requests WHERE status = 'pending' AND created_at <= :c",
                         "SELECT workflow_id FROM hz_work_items WHERE state IN ('waiting', 'needs_input') "
@@ -486,10 +513,23 @@ def clear_stale_hold(hub_dir: Path) -> bool:
 
 
 def backup(hub_dir: Path, out: Path, *, include_secrets: bool = False, wait: float = 600,
-           actor: str = "cli", poll: float = 2.0, settle: float = _SETTLE, say=log.info) -> dict:
+           actor: str = "cli", poll: float = 2.0, settle: float = _SETTLE, say=log.info,
+           without_database: bool = False) -> dict:
     """Write one archive of the deployment containing `hub_dir` to `out`.
-    Reads the databases, never migrates them."""
+    Reads the databases, never migrates them. Refuses (BackupError) when the
+    operational database isn't there, unless ``without_database``."""
     p = plan(hub_dir, include_secrets=include_secrets)
+    missing = [u for u in p.stores if (path := _sqlite_path(u)) is not None and not path.exists()]
+    if missing and not without_database:
+        # Accounts, chats and access live there: an archive without it can't
+        # bring a deployment back, so say so instead of writing one.
+        raise BackupError(f"Found no operational database at {_redact(missing[0])}, so a backup would "
+                          "hold no accounts or chats. If the deployment uses PostgreSQL, set "
+                          "DATABASE_URL (or HUBZOID_OPERATIONAL_DB) in the hub's .env or this shell. "
+                          "If it has never started, start it once first. A hub behind a gateway that "
+                          "hasn't started on this version yet doesn't point at the gateway's database: "
+                          "archive the gateway's --data-dir as well (see docs/UPGRADING.md). To save "
+                          "the rest anyway, pass --without-database.")
     out = Path(out).resolve()
     if out.exists():
         raise BackupError(f"{out} already exists")

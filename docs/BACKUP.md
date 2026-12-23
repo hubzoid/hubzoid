@@ -150,7 +150,10 @@ and recent runs.
 With `DATABASE_URL`, `HUBZOID_OPERATIONAL_DB` or `HUBZOID_DBOS_DB` pointing at
 PostgreSQL, `hubzoid backup` runs `pg_dump` once per distinct database and
 puts each dump in the same archive (`postgres/<n>.dump`). The password reaches
-`pg_dump` through its environment, not its command line.
+`pg_dump` through its environment, not its command line. These settings are
+read from the hub's `.env` and secrets as when it runs, so the shell needn't
+set them. When no operational database is found (a SQLite file that isn't
+there), the backup stops and says so; `--without-database` saves the rest.
 
 - `pg_dump` must be the server's major version or newer. The Hubzoid image
   ships PostgreSQL 17's client. Elsewhere, install the client tools or set
