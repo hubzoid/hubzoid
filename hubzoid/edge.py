@@ -740,6 +740,20 @@ def _redact_oauth_callback_logs() -> None:
         log.warning("edge: could not install OAuth callback log redaction", exc_info=True)
 
 
+class _StopCancelled(logging.Filter):
+    """When its graceful stop runs out (the edge's 10 s), uvicorn says so once
+    ("Cancel N running task(s)") and ends what is still open: mostly
+    conversation streams, which the browser opens again on the edge that
+    runs now. It then logs each of those as an error with a traceback, which
+    reads as a crash on every deploy. Those records are dropped; every other
+    error is kept."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        return not (isinstance(exc, asyncio.CancelledError)
+                    and str(record.msg).startswith("Exception in ASGI application"))
+
+
 def _factory() -> Starlette:
     """uvicorn factory: ``uvicorn hubzoid.edge:_factory --factory``.
 
@@ -762,6 +776,7 @@ def _factory() -> Starlette:
     from . import supervisor as _supervisor
 
     _supervisor.watch_parent()
+    logging.getLogger("uvicorn.error").addFilter(_StopCancelled())
     default_base = os.environ.get("HUBZOID_EDGE_DEFAULT")
     if not default_base:
         raise RuntimeError("edge factory needs HUBZOID_EDGE_DEFAULT in the environment.")

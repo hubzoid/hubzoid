@@ -1119,7 +1119,10 @@ What the two edges share, and what they keep to themselves:
 A stopping edge lets requests in flight finish for up to 10 seconds, then
 closes the live connections that remain. Anything longer than the load
 balancer's drain plus those 10 seconds is cut: a large upload or download, a
-streamed `/v1/chat/completions` answer, a long MCP call.
+streamed `/v1/chat/completions` answer, a long MCP call. The edge's log then
+says `Cancel N running task(s), timeout graceful shutdown exceeded` once.
+That is expected: N is mostly open conversations, which the browsers reopen
+on the new edge.
 
 To deploy the edge this way on ECS:
 

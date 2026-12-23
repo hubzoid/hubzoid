@@ -420,6 +420,27 @@ def test_readyz_waits_for_admission_and_healthz_is_the_process(tmp_path, monkeyp
         assert client.get("/readyz").status_code == 200
 
 
+def test_streams_ended_by_the_stop_are_not_logged_as_crashes(monkeypatch, caplog):
+    """When the edge's 10 s stop runs out, uvicorn ends the conversation
+    streams still open and says so once. Each one it ended is not also logged
+    as an error with a traceback; a real failure still is."""
+    import logging
+
+    monkeypatch.setenv("HUBZOID_EDGE_DEFAULT", "http://bridge")
+    monkeypatch.setattr(edge, "build_edge_app", lambda **kw: None)
+    log = logging.getLogger("uvicorn.error")
+    monkeypatch.setattr(log, "filters", [])
+    edge._factory()
+    with caplog.at_level(logging.ERROR, logger="uvicorn.error"):
+        log.error("Cancel %s running task(s), timeout graceful shutdown exceeded", 120)
+        log.error("Exception in ASGI application\n",
+                  exc_info=asyncio.CancelledError("Task cancelled, timeout graceful shutdown exceeded"))
+        log.error("Exception in ASGI application\n", exc_info=RuntimeError("a real failure"))
+    assert [r.getMessage().splitlines()[0] for r in caplog.records] == [
+        "Cancel 120 running task(s), timeout graceful shutdown exceeded", "Exception in ASGI application"]
+    assert isinstance(caplog.records[1].exc_info[1], RuntimeError)
+
+
 def test_nothing_reaches_an_agent_that_answers_as_another(tmp_path, monkeypatch):
     seen = []
 
