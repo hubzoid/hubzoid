@@ -16,7 +16,7 @@ import { MarkdownBlock } from "../chat/Markdown";
 import { hashQuery, useAgentChoice, useAgentsLoading } from "./MemoryPage";
 import { DreamingPanel } from "./DreamingPanel";
 import { displayName } from "../lib/format";
-import { changedAt, clip, flagText, foldChanges, shortName, shownStatus, statusTone, waitingOn, decidedOn, when, whenAt, whenFull, type HistoryRow, type InboxItem, type Learning, type LearningRow, type LearningSettings, type Publish, type TryResult } from "../lib/learning";
+import { changedAt, clip, flagText, foldChanges, plainLine, shortName, shownStatus, statusTone, waitingOn, decidedOn, when, whenAt, whenFull, type HistoryRow, type InboxItem, type Learning, type LearningRow, type LearningSettings, type Publish, type TryResult } from "../lib/learning";
 
 const L = t.learning;
 const TABS = ["all", "inbox", "dreamingRuns", "history"] as const;
@@ -220,9 +220,7 @@ const labelOf = (c: Learning) => c.label || c.title || L.cardTitle(c.id);
 /** The first line of the text, plain, for under the title. */
 const previewOf = (c: Learning) => {
   const title = labelOf(c).replace(/…$/, "").toLowerCase();
-  return (c.new_text ?? c.find_text ?? "").split("\n")
-    .filter((ln) => !/^\s*#{1,6}\s/.test(ln))
-    .join(" ").replace(/[#*_`>]+/g, " ").replace(/\s+/g, " ").trim()
+  return plainLine((c.new_text ?? c.find_text ?? "").split("\n").filter((ln) => !/^\s*#{1,6}\s/.test(ln)).join("\n"))
     .replace(new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*`, "i"), "");
 };
 

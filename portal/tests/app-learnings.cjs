@@ -134,12 +134,13 @@ const text = async (page, id) => (await page.getByTestId(id).innerText()).replac
     // An approved edit of a learning that has stopped reads Stopped, not In use. A row shows its latest change.
     {
       const edit = learning("alpha", 7, { change: "edit", undoes: 6, target_status: "retired", mine: true });
-      const edited = learning("alpha", 8, { decided_at: now - 8 * 86400, decided_by: "rev@example.org", updated_at: now });
+      const edited = learning("alpha", 8, { decided_at: now - 8 * 86400, decided_by: "rev@example.org", updated_at: now, new_text: "**Ask** for `__AC__` and *0.8 * 5*\n- in *.csv files" });
       const { page } = await open(browser, "learnings?filter=all", { items: [edited, edit] });
       const rows = page.getByTestId("learning-row");
       await rows.first().waitFor();
       assert.deepEqual(await rows.evaluateAll((all) => all.map((x) => x.dataset.status)), ["approved", "retired"]);
-      assert(/today/i.test(await rows.first().innerText()), await rows.first().innerText());
+      const row = await rows.first().innerText();
+      assert(/today/i.test(row) && row.includes("Ask for __AC__ and 0.8 * 5 in *.csv files"), row);
       await page.close();
     }
     console.log("app-learnings: ok");

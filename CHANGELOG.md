@@ -47,8 +47,8 @@ made again, and an organization can have everyone sign in with Google
   other people's chats get the link. Runs carry their kind (preview, manual,
   weekly) and each topic's numbers (`summary.topics`); the sentences in
   `summary.progress` stay for the CLI.
-- **A learning's link names its agent**, so it opens the right one when several
-  agents have a learning with the same number. An edit or a stop says how the
+- **A link to a learning or a chat names its agent**, so it opens there also
+  with several agents. An edit or a stop says how the
   learning it changes stands now (`target_status`), and someone who sees only
   learnings in use no longer gets an old edit of a stopped one.
 - **Clearer lines in chat**: "Correction sent to reviewers. They use it to

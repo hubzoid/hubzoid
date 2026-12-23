@@ -230,6 +230,23 @@ export function clip(text: string, max = 90): string {
   return `${cut.replace(/[\s,.;:-]+$/, "")}…`;
 }
 
+/** Markdown as one plain line, for a preview. Marks go only in pairs and code
+ *  keeps every character, like the server's titles (learnings/checks.py). */
+export function plainLine(text: string): string {
+  const code: string[] = [];
+  return text
+    .replace(/(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g, (_, _ticks, inner: string) => `\u0000${code.push(inner) - 1}\u0000`)
+    .replace(/^\s*(?:>(?!\s*[\d=])\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)+/gm, "")
+    .replace(/(?<!\w)!?\[([^\]]*)\]\([^()\s]*\)/g, "$1")
+    .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, "$1")
+    .replace(/(?<!\w)__(?=\S)(?!\w+__(?:\.\w|\())(.+?)(?<=\S)__(?!\w)/g, "$1")
+    .replace(/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/g, "$1")
+    .replace(/(?<!\w)_(?=[^\s_])(.+?)(?<=[^\s_])_(?!\w)/g, "$1")
+    .replace(/\u0000(\d+)\u0000/g, (_, n: string) => code[Number(n)])
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** A learning as one row of the list: every edit or stop waiting on it sits
  *  on the row, never as a second learning. A change of a change counts for the
  *  learning at the end of the chain. A decided edit or stop is history of the
