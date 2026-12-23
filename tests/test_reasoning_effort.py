@@ -239,3 +239,64 @@ def test_build_claude_runtime_without_effort_thinks_adaptively(_claude_env, monk
     assert rt._options.thinking == {"type": "adaptive", "display": "summarized"}
     assert rt._options.max_thinking_tokens is None
     assert rt._options.effort is None
+
+
+# ---------------------------------------------------------------------------
+# An inherited CLAUDE_CODE_EFFORT_LEVEL ranks above --effort in the CLI
+# ---------------------------------------------------------------------------
+def test_hub_effort_wins_over_an_inherited_effort_env(_claude_env, monkeypatch):
+    from hubzoid.factory_claude import build_claude_runtime, tool_free_options
+
+    monkeypatch.setenv("CLAUDE_CODE_EFFORT_LEVEL", "max")
+    monkeypatch.setenv("REASONING_EFFORT", "low")
+    assert build_claude_runtime(MINIMAL)._options.env["CLAUDE_CODE_EFFORT_LEVEL"] == "low"
+    opts = tool_free_options("sys", effort="medium")
+    assert (opts.effort, opts.env["CLAUDE_CODE_EFFORT_LEVEL"]) == ("medium", "medium")
+
+
+def test_no_hub_effort_leaves_the_inherited_env_alone(_claude_env, monkeypatch):
+    from hubzoid.factory_claude import build_claude_runtime, tool_free_options
+
+    monkeypatch.setenv("CLAUDE_CODE_EFFORT_LEVEL", "max")
+    monkeypatch.delenv("REASONING_EFFORT", raising=False)
+    assert "CLAUDE_CODE_EFFORT_LEVEL" not in (build_claude_runtime(MINIMAL)._options.env or {})
+    assert "CLAUDE_CODE_EFFORT_LEVEL" not in (tool_free_options("sys").env or {})
+
+
+# ---------------------------------------------------------------------------
+# LiteLLM gets the level as reasoning_effort; it may refuse one a model lacks
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("level", ["xhigh", "max"])
+def test_call_llm_passes_the_new_levels_to_litellm(tmp_path, monkeypatch, level):
+    import litellm
+
+    from hubzoid import runtime
+
+    (tmp_path / "AGENTS.md").write_text("---\nname: hub\nmodel: openai/gpt-x\n---\nbody")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    got = {}
+
+    class Resp:
+        choices = [type("C", (), {"message": type("M", (), {"content": "ok"})()})()]
+        usage = None
+
+    async def fake_acompletion(**kw):
+        got.update(kw)
+        return Resp()
+
+    monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
+    runtime.complete_once(tmp_path, {"prompt": "hi", "model": "openai/gpt-x", "effort": level})
+    assert got["reasoning_effort"] == level
+
+
+def test_doctor_text_report_shows_a_value_that_looks_like_markup(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from hubzoid import cli, doctor
+
+    (tmp_path / "AGENTS.md").write_text("---\nname: hub\n---\nbody")
+    monkeypatch.setenv("REASONING_EFFORT", "[/red]")
+    monkeypatch.setattr(doctor, "run", lambda hub, fetch_secrets=True: [doctor._reasoning_effort()])
+    r = CliRunner().invoke(cli.app, ["doctor", str(tmp_path)])
+    assert r.exit_code == 1, r.output
+    assert "REASONING_EFFORT='[/red]' is not a reasoning effort" in r.output
