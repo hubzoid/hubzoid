@@ -17,7 +17,7 @@ made again, and an organization can have everyone sign in with Google
 strong the evidence is instead of counting corrections
 ([#232](https://github.com/hubzoid/hubzoid/pull/232)), and agent managers keep
 their own people's names and phone numbers up to date. The database changes only
-add columns and one table (`op_0101` to `op_0103`), so a 2.2.6 server that is
+add columns (`op_0101` and `op_0102`), so a 2.2.6 server that is
 running keeps working while others upgrade. It can't start again on the upgraded
 database.
 
@@ -131,8 +131,8 @@ database.
   have their name and WhatsApp and Telegram number changed by that manager, on
   People or when they're added. For anyone who also uses other agents, the
   details stay with organization administrators, who can now change anyone's
-  name too. A number a manager records works only in agents they manage until an
-  organization administrator confirms it.
+  name too. A number a manager records works at once, in every agent the person
+  uses.
 - **How people sign in**, one setting for the organization (Settings,
   Organization, Sign-in). Off by default. On, everyone who would use a password
   signs in with Google: no password form, links or sign-up. Existing people

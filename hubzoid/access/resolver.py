@@ -75,12 +75,7 @@ class _ConsolePhones(Roster):
     """A sender whose number is recorded on a person in the Console is that
     person. Anyone else is asked of the hub's own roster, if any. A blocked
     person is nobody. A store error asks the roster only (fail closed for the
-    Console's part).
-
-    A number an agent manager recorded (not yet confirmed by an organization
-    administrator) counts only in agents that manager still manages: here, only
-    when the manager's account holds Manage access on this hub and isn't
-    blocked. Anywhere else the sender is treated as unknown."""
+    Console's part)."""
 
     def __init__(self, hub_dir, fallback: "Roster | None"):
         self._hub_dir = Path(hub_dir)
@@ -91,23 +86,12 @@ class _ConsolePhones(Roster):
             from . import store_for
 
             gs = store_for(self._hub_dir)
-            match = gs.phone_match(handle)
-            if match:
-                subject, set_by = match
-                if not gs.is_suspended(subject) and (set_by is None or self._manages(gs, set_by)):
-                    return {"email": subject, "groups": self.groups_for_email(subject)}
+            subject = gs.subject_for_phone(handle)
+            if subject and not gs.is_suspended(subject):
+                return {"email": subject, "groups": self.groups_for_email(subject)}
         except Exception:  # noqa: BLE001 — the roster still answers
             log.warning("identity: Console phone lookup failed; asking the hub roster only")
         return self.fallback(surface, handle) if self.fallback is not None else None
-
-    def _manages(self, gs, account_id: str) -> bool:
-        from ..assertions import hub_key
-        from .store import MANAGE_ACCESS
-
-        manager = gs.subject_for_account(account_id)
-        if not manager or gs.is_suspended(manager):
-            return False
-        return MANAGE_ACCESS in gs.permissions_for(manager, hub_key(self._hub_dir))
 
     def groups_for_email(self, email: str | None) -> "list[str]":
         return self.fallback.groups_for_email(email) if self.fallback is not None else []

@@ -257,9 +257,6 @@ export type Person = {
    *  Shown to organization administrators, and to agent managers for people
    *  whose details they manage. */
   phone?: string | null;
-  /** The agent manager who set `phone`: it works only in agents they manage
-   *  until an organization administrator confirms it. Null when confirmed. */
-  phone_set_by?: string | null;
   /** Whether the viewer may change this person's name and phone. */
   can_edit_details?: boolean;
   /** Whether the viewer may change the name: they may change the details,

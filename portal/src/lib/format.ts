@@ -619,18 +619,6 @@ export function describeAccessChange(row: AuditRow, ctx: ActivityContext): Sente
       return { tone: "neutral", parts: [actor(who), text(" changed the name of "), person(subjectName)] };
     case "phone_set":
       return { tone: "neutral", parts: [actor(who), text(" set the phone number of "), person(subjectName)] };
-    case "phone_set_by_manager":
-      return {
-        tone: "neutral",
-        parts: [actor(who), text(" set the phone number of "), person(subjectName)],
-        detail: "It works only in agents they manage until an organization administrator confirms it.",
-      };
-    case "phone_confirmed":
-      return {
-        tone: "positive",
-        parts: [actor(who), text(" confirmed the phone number of "), person(subjectName)],
-        detail: "It now works in every agent they can use.",
-      };
     case "phone_clear":
       return { tone: "negative", parts: [actor(who), text(" removed the phone number of "), person(subjectName)] };
     // Sign-in events of Hubzoid accounts. The subject is the account's email;

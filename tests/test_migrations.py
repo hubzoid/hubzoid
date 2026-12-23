@@ -70,7 +70,7 @@ LATER_TABLES = ("hz_directory_providers", "hz_directory_accounts", "hz_scim_toke
                 "hz_mcp_signing_keys", "hz_dream_findings", "hz_dream_runs", "hz_dream_topics",
                 "hz_learning_events", "hz_learning_publish", "hz_learning_revisions", "hz_learning_settings",
                 "hz_learnings", "hz_memories", "hz_message_origin", "hz_offers", "hz_review_log", "hz_run_reads",
-                "hz_signal_optouts", "hz_signals", "hz_manager_phones")
+                "hz_signal_optouts", "hz_signals")
 
 
 @pytest.fixture(autouse=True)
