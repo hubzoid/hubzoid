@@ -139,8 +139,11 @@ keeps working during an upgrade.
   their number on the record Hubzoid keeps for history, so giving it to anyone
   else, such as the same person's other account, said "This number already
   belongs to someone else." Deleting now clears the number, and a number still
-  held by someone deleted earlier goes to whoever an administrator gives it to.
-  A blocked person, or a sign-up awaiting approval, keeps theirs.
+  held by someone without an account (deleted earlier, removed from the
+  account directory, or an older record that was never an account) goes to
+  whoever an administrator gives it to. A blocked person, or a sign-up awaiting
+  approval, keeps theirs. When the number really is someone else's, the message
+  says whose, so an administrator can remove it there.
 - After deleting someone in People, the next person opened no longer shows the
   delete box with the previous email still typed in.
 

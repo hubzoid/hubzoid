@@ -962,10 +962,14 @@ class GrantStore:
         return subject
 
     def set_phone(self, subject: str, phone: str | None, *, actor: str,
-                  surface: str | None = None, request_id: str | None = None) -> str:
+                  surface: str | None = None, request_id: str | None = None,
+                  release: str | None = None) -> str:
         """Record (or with an empty `phone`, clear) the phone number a person's
         WhatsApp and Telegram messages come from. One number belongs to one
-        person: PhoneTaken when someone else has it. Returns the stored digits."""
+        person: PhoneTaken when someone else has it, unless their account is
+        gone (`_account_removed`) or they are `release`, someone the caller
+        found has no account any more; either gives the number up here.
+        Returns the stored digits."""
         subject = normalize(subject)
         if not subject or subject == EVERYONE or "@" not in subject:
             raise ValueError("a person is required")
@@ -980,7 +984,7 @@ class GrantStore:
                         text("SELECT subject FROM hz_identities WHERE phone=:p AND subject<>:s"),
                         {"p": digits, "s": subject},
                     ).fetchall():
-                        if self._account_removed(conn, holder):
+                        if holder == normalize(release or "") or self._account_removed(conn, holder):
                             self._clear_phone(conn, holder, actor, surface, request_id)
                 conn.execute(text("UPDATE hz_identities SET phone=:p WHERE subject=:s"),
                              {"p": digits or None, "s": subject})
