@@ -248,7 +248,7 @@ export function PeopleScreen({
             }}
             columns={[
               {
-                title: "Person",
+                title: "Person", className: "col-person",
                 key: "person",
                 width: embedded ? 280 : undefined,
                 render: (_, p) => (
@@ -268,7 +268,7 @@ export function PeopleScreen({
                 render: (_, p) => <AccountTag status={p.status} />,
               },
               {
-                title: "Agents",
+                title: "Agents", className: "col-agents",
                 key: "agents",
                 render: (_, p) => {
                   const entries = Object.entries(p.access).filter(([, perms]) => perms.length);
@@ -300,14 +300,14 @@ export function PeopleScreen({
               },
               ...(signInFacts ? [
                 {
-                  title: "Two-step",
+                  title: "Two-step", className: "col-twostep",
                   key: "two_step",
                   width: 120,
                   render: (_: unknown, p: Person) => p.two_step == null ? <Text type="secondary">—</Text>
                     : p.two_step ? <StatusDot color="green" label="On" /> : <StatusDot color="gold" label="Off" />,
                 },
                 {
-                  title: "Last sign-in",
+                  title: "Last sign-in", className: "col-last",
                   key: "last_sign_in",
                   width: 140,
                   render: (_: unknown, p: Person) => p.last_sign_in
@@ -316,7 +316,7 @@ export function PeopleScreen({
                 },
               ] : []),
               {
-                title: "",
+                title: "", className: "col-open",
                 key: "open",
                 width: 40,
                 align: "right",

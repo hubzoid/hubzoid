@@ -234,7 +234,7 @@ function SchedulesTable({
           {s.owner && <Text className="identity">{s.owner}</Text>}
           {agentName && <Text type="secondary">{agentName(s.hub)}</Text>}
           {s.next_fire && <Text>Next: <When value={at(s.next_fire)} /></Text>}
-          <Text>{s.when} ({s.timezone})</Text><Text>{s.last_label}</Text>
+          <Text>{s.when} ({s.timezone})</Text><div><LastResult s={s} /></div>
           {s.reports?.map((r) => <a key={r.url} href={r.url}>{r.title} ↗</a>)}
           <Actions s={s} mine={mine} act={act} edit={edit} />
         </Space></List.Item>} /> : <Table<Row>

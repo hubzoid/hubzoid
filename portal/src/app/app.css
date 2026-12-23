@@ -3672,7 +3672,19 @@
   .people-table colgroup, .people-table .ant-table-thead,
   .hz-workflow-table colgroup, .hz-workflow-table .ant-table-thead { display: none; }
   .people-table .ant-table-tbody > tr, .hz-workflow-table .ant-table-tbody > tr { display: block; padding: 12px 0; border-bottom: 1px solid var(--hz-line-soft); }
-  .people-table .ant-table-tbody > tr > td, .hz-workflow-table .ant-table-tbody > tr > td { display: block; width: auto !important; padding: 3px 0 !important; border: 0 !important; text-align: left !important; }
+  /* As specific as Settings' own table-cell rule, which otherwise put a
+     padded, bordered box around every line of the card. */
+  :is(.console-embed, .hz-set-main) :is(.people-table, .hz-workflow-table) .ant-table-tbody > tr:not(.ant-table-measure-row) > td { display: block; width: auto !important; padding: 3px 0 !important; border: 0 !important; text-align: left !important; }
+  /* A person reads as one compact card: name, then role, status and two-step
+     on one line, agents and last sign-in below, each labelled. The row opens. */
+  .people-table .ant-table-tbody > tr.ant-table-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+  .people-table .ant-table-tbody > tr > td.col-person,
+  .people-table .ant-table-tbody > tr > td.col-agents { flex: 1 0 100%; }
+  :is(.console-embed, .hz-set-main) .people-table .ant-table-tbody > tr > td.col-open { display: none; }
+  .people-table td.col-twostep::before { content: "Two-step "; color: var(--hz-mute); }
+  .people-table td.col-last { flex: 1 0 100%; }
+  .people-table td.col-last::before { content: "Last sign-in "; color: var(--hz-mute); }
+  .people-table td.col-agents { color: var(--hz-secondary); }
 }
 
 /* D9, D10: browser editing of agent files is Beta, said in small text. */
