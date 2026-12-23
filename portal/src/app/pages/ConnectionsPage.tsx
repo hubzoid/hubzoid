@@ -6,7 +6,6 @@ import { t } from "../i18n/en";
 import { del, enc, get, post } from "../lib/api";
 import { describeError } from "../lib/errors";
 import { formatDate } from "../lib/format";
-import { navigate } from "../lib/router";
 import type { Connection } from "../lib/types";
 import { kindOf, type Kind } from "../lib/connections";
 import { toast } from "../components/toast";
@@ -73,7 +72,7 @@ export default function ConnectionsPage({
 
   // ?connected= and ?error= are one-time notes from the OAuth callback.
   useEffect(() => {
-    if (connected || callbackError) navigate("/account/connections", { replace: true });
+    if (connected || callbackError) history.replaceState(null, "", "/settings#/me/connections");
   }, [connected, callbackError]);
 
   const connect = async (c: Connection) => {

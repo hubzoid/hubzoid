@@ -98,7 +98,7 @@ export function consoleScreen(parts: string[], me: Me, list: Hub[], reloadHubs: 
     screen = <DiagnosticsScreen hubs={list} embedded={embedded} />;
   } else if (area === "confirm" && rest[0]) {
     active = "people";
-    screen = <ConfirmScreen id={rest[0]} hubs={list} />;
+    screen = <ConfirmScreen id={rest[0]} hubs={list} me={me} />;
   } else if (area === "connectors") {
     // Connectors moved into each agent; an old bookmark lands here.
     screen = (

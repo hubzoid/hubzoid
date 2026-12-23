@@ -90,6 +90,7 @@ export function AgentSecrets({ hub }: { hub: Hub }) {
         size="small"
         pagination={PAGED}
         dataSource={secrets}
+        scroll={{ x: 720 }}
         locale={{ emptyText: "No secrets set or needed." }}
         columns={[
           {

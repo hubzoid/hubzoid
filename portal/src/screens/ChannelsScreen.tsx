@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { compactTime } from "../lib/format";
 import { useAgentEditing } from "../app/lib/editing";
 import {
   Alert, Button, Card, Descriptions, Empty, Form, Input, InputNumber, Popconfirm, Select, Space, Switch, Table, Tabs, Tag,
@@ -49,7 +50,7 @@ type ThreadDetail = Thread & { deliveries: Delivery[]; replies: Reply[]; work_it
 type Link = { id: string; workspace_id: string; external_id: string; account: string; display: string; created: number };
 type FieldError = { field: string; line: number | null; message: string; code: string };
 
-const when = (t: number | null | undefined) => (t ? new Date(t * 1000).toLocaleString() : "Never");
+const when = (t: number | null | undefined) => (t ? compactTime(t) : "Never");
 
 const STATUS: Record<string, { label: string; color: string }> = {
   enabled: { label: "Enabled", color: "green" },

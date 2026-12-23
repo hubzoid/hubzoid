@@ -23,13 +23,29 @@ function isNaiveIso(value: number | string | null | undefined): value is string 
   );
 }
 
+/** "23 Dec 2026, 18:36:25 GMT+5:30": one readable form everywhere (the
+ *  same day-month order as the rest of Settings), with the viewer's zone so
+ *  timestamps recorded in UTC are never mistaken for local time. */
 export function formatTime(value: number | string | null | undefined) {
   // Naive timestamp: show the recorded wall clock as-is, labelled, never converted.
   if (isNaiveIso(value)) return `${value.replace("T", " ")} (server time)`;
   const date = parseTime(value);
-  // Show the viewer's zone explicitly (e.g. "… PDT") so timestamps recorded in
-  // UTC are never mistaken for local time.
-  return date ? date.toLocaleString(undefined, { timeZoneName: "short" }) : "—";
+  if (!date) return "—";
+  const day = date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZoneName: "short" });
+  return `${day}, ${time}`;
+}
+
+/** "23 Dec, 18:36" (the year only when it isn't this year): the short form
+ *  under a relative time in a table. The full time is formatTime. */
+export function compactTime(value: number | string | null | undefined, now = new Date()) {
+  if (isNaiveIso(value)) return formatTime(value);
+  const date = parseTime(value);
+  if (!date) return "—";
+  const sameYear = date.getFullYear() === now.getFullYear();
+  const day = date.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
+  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+  return `${day}, ${time}`;
 }
 
 export function relativeTime(
@@ -67,6 +83,8 @@ export function relativeTime(
 
 export function formatDuration(ms: number | null | undefined) {
   if (ms == null) return "—";
+  // Clocks on two machines can disagree by a little: never show a negative time.
+  if (ms < 0) return "under 1 s";
   if (ms < 1000) return `${ms} ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
   const minutes = Math.floor(ms / 60_000);
@@ -83,6 +101,12 @@ export const MANAGE_ACCESS = "manage_access";
 
 export const humanize = (s: string) =>
   s.replaceAll("-", " ").replaceAll("_", " ");
+
+/** A workflow's name as people read it when its title isn't at hand:
+ *  "daily_sales" reads "Daily sales", "md:price-list-backup" "Price list backup". */
+export const workflowTitle = (name: string) =>
+  // "hz_" marks Hubzoid's own built-in workflows: the prefix isn't part of the name.
+  humanize(name.replace(/^md:/, "").replace(/^hz_/, "")).replace(/^\w/, (c) => c.toUpperCase());
 
 export const isService = (subject: string) => subject.startsWith("workflow:");
 
@@ -132,7 +156,7 @@ export function capabilityLabel(
 ) {
   if (catalog?.[permission]) return catalog[permission].label;
   if (permission === USE_HUB) return "Use this agent";
-  if (permission === MANAGE_ACCESS) return "Manage access";
+  if (permission === MANAGE_ACCESS) return "Agent manager";
   return humanize(permission).replace(/^\w/, (c) => c.toUpperCase());
 }
 
@@ -417,10 +441,12 @@ const SIGN_IN_METHODS: Record<string, string> = {
 /** How a sign-in happened, as a phrase ("" for a password). */
 const signInMethod = (method?: string | null) => (method ? SIGN_IN_METHODS[method] ?? "" : "");
 
+const providerName = (p?: string | null) => ({ google: "Google", microsoft: "Microsoft" } as Record<string, string>)[p ?? ""] ?? "single sign-on";
+
 /** `md:<task>` is a markdown schedule task; anything else is a code workflow. */
 function workflowLabel(name?: string | null) {
   if (!name) return "a workflow";
-  return name.startsWith("md:") ? `the ${name.slice(3)} schedule` : `the ${name} workflow`;
+  return name.startsWith("md:") ? `the ${workflowTitle(name)} schedule` : `the ${workflowTitle(name)} workflow`;
 }
 
 const RUN_CONTROL_SURFACES: Record<string, string> = {
@@ -570,6 +596,12 @@ export function describeAccessChange(row: AuditRow, ctx: ActivityContext): Sente
         parts: [actor(who), text(" reset the password for "), person(subjectName)],
         detail: "Their existing chat sessions were signed out.",
       };
+    case "account_invitation_renewed":
+      return {
+        tone: "neutral",
+        parts: [actor(who), text(" made a new sign-in link for "), person(subjectName)],
+        detail: "They hadn’t signed in yet. The earlier link stopped working.",
+      };
     case "account_role":
       // The new chat-app role is kept in the permission column.
       return {
@@ -582,6 +614,13 @@ export function describeAccessChange(row: AuditRow, ctx: ActivityContext): Sente
         parts: [actor(who), text(" deleted "), person(subjectName), text("’s account")],
         detail: "Their access was removed first.",
       };
+    // A person's details. The subject is the email.
+    case "account_name":
+      return { tone: "neutral", parts: [actor(who), text(" changed the name of "), person(subjectName)] };
+    case "phone_set":
+      return { tone: "neutral", parts: [actor(who), text(" set the phone number of "), person(subjectName)] };
+    case "phone_clear":
+      return { tone: "negative", parts: [actor(who), text(" removed the phone number of "), person(subjectName)] };
     // Sign-in events of Hubzoid accounts. The subject is the account's email;
     // `permission` holds how they signed in (password, google, link, ...).
     case "signed_in":
@@ -625,6 +664,11 @@ export function describeAccessChange(row: AuditRow, ctx: ActivityContext): Sente
         parts: [actor(who), text(" set two-step sign-in to "),
           text(row.permission === "all" ? "required for everyone" : row.permission === "none" ? "optional" : "required for administrators")],
       };
+    case "sign_in_method_changed":
+      return {
+        tone: "neutral", tag: "Security",
+        parts: [actor(who), text(row.permission === "google" ? " moved everyone to Google sign-in" : " let people sign in each their own way")],
+      };
     case "session_ended":
       return { tone: "neutral", tag: "Signed out", parts: [person(subjectName), text(" signed out a device")] };
     case "sessions_ended":
@@ -639,6 +683,13 @@ export function describeAccessChange(row: AuditRow, ctx: ActivityContext): Sente
       };
     case "sign_in_linked":
       return { tone: "neutral", tag: "Security", parts: [person(subjectName), text(" added a sign-in"), text(signInMethod(row.permission))] };
+    case "sign_in_unlinked":
+      return {
+        tone: "negative", tag: "Security",
+        parts: row.actor === row.subject
+          ? [person(subjectName), text(` removed their ${providerName(row.permission)} sign-in`)]
+          : [actor(who), text(" removed "), person(subjectName), text(`'s ${providerName(row.permission)} sign-in`)],
+      };
     case "directory_saved":
       return { tone: "neutral", tag: "Company sign-in", parts: [actor(who), text(" saved company sign-in "), text(row.permission || "")] };
     case "directory_removed":
@@ -773,6 +824,13 @@ export function describeAccessChange(row: AuditRow, ctx: ActivityContext): Sente
     }
     case "parity.frozen":
       return { tone: "neutral", tag: "Parity ledger", parts: [actor(who), text(" froze a parity ledger candidate")] };
+    // Who can open a shared page: the record holds "<page id>:<audience>"; the id stays in the details.
+    case "artifact_audience":
+    case "artifact.audience": {
+      const aud = (row.permission || "").split(":").pop();
+      const to = { hub: "everyone who uses the agent", people: "named people", domain: "everyone at the company", link: "anyone with the link", owner: "only its owner" }[aud ?? ""];
+      return { tone: "neutral", parts: [actor(who), text(" changed who can open a shared page"), ...(to ? [text(` to ${to}`)] : []), ...inAgent(hubName)] };
+    }
     // An action with no sentence of its own reads as its words. Ids and JSON
     // summaries are not words: they stay in the event's details.
     default: {
