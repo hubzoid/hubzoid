@@ -5,6 +5,223 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+## [2.2.7]
+
+A Learnings page you can read at a glance, and sign-in that is easier to run.
+Each learning is one row with its status, Edit and Stop using, and Dreaming
+says what each run read, found and did
+([#223](https://github.com/hubzoid/hubzoid/pull/223)). Adding someone who
+already has an account gives them the access, an invitation that ran out can be
+made again, and an organization can have everyone sign in with Google
+([#225](https://github.com/hubzoid/hubzoid/pull/225)). Dreaming weighs how
+strong the evidence is instead of counting corrections
+([#232](https://github.com/hubzoid/hubzoid/pull/232)), and agent managers keep
+their own people's names and phone numbers up to date. The database changes only
+add columns (`op_0101` and `op_0102`), so a 2.2.6 server that is
+running keeps working while others upgrade. It can't start again on the upgraded
+database.
+
+### Changed
+
+- **The Learnings page reads like the Agents list** (HUB-216). A find box,
+  filter tabs with counts (In use is the default), and one row per learning
+  with its note, who suggested it and a coloured status: Waiting for review,
+  In use, Stopped or Rejected. An edit or a stop is no longer a second
+  "Retire:" or "Edit:" learning. To review, Dreaming and History are tabs.
+- **Everything to review is in To review**, and only there. Each item is
+  marked New learning, Edit or Stop using in its own colour, and says in one
+  line what it changes ("Changes line 12 in returns.md") and why. View details
+  opens the full change, with Try it, Reject and Approve always in reach.
+- **A change reads like a Git change**, on its page and in chat: the file's
+  path, the lines around it with their numbers, a red minus for what goes and a
+  green plus for what comes, and New note or Note removed when that happens. It
+  is worked out from the text the agent reads now, so an edit is compared with
+  the text in use, and a stop shows only what it takes out or brings back
+  (it used to say "Adds 1 line"). Try it, Reject and Approve sit in one bar.
+  `GET /api/learnings/{id}` and the inbox carry it as `changes`.
+- **Suggested by stands out and opens.** Learnings, To review and History
+  name the person, with their initials, or Dreaming, with its own mark. A
+  person links to them in People, or to what they suggested; Dreaming links to
+  the run.
+- **People's full names.** Learnings, Dreaming, Conversations, Memory and Team
+  schedules name a person as People does ("Ana Smith", not "ana"), through
+  `GET /api/learnings/people`.
+- **History is a table by day**: who, what happened, the learning, what that
+  step changed in one line, and View. Download CSV shows only for managers. A
+  setting says what was turned on or off. `GET /api/learnings/history` carries
+  `title`, `path`, `change` and `lines`.
+- **Conversations** lists chats, and who read them, the same way.
+- **Administrators' chat reads stay in the owner's log.** A read of someone's
+  chats by an organization administrator is still logged, and marked admin in
+  Who read what and its CSV, but no longer listed in that person's Who opened
+  your chats, which now says so. A reader who is an administrator is told this
+  on the Conversations page. Reads logged before this release are listed as
+  they were. `GET /api/review/log` rows carry `admin`, and
+  `GET /api/review/notice` carries `admin` for the caller.
+- **Titles are short and plain.** A learning saved from a chat or an offer
+  takes the first heading or line of its text as its title, not its first
+  300 characters, with no Markdown marks and nothing cut mid-word. Code, file
+  patterns and formulas keep every character. Older titles are cleaned when
+  shown, so nothing is migrated.
+- **Stop using and Edit** on a learning's page. Stop using (no longer
+  "Retire") asks first and, for a reviewer, applies at once, but only to the
+  version on screen (`revision` and `digest` are required with `"now": true`;
+  an older one is refused with 409). Stopping an instruction or skill this way
+  reloads the agent like any approval. Edit sends the new text for review
+  while the current text stays in use. A learning's page lists what became of
+  earlier edits and stops (approved, rejected, withdrawn).
+- **Dreaming judges evidence instead of counting it.** It reads whole chats,
+  notices trouble people said, showed or didn't mention, groups the same
+  problem however it was worded, and suggests a learning when the strength of
+  the evidence reaches 70 of 100 (new setting `min_score`, 0.70). Five people
+  with one problem, two people correcting the same fact, or a reviewer once is
+  enough. Only a team member's own words supply a fact; otherwise it asks a
+  reviewer, at most 5 new questions a run. `min_incidents` and `min_people`
+  now default to 1; a hub that sets them keeps them as extra floors. Findings
+  from earlier versions still count, as signs and never as facts.
+- **A topic Dreaming got approved is done.** It leaves the topics being
+  watched, its run says Suggestion approved, and Dreaming only looks at the
+  topic again after a new correction. The rule for a suggestion is a hover on
+  Close to a suggestion.
+- **Dreaming says what it did.** The status card holds the weekly switch and
+  says in one sentence whether weekly runs are on and whether a run is going;
+  Run now gives way to Stop while one is. Each run says what it read, what
+  it found and whether anything was suggested or changed, and opens to its
+  topics with their strength against the bar and the reasons, with
+  Suggest on each, and its own notes under Details (why a ready topic got no
+  suggestion). A run that stopped part way never claims nothing was
+  suggested. "Open the chat" goes through Review conversations, so a
+  teammate's chat is read in the logged view, and only people who may read
+  other people's chats get the link. Runs carry their kind (preview, manual,
+  weekly) and each topic's numbers (`summary.topics`); the sentences in
+  `summary.progress` stay for the CLI.
+- **A link to a learning or a chat names its agent**, so it opens there also
+  with several agents. An edit or a stop says how the
+  learning it changes stands now (`target_status`), and someone who sees only
+  learnings in use no longer gets an old edit of a stopped one.
+- **Clearer lines in chat**: "Correction sent to reviewers. They use it to
+  improve <agent>." with Undo, and "Learning suggested: <title> · Waiting for
+  review", "Learning added: <title> · In use". A stop or an edit asked in
+  chat says so ("Stop using suggested", "Learning stopped"), and Open goes to
+  the learning on the same agent.
+- **Adding someone who already has an account gives them the access.** Add user
+  used to stop at "already has an account". It now gives the access you
+  reviewed and leaves the account, and how they sign in, as they are. The API
+  is unchanged: `POST /portal/api/accounts` still answers 409 `account_exists`.
+- **People who manage an agent have People in Settings**, and can open the
+  profile of anyone who holds access to their agents, with how that person
+  signs in now, or that they haven't used their sign-in link yet.
+- **Manage access is now called Agent manager.** It runs an agent's settings,
+  people, runs and schedules. The `manage_access` id and everyone's access are
+  unchanged.
+- **Add user and Edit access show the same list** of what someone can do: the
+  same groups, order, help and labels, and what isn't set up in the agent is
+  folded away. Each row's help is a button, not a hover. A choice that is no
+  longer allowed is marked in place and holds back Review. Boxes you can tick
+  are easy to see in dark, and a locked one says who can change it
+  ([#246](https://github.com/hubzoid/hubzoid/pull/246)).
+- **One back arrow.** A learning, a Dreaming run, a chat you read and a shared
+  change have the same arrow button beside the title, which says where it goes,
+  and Learnings keeps its tabs while one is open: pressing the open tab goes
+  back to its list ([#244](https://github.com/hubzoid/hubzoid/pull/244)).
+- **Buttons look like buttons.** Quiet buttons get a soft fill, and Download
+  the export is a button. Account, Profile shows Sign out near the top, the
+  password fields only after Change password, and your phone number, read-only.
+- **Schedules fit the page.** The last result starts with its state (Updated,
+  Failed) and the rest wraps under it, so nothing is cut off at the right.
+- Sign-in messages say what to do next: a wrong password also points to the
+  other sign-in buttons when there are any, and an expired link says to ask the
+  person who sent it.
+
+### Added
+
+- **Agent managers change the name and phone of their own people**
+  ([#234](https://github.com/hubzoid/hubzoid/pull/234)). Someone whose access is
+  all in agents the manager manages, and within what the manager could give, can
+  have their name and WhatsApp and Telegram number changed by that manager, on
+  People or when they're added. For anyone who also uses other agents, the
+  details stay with organization administrators, who can now change anyone's
+  name too. A number a manager records works at once, in every agent the person
+  uses, with no approval step
+  ([#245](https://github.com/hubzoid/hubzoid/pull/245)).
+- **How people sign in**, one setting for the organization (Settings,
+  Organization, Sign-in). Off by default. On, everyone who would use a password
+  signs in with Google: no password form, links or sign-up. Existing people
+  move over at their next sign-in with their own Google and keep their
+  account, chats and access. A Google account linked earlier under another
+  email never ends the account's password. An
+  administrator must be signed in with Google to turn it on, and `hubzoid admin
+  sign-in-method any` turns it off from the server. Turning it off in Settings
+  asks first too, and says how many people have no password and keep signing in
+  with Google ([#243](https://github.com/hubzoid/hubzoid/pull/243)). Nobody joins by signing
+  in with any provider, and people who already use Microsoft or single sign-on
+  keep doing so.
+- **Make a new sign-in link** for someone who was invited and never signed in,
+  from Add user or `POST /portal/api/accounts/{email}/invitation`. The earlier
+  link stops working. Organization administrators can use it, and so can the
+  manager who invited them.
+- **Unlink a sign-in** under Account, Security
+  ([#228](https://github.com/hubzoid/hubzoid/pull/228)), such as a Google
+  account linked by mistake. It asks for a recent sign-in, ends the sessions
+  that used it (and, for one linked under another email, every API key and
+  assistant connection, since whoever owned it may have made them), and never
+  takes away the last way into an account that still works (a password while
+  password sign-in is off, or a provider no longer set up, doesn't count). Linking now
+  needs the provider's verified copy of your own email (for Microsoft, the
+  `xms_edov` claim); a link made earlier with another email shows a warning.
+  Administrators see each person's linked sign-ins in People, flagged when the
+  email isn't theirs, and can unlink them. Organization, Sign-in lists such
+  links before everyone moves to Google
+  ([#231](https://github.com/hubzoid/hubzoid/pull/231)).
+
+### Fixed
+
+- A Dreaming run on Claude could stop with `error_max_turns` when the model
+  wrote something before its structured result, or had to correct it.
+- Try it on a stop answers without the learning, as an approval would.
+- What people save or forget in their own memory is no longer in a learning
+  reviewer's History or its CSV.
+- A spending limit reads in plain words in Try it and Dreaming, and a call it
+  refused isn't counted as a model call.
+- An answer to a Dreaming question always becomes a learning to review. If
+  the learning can't be made (the file is locked, say), the question and what
+  you typed stay, to change and send again.
+- Connecting an outside account comes back to Settings, Connected accounts.
+  `/account/connections` opens it too.
+- An edited learning no longer keeps a title that says what the edit took out
+  ("Quotes are valid for 30 days" over a text that says 45).
+- The password fields on the set-password page have a visible border.
+- **A deleted person's phone number is free again.** Deleting someone kept
+  their number on the record Hubzoid keeps for history, so giving it to anyone
+  else, such as the same person's other account, said "This number already
+  belongs to someone else." Deleting now clears the number, and a number still
+  held by someone whose account is gone (deleted earlier, removed from the
+  account directory, or an older record with no email) goes to whoever an
+  administrator gives it to. A blocked person, a sign-up awaiting approval, or
+  someone given access by email who has no account yet keeps theirs. When the
+  number really is someone else's, the message says whose, so an administrator
+  can remove it there.
+- After deleting someone in People, the next person opened no longer shows the
+  delete box with the previous email still typed in.
+- The docs say who gives Suggest learnings and Review learnings: an
+  organization administrator, or a manager of the agent who was given that
+  permission too. Managing an agent alone lets someone suggest and review, but
+  not give these to others.
+- **`hubzoid backup` finds a PostgreSQL database named in the hub's `.env`.**
+  It used to read only the shell's environment, so on a hub whose
+  `DATABASE_URL` was set in its `.env` it saved the files, left out the
+  database and still said the archive was verified. It now reads the hub's
+  `.env` and secrets as the hub does when it runs, in scheduled backups and
+  for every hub of a gateway too. When it still finds no operational
+  database, it stops and says so instead of writing an archive without
+  accounts or chats (`--without-database` saves the rest anyway).
+  `hubzoid upgrade` reads them the same way, and no longer makes an empty
+  SQLite file, even with `--dry-run`, when it can't find the database.
+- Once Dreaming's learning on a topic is approved, only people who correct
+  it afterwards count toward the topic again. A new correction on an answer
+  that was also corrected before the approval used to bring the earlier
+  people and their notes back with it.
+
 ## [2.2.6]
 
 Email without a stored password, a shorter setup path, and an easier way to
