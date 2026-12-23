@@ -354,7 +354,7 @@ type AccountInfo = {
   administrator?: string;
 };
 
-const SIGN_IN_WORDS = { password: "A password", google: "Google or single sign-on", directory: "Your company directory" };
+const SIGN_IN_WORDS = { invited: "Nothing yet. They haven’t used their sign-in link", password: "A password", google: "Google or single sign-on", directory: "Your company directory" };
 
 const MISMATCH: Record<string, string> = {
   console_only: "Their administrator role is only partly set. Choose a role to fix it.",
@@ -1255,7 +1255,7 @@ function NameEditor({ subject, name, onSaved }: {
 }
 
 type SignIns = {
-  linked: { provider: string; email: string; matches: boolean }[];
+  linked: { provider: string; email: string; matches: boolean; usable?: boolean }[];
   password: boolean;
   google_org: boolean;
 };
@@ -1293,14 +1293,17 @@ function LinkedSignIns({ accountId, name, email, confirmItsYou, onChanged }: {
   async function unlink(provider: string, linkedEmail: string) {
     const info = data.data!;
     const label = PROVIDER_NAMES[provider] ?? "Single sign-on";
-    const last = !info.password && info.linked.length === 1;
+    // Only ways that work now count: a provider no longer set up here is no way in.
+    const last = !info.password && !info.linked.some((l) => l.provider !== provider && l.usable !== false);
+    const foreign = info.linked.some((l) => l.provider === provider && !l.matches);
     const what = `${label}${linkedEmail ? ` (${linkedEmail})` : ""}`;
     const ok = await new Promise<boolean>((resolve) =>
       modal.confirm({
         title: last ? `Unlink ${name}'s only way to sign in?` : `Unlink ${what}?`,
         content: (
           <Space direction="vertical">
-            <Text>Anyone signed in with {what} is signed out, and it no longer signs in as {name}.</Text>
+            <Text>Anyone signed in with {what} is signed out, and it no longer signs in as {name}.
+              {foreign && ` ${name}'s API keys and assistant connections stop too, because whoever owns it could have made them.`}</Text>
             {last && (info.google_org
               ? <Text strong>It's {name}'s only way to sign in. They sign in with Google as {email} next time, which links their own Google account.</Text>
               : <Text strong>It's {name}'s only way to sign in, so they can't sign in until you switch them back to a password. That gives you a one-time link to send them.</Text>)}

@@ -55,6 +55,7 @@ type MethodInfo = {
   signed_in_with_google: boolean;
   people: number;
   outside_domains: number;
+  google_only?: number;
   mismatched?: { id: string; email: string; provider: string; linked_email: string }[];
 };
 
@@ -65,6 +66,7 @@ function Method({ run }: { run: Run }) {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [back, setBack] = useState(false); // just switched back from Google for everyone
   useEffect(() => {
     get<MethodInfo>("/api/auth/sign-in-method").then(setInfo).catch((e) => setError(describeError(e)));
   }, []);
@@ -75,6 +77,7 @@ function Method({ run }: { run: Run }) {
     try {
       setInfo(await run(() => put<MethodInfo>("/api/auth/sign-in-method", { method })));
       setAsking(false);
+      setBack(method === "any");
       toast(M.done);
     } catch (e) {
       if (!cancelled(e)) toast(describeError(e), "error");
@@ -106,6 +109,11 @@ function Method({ run }: { run: Run }) {
           </label>
         ))}
       </div>
+      {back && !!info.google_only && (
+        <Notice tone="info" title={M.backTitle}>
+          <p className="m-0" data-testid="sign-in-no-password">{M.noPassword(info.google_only)}</p>
+        </Notice>
+      )}
       {!!info.mismatched?.length && (
         <Notice tone="warning" title={M.mismatchedTitle(info.mismatched.length)}>
           <p className="m-0">{M.mismatched}</p>

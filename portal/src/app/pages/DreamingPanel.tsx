@@ -469,8 +469,8 @@ function Question({ base, topic, question, onAnswered }: { base: string; topic: 
   const send = async () => {
     setBusy(true);
     try {
-      const out = await post<{ learning_id?: number }>(hubUrl(base, `/api/dreaming/questions/${enc(topic)}`), { text });
-      toast(D.answered);
+      const out = await post<{ learning_id?: number; skipped?: string }>(hubUrl(base, `/api/dreaming/questions/${enc(topic)}`), { text });
+      toast(out.learning_id ? D.answered : D.answerNoLearning(out.skipped ?? ""), out.learning_id ? undefined : "error");
       onAnswered(out.learning_id ?? null);
     } catch (e) {
       toast(errText(e, t.learning.unknownOutcome), "error");

@@ -165,6 +165,18 @@ def test_no_fact_becomes_a_question_and_the_answer_a_card(hub, monkeypatch):
     assert ls.get(hub, res["learning_id"])["status"] == "pending"
 
 
+def test_an_answer_is_kept_when_the_model_only_asks_again(hub, monkeypatch):
+    fake = FakeModel(plan={"edit": {"kind": "none"}, "question": "What is the new limit?"})
+    monkeypatch.setattr(runtime, "complete_once", fake)
+    for i, who in enumerate(["ana", "ben", "cy"]):
+        signals.record(hub, "rating_down", account_id=f"u_{who}", email=f"{who}@example.org",
+                       conversation_id=None, message_id=f"r{i}", topic="pricing")
+    dream.run_now(hub, requested_by="admin@localhost")
+    res = dream.answer_question(hub, "pricing", "Refunds need a photo of the receipt.", actor="admin@localhost")
+    made = ls.get(hub, res["learning_id"])
+    assert made["status"] == "pending" and "photo of the receipt" in made["new_text"]
+
+
 def test_rate_limit_pauses_and_scheduler_waits(hub, monkeypatch):
     fake = FakeModel(fail="429 rate limit reached")
     monkeypatch.setattr(runtime, "complete_once", fake)

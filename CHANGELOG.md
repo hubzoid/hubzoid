@@ -106,7 +106,7 @@ database.
   is unchanged: `POST /portal/api/accounts` still answers 409 `account_exists`.
 - **People who manage an agent have People in Settings**, and can open the
   profile of anyone who holds access to their agents, with how that person
-  signs in.
+  signs in now, or that they haven't used their sign-in link yet.
 - **Manage access is now called Agent manager.** It runs an agent's settings,
   people, runs and schedules. The `manage_access` id and everyone's access are
   unchanged.
@@ -162,6 +162,13 @@ database.
 - A Dreaming run on Claude could stop with `error_max_turns` when the model
   wrote something before its structured result, or had to correct it.
 - Try it on a stop answers without the learning, as an approval would.
+- What people save or forget in their own memory is no longer in a learning
+  reviewer's History or its CSV.
+- A spending limit reads in plain words in Try it and Dreaming, and a call it
+  refused isn't counted as a model call.
+- An answer to a Dreaming question always becomes a learning to review.
+- Connecting an outside account comes back to Settings, Connected accounts.
+  `/account/connections` opens it too.
 - An edited learning no longer keeps a title that says what the edit took out
   ("Quotes are valid for 30 days" over a text that says 45).
 - The password fields on the set-password page have a visible border.

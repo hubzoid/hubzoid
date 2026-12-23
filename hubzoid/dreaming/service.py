@@ -1646,11 +1646,13 @@ def answer_question(hub_dir: Path, topic: str, text: str, *, actor: str) -> dict
     incs = incidents(hub_dir, sigs, kept).get(topic, [])
     run = {"id": None, "dry_run": False, "model_calls": 0, "chats_read": 0, "started": time.time()}
     planned = plan(hub_dir, topic, incs, run, answer=clean)
-    if planned.get("edit") is None and planned.get("path") is None:
-        # no file to change: the answer becomes a new note under knowledge/
+    if planned.get("edit") is None:
+        # No file to change, or no edit came of it: the answer itself becomes a
+        # note, in that file or a new one under knowledge/. Asking the same
+        # question again would lose what the reviewer just typed.
         slug = re.sub(r"[^a-z0-9]+", "-", topic).strip("-") or "notes"
-        planned = {"path": f"knowledge/{slug}.md", "edit": {"kind": "add", "new_text": clean,
-                                                             "title": f"About {topic}"}}
+        planned = {"path": planned.get("path") or f"knowledge/{slug}.md",
+                   "edit": {"kind": "add", "new_text": clean, "title": f"About {topic}"}}
     _set_topic(hub_dir, topic, "gathering")
     res = propose(hub_dir, topic, planned, run, incs or [{"accounts": {actor}}])
     return res

@@ -34,7 +34,7 @@ function fromHash(): Route {
   const id = q.get("id");
   const raw = q.get("tab");
   const old: Record<string, Filter> = { pending: "pending", approved: "approved", dreaming: "dreaming", mine: "all" };
-  const tab: Tab | null = raw && (TABS as readonly string[]).includes(raw) ? (raw as Tab) : raw && old[raw] ? "all" : null;
+  const tab: Tab | null = raw === "dreaming" && !q.get("filter") ? "dreamingRuns" : raw && (TABS as readonly string[]).includes(raw) ? (raw as Tab) : raw && old[raw] ? "all" : null;
   const f = q.get("filter") ?? (raw ? old[raw] : null);
   const run = q.get("run");
   return { agent: q.get("agent"), id: id && /^\d+$/.test(id) ? Number(id) : null, run: run && /^\d+$/.test(run) ? Number(run) : null, find: q.get("find"), tab, filter: f && (FILTERS as readonly string[]).includes(f) ? (f as Filter) : f === "mine" ? "all" : null };
@@ -129,7 +129,7 @@ function Learnings() {
   const canSuggest = !!list?.on && !!list?.can_suggest;
   const openSuggest = (title = "") => {
     setSuggest({ title });
-    if (current !== "all") show(null, "all");
+    if (current !== "all") show(null, "all", "approved");
   };
 
   return (

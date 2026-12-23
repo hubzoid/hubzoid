@@ -364,6 +364,9 @@ export const en = {
     personal: "Someone whose email Google doesn't manage should link Google in Settings, Security before you do this.",
     turnOn: "Move everyone to Google",
     done: "Saved.",
+    backTitle: "Each person signs in their own way again",
+    noPassword: (n: number) =>
+      `${n === 1 ? "1 person has" : `${n} people have`} no password now, because they signed in with Google while it was the only way. They can keep using Google. To give someone a password again, open them in People.`,
   },
 
   peopleSecurity: {
@@ -1409,6 +1412,7 @@ export const en = {
     answer: "Answer",
     answerPlaceholder: "Type the right answer",
     answered: "Thanks. Your answer is now a learning to review.",
+    answerNoLearning: (why: string) => `Your answer didn't become a learning${why ? `: ${why.replace(/\.$/, "")}` : ""}.`,
     waiting: (n: number) => (n === 1 ? "1 suggestion to review" : `${n} suggestions to review`),
     reviewChat: "Check this chat",
     reviewed: (n: number) => `${n} ${n === 1 ? "issue" : "issues"} found`,

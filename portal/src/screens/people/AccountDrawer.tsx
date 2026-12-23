@@ -878,6 +878,7 @@ export function AccountDrawer({
                       ? "Normal user role, sets their own password with a one-time sign-in link"
                       : "Normal user role, signs in with this email and the password you set"}
                 </li>
+                {phone.trim() && <li>Phone {phone.trim()}</li>}
               </ul>
             </div>
             <div className="section">
