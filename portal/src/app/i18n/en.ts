@@ -120,7 +120,7 @@ export const en = {
       access_denied: "Sign-in was cancelled. Try again when you're ready.",
       invalid_state: "That sign-in link expired. Start again from this page.",
       state_mismatch: "That sign-in link expired. Start again from this page.",
-      email_not_verified: "Your provider hasn't verified that email address, so we can't sign you in with it.",
+      email_not_verified: "Your provider hasn't verified that email address, so you can't sign in with it here.",
       domain_not_allowed: "Accounts from that email domain can't sign in here. Use your work account.",
       no_account:
         "There's no account for that email yet. Ask an administrator to invite you.",

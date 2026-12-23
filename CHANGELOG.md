@@ -114,7 +114,9 @@ made again, and an organization can have everyone sign in with Google
 - **Unlink a sign-in** under Account, Security
   ([#228](https://github.com/hubzoid/hubzoid/pull/228)), such as a Google
   account linked by mistake. It asks for a recent sign-in, ends the sessions
-  that used it, and never takes away the last way into an account.
+  that used it, and never takes away the last way into an account. Linking now
+  needs the provider's verified copy of your own email (for Microsoft, the
+  `xms_edov` claim); a link made earlier with another email shows a warning.
 
 ### Fixed
 

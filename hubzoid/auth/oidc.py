@@ -777,7 +777,8 @@ def link_to(hub_dir: Path, p: Provider, claims: Mapping, user_id: str) -> str:
     sides are proven: the session and the provider). Returns "linked", or
     "already" when it was this account's. Raises SignInRefused("linked_elsewhere")
     when another account holds it, and SignInRefused("email_mismatch") unless
-    the provider vouches for the account's own email (case ignored)."""
+    it has the account's own email (case ignored), or ("email_not_verified")
+    when the provider doesn't vouch for that email."""
     from . import users
 
     st = users.store(Path(hub_dir))
@@ -793,10 +794,12 @@ def link_to(hub_dir: Path, p: Provider, claims: Mapping, user_id: str) -> str:
         if found["user_id"] == str(user_id):
             return "already"
         raise SignInRefused("linked_elsewhere")
-    if not email or not email_verified(p.id, claims) or email != users.normalize_email(owner.get("email")):
+    if not email or email != users.normalize_email(owner.get("email")):
         # Only the account's own address links: picking someone else's account
         # at the provider would let them sign in as this one.
         raise SignInRefused("email_mismatch")
+    if not email_verified(p.id, claims):
+        raise SignInRefused("email_not_verified")
     try:
         st.link_identity(provider=p.id, issuer=issuer, subject=subject, user_id=str(user_id),
                          email=email)

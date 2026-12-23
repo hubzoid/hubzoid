@@ -692,7 +692,7 @@ def test_only_a_sign_in_with_the_accounts_own_verified_email_links(hub, idp):
     idp.claims = {"sub": "meera-sub", "email": "meera@example.com", "email_verified": True}
     assert _link(c) == "/settings?link=email_mismatch"
     idp.claims = {"sub": "ana-sub", "email": "ana@example.com", "email_verified": False}
-    assert _link(c) == "/settings?link=email_mismatch"
+    assert _link(c) == "/settings?link=email_not_verified"
     idp.claims = {"sub": "ana-sub"}  # no email at all
     assert _link(c) == "/settings?link=email_mismatch"
     assert st.identities_for(ana["id"]) == []
