@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import time
 
-import pytest
-
 from hubzoid import runtime
 from hubzoid.dreaming import service as dream
 from hubzoid.learnings import service as ls
@@ -38,9 +36,16 @@ def test_a_later_correction_on_an_answer_corrected_before_counts(hub, monkeypatc
     assert topic["seen"] == 1 and topic.get("state") is None, topic
 
 
-@pytest.mark.xfail(strict=True, reason="evidence from before the approval joins the incident before the "
-                                       "approval cutoff applies, so Ana's earlier correction still counts")
 def test_only_people_who_corrected_after_the_approval_count(hub, monkeypatch):  # noqa: F811
     _approved_then_corrected_again(hub, monkeypatch)
     [topic] = dream.run_now(hub, requested_by="admin@localhost", since_days=30)["summary"]["topics"]
     assert topic["people"] == 1, topic
+
+
+def test_the_notes_from_before_the_approval_are_left_out(hub, monkeypatch):  # noqa: F811
+    _approved_then_corrected_again(hub, monkeypatch)
+    groups, learned = dream._open_groups(hub, dream.incidents(hub, dream.collect_signals(hub, 0), []))
+    assert not learned
+    [inc] = groups["pricing"]
+    assert inc["notes"] == ["It is 6,000 now"] and inc["emails"] == {"cy@example.org"}
+    assert len(inc["accounts"]) == 1 and len(inc["weights"]) == 1

@@ -730,7 +730,34 @@ def _new_incident(key: str, topic, at, conversation_id) -> dict:
     return {"key": key, "topic": topic, "accounts": set(), "emails": set(), "kinds": set(), "notes": [],
             "hints": [], "paths": set(), "at": at, "team_words": False, "conversation_id": conversation_id,
             "weights": {}, "severity": 0, "lessons": [], "rule": False, "facts_from": [], "reviewer": False,
-            "evidence": set()}
+            "evidence": set(), "said": []}
+
+
+def _said(inc: dict, at, who, weight: float, *, email=None, note=None, reviewer=False) -> None:
+    """When each person showed the problem, so an approval can later keep only
+    what came after it (``_since``)."""
+    inc["said"].append({"at": float(at or 0), "who": who, "weight": weight, "email": email,
+                        "note": note, "reviewer": reviewer})
+
+
+def _since(inc: dict, cutoff: float) -> dict | None:
+    """The incident as only what was shown after ``cutoff``: its people, their
+    weights, emails, notes and the reviewer mark. None when nothing was."""
+    later = [x for x in inc["said"] if x["at"] > cutoff]
+    if not later:
+        return None
+    out = {**inc, "said": later, "accounts": set(), "weights": {}, "emails": set(), "notes": [],
+           "reviewer": False, "team_words": False, "at": max(x["at"] for x in later)}
+    for x in later:
+        out["accounts"].add(x["who"])
+        out["weights"][x["who"]] = max(out["weights"].get(x["who"], 0.0), x["weight"])
+        if x["email"]:
+            out["emails"].add(x["email"])
+        if x["note"]:
+            out["notes"].append(x["note"])
+            out["team_words"] = True
+        out["reviewer"] = out["reviewer"] or x["reviewer"]
+    return out
 
 
 def incidents(hub_dir: Path, sigs: list[dict], findings: list[dict],
@@ -767,15 +794,19 @@ def incidents(hub_dir: Path, sigs: list[dict], findings: list[dict],
         inc["kinds"].add(s["kind"])
         inc["paths"].update(s["paths"])
         inc["at"] = max(float(inc["at"] or 0), float(s["at"] or 0))
-        inc["weights"][who] = max(inc["weights"].get(who, 0.0), SIGNAL_EVIDENCE.get(s["kind"], 0.6))
+        weight = SIGNAL_EVIDENCE.get(s["kind"], 0.6)
+        inc["weights"][who] = max(inc["weights"].get(who, 0.0), weight)
         inc["evidence"].add("stated" if s["kind"] == "correction" else "implied")
         # A correction says the agent got something wrong; other signals only that it didn't help.
         inc["severity"] = max(inc["severity"], 3 if s["kind"] == "correction" else 2)
+        note, by_reviewer = None, False
         if s["note"] and s["kind"] == "correction":
-            inc["notes"].append(s["note"])
+            note = s["note"]
+            inc["notes"].append(note)
             inc["team_words"] = True      # a correction note is the person's own words (note_correction checks)
             if s.get("email") and is_reviewer(s["email"]):
-                inc["reviewer"] = True
+                inc["reviewer"] = by_reviewer = True
+        _said(inc, s["at"], who, weight, email=s.get("email"), note=note, reviewer=by_reviewer)
     for f in findings:
         if not f["incident"]:
             continue
@@ -796,6 +827,7 @@ def incidents(hub_dir: Path, sigs: list[dict], findings: list[dict],
         for who in (f.get("people") or [f.get("account_hash")]):
             inc["accounts"].add(who)
             inc["weights"][who] = max(inc["weights"].get(who, 0.0), w)
+            _said(inc, f.get("at") or inc["at"], who, w, reviewer=bool(f.get("reviewer")))
         inc["at"] = max(float(inc["at"] or 0), float(f.get("at") or 0))
         inc["kinds"].add(f"finding:{f['kind']}")
         inc["hints"].append(f["summary"])   # the model's summary: a sign of trouble, never a fact
@@ -1427,12 +1459,14 @@ def _focused(groups: dict[str, list[dict]], focus: str | None) -> dict[str, list
 def _open_groups(hub_dir: Path, groups: dict[str, list[dict]]) -> tuple[dict[str, list[dict]], list[str]]:
     """The topics still worth watching, and those already learned. Once a
     learning about a topic is approved, only corrections made after that say
-    something is still wrong."""
+    something is still wrong: an answer corrected before and again after
+    counts only the people who corrected it after."""
     out, learned = {}, []
     for topic, incs in groups.items():
         st = topic_state(hub_dir, topic)
         if st["state"] == "approved":
-            incs = [i for i in incs if float(i["at"] or 0) > float(st["updated_at"] or 0)]
+            cutoff = float(st["updated_at"] or 0)
+            incs = [t for t in (_since(i, cutoff) for i in incs) if t is not None]
         if incs:
             out[topic] = incs
         else:

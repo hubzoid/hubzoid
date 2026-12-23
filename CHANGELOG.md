@@ -184,6 +184,10 @@ database.
   can remove it there.
 - After deleting someone in People, the next person opened no longer shows the
   delete box with the previous email still typed in.
+- Once Dreaming's learning on a topic is approved, only people who correct
+  it afterwards count toward the topic again. A new correction on an answer
+  that was also corrected before the approval used to bring the earlier
+  people and their notes back with it.
 
 ## [2.2.6]
 
