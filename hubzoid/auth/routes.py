@@ -885,7 +885,8 @@ def build_router(hub_dir: Path) -> APIRouter:
                 "sessions": ([] if local_mode() else
                              sessionlib.list_sessions(hub_dir, user.id, sessionlib.current_token(request))),
                 "api_keys": api_keys.list_for(hub_dir, user.id),
-                "linked": [{"provider": i["provider"], "email": i.get("email") or ""}
+                "linked": [{"provider": i["provider"], "email": i.get("email") or "",
+                            "matches": users.normalize_email(i.get("email")) == users.normalize_email(user.email)}
                            for i in users.store(hub_dir).identities_for(user.id)],
                 "providers": oidc.public_list(),
             }

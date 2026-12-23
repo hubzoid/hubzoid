@@ -2,7 +2,7 @@
 // personal API keys, sign-in methods, and "sign out everywhere".
 import { Select } from "../components/Select";
 import { useEffect, useState, type FormEvent } from "react";
-import { Copy, KeyRound, LogOut, MonitorSmartphone, ShieldCheck } from "lucide-react";
+import { Copy, KeyRound, LogOut, MonitorSmartphone, ShieldCheck, TriangleAlert } from "lucide-react";
 import { t } from "../i18n/en";
 import { del, get, post } from "../lib/api";
 import { useApp } from "../lib/app-context";
@@ -26,7 +26,7 @@ type Security = {
   has_password: boolean;
   sessions: Device[];
   api_keys: Key[];
-  linked: { provider: string; email: string }[];
+  linked: { provider: string; email: string; matches?: boolean }[];
   providers: { id: string; name: string }[];
 };
 
@@ -478,7 +478,15 @@ function Methods({ data, run, reload }: { data: Security; run: Run; reload: () =
         {data.has_password && <li className="text-ink">{S.passwordMethod}</li>}
         {data.linked.map((l) => (
           <li key={l.provider} className="flex items-center gap-3 text-ink">
-            <span className="min-w-0 flex-1">{S.linkedTo(nameOf(l.provider), l.email)}</span>
+            <span className="min-w-0 flex-1">
+              {S.linkedTo(nameOf(l.provider), l.email)}
+              {l.matches === false && (
+                <span className="mt-0.5 flex items-center gap-1.5 text-[12.5px] text-warning" data-testid="link-mismatch">
+                  <TriangleAlert size={13} aria-hidden className="flex-none" />
+                  {S.linkMismatch}
+                </span>
+              )}
+            </span>
             {canUnlink(l.provider) ? (
               <Button size="sm" className="flex-none" loading={busy}
                 onClick={() => setUnlinking({ provider: l.provider, name: nameOf(l.provider), email: l.email })}>
