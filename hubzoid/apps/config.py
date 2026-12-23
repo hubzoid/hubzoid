@@ -168,12 +168,33 @@ class Resolved:
         return canonical.digest(self.stored())
 
 
+# Card variable -> theme token. Cards render in a sandboxed frame and only learn light or
+# dark from the host, so they carry the built-in palette's colours for both.
+_CARD_COLOURS = (("bg", "elevated"), ("fg", "text"), ("muted", "mutedText"), ("line", "border"),
+                 ("head", "surface"), ("accent", "link"), ("ok", "successText"), ("warn", "warningText"),
+                 ("bad", "errorText"))
+
+
+def card_palette_css() -> str:
+    """The cards' colour variables for light and dark, from the built-in theme."""
+    from ..chat import theme
+
+    def block(mode: str) -> str:
+        pal = theme.BUILTIN[mode]
+        return " ".join(f"--{name}: {pal[token]};" for name, token in _CARD_COLOURS)
+
+    dark = block("dark")
+    return (f":root {{ {block('light')} }}\n"
+            f"@media (prefers-color-scheme: dark) {{ :root:not([data-theme=\"light\"]) {{ {dark} }} }}\n"
+            f":root[data-theme=\"dark\"] {{ color-scheme: dark; {dark} }}\n")
+
+
 def builtin_html(kind: str) -> str:
     """A built-in card's HTML: its page with the shared client script inlined."""
     base = Path(__file__).parent / "builtin"
     page = (base / f"{kind}.html").read_text(encoding="utf-8")
     shared = (base / "card.js").read_text(encoding="utf-8")
-    style = (base / "card.css").read_text(encoding="utf-8")
+    style = card_palette_css() + (base / "card.css").read_text(encoding="utf-8")
     return page.replace("/*HZ_CARD_CSS*/", style).replace("/*HZ_CARD_JS*/", shared)
 
 

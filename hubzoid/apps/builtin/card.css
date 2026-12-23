@@ -1,12 +1,6 @@
-:root { --bg: #ffffff; --fg: #1d1f23; --muted: #646a73; --line: #e4e6ea; --head: #f6f7f9;
-  --accent: #3b5bdb; --ok: #2b8a3e; --warn: #b8590b; --bad: #c92a2a;
-  color-scheme: light dark; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --bg: #1e1f22; --fg: #e6e8eb; --muted: #9aa1ab; --line: #30343a; --head: #22252a;
-    --accent: #8ea4ff; --ok: #69db7c; --warn: #ffa94d; --bad: #ff8787; }
-}
-:root[data-theme="dark"] { color-scheme: dark; --bg: #1e1f22; --fg: #e6e8eb; --muted: #9aa1ab; --line: #30343a; --head: #22252a;
-  --accent: #8ea4ff; --ok: #69db7c; --warn: #ffa94d; --bad: #ff8787; }
+/* Colours (--bg --fg --muted --line --head --accent --ok --warn --bad) come from the SDK's
+   built-in theme: hubzoid.apps.config.builtin_html puts them above this file. */
+:root { color-scheme: light dark; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg);
   font: 13px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
