@@ -900,8 +900,6 @@ function PersonDrawer({
                           <PhoneEditor
                             subject={person.subject}
                             phone={person.phone ?? null}
-                            setBy={person.phone_set_by ?? null}
-                            canConfirm={!!me.org_admin}
                             onSaved={() => {
                               data.reload();
                               onChanged();
@@ -1081,14 +1079,12 @@ function PersonDrawer({
 
 
 /** The number a person's WhatsApp and Telegram messages come from: a sender
- *  with this number is them. Organization administrators, and agent managers
- *  for people only in agents they manage. A number a manager set (`setBy`)
- *  works only in that manager's agents until an administrator confirms it. */
-function PhoneEditor({ subject, phone, setBy, canConfirm, onSaved }: {
+ *  with this number is them, in every agent they can use. Organization
+ *  administrators, and agent managers for people whose every agent they
+ *  manage. */
+function PhoneEditor({ subject, phone, onSaved }: {
   subject: string;
   phone: string | null;
-  setBy: string | null;
-  canConfirm: boolean;
   onSaved: () => void;
 }) {
   const { message } = App.useApp();
@@ -1113,22 +1109,6 @@ function PhoneEditor({ subject, phone, setBy, canConfirm, onSaved }: {
     }
   }
 
-  async function confirm() {
-    setBusy(true);
-    setError("");
-    try {
-      await request(`/accounts/${encodeURIComponent(subject)}/phone/confirm`, { phone });
-      message.success("Phone number confirmed. It now works in every agent they can use.");
-      onSaved();
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : errorText(e));
-      // Someone changed the number meanwhile: show the current one.
-      if (e instanceof ApiError && e.code === "phone_changed") onSaved();
-    } finally {
-      setBusy(false);
-    }
-  }
-
   if (!editing)
     return (
       <Space direction="vertical" size={4}>
@@ -1145,18 +1125,7 @@ function PhoneEditor({ subject, phone, setBy, canConfirm, onSaved }: {
           >
             {phone ? "Change" : "Add"}
           </Button>
-          {phone && setBy && canConfirm && (
-            <Button size="small" type="primary" loading={busy} onClick={() => void confirm()}>
-              Confirm
-            </Button>
-          )}
         </Space>
-        {phone && setBy && (
-          <Text type="secondary">
-            Set by <span className="identity">{setBy}</span>. It works only in agents they manage until an
-            organization administrator confirms it.
-          </Text>
-        )}
         {error && <Text type="danger" role="alert">{error}</Text>}
       </Space>
     );
@@ -1181,7 +1150,7 @@ function PhoneEditor({ subject, phone, setBy, canConfirm, onSaved }: {
       </Space>
       <Text type="secondary" id="phone-help">
         With the country code. WhatsApp and Telegram messages from this number are theirs. Leave it
-        empty to remove it.{!canConfirm && " It works in agents you manage until an organization administrator confirms it."}
+        empty to remove it.
       </Text>
       {error && <Text type="danger" role="alert">{error}</Text>}
     </Space>

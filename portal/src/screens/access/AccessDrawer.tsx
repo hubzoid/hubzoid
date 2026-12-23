@@ -945,7 +945,7 @@ export function AccessDrawer({
                       onChange={(e) => setNewPhone(e.target.value)}
                     />
                     <Text type="secondary" className="field-help">
-                      With the country code. Their WhatsApp and Telegram messages come from this number.{!me?.org_admin && " It works in agents you manage until an organization administrator confirms it."}
+                      With the country code. Their WhatsApp and Telegram messages come from this number.
                     </Text>
                   </div>
                   <NewUserSignIn

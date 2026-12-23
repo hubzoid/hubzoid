@@ -283,22 +283,19 @@ administrators. The server checks this on every change; one refusal,
 `403 cannot_edit_details`, covers every reason.
 
 A phone number is how WhatsApp and Telegram messages are matched to a person.
-A number an agent manager records (on the person, or on **Add user**) works
-only in agents that manager manages. It is kept apart from confirmed numbers
-(`hz_manager_phones`), so a sender with that number is the person in the
-manager's agents and unknown in any other, even if the person is given another
-agent later. It stops working there too if the manager loses Manage access or
-is blocked. People shows it as **Set by** the manager. An organization
-administrator's **Confirm** makes it work in every agent the person can use. A
-number an administrator records is confirmed from the start, and replaces a
-manager's.
+A number an agent manager records (on the person, or on **Add user**) is the
+person's number at once, in every agent they use, exactly as if an organization
+administrator had recorded it. It stays theirs if they're later given another
+agent. Activity records who set each number. An agent open to **Everyone signed
+in** counts as one the person uses, so its managers' agreement is needed too:
+only an organization administrator changes the details of someone who can use
+an open agent the manager doesn't manage.
 
 Managers see a phone number only for people whose details they manage. A
 person sees their own number, read only, on **Account > Profile**. Nobody
 changes their own email or phone; email can't be changed here at all (see
 above). A name your company directory manages is changed in the directory.
-Changes are audited as `account_name`, `phone_set`, `phone_set_by_manager`,
-`phone_confirmed` and `phone_clear`.
+Changes are audited as `account_name`, `phone_set` and `phone_clear`.
 
 ## Management API (implemented)
 

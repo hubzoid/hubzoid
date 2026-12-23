@@ -1,6 +1,6 @@
-"""Agent managers change the name and phone of people only in agents they
-manage; a number they record matches senders only in those agents until an
-organization administrator confirms it.
+"""Agent managers change the name and phone of people whose every agent they
+manage. A number they record is the person's number at once, in every agent;
+for anyone else they ask an organization administrator.
 
 The deployment (tests.test_access_service): finance and ops. ROOT is the
 organization administrator; DELEGATE manages finance and holds ledger there.
@@ -45,52 +45,36 @@ def test_manager_sets_phone_and_name_for_someone_only_in_their_agent(api):
     dele = api.as_(DELEGATE)
     r = _phone(dele, ANA, "+91 98000 00001")
     assert r.status_code == 200, r.text
-    assert r.json()["phone"] == NUMBER and r.json()["phone_set_by"] == DELEGATE
+    assert r.json() == {"ok": True, "subject": ANA, "phone": NUMBER}
     r = dele.post(f"/portal/api/accounts/{ANA}/name", json={"name": "Ana Rao"})
     assert r.status_code == 200, r.text
     assert api.owui.by_email(ANA)["name"] == "Ana Rao"
     assert api.gs.identity(ANA)["display"] == "Ana Rao"
     row = _row(dele, ANA)
     assert row["can_edit_details"] is True
-    assert row["phone"] == NUMBER and row["phone_set_by"] == DELEGATE
-    # Kept apart from confirmed numbers: an older process reading only the
-    # confirmed column never sees it.
-    assert api.gs.identity(ANA)["phone"] is None
-    actions = {e["action"] for e in api.gs.read_access_audit(20, subject=ANA)}
-    assert "phone_set_by_manager" in actions
+    assert row["phone"] == NUMBER and "phone_set_by" not in row
+    assert api.gs.identity(ANA)["phone"] == NUMBER
+    audit = [e for e in api.gs.read_access_audit(20, subject=ANA) if e["action"] == "phone_set"]
+    assert audit and audit[0]["actor"] == DELEGATE, "the audit says which manager set it"
 
 
-def test_a_managers_number_matches_only_in_agents_they_manage(api):
+def test_a_managers_number_works_in_every_agent_at_once(api):
+    """No confirming: when Ana is later given another agent, her number is
+    already hers there, and it stays hers if the manager stops managing."""
     _manager_account(api)
     _person(api, ANA, [("finance", "use_hub")])
     assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 200
-    # Ana is given ops later, by an administrator: the number still isn't hers there.
     api.gs.grant(ANA, "ops", "use_hub", actor="test")
-    finance, ops = load_resolver(api.dirs["finance"]), load_resolver(api.dirs["ops"])
-    assert finance("whatsapp", NUMBER)["email"] == ANA
-    assert ops("whatsapp", NUMBER) is None
-    # An administrator confirms it: now it is hers everywhere.
-    root = api.as_(ROOT)
-    assert _row(root, ANA)["phone_set_by"] == DELEGATE
-    r = root.post(f"/portal/api/accounts/{ANA}/phone/confirm")
-    assert r.status_code == 200 and r.json()["phone_set_by"] is None, r.text
-    assert ops("whatsapp", NUMBER)["email"] == ANA
-    assert api.gs.identity(ANA)["phone"] == NUMBER and api.gs.manager_phone(ANA) is None
-    again = root.post(f"/portal/api/accounts/{ANA}/phone/confirm")
-    assert again.status_code == 409 and again.json()["code"] == "nothing_to_confirm"
-
-
-def test_a_managers_number_stops_matching_when_they_stop_managing(api):
-    _manager_account(api)
-    _person(api, ANA, [("finance", "use_hub")])
-    assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 200
-    finance = load_resolver(api.dirs["finance"])
-    assert finance("whatsapp", NUMBER)["email"] == ANA
+    for hub in ("finance", "ops"):
+        assert load_resolver(api.dirs[hub])("whatsapp", NUMBER)["email"] == ANA
     api.gs.revoke(DELEGATE, "finance", "manage_access", actor="test")
-    assert finance("whatsapp", NUMBER) is None
+    assert load_resolver(api.dirs["finance"])("whatsapp", NUMBER)["email"] == ANA
+    # Now in an agent the manager doesn't manage: only an administrator changes it.
     api.gs.grant(DELEGATE, "finance", "manage_access", actor="test")
-    api.gs.suspend(DELEGATE, actor="test")
-    assert finance("whatsapp", NUMBER) is None
+    r = _phone(api.as_(DELEGATE), ANA, "919800000002")
+    assert r.status_code == 403 and r.json()["code"] == "cannot_edit_details"
+    gone = api.as_(ROOT).post(f"/portal/api/accounts/{ANA}/phone/confirm")
+    assert gone.status_code in (404, 405), "there is nothing to confirm any more"
 
 
 @pytest.mark.parametrize("grants", [
@@ -105,7 +89,7 @@ def test_manager_cannot_change_someone_who_is_not_only_theirs(api, grants):
     for r in (_phone(dele, ANA, NUMBER),
               dele.post(f"/portal/api/accounts/{ANA}/name", json={"name": "X"})):
         assert r.status_code == 403 and r.json()["code"] == "cannot_edit_details", r.text
-    assert api.gs.phone_match(NUMBER) is None and api.owui.by_email(ANA)["name"] == "Ana"
+    assert api.gs.subject_for_phone(NUMBER) is None and api.owui.by_email(ANA)["name"] == "Ana"
     if any(h == "finance" for h, _p in grants):
         row = _row(dele, ANA)
         assert row["can_edit_details"] is False and "phone" not in row
@@ -121,7 +105,7 @@ def test_manager_cannot_change_administrators_themselves_or_blocked_people(api):
     assert _phone(dele, ANA, NUMBER).status_code == 403
 
 
-def test_numbers_stay_unique_across_confirmed_and_managers_numbers(api):
+def test_numbers_stay_unique(api):
     _manager_account(api)
     _person(api, ANA, [("finance", "use_hub")])
     _person(api, "ben@x.org", [("finance", "use_hub")], name="Ben")
@@ -130,12 +114,10 @@ def test_numbers_stay_unique_across_confirmed_and_managers_numbers(api):
     for client in (dele, api.as_(ROOT)):
         taken = _phone(client, "ben@x.org", NUMBER)
         assert taken.status_code == 409 and taken.json()["code"] == "phone_taken"
-    # An administrator replacing a manager's number confirms the new one.
     root = api.as_(ROOT)
-    assert _phone(root, ANA, "919800000002").json()["phone_set_by"] is None
-    assert api.gs.manager_phone(ANA) is None and api.gs.identity(ANA)["phone"] == "919800000002"
+    assert _phone(root, ANA, "919800000002").json()["phone"] == "919800000002"
     assert _phone(root, ANA, "").json()["phone"] is None
-    assert api.gs.phone_match("919800000002") is None
+    assert api.gs.subject_for_phone("919800000002") is None
 
 
 def test_manager_adds_someone_with_a_phone(api):
@@ -144,10 +126,9 @@ def test_manager_adds_someone_with_a_phone(api):
         email="cara@x.org", name="Cara", password=PASSWORD, phone="+91 98000 00007",
         grants=[dict(hub="finance", permission="use_hub")]))
     assert r.status_code == 200, r.text
-    assert r.json()["phone"] == "919800000007" and r.json()["phone_set_by"] == DELEGATE
-    assert api.gs.manager_phone("cara@x.org")["phone"] == "919800000007"
+    assert r.json()["phone"] == "919800000007" and "phone_set_by" not in r.json()
+    assert api.gs.identity("cara@x.org")["phone"] == "919800000007"
     assert load_resolver(api.dirs["finance"])("whatsapp", "919800000007")["email"] == "cara@x.org"
-    assert load_resolver(api.dirs["ops"])("whatsapp", "919800000007") is None
 
 
 def test_a_directory_managed_name_is_changed_in_the_directory(api, monkeypatch):
@@ -170,39 +151,21 @@ def test_people_shows_a_phone_only_to_whoever_manages_it(api):
     assert root["phone"] == "919800000003" and root["can_edit_details"] is True
 
 
-def test_deleting_an_account_frees_a_managers_number_too(api):
-    """A number an agent manager recorded goes when the account is deleted,
-    like a confirmed one, and can then be given to someone else."""
+def test_deleting_an_account_frees_a_managers_number(api):
+    """A number goes when the account is deleted, and can then be given to
+    someone else."""
     _manager_account(api)
     _person(api, ANA, [("finance", "use_hub")])
     assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 200
     root = api.as_(ROOT)
     r = root.request("DELETE", f"/portal/api/accounts/{ANA}", json={"confirm_email": ANA})
     assert r.status_code == 200, r.text
-    assert api.gs.manager_phone(ANA) is None and api.gs.phone_match(NUMBER) is None
-    assert _phone(root, "bo@x.org", NUMBER).status_code == 200
-    assert api.gs.subject_for_phone(NUMBER) == "bo@x.org"
-
-
-def test_a_managers_number_left_on_a_deleted_account_is_free(api):
-    """Should a deleted account still hold a manager's number, giving the
-    number to someone takes it from them, for a new account too."""
-    _manager_account(api)
-    _person(api, ANA, [("finance", "use_hub")])
-    root = api.as_(ROOT)
-    r = root.request("DELETE", f"/portal/api/accounts/{ANA}", json={"confirm_email": ANA})
-    assert r.status_code == 200, r.text
-    with api.gs.engine.begin() as conn:
-        from sqlalchemy import text
-
-        conn.execute(text("INSERT INTO hz_manager_phones (subject, phone, set_by, created) "
-                          "VALUES (:s, :p, 'x', 0)"), {"s": ANA, "p": NUMBER})
+    assert api.gs.subject_for_phone(NUMBER) is None
     r = api.as_(DELEGATE).post("/portal/api/accounts", json=dict(
         email="cara@x.org", name="Cara", password=PASSWORD, phone=NUMBER,
         grants=[dict(hub="finance", permission="use_hub")]))
     assert r.status_code == 200, r.text
-    assert api.gs.manager_phone(ANA) is None
-    assert api.gs.manager_phone("cara@x.org")["phone"] == NUMBER
+    assert api.gs.subject_for_phone(NUMBER) == "cara@x.org"
 
 
 def test_a_manager_is_not_told_who_holds_a_taken_number(api):
@@ -255,48 +218,6 @@ def test_someone_known_only_by_email_keeps_their_number(api):
     assert api.gs.identity("new@x.org")["phone"] == NUMBER
 
 
-def test_confirm_is_for_the_number_the_administrator_saw(api):
-    _manager_account(api)
-    _person(api, ANA, [("finance", "use_hub")])
-    assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 200
-    assert _phone(api.as_(DELEGATE), ANA, "919800000002").status_code == 200
-    root = api.as_(ROOT)
-    stale = root.post(f"/portal/api/accounts/{ANA}/phone/confirm", json={"phone": NUMBER})
-    assert stale.status_code == 409 and stale.json()["code"] == "phone_changed", stale.text
-    assert api.gs.identity(ANA)["phone"] is None
-    ok = root.post(f"/portal/api/accounts/{ANA}/phone/confirm", json={"phone": "919800000002"})
-    assert ok.status_code == 200 and api.gs.identity(ANA)["phone"] == "919800000002"
-
-
-def test_a_confirmed_number_wins_over_a_managers_an_older_process_left(api):
-    """An older process during an upgrade sets only the confirmed number. The
-    manager's number it didn't know about then holds nothing."""
-    _manager_account(api)
-    _person(api, ANA, [("finance", "use_hub")])
-    assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 200
-    with api.gs.engine.begin() as conn:
-        from sqlalchemy import text
-
-        conn.execute(text("UPDATE hz_identities SET phone='919800000002' WHERE subject=:s"),
-                     {"s": ANA})
-    assert api.gs.phone_match(NUMBER) is None
-    assert api.gs.phone_match("919800000002") == (ANA, None)
-    row = _row(api.as_(ROOT), ANA)
-    assert row["phone"] == "919800000002" and row["phone_set_by"] is None
-    _person(api, "ben@x.org", [("finance", "use_hub")], name="Ben")
-    assert _phone(api.as_(DELEGATE), "ben@x.org", NUMBER).status_code == 200
-
-
-def test_a_replaced_account_drops_a_managers_number(api):
-    _manager_account(api)
-    _person(api, ANA, [("finance", "use_hub")])
-    assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 200
-    api.gs.bind_new_account(ANA, owui_id="another-account", display="Ana 2",
-                            grants={"finance": [("grant", "use_hub")]}, actor=ROOT,
-                            replace=True)
-    assert api.gs.manager_phone(ANA) is None and api.gs.phone_match(NUMBER) is None
-
-
 def test_people_offers_no_edits_for_an_unavailable_account(api):
     _manager_account(api)
     _person(api, ANA, [("finance", "use_hub")])
@@ -306,12 +227,49 @@ def test_people_offers_no_edits_for_an_unavailable_account(api):
     assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 403
 
 
-def test_another_manager_sees_no_setters_email(api):
-    from hubzoid.access.service import Actor
+def test_an_agent_open_to_everyone_counts_as_one_they_use(api):
+    """Ana can also use ops through Everyone signed in, which the manager
+    doesn't manage: her details are an administrator's. A reader, who gets
+    only what is granted by name, isn't in ops."""
+    _manager_account(api)
+    _person(api, ANA, [("finance", "use_hub")])
+    api.gs.grant("*", "ops", "use_hub", actor="test", carry_over_public=True)
+    dele = api.as_(DELEGATE)
+    r = _phone(dele, ANA, NUMBER)
+    assert r.status_code == 403 and r.json()["code"] == "cannot_edit_details", r.text
+    assert _row(dele, ANA)["can_edit_details"] is False
+    api.gs.set_reader(ANA, True)
+    assert _phone(dele, ANA, NUMBER).status_code == 200
+    assert _row(dele, ANA)["can_edit_details"] is True
 
-    view = api.svc.phone_view({"phone": NUMBER, "set_by": "acct"}, None, {"acct": DELEGATE}.get,
-                              viewer=Actor(subject="other@x.org", surface="console", via="session"))
-    assert view == {"phone": NUMBER, "phone_set_by": "another agent manager"}
-    view = api.svc.phone_view({"phone": NUMBER, "set_by": "acct"}, None, {"acct": DELEGATE}.get,
-                              viewer=Actor(subject=DELEGATE, surface="console", via="session"))
-    assert view["phone_set_by"] == DELEGATE
+
+def test_a_grant_made_while_saving_is_checked_again(api, monkeypatch):
+    """A grant in another agent between the check and the write: the write
+    sees the new access and refuses."""
+    from hubzoid.access.store import GrantStore
+
+    _manager_account(api)
+    _person(api, ANA, [("finance", "use_hub")])
+    real = GrantStore.set_phone
+    granted = []
+
+    def racing(self, *a, **k):
+        if not granted:
+            granted.append(1)
+            api.gs.grant(ANA, "ops", "use_hub", actor="test")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(GrantStore, "set_phone", racing)
+    r = _phone(api.as_(DELEGATE), ANA, NUMBER)
+    assert r.status_code == 403 and r.json()["code"] == "cannot_edit_details", r.text
+    assert api.gs.identity(ANA)["phone"] is None
+
+
+def test_a_replaced_account_does_not_keep_the_earlier_persons_number(api):
+    _manager_account(api)
+    _person(api, ANA, [("finance", "use_hub")])
+    assert _phone(api.as_(DELEGATE), ANA, NUMBER).status_code == 200
+    api.gs.bind_new_account(ANA, owui_id="another-account", display="Ana 2",
+                            grants={"finance": [("grant", "use_hub")]}, actor=ROOT,
+                            replace=True)
+    assert api.gs.identity(ANA)["phone"] is None and api.gs.subject_for_phone(NUMBER) is None

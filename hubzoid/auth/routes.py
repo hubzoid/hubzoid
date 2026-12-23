@@ -236,8 +236,7 @@ def _phone(hub_dir: Path, user: AuthUser) -> str:
 
         gs = store_for(hub_dir)
         subject = normalize(user.email)
-        return (((gs.identity(subject) or {}).get("phone"))
-                or (gs.manager_phone(subject) or {}).get("phone") or "")
+        return (gs.identity(subject) or {}).get("phone") or ""
     except Exception:  # noqa: BLE001 — only hides a read-only line
         log.warning("auth: could not read the phone number")
         return ""

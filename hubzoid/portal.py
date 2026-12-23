@@ -611,23 +611,16 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
     def _details_facts(people: list[dict], snap, viewer: Actor, org_admin: bool) -> None:
         """Whether the viewer may change each person's name and phone
         (`can_edit_details`), and their number. A phone is personal data: an
-        agent manager sees it only for people whose details they manage. A
-        number a manager set carries `phone_set_by`, that manager's email.
+        agent manager sees it only for people whose details they manage.
         A fixed number of reads, whatever the page size."""
         if not people:
             return
-        gs = store_for(hub_dir)
         editable = service.editable_details(viewer, [p["subject"] for p in people], snap)
-        pending = gs.manager_phones()
-        setters: dict[str, str] = {}
-        if any(p["subject"] in pending for p in people):
-            setters = {str(i["owui_id"]): i["subject"] for i in gs.identities() if i.get("owui_id")}
         for person in people:
             person["can_edit_details"] = person["subject"] in editable
-            confirmed = person.pop("phone", None)
+            phone = person.pop("phone", None)
             if org_admin or person["can_edit_details"]:
-                person.update(service.phone_view(pending.get(person["subject"]), confirmed,
-                                                 setters.get, viewer=viewer))
+                person["phone"] = phone
 
     def _sign_in_facts(people: list[dict], *, full: bool) -> None:
         """How each person signs in, from their account; ``None`` where there
@@ -1415,28 +1408,16 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
                   admin=Depends(require_admin)):
         """The number a person's WhatsApp and Telegram messages come from; an
         empty number clears it. Organization administrators, and agent managers
-        for people only in agents they manage: a manager's number matches only
-        in their agents until an administrator confirms it."""
+        for people whose every agent they manage."""
         _check_mutation(request, admin)
         return dict(ok=True, **service.set_phone(admin.actor(), subject, payload.phone))
-
-    @router.post("/accounts/{subject}/phone/confirm")
-    @_denied
-    def confirm_phone(subject: str, request: Request, payload: PhoneRequest | None = None,
-                      admin=Depends(require_admin)):
-        """Confirm the number an agent manager set, so it matches in every agent
-        the person can use. Organization administrators. `phone`, the number
-        they were shown, must still be the one waiting (409 `phone_changed`)."""
-        _check_mutation(request, admin)
-        return dict(ok=True, **service.confirm_phone(admin.actor(), subject,
-                                                     payload.phone if payload else None))
 
     @router.post("/accounts/{subject}/name")
     @_denied
     def set_name(subject: str, request: Request, payload: NameRequest,
                  admin=Depends(require_admin)):
         """A person's name. Organization administrators, and agent managers for
-        people only in agents they manage."""
+        people whose every agent they manage."""
         _check_mutation(request, admin)
         return dict(ok=True, **service.set_name(admin.actor(), subject, payload.name))
 
