@@ -4089,3 +4089,18 @@ a.hz-by:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .hz-read-only .ant-select-disabled .ant-select-selector, .hz-read-only .ant-input-disabled, .hz-read-only .ant-input[disabled] { background: transparent !important; }
 .hz-read-only .ant-switch-disabled { opacity: .85; }
 .hz-read-only .ant-input-number-disabled, .hz-read-only .ant-input-number-disabled input { color: var(--hz-ink) !important; background: transparent !important; }
+
+/* Back from a detail to its list (Learnings, Dreaming runs, Conversations, shared changes):
+   a clear bordered arrow on the title's row, never a thin line of text above it. */
+.hz-back-btn { flex: none; width: 34px !important; height: 34px !important; border: 1px solid var(--hz-line) !important; border-radius: 9px !important;
+  color: var(--hz-ink) !important; background: var(--hz-raised, var(--hz-bg)) !important; }
+.hz-back-btn:hover { background: var(--hz-hover) !important; border-color: color-mix(in srgb, var(--hz-ink) 28%, transparent) !important; }
+.hz-detail-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.hz-detail-head > h3 { min-width: 0; }
+@media (max-width: 640px) { .hz-back-btn { width: 40px !important; height: 40px !important; } }
+/* On a phone, Settings' way back to its menu: the same bordered look as the back arrow,
+   with the word, since nothing else on the page names where it leads. */
+.hz-set .hz-set-back { height: 36px; gap: 6px; padding: 0 12px 0 9px; margin: 0 0 12px; border: 1px solid var(--hz-line); border-radius: 9px;
+  color: var(--hz-ink); font-weight: 500; background: var(--hz-raised, var(--hz-bg)); }
+.hz-set .hz-set-back:hover { background: var(--hz-hover); }
+.hz-set .hz-set-back > svg { width: 16px; height: 16px; stroke-width: 2.25; }

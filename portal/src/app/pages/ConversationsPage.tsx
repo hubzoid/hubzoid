@@ -10,7 +10,7 @@ import { useApp } from "../lib/app-context";
 import { t } from "../i18n/en";
 import { By, ByAgent } from "../components/By";
 import { NamesBase, useNames } from "../lib/people";
-import { Button, Notice, cx } from "../components/ui";
+import { BackButton, Button, Notice, cx } from "../components/ui";
 import { hashQuery, useAgentChoice, useAgentsLoading } from "./MemoryPage";
 import { when, whenAt, whenFull, type ReviewChat, type ReviewLogRow } from "../lib/learning";
 import { MarkdownBlock } from "../chat/Markdown";
@@ -66,6 +66,15 @@ function Conversations({ start }: { start: string | null }) {
   const { base, picker, unknown, ref } = useAgentChoice(undefined, link.agent, leave);
   const [me, setMe] = useState<Notice_ | null>(null);
   const [view, setView] = useState<"chats" | "log">("chats");
+  // Pressing the tab you're on goes back to its list, as the back arrow does.
+  const [home, setHome] = useState(0);
+  const toChats = () => {
+    if (view === "chats") {
+      setHome((n) => n + 1);
+      if (link.id) leave(ref ?? null);
+    }
+    setView("chats");
+  };
   useEffect(() => {
     setMe(null);
     get<Notice_>(hubUrl(base, "/api/review/notice")).then(setMe, () => setMe({ active: false, text: null, can_review: false, owner: false }));
@@ -81,7 +90,7 @@ function Conversations({ start }: { start: string | null }) {
         <>
           {me.owner && (
             <div className="hz-learn-tabs" role="tablist" aria-label={R.title}>
-              <button type="button" role="tab" aria-selected={view === "chats"} onClick={() => setView("chats")}>
+              <button type="button" role="tab" aria-selected={view === "chats"} onClick={toChats}>
                 {R.title}
               </button>
               <button type="button" role="tab" aria-selected={view === "log"} onClick={() => setView("log")} data-testid="review-log-tab">
@@ -92,7 +101,7 @@ function Conversations({ start }: { start: string | null }) {
           {view !== "log" && me.can_review && (
             <p className="m-0 text-[13px] text-secondary" data-testid="review-seen">{me.admin ? R.seenAdmin : R.seen}</p>
           )}
-          {view === "log" ? <ReadLog base={base} /> : me.can_review ? <Chats key={base} base={base} first={unknown ? null : link.id} onLeave={() => link.id && leave(ref ?? null)} /> : <Notice tone="info">{R.noRight}</Notice>}
+          {view === "log" ? <ReadLog base={base} /> : me.can_review ? <Chats key={base} base={base} home={home} first={unknown ? null : link.id} onLeave={() => link.id && leave(ref ?? null)} /> : <Notice tone="info">{R.noRight}</Notice>}
         </>
       )}
     </div>
@@ -101,13 +110,16 @@ function Conversations({ start }: { start: string | null }) {
   );
 }
 
-function Chats({ base, first, onLeave }: { base: string; first: string | null; onLeave: () => void }) {
+function Chats({ base, home, first, onLeave }: { base: string; home: number; first: string | null; onLeave: () => void }) {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("all");
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState<{ chats: ReviewChat[]; next_before: number | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(first);
+  useEffect(() => {
+    if (home) setOpen(null);
+  }, [home]);
 
   const load = useCallback(
     async (before?: number) => {
@@ -197,13 +209,13 @@ function ChatView({ base, id, onBack }: { base: string; id: string; onBack: () =
   }, [base, id]);
   return (
     <div className="flex flex-col gap-3" data-testid="review-chat">
-      <button type="button" className="self-start text-[13px] text-secondary hover:text-ink" onClick={onBack}>
-        ← {R.back}
-      </button>
+      <div className="hz-detail-head">
+        <BackButton label={R.back} onClick={onBack} testId="review-chat-back" />
+        {chat && <h3 className="m-0 text-[15px] font-medium text-ink">{chat.title}</h3>}
+      </div>
       {error && <Notice tone="error">{error}</Notice>}
       {chat && (
         <>
-          <h3 className="m-0 text-[15px] font-medium text-ink">{chat.title}</h3>
           <p className="hz-byline m-0"><By actor={chat.owner} /> <span>{R.readOnly}</span></p>
           {chat.messages.map((m) => (
             <div key={m.id} className="hz-review-msg" data-role={m.role} data-testid="review-message">
