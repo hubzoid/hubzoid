@@ -292,7 +292,7 @@ def test_limits_come_from_the_deployment_file_with_a_per_hub_override(tmp_path):
         "  hubs:\n    team/hub-a:\n      locked: [knowledge/legal]\n      dreaming: {min_people: 3}\n")
     a, b = sw.limits(tmp_path / "team" / "hub-a"), sw.limits(tmp_path / "team" / "hub-b")
     assert (a.dreaming_schedule, a.max_chats, a.min_people, a.locked) == ("daily", 50, 3, ["knowledge/legal"])
-    assert (b.dreaming_schedule, b.max_chats, b.min_people, b.locked) == ("daily", 50, 2, [])
+    assert (b.dreaming_schedule, b.max_chats, b.min_people, b.locked) == ("daily", 50, 1, [])
     from hubzoid import deployfile
 
     deployfile.load(tmp_path / "hubzoid.yaml")   # the new shape is a valid deployment file

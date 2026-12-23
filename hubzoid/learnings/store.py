@@ -239,6 +239,11 @@ dream_findings = sa.Table(
     sa.Column("incident", sa.Integer, nullable=False, server_default="0"),  # 1 when it rests on a person's own words
     sa.Column("status", sa.String(16), nullable=False),         # open | used | purged
     sa.Column("created_at", sa.Float, nullable=False),
+    sa.Column("evidence", sa.String(12)),                       # stated | implied | observed (op_0101)
+    sa.Column("severity", sa.Integer),                          # 1 friction, 2 blocked, 3 wrong fact or harm
+    sa.Column("confidence", sa.Float),                          # 0 to 1, the model's
+    sa.Column("lesson", sa.Float),                              # 0 to 1: reusable, not a one-off
+    sa.Column("rule", sa.Integer),                              # 1 when a team member stated a rule
 )
 
 dream_topics = sa.Table(

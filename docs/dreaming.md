@@ -37,23 +37,49 @@ Dreaming spends model calls, so it is **off** until the owner turns it on.
    call.
 2. **Collects signals**: corrections, thumbs down, regenerates, undos and
    rejected actions.
-3. **Reads the week's chats**, at most 100, chats with signals first. Each
-   batch gets one model call with no tools. It returns findings, like "wrong
-   answer" or "asked twice", each pointing at the messages it rests on.
-   Hubzoid checks those messages exist and counts people itself.
-4. **Groups by topic** and applies an evidence gate. By default a topic needs
-   3 incidents from 2 different people in 30 days (2 from the owner on a
-   one-person hub).
-5. **Plans one edit per topic** with one more tool-free call. Only a team
-   member's own words may supply a fact.
-6. **Suggests it** as a learning, runs the hub's evals on it, and writes a
+3. **Reads the week's chats**, at most 100, chats with signals first. A long
+   chat keeps its start and its end, where people get stuck. Each batch gets
+   one model call with no tools. It finds what went wrong whether people
+   **said** it (a correction, a complaint), **showed** it (frustration, asking
+   again, giving up) or neither (the agent was plainly wrong and nobody
+   reacted). Each finding has a severity, a confidence and how much a fix
+   would help next time, and points at the messages it rests on. Hubzoid
+   checks those messages exist and counts people itself.
+4. **Groups by meaning.** One more call sees every problem of the last 30
+   days as one line and groups the same problem under one topic, however it
+   was worded ("order prices", "pricing of orders"). It reuses a topic name
+   Dreaming already watches.
+5. **Weighs the evidence** into a strength from 0 to 100 (below). A topic is
+   ready at 70.
+6. **Plans one edit per topic** with one more tool-free call. Only a team
+   member's own words may supply a fact: a correction, or their own line in
+   the chat.
+7. **Suggests it** as a learning, runs the hub's evals on it, and writes a
    report. One topic has at most one waiting suggestion.
 
+### How strong is the evidence
+
+Like OpenClaw's Dreaming, the strength is a weighted sum of parts from 0 to
+1, where counts level off, so the tenth report adds less than the second:
+
+| Part | Weight | What it measures |
+|---|---|---|
+| People | 25 | Different people it happened to; five people on one shared answer are five |
+| Evidence | 25 | How clearly: said (full), shown by frustration or giving up (0.6), or only seen in the chat (0.4), times the model's confidence |
+| Severity | 20 | A wrong fact or rule, lost time, or friction |
+| Lesson | 10 | Whether a fix to the agent's files would help next time, not a one-off |
+| Spread | 10 | In how many chats |
+| Recency | 10 | Halves every 14 days since the last time |
+
+A reviewer of the agent saying it, or a team member stating a rule ("we
+always...", "from now on..."), adds 10. So, for example: two people
+correcting the same fact, a reviewer correcting it once, or one person
+hitting it in four chats is ready; one person once, or a plain error in one
+chat that nobody reacted to, waits.
 When people had trouble but nobody said what is right, for example three
-thumbs down on returns with no comment, Dreaming doesn't guess. It asks a
-question: "People had trouble with returns (3 times) but nobody said what is
-right. What should knowledge/returns.md say?" Your answer becomes a learning
-to review.
+people giving up on returns, Dreaming doesn't guess. It asks a reviewer:
+"People seemed to have trouble with returns in 3 chats. What is the right
+answer?" Your answer becomes a learning to review.
 
 ## What Dreaming never reads
 
@@ -93,9 +119,10 @@ In the `learning.dreaming` block of `hubzoid.yaml`:
 | `review_chats` | true | Read chats, not only signals |
 | `max_chats` | 100 | Chats read per run |
 | `max_pending` | 20 | Waiting suggestions before it stops adding more |
-| `evidence_days` | 30 | How far back the gate looks |
-| `min_incidents` | 3 | Incidents a topic needs |
-| `min_people` | 2 | Different people a topic needs |
+| `evidence_days` | 30 | How far back the evidence counts |
+| `min_score` | 0.70 | Strength a topic needs, 0.1 to 1 |
+| `min_incidents` | 1 | Optional floor: incidents a topic also needs (it was 3 before Dreaming weighed evidence) |
+| `min_people` | 1 | Optional floor: different people a topic also needs (it was 2) |
 | `max_model_calls` | 40 | Model calls per run, including the eval check |
 | `model` | the agent's model | A different model for Dreaming |
 

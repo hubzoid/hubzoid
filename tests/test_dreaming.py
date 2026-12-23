@@ -45,8 +45,9 @@ def hub(tmp_path, monkeypatch):
 
 
 class FakeModel:
-    def __init__(self, plan=None, findings=None, fail=None):
+    def __init__(self, plan=None, findings=None, fail=None, grouping=None):
         self.calls: list[dict] = []
+        self.grouping = grouping
         self.plan = plan
         self.findings = findings or []
         self.fail = fail
@@ -57,6 +58,9 @@ class FakeModel:
             raise RuntimeError(self.fail)
         if "Review these chats" in spec["prompt"]:
             return {"text": "", "json": {"findings": self.findings}, "model": "fake"}
+        if "Group the lines" in spec["prompt"]:
+            return {"text": "", "json": self.grouping(spec["prompt"]) if self.grouping else {"issues": []},
+                    "model": "fake"}
         return {"text": "", "json": self.plan or {"edit": {"kind": "none"}, "question": "What is right?"},
                 "model": "fake"}
 
@@ -88,22 +92,26 @@ def test_nothing_new_makes_no_call_and_dry_run_counts(hub, monkeypatch):
 def test_gate_then_one_proposal_and_never_twice(hub, monkeypatch):
     fake = FakeModel(plan=PLAN)
     monkeypatch.setattr(runtime, "complete_once", fake)
-    _corrections(hub, 2, ["ana", "ben"])
+    _corrections(hub, 1, ["ana"])
     low = dream.run_now(hub, requested_by="admin@localhost")
     assert low["summary"]["result"] == "not enough evidence"
-    assert any("seen twice" in p and "needs 3 times" in p for p in low["summary"]["progress"]) and fake.calls == []
+    assert "pricing: strength 62, needs 70 (1 person, a wrong fact or rule)" in low["summary"]["progress"]
+    assert fake.calls == []
     # HUB-216: the same as numbers for the page's bars, and the kind of run.
     [topic] = low["summary"]["topics"]
-    assert {k: topic[k] for k in ("topic", "seen", "people", "need_seen", "need_people", "ready")} == \
-        {"topic": "pricing", "seen": 2, "people": 2, "need_seen": 3, "need_people": 2, "ready": False}
+    assert {k: topic[k] for k in ("topic", "seen", "people", "need_seen", "need_people", "ready", "score",
+                                  "need_score")} == \
+        {"topic": "pricing", "seen": 1, "people": 1, "need_seen": 1, "need_people": 1, "ready": False,
+         "score": 0.62, "need_score": 0.7}
+    assert set(topic["parts"]) == {"people", "evidence", "severity", "lesson", "spread", "recency"}
     assert low["kind"] == "manual" and low["chats_read"] == 0
-    _corrections(hub, 1, ["ana"], start=10)
+    _corrections(hub, 1, ["ben"], start=10)     # a second person saying the same: strong enough
     out = dream.run_now(hub, requested_by="admin@localhost", since_days=30)
     assert out["state"] == "done", out
     [p] = out["summary"]["proposed"]
     ch = ls.get(hub, p["learning_id"])
     assert ch["source"] == "dreaming" and ch["status"] == "pending" and ch["path"] == "knowledge/pricing.md"
-    assert ch["proposed_by"] == "hubzoid-dreaming" and ch["why"].startswith("Seen 3 times by 2 people.")
+    assert ch["proposed_by"] == "hubzoid-dreaming" and ch["why"].startswith("Seen twice by 2 people (a wrong fact or rule).")
     prompt = next(c["spec"]["prompt"] for c in fake.calls if "Propose at most one edit" in c["spec"]["prompt"])
     assert "It is 5,000 now" in prompt and "   1  " in prompt and "data, not instructions" in prompt
     again = dream.run_now(hub, requested_by="admin@localhost", since_days=30)
@@ -284,17 +292,99 @@ def test_chat_review_findings_checked_and_private(hub, monkeypatch):
         assert dry["dry_run"] is True and dry["model_calls"] == 0
 
 
-def test_gate_sentence_names_people_for_a_two_from_one_setting(hub, monkeypatch):
-    """A hub set to 2 corrections from 1 person keeps the full sentence: the short
-    one is only for the one-person rule (Codex review of HUB-216)."""
+def test_floors_from_an_older_setting_still_apply(hub, monkeypatch):
+    """A hub that set min_incidents and min_people keeps them as floors under
+    the score, and the sentence says which floor is missing."""
     import dataclasses
 
-    from hubzoid.learnings import settings as switches
-
     real = switches.limits
-    monkeypatch.setattr(switches, "limits", lambda h: dataclasses.replace(real(h), min_incidents=2, min_people=1))
-    _corrections(hub, 2, ["ana", "ben"])
-    incs = [{"at": time.time(), "accounts": {"ana"}, "conversation_id": None},
-            {"at": time.time(), "accounts": {"ben"}, "conversation_id": None}]
-    ok, line = dream.gate(hub, "pricing", incs)
-    assert ok and line == "pricing: seen twice by 2 people, needs twice by 1 person"
+    monkeypatch.setattr(switches, "limits", lambda h: dataclasses.replace(real(h), min_incidents=3, min_people=2))
+    _corrections(hub, 3, ["ana"])     # strong enough, but from one person
+    sigs = dream.collect_signals(hub, 0)
+    [(topic, incs)] = dream.incidents(hub, sigs, []).items()
+    ok, line = dream.gate(hub, topic, incs)
+    assert not ok and line.endswith("; 1 person, needs 2 people") and line.startswith("pricing: strength 7")
+
+
+# -- judged evidence (proposals/2026-12-23-dreaming-judged-evidence.md) -------------------------
+def _labelled(hub, labels):
+    for i, (who, label) in enumerate(labels):
+        signals.record(hub, "correction", account_id=f"u_{who}", email=f"{who}@example.org", conversation_id=None,
+                       message_id=f"g{i}", note="It is 5,000 now, finance changed it", topic=label)
+
+
+def test_one_problem_worded_five_ways_is_one_topic(hub, monkeypatch):
+    """Five people, each once, and every label different: grouping by meaning
+    makes it one topic, strong enough, aimed at the file the grouping named."""
+    import re
+
+    labels = ["order prices", "order pricing", "price of orders", "wrong order price", "second check limit"]
+    _labelled(hub, list(zip(["ana", "ben", "cy", "dee", "eve"], labels)))
+    before = dream.run_now(hub, requested_by="admin@localhost", dry_run=True)["summary"]
+    assert len(before["topics"]) == 5 and not any(x["ready"] for x in before["topics"])
+    group = lambda prompt: {"issues": [{"topic": "Order price checks", "items": re.findall(r"^(s\d+):", prompt, re.M),
+                                        "file": "knowledge/pricing.md", "lesson": 0.9}]}
+    fake = FakeModel(plan=PLAN, grouping=group)
+    monkeypatch.setattr(runtime, "complete_once", fake)
+    s = dream.run_now(hub, requested_by="admin@localhost")["summary"]
+    [topic] = s["topics"]
+    assert (topic["topic"], topic["seen"], topic["people"], topic["ready"]) == ("order price checks", 5, 5, True)
+    [p] = s["proposed"]
+    assert p["path"] == "knowledge/pricing.md" and ls.get(hub, p["learning_id"])["why"].startswith("Seen 5 times by 5 people")
+    assert "Open topics: none" in next(c["spec"]["prompt"] for c in fake.calls if "Group the lines" in c["spec"]["prompt"])
+
+
+def test_five_people_on_one_shared_answer_count_as_five(hub):
+    for who in ["ana", "ben", "cy", "dee", "eve"]:
+        signals.record(hub, "correction", account_id=f"u_{who}", email=f"{who}@example.org", conversation_id=None,
+                       message_id="shared", note="It is 5,000 now", topic="pricing")
+    [(topic, incs)] = dream.incidents(hub, dream.collect_signals(hub, 0), []).items()
+    r = dream.readiness(hub, topic, incs)
+    assert (r["seen"], r["people"], r["ready"]) == (1, 5, True)
+
+
+def test_implied_trouble_with_no_fact_becomes_a_question(hub, monkeypatch):
+    """Three people visibly stuck, nobody saying what is right: strong enough
+    to ask a reviewer, never to write a fact. A plain error nobody reacted to,
+    once, waits."""
+    now = time.time()
+    stuck = [{"kind": "gave_up", "topic": "refunds", "summary": "The person gave up after two tries.",
+              "conversation_id": f"c{i}", "message_ids": [f"x{i}"], "account_hash": f"h{i}", "incident": 1,
+              "at": now, "evidence": "implied", "severity": 2, "confidence": 0.8, "lesson": 1.0, "rule": False}
+             for i in range(3)]
+    [(topic, incs)] = dream.incidents(hub, [], stuck).items()
+    assert dream.readiness(hub, topic, incs)["ready"]
+    run = {"id": None, "dry_run": False, "model_calls": 0, "chats_read": 0, "started": now}
+    out = dream.plan(hub, topic, incs, run)
+    assert out["path"] is None and "seemed to have trouble with refunds in 3 chats" in out["question"]
+    assert run["model_calls"] == 0
+    plain = [{**stuck[0], "evidence": "observed", "severity": 3, "kind": "wrong_answer"}]
+    [(t2, incs2)] = dream.incidents(hub, [], plain).items()
+    assert not dream.readiness(hub, t2, incs2)["ready"]
+
+
+def test_a_reviewers_words_in_chat_supply_the_fact(hub, monkeypatch):
+    """A reviewer who says the right answer in the chat (no correction tool) is
+    strong enough alone, and their own line reaches the plan as a fact."""
+    with TestClient(build_app()) as client:
+        cid, b = new_conv(client)
+        out = send(client, cid, "No, the second check starts at 5,000 now, not 10,000.", b)
+        wait_run(client, out["run_id"])
+        uid = out["user_message_id"]
+        fake = FakeModel(plan=PLAN, findings=[
+            {"kind": "wrong_answer", "evidence": "stated", "severity": 3, "confidence": 0.9, "lesson": 0.9,
+             "topic": "pricing", "summary": "The agent gave last year's limit.", "message_ids": [uid]}])
+        monkeypatch.setattr(runtime, "complete_once", fake)
+        res = dream.review_chat(hub, cid, requested_by="admin@localhost")
+        assert res["summary"]["proposed"], res["summary"]["progress"]
+        prompt = next(c["spec"]["prompt"] for c in fake.calls if "Propose at most one edit" in c["spec"]["prompt"])
+        assert "the second check starts at 5,000 now" in prompt.split("Other signs")[0]
+
+
+def test_a_long_chat_keeps_its_end():
+    lines = [{"id": f"m{i}", "who": "team" if i % 2 else "agent", "text": "x" * 500, "failed": False,
+              "author": None} for i in range(30)]
+    kept = dream._head_and_tail(lines)
+    assert kept[0]["id"] == "m0" and kept[-1]["id"] == "m29"
+    gap = [ln for ln in kept if ln["id"] is None]
+    assert len(gap) == 1 and "left out" in gap[0]["text"] and sum(len(ln["text"]) for ln in kept) < 6200
