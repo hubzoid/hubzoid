@@ -740,18 +740,29 @@ def _redact_oauth_callback_logs() -> None:
         log.warning("edge: could not install OAuth callback log redaction", exc_info=True)
 
 
-class _StopCancelled(logging.Filter):
-    """When its graceful stop runs out (the edge's 10 s), uvicorn says so once
-    ("Cancel N running task(s)") and ends what is still open: mostly
-    conversation streams, which the browser opens again on the edge that
-    runs now. It then logs each of those as an error with a traceback, which
-    reads as a crash on every deploy. Those records are dropped; every other
-    error is kept."""
+class _ExpectedEnds(logging.Filter):
+    """Two ends of a response come with every restart, and uvicorn logs each
+    one as an error with a traceback, which reads as a crash:
+
+    - the edge's own 10 s stop ran out: uvicorn has already said once how many
+      it ended ("Cancel N running task(s)"), so these are dropped;
+    - an agent stopped while it was sending a response, mostly a conversation
+      stream that the browser opens again: one warning line instead.
+
+    The visitor's connection is closed either way, so a cut response never
+    looks complete. Every other error is kept as it is."""
 
     def filter(self, record: logging.LogRecord) -> bool:
+        if not str(record.msg).startswith("Exception in ASGI application"):
+            return True
         exc = record.exc_info[1] if record.exc_info else None
-        return not (isinstance(exc, asyncio.CancelledError)
-                    and str(record.msg).startswith("Exception in ASGI application"))
+        if isinstance(exc, asyncio.CancelledError):
+            return False
+        if isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError)):
+            record.msg, record.args = "edge: an agent closed a response before its end (%s)", (type(exc).__name__,)
+            record.exc_info, record.exc_text = None, None
+            record.levelno, record.levelname = logging.WARNING, "WARNING"
+        return True
 
 
 def _factory() -> Starlette:
@@ -776,7 +787,7 @@ def _factory() -> Starlette:
     from . import supervisor as _supervisor
 
     _supervisor.watch_parent()
-    logging.getLogger("uvicorn.error").addFilter(_StopCancelled())
+    logging.getLogger("uvicorn.error").addFilter(_ExpectedEnds())
     default_base = os.environ.get("HUBZOID_EDGE_DEFAULT")
     if not default_base:
         raise RuntimeError("edge factory needs HUBZOID_EDGE_DEFAULT in the environment.")

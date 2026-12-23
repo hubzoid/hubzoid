@@ -1122,7 +1122,9 @@ balancer's drain plus those 10 seconds is cut: a large upload or download, a
 streamed `/v1/chat/completions` answer, a long MCP call. The edge's log then
 says `Cancel N running task(s), timeout graceful shutdown exceeded` once.
 That is expected: N is mostly open conversations, which the browsers reopen
-on the new edge.
+on the new edge. Likewise, when an agent restarts, the edge logs one warning,
+`edge: an agent closed a response before its end`, for each response that
+agent was sending at the time.
 
 To deploy the edge this way on ECS:
 
