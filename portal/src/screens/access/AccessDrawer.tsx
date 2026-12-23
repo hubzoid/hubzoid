@@ -3,7 +3,6 @@ import {
   Alert,
   App,
   Button,
-  Checkbox,
   Drawer,
   Input,
   Space,
@@ -36,13 +35,11 @@ import {
   EVERYONE,
   USE_HUB,
   capabilityLabel,
-  capabilityNotes,
   groupCapabilities,
   isGrantable,
   isService,
   normalizeSubject,
   personName,
-  splitSections,
   toCatalog,
   type Catalog,
 } from "../../lib/format";
@@ -57,15 +54,9 @@ import {
   planOperations,
   toggle,
   type Draft,
-  type Lock,
 } from "./plan";
-import {
-  CapabilityGroup,
-  CapabilitySection,
-  HelpText,
-  HelpToggle,
-  LegacyServiceTag,
-} from "./AccessParts";
+import { HelpText, HelpToggle, LegacyServiceTag } from "./AccessParts";
+import { CapabilityPicker, EMPTY_VIEW, type PickerView } from "./CapabilityPicker";
 import { editDraft, loadAccessRow } from "./load";
 import { AccessGiven, AttemptPassword, NewUserSignIn, SignInDetails } from "../people/AccountDrawer";
 import { asApiError, emailProblem, googleDomainProblem, partialDetail, unchangedText } from "../people/accountRules";
@@ -73,8 +64,6 @@ import { passwordProblem } from "../people/password";
 
 const { Text, Title } = Typography;
 
-/** Groups that are always open: entry ("Use this agent") and removable leftovers. */
-const ALWAYS_OPEN = new Set(["hub", "obsolete"]);
 
 
 /** What happened to a new account. The account system and the access store
@@ -114,81 +103,6 @@ function selectionProblems(
   return out;
 }
 
-/** A short configuration status next to the label: missing or not checked. */
-function ConfigStatus({ p }: { p?: Permission }) {
-  if (!p || p.obsolete || p.available === true || p.available === undefined) return null;
-  return (
-    <Text type={p.available === false ? "warning" : "secondary"} className="capability-status">
-      {p.status || (p.available === false ? "Not configured" : "Not checked")}
-    </Text>
-  );
-}
-
-function CapabilityRow({
-  p,
-  checked,
-  lock,
-  publicOnly,
-  problem,
-  onChange,
-}: {
-  p: Permission;
-  checked: boolean;
-  lock: Lock;
-  publicOnly: boolean;
-  problem?: string;
-  onChange: (on: boolean) => void;
-}) {
-  const [helpOpen, setHelpOpen] = useState(false);
-  const helpId = useId();
-  const problemId = useId();
-  const quiet = lock?.label === "Included" || lock?.label === "No longer available";
-  const help = [
-    p.description,
-    ...capabilityNotes(p),
-    lock?.reason,
-    !lock && publicOnly ? "Held through “Everyone signed in”. A direct grant keeps access if that is removed." : undefined,
-  ].filter(Boolean).join(" ");
-  return (
-    <div className="capability" data-permission={p.permission}>
-      <div className="capability-row">
-        <Checkbox
-          checked={checked}
-          disabled={!!lock && !problem}
-          aria-invalid={problem ? true : undefined}
-          aria-describedby={problem ? problemId : undefined}
-          onChange={(e) => onChange(e.target.checked)}
-        >
-          <span className="capability-title">
-            <Text strong>{p.label}</Text>
-            {p.sensitive && <Tag color="orange">Sensitive</Tag>}
-            <ConfigStatus p={p} />
-          </span>
-        </Checkbox>
-        {lock && (
-          <Text type={quiet ? "secondary" : "warning"} className="capability-state">
-            {lock.label ?? "Locked"}
-          </Text>
-        )}
-        {!lock && publicOnly && <Text type="secondary" className="capability-state">Public</Text>}
-        {help && (
-          <HelpToggle label={p.label} open={helpOpen} controls={helpId} onToggle={() => setHelpOpen((o) => !o)} />
-        )}
-      </div>
-      {problem && (
-        <Text type="danger" id={problemId} className="capability-problem">
-          {problem}
-        </Text>
-      )}
-      {help && (
-        <HelpText id={helpId} open={helpOpen}>
-          {help}
-        </HelpText>
-      )}
-    </div>
-  );
-}
-
 export function AccessDrawer({
   hub,
   access,
@@ -221,9 +135,8 @@ export function AccessDrawer({
   const [checking, setChecking] = useState(false);
   // Open groups and pre-review problems belong to one drawer session: they
   // survive Back from review, and reset when the drawer closes.
-  const [expanded, setExpanded] = useState<string[]>([]);
-  // Groups whose capabilities that aren't set up in this agent are shown.
-  const [showUnset, setShowUnset] = useState<string[]>([]);
+  // Open groups, and groups that show what isn't set up in this agent.
+  const [view, setView] = useState<PickerView>(EMPTY_VIEW);
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [aboutOpen, setAboutOpen] = useState(false);
   const [newName, setNewName] = useState("");
@@ -350,7 +263,7 @@ export function AccessDrawer({
   /** Close the drawer and forget this session's view state, password included. */
   const finish = useCallback(() => {
     setTouched(false);
-    setExpanded([]);
+    setView(EMPTY_VIEW);
     setProblems({});
     setAboutOpen(false);
     setNewName("");
@@ -430,7 +343,7 @@ export function AccessDrawer({
     const keys = sections
       .filter((g) => g.items.some((p) => found[p.permission]))
       .map((g) => g.key);
-    setExpanded((open) => [...new Set([...open, ...keys])]);
+    setView((v) => ({ ...v, open: [...new Set([...v.open, ...keys])] }));
   }
 
   async function review() {
@@ -809,13 +722,21 @@ export function AccessDrawer({
           }
           onClick={() => void review()}
         >
-          Review changes
+          {/* As in Add user on People: a new person is reviewed, an existing one's changes. */}
+          {adding ? "Review" : "Review changes"}
         </Button>
       </Space>
     );
   })();
 
   const problemCount = Object.keys(problems).length;
+  // An included capability follows Use this agent, however it is held.
+  const entry = !!draft && (
+    draft.selected.includes(USE_HUB) || draft.row.inherited.includes(USE_HUB) || access.public);
+  const isChecked = (p: Permission) =>
+    p.default === "included"
+      ? entry
+      : !!draft && (draft.selected.includes(p.permission) || draft.row.inherited.includes(p.permission));
 
   return (
     <Drawer
@@ -1026,86 +947,31 @@ export function AccessDrawer({
                 <HelpText id={aboutId} open={aboutOpen}>
                   Choose what this person can do. Changes are saved only after you review and confirm.
                 </HelpText>
-                <div className="capabilities" role="group" aria-label="Capabilities">
-                  {sections.map((g) => {
-                    // An included capability follows Use this agent, however it is held.
-                    const entry =
-                      draft.selected.includes(USE_HUB) ||
-                      draft.row.inherited.includes(USE_HUB) ||
-                      access.public;
-                    const isChecked = (p: Permission) =>
-                      p.default === "included"
-                        ? entry
-                        : draft.selected.includes(p.permission) ||
-                          draft.row.inherited.includes(p.permission);
-                    const collapsible = !ALWAYS_OPEN.has(g.key);
-                    // Not set up in this agent and not held: out of the way until asked
-                    // for, so the list shows what can actually be used (founder review).
-                    const ready = (p: Permission) =>
-                      p.obsolete || p.available !== false || isChecked(p) || !!problems[p.permission];
-                    const unset = g.items.filter((p) => !ready(p));
-                    const items = showUnset.includes(g.key) ? g.items : g.items.filter(ready);
-                    return (
-                      <CapabilityGroup
-                        key={g.key}
-                        id={g.key}
-                        title={g.title}
-                        collapsible={collapsible}
-                        open={expanded.includes(g.key)}
-                        onToggle={() =>
-                          setExpanded((open) =>
-                            open.includes(g.key) ? open.filter((k) => k !== g.key) : [...open, g.key],
-                          )
-                        }
-                        // Held or chosen here; an included one comes with entry and isn't a choice.
-                        selected={g.items.filter((p) => p.default !== "included" && isChecked(p)).length}
-                        // Configuration is separate from permission: held but can't run yet.
-                        unconfigured={g.items.filter((p) => !p.obsolete && p.available === false && isChecked(p)).length}
-                        problems={g.items.filter((p) => problems[p.permission]).length}
-                      >
-                        {/* Sub-headings (From chat, Workflows) only group
-                            rows for reading; counts stay with the group. */}
-                        {splitSections(items).map((s) => (
-                          <CapabilitySection key={s.key} id={`${g.key}-${s.key}`} title={s.title}>
-                            {s.items.map((p) => {
-                              const inherited = draft.row.inherited.includes(p.permission);
-                              return (
-                                <CapabilityRow
-                                  key={p.permission}
-                                  p={p}
-                                  checked={isChecked(p)}
-                                  lock={lockFor(p.permission, draft.row, access, draft.selected, p)}
-                                  publicOnly={
-                                    p.permission === USE_HUB &&
-                                    access.public &&
-                                    !draft.selected.includes(USE_HUB) &&
-                                    !inherited
-                                  }
-                                  problem={problems[p.permission]}
-                                  onChange={(on) => {
-                                    if (problems[p.permission]) {
-                                      const rest = { ...problems };
-                                      delete rest[p.permission];
-                                      setProblems(rest);
-                                    }
-                                    setDraft({ ...draft, selected: toggle(draft.selected, p.permission, on) });
-                                  }}
-                                />
-                              );
-                            })}
-                          </CapabilitySection>
-                        ))}
-                        {unset.length > 0 && (
-                          <button type="button" className="hz-cap-unset"
-                            onClick={() => setShowUnset((s) => (s.includes(g.key) ? s.filter((k) => k !== g.key) : [...s, g.key]))}>
-                            {showUnset.includes(g.key)
-                              ? "Hide what isn’t set up here"
-                              : `${unset.length} more not set up in this agent`}
-                          </button>
-                        )}
-                      </CapabilityGroup>
-                    );
-                  })}
+                <div className="capability-panel">
+                <CapabilityPicker
+                  label="Capabilities"
+                  permissions={access.permissions}
+                  held={draft.row.perms}
+                  isChecked={isChecked}
+                  lockOf={(p) => lockFor(p.permission, draft.row, access, draft.selected, p)}
+                  publicOnly={(p) =>
+                    p.permission === USE_HUB &&
+                    access.public &&
+                    !draft.selected.includes(USE_HUB) &&
+                    !draft.row.inherited.includes(USE_HUB)
+                  }
+                  problems={problems}
+                  onToggle={(p, on) => {
+                    if (problems[p.permission]) {
+                      const rest = { ...problems };
+                      delete rest[p.permission];
+                      setProblems(rest);
+                    }
+                    setDraft({ ...draft, selected: toggle(draft.selected, p.permission, on) });
+                  }}
+                  view={view}
+                  onView={setView}
+                />
                 </div>
               </div>
             </>

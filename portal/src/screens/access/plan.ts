@@ -121,7 +121,7 @@ export function lockFor(
     (permission === MANAGE_ACCESS ||
       (permission === USE_HUB && row.effective.includes(MANAGE_ACCESS)))
   )
-    return { reason: "Only organization administrators can change this." };
+    return { label: "Admins only", reason: "Only organization administrators can change this." };
   if (!access.can_manage_admins && access.viewer && row.subject === access.viewer)
     return { reason: "You can’t change your own access. Ask an organization administrator." };
   if (!access.can_manage_admins && row.inherited.includes(MANAGE_ACCESS))
@@ -148,7 +148,7 @@ export function lockFor(
     return {
       label: "Required",
       reason:
-        "Required by the other selected capabilities. Use “Remove all access” to take everything away.",
+        "Required by the other selected capabilities. Clear those first to remove it.",
     };
   return null;
 }
@@ -168,10 +168,14 @@ export function canRemoveAll(
   );
 }
 
-/** Capabilities in catalog order, `use_hub` first, then alphabetical. */
+/** Capabilities in catalog order, `use_hub` first; unknown ones last, alphabetically. */
 export function orderCapabilities(perms: string[], catalogOrder: string[]) {
-  const rank = (p: string) =>
-    p === USE_HUB ? -1 : Math.max(catalogOrder.indexOf(p), catalogOrder.length);
+  // Unknown capabilities (not in the catalog) go last.
+  const rank = (p: string) => {
+    if (p === USE_HUB) return -1;
+    const i = catalogOrder.indexOf(p);
+    return i < 0 ? catalogOrder.length : i;
+  };
   return [...perms].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
 }
 
