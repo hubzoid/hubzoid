@@ -1,30 +1,54 @@
 """Translate one hub-level REASONING_EFFORT knob onto each backend.
 
-OpenAI/Azure reasoning models take a discrete effort string (low|medium|high);
-Claude extended thinking takes a token budget. Hubzoid exposes a single
-setting and maps it per backend. Unset (None) means hubzoid passes nothing and
-the model's own default applies — Azure keeps its built-in default effort,
-Claude runs without extended thinking.
+The levels are low, medium, high, xhigh and max. OpenAI/Azure reasoning models,
+Codex and LiteLLM take the level as a string. Claude takes it twice: as its own
+effort setting (Claude Code clamps a level a model doesn't offer to the nearest
+one below it), and as a thinking token budget for older models that only think
+with a budget. Unset (None) means hubzoid passes nothing and the model's own
+default applies: Azure keeps its built-in default effort, Claude runs at its
+own default.
 """
 from __future__ import annotations
 
-EFFORTS = ("low", "medium", "high")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
-# low/medium/high -> Claude `max_thinking_tokens`. Claude has no discrete effort
-# levels, so we map onto representative budgets (the API minimum is 1024).
-_CLAUDE_BUDGET = {"low": 4_000, "medium": 12_000, "high": 24_000}
+# Level -> Claude thinking budget, for models that think only with a budget
+# (Claude Code treats a budget as plain "thinking on" on adaptive-thinking
+# models, where the effort setting decides the depth). xhigh and max reuse
+# high's budget: those older models stop at high, as Claude does for a level
+# a model lacks.
+_CLAUDE_BUDGET = {"low": 4_000, "medium": 12_000, "high": 24_000, "xhigh": 24_000, "max": 24_000}
+
+
+class InvalidEffort(ValueError):
+    """A reasoning effort that isn't one of EFFORTS."""
+
+
+def invalid_message(raw: str, name: str = "REASONING_EFFORT") -> str:
+    """The one wording for a level hubzoid doesn't know."""
+    return (f"{name}={raw.strip()!r} is not a reasoning effort. "
+            f"Use {', '.join(EFFORTS[:-1])} or {EFFORTS[-1]}.")
 
 
 def normalize(raw: str | None) -> str | None:
-    """Canonicalise an effort to low|medium|high, or None for unset/invalid."""
-    if not raw:
+    """Canonicalise an effort to one of EFFORTS, or None for unset/invalid.
+    `parse` raises on an invalid value instead."""
+    if not raw or not raw.strip():
         return None
     value = raw.strip().lower()
     return value if value in EFFORTS else None
 
 
+def parse(raw: str | None, name: str = "REASONING_EFFORT") -> str | None:
+    """Like `normalize`, but a set value that isn't a level raises InvalidEffort."""
+    value = normalize(raw)
+    if value is None and raw and raw.strip():
+        raise InvalidEffort(invalid_message(raw, name))
+    return value
+
+
 def claude_thinking_budget(effort: str | None) -> int | None:
-    """Map a canonical effort to a Claude `max_thinking_tokens` budget."""
+    """Map a canonical effort to a Claude thinking token budget."""
     if not effort:
         return None
     return _CLAUDE_BUDGET.get(effort)
@@ -101,9 +125,10 @@ def claude_thinking_config(effort: str | None, mode: str) -> dict | None:
     `max_thinking_tokens` knob). For indicator/full we request
     `display="summarized"` so the SDK streams `thinking_delta` events we can
     surface — without it, Opus 4.7+ returns signature-only (empty) thinking and
-    the panel never fills. A REASONING_EFFORT budget pins an explicit thinking
-    budget; otherwise the model thinks adaptively (no added latency versus the
-    default it already runs).
+    the panel never fills. A REASONING_EFFORT level adds its thinking budget,
+    for older models that think only with one (newer models treat it as
+    "thinking on" and take their depth from the effort setting, which the
+    caller passes separately); otherwise the model thinks adaptively.
     """
     if mode == "off":
         return None

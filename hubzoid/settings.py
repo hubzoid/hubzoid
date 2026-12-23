@@ -151,12 +151,16 @@ Environment variables explicitly supported:
                          instead of being silently truncated. Default:
                          25 MiB (26214400).
   HUB_LOG_LEVEL          info | debug | warning. Default: info.
-  REASONING_EFFORT       low | medium | high. Optional. Maps to the backend's
-                         reasoning control: OpenAI/Azure reasoning models get
-                         `reasoning_effort`; Claude gets an extended-thinking
-                         token budget. Unset = the model's own default (Azure
-                         keeps its built-in effort; Claude does no extended
-                         thinking). Invalid values are ignored.
+  REASONING_EFFORT       low | medium | high | xhigh | max. Optional. Maps to
+                         the backend's reasoning control: OpenAI/Azure, Codex
+                         and LiteLLM get the level as `reasoning_effort`;
+                         Claude gets it as its effort setting (a level the
+                         model lacks falls to the nearest one below it), plus
+                         a thinking budget for older models that only think
+                         with one (xhigh and max use high's). Not every OpenAI
+                         model takes xhigh or max. Unset = the model's own
+                         default. Any other value is logged as an error and not
+                         applied, and `hubzoid doctor` fails on it.
   SHOW_THINKING          off | indicator | full. Claude backend only. Controls
                          how Claude's thinking is surfaced in chat. Opus already
                          thinks by default but hides the text, leaving a dead
@@ -482,7 +486,7 @@ def load(hub_dir: Path, *, secrets: bool = True) -> Settings:
         bridge_port=int(os.environ.get("BRIDGE_PORT", "8000")),
         log_level=os.environ.get("HUB_LOG_LEVEL", "info"),
         max_upload_bytes=_int_env("HUBZOID_MAX_UPLOAD_BYTES", DEFAULT_MAX_UPLOAD_BYTES),
-        reasoning_effort=reasoninglib.normalize(os.environ.get("REASONING_EFFORT")),
+        reasoning_effort=_reasoning_effort(),
         thinking_mode=reasoninglib.normalize_thinking(os.environ.get("SHOW_THINKING")),
         show_tools=reasoninglib.normalize_tools(os.environ.get("SHOW_TOOLS")),
         mcp_public_url=(os.environ.get("MCP_PUBLIC_URL") or "").strip(),
@@ -534,6 +538,25 @@ def _conn_slugs(raw: str | None) -> tuple[str, ...]:
 def truthy(raw: str | None) -> bool:
     """The single yes/no rule for hubzoid boolean env vars."""
     return (raw or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+_warned_efforts: set[str] = set()
+
+
+def _reasoning_effort() -> str | None:
+    """REASONING_EFFORT, canonicalised. A value that isn't a level is logged
+    once as an error and left unapplied (the model's default runs), so a typo
+    doesn't stop the hub; `hubzoid doctor` fails on it."""
+    raw = os.environ.get("REASONING_EFFORT")
+    try:
+        return reasoninglib.parse(raw)
+    except reasoninglib.InvalidEffort as exc:
+        if raw not in _warned_efforts:
+            _warned_efforts.add(raw)
+            import logging
+            logging.getLogger("hubzoid.settings").error(
+                "%s It is not applied, so the model's own default runs.", exc)
+        return None
 
 
 def _int_env(name: str, default: int) -> int:

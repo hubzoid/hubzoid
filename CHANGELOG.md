@@ -5,6 +5,25 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+### Changed
+- **Two more reasoning levels, and Claude takes the level as its own effort.**
+  `REASONING_EFFORT` and `hub.call_llm(..., effort=)` accept `xhigh` and `max`
+  as well as `low`, `medium` and `high`. On Claude the level is now passed as
+  Claude's effort setting. Before, it was only a thinking budget, which Claude
+  Code reads as plain "thinking on" on newer models, so `low`, `medium` and
+  `high` all ran at Claude Code's own default effort there. A level a model
+  doesn't offer falls to the nearest one below it (`xhigh` to `high` before
+  Opus 4.7). Older models that think only with a budget keep the same budgets,
+  and use high's for `xhigh` and `max`. Codex, OpenAI/Azure and LiteLLM get the
+  level as before; not every OpenAI model takes `xhigh` or `max`.
+  **Upgrading:** on Claude Opus 4.6 and later, a hub with `REASONING_EFFORT`
+  set now runs at that level instead of Claude Code's default, so cost and
+  depth can change: `low` and `medium` usually spend less, `high` can spend
+  more or less depending on the model's default.
+- **A level hubzoid doesn't know is no longer ignored quietly.** The server
+  logs it as an error, `hubzoid doctor` fails on it with the levels to use,
+  and `hub.call_llm` raises a `ValueError` that lists them.
+
 ## [2.2.7]
 
 A Learnings page you can read at a glance, and sign-in that is easier to run.
