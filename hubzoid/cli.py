@@ -1027,7 +1027,7 @@ def run(
                       soft_wrap=True)
         if mcp_url:
             console.print(f"  [dim]Connect Claude Code:[/dim] claude mcp add --transport http "
-                          f"{escape(_mcp_client_name(hub))} {escape(mcp_url)}", soft_wrap=True)
+                          f"{escape(_mcp_client_name(hub))} {escape(shlex.quote(mcp_url))}", soft_wrap=True)
         if not appmode.public_url() and not appmode.is_loopback_host(host):
             console.print("  [dim]Set HUBZOID_PUBLIC_URL to the address people open, so download "
                           "links and sign-in redirects use it.[/dim]")
@@ -1352,8 +1352,10 @@ def _mcp_defaults(env, origin: str) -> dict[str, str]:
 
 
 def _mcp_client_name(hub: Path) -> str:
-    name = _read_main_agent_name(hub)
-    return _slugify(hub.name) if name == "agent" else name
+    # The same name Settings > Assistants shows for this agent.
+    from .mcp_names import server_name
+
+    return server_name(hub)
 
 
 def _warn_retired(hub: Path) -> None:
@@ -4428,17 +4430,6 @@ def _wait_for(url: str, timeout: float = 60.0, *, expected_hub: str | None = Non
             pass
         time.sleep(0.5)
     return False
-
-
-def _read_main_agent_name(hub: Path) -> str:
-    """Pull the `name:` from AGENTS.md frontmatter to use as the model label."""
-    from . import frontmatter as fm
-    try:
-        data, _ = fm.read(hub / "AGENTS.md")
-        name = data.get("name", "agent")
-        return _slugify(name)
-    except Exception:  # noqa: BLE001
-        return "agent"
 
 
 def _slugify(text: str) -> str:

@@ -12,6 +12,9 @@ An existing sign-in skips the form, never the consent.
 claude mcp add --transport http --scope user hubzoid https://your-domain.example/mcp
 ```
 
+Each person finds the agent's own address, and these steps, in the web app
+under **Settings › Assistants**.
+
 ## Reference
 
 | Item | Value |
