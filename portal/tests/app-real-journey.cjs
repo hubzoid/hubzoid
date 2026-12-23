@@ -1658,6 +1658,92 @@ journey("review", "Reading chats: an admin's reads stay in the owner's log, a re
   for (const s of [person, admin, reviewer]) await s.context.close();
 });
 
+journey("assistants", "Settings › Assistants: the real MCP address, an assistant signs in with it; MCP off says who can turn it on", async (ctx) => {
+  step("On an agent without MCP, someone who uses it sees no address and who can turn it on");
+  const sam = await ctx.signedIn(SAM, "/settings#/me/assistants");
+  ctx.setDiagnostic(sam.page);
+  await sam.page.getByRole("heading", { name: "Assistants", exact: true }).waitFor();
+  await sam.page.getByTestId("mcp-off").getByText(`${AGENT_NAME} can't be used from an assistant yet`).waitFor();
+  assert.equal(await sam.page.getByLabel("MCP address").count(), 0);
+  await ctx.shot(sam.page, "45-assistants-off");
+  await sam.context.close();
+  const ada = await ctx.signedIn(ADMIN, "/settings#/me/assistants");
+  await ada.page.getByTestId("mcp-off-manage").getByText("MCP_SERVER=true").waitFor();
+  await ada.context.close();
+
+  step("On the MCP hub, the page shows that hub's own address and the commands for it");
+  const { page, context } = await ctx.open({ permissions: ["clipboard-read", "clipboard-write"] });
+  ctx.setDiagnostic(page);
+  await page.goto(`${ctx.mcp.base}/settings#/me/assistants`);
+  await page.waitForURL(/\/auth/);
+  await ctx.signIn(page, MCP_OWNER);
+  const address = page.getByLabel("MCP address");
+  await address.waitFor();
+  const url = await address.inputValue();
+  assert.equal(url, `${ctx.mcp.base}/mcp`);
+  const command = (await page.getByTestId("assistant-command").locator("code").allInnerTexts())[0];
+  assert.equal(command, `claude mcp add --transport http --scope user remote-notes ${url}`);
+  await ctx.shot(page, "46-assistants-ready");
+  await ctx.axe(page, "assistants");
+
+  step("An assistant signs in with that address: discovery, registration, Allow connection, a token, the tools");
+  // A loopback listener for the sign-in to come back to, as Claude Code and Codex run one.
+  let returned = null;
+  const listener = require("node:http").createServer((req, res) => {
+    returned = new URL(req.url, "http://127.0.0.1");
+    res.end("Signed in. You can close this tab.");
+  });
+  await new Promise((r) => listener.listen(0, "127.0.0.1", r));
+  const callback = `http://127.0.0.1:${listener.address().port}/callback`;
+  const api = await httpRequest.newContext();
+  const first = await api.post(url, { data: { jsonrpc: "2.0", id: 1, method: "tools/list" }, headers: { Accept: "application/json, text/event-stream" } });
+  assert.equal(first.status(), 401);
+  const metaUrl = /resource_metadata="([^"]+)"/.exec(first.headers()["www-authenticate"])[1];
+  const resource = await (await api.get(metaUrl)).json();
+  assert.equal(resource.resource, url);
+  const issuer = new URL(resource.authorization_servers[0]);
+  const md = await (await api.get(`${issuer.origin}/.well-known/oauth-authorization-server${issuer.pathname.replace(/\/$/, "")}`)).json();
+  const reg = await api.post(md.registration_endpoint, { data: {
+    client_name: "Journey Assistant", redirect_uris: [callback], token_endpoint_auth_method: "none",
+    grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] } });
+  assert.equal(reg.status(), 201, await reg.text());
+  const clientId = (await reg.json()).client_id;
+  const verifier = require("node:crypto").randomBytes(48).toString("base64url");
+  const challenge = require("node:crypto").createHash("sha256").update(verifier).digest("base64url");
+  const authorize = new URL(md.authorization_endpoint);
+  for (const [k, v] of Object.entries({ client_id: clientId, redirect_uri: callback, response_type: "code", state: "journey",
+    code_challenge: challenge, code_challenge_method: "S256", resource: url, scope: (md.scopes_supported || []).join(" ") }))
+    authorize.searchParams.set(k, v);
+  await page.goto(authorize.toString());
+  await page.getByRole("button", { name: "Allow connection" }).click();
+  await page.waitForURL(`${callback}**`);
+  listener.close();
+  assert.equal(returned.searchParams.get("state"), "journey");
+  const token = await api.post(md.token_endpoint, { form: {
+    grant_type: "authorization_code", code: returned.searchParams.get("code"), redirect_uri: callback,
+    client_id: clientId, code_verifier: verifier, resource: url } });
+  assert.equal(token.status(), 200, await token.text());
+  const auth = { Authorization: `Bearer ${(await token.json()).access_token}`, Accept: "application/json, text/event-stream" };
+  const init = await api.post(url, { headers: auth, data: { jsonrpc: "2.0", id: 2, method: "initialize",
+    params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "journey", version: "1" } } } });
+  assert.equal(init.status(), 200, await init.text());
+  const session = init.headers()["mcp-session-id"];
+  const headers = { ...auth, ...(session ? { "mcp-session-id": session } : {}) };
+  await api.post(url, { headers, data: { jsonrpc: "2.0", method: "notifications/initialized" } });
+  const tools = await api.post(url, { headers, data: { jsonrpc: "2.0", id: 3, method: "tools/list" } });
+  assert.equal(tools.status(), 200);
+  assert.match(await tools.text(), /"tools":\[\{/);
+  await api.dispose();
+
+  step("Manage opens the person's connections, where the assistant is listed");
+  await page.goto(`${ctx.mcp.base}/settings#/me/assistants`);
+  const manage = page.getByTestId("mcp-connections");
+  assert.equal(await manage.getAttribute("href"), `${url}/oauth/connections`);
+  await page.goto(`${url}/oauth/connections`);
+  await page.getByText("Journey Assistant").first().waitFor();
+  await context.close();
+});
+
 journey("local", "Local mode: no sign-in page and no Sign out", async (ctx) => {
   const { page, context } = await ctx.open();
   ctx.setDiagnostic(page);
