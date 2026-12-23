@@ -468,9 +468,13 @@ def test_cli_backup_without_chat_data_says_so(tmp_path, monkeypatch):
     hub = _hub(tmp_path / "live")
     monkeypatch.chdir(tmp_path)
     r = CliRunner().invoke(cli.app, ["backup", str(hub), "--out", "b.tar.gz", "--wait", "0"])
+    assert r.exit_code == 1 and "Found no operational database" in " ".join(r.output.split())
+    assert not (tmp_path / "b.tar.gz").exists()
+    r = CliRunner().invoke(cli.app, ["backup", str(hub), "--out", "b.tar.gz", "--wait", "0",
+                                     "--without-database"])
     assert r.exit_code == 0, r.output
     out = " ".join(r.output.split())
-    assert "conversations live in the operational database" in out
+    assert "operational database is not in this archive" in out
     assert "also archive the gateway's --data-dir" in out
     assert "holds user accounts" not in out
 
@@ -691,3 +695,41 @@ def _backup_running(hub):
             yield
         finally:
             _file_lock.unlock(fh)
+
+
+def test_backup_finds_postgres_named_only_in_the_hubs_env(tmp_path):
+    """A shell that never loaded the hub's .env must still find its database:
+    the hub runs with that .env, so its backup reads it too."""
+    hub = _hub(tmp_path / "live")
+    url = "postgresql://hz:pw@db.internal:5432/hubzoid"
+    (hub / ".env").write_text(f"BRIDGE_API_KEYS=secret-key\nDATABASE_URL={url}\n")
+    p = bk.plan(hub)
+    assert p.stores == [url] and set(p.postgres[url]) >= {"operational", "hub", "dbos"}
+    assert not (hub / ".hubzoid" / "hub.db").exists()
+
+
+def test_backup_refuses_when_it_finds_no_database(tmp_path):
+    hub = _hub(tmp_path / "live")
+    with pytest.raises(bk.BackupError, match="Found no operational database"):
+        bk.backup(hub, tmp_path / "b.tar.gz", wait=0)
+    assert not (tmp_path / "b.tar.gz").exists()
+
+
+def test_backup_of_a_gateway_reads_each_hubs_own_env(tmp_path, monkeypatch):
+    """In a gateway each hub's .env names its own DBOS database; one backup
+    covers them all, with the shared store from the manifest."""
+    from hubzoid import deployment
+
+    sales, support = _hub(tmp_path, "sales"), _hub(tmp_path, "support")
+    (support / ".env").write_text("BRIDGE_API_KEYS=k\nHUBZOID_DBOS_DB=postgresql://hz@db.internal/support_dbos\n")
+    gw = tmp_path / "gateway-data"
+    deployment.save(gw / "deployment.json",
+                    hubs=[dict(key=h.name, name=h.name, path=str(h), model_id=h.name, slug=h.name)
+                          for h in (sales, support)],
+                    operational_url=f"sqlite:///{gw / 'op.db'}", public_url="https://hubs.example.org",
+                    auth=True, name="Acme")
+    monkeypatch.setenv("HUBZOID_DEPLOYMENT", str(gw / "deployment.json"))
+    p = bk.plan(sales)
+    assert p.stores == [f"sqlite:///{gw / 'op.db'}"]
+    assert "postgresql://hz@db.internal/support_dbos" in p.postgres
+    assert dict(p.dbos)["sales"].startswith("sqlite")

@@ -33,7 +33,7 @@ def file_text(path: Path) -> str:
 def read(hub_dir: Path, env=None, *, require_hub: bool = True) -> dict:
     env = os.environ if env is None else env
     manifest = env.get("HUBZOID_DEPLOYMENT")
-    pointer = datadir.state(hub_dir) / "deployment.json"
+    pointer = datadir.state(hub_dir, env) / "deployment.json"
     if not manifest and pointer.exists():
         manifest = _pointed(pointer)
     if not manifest:
@@ -55,7 +55,7 @@ def manifest_path(hub_dir: Path, env=None) -> Path | None:
     holds it), or None for a standalone hub."""
     env = os.environ if env is None else env
     manifest = env.get("HUBZOID_DEPLOYMENT")
-    pointer = datadir.state(hub_dir) / "deployment.json"
+    pointer = datadir.state(hub_dir, env) / "deployment.json"
     if not manifest and pointer.exists():
         try:
             manifest = _pointed(pointer)
