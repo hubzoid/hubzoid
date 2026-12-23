@@ -2,7 +2,7 @@
 
 All of them live in the operational store (``db.operational_engine``), next to
 ``hz_hub_changes``, so every bridge of a deployment agrees on them. The schema is
-migrations ``op_0100`` and ``op_0101``. Each row carries ``hub_id`` so agents sharing one database
+migrations ``op_0100``, ``op_0101`` and ``op_0102``. Each row carries ``hub_id`` so agents sharing one database
 stay apart.
 
 Times are Unix seconds (float), as in the rest of the operational store.
@@ -239,11 +239,15 @@ dream_findings = sa.Table(
     sa.Column("incident", sa.Integer, nullable=False, server_default="0"),  # 1 when it rests on a person's own words
     sa.Column("status", sa.String(16), nullable=False),         # open | used | purged
     sa.Column("created_at", sa.Float, nullable=False),
-    sa.Column("evidence", sa.String(12)),                       # stated | implied | observed (op_0101)
+    sa.Column("evidence", sa.String(12)),                       # stated | implied | observed (op_0102)
     sa.Column("severity", sa.Integer),                          # 1 friction, 2 blocked, 3 wrong fact or harm
     sa.Column("confidence", sa.Float),                          # 0 to 1, the model's
     sa.Column("lesson", sa.Float),                              # 0 to 1: reusable, not a one-off
     sa.Column("rule", sa.Integer),                              # 1 when a team member stated a rule
+    sa.Column("fact_ids_json", sa.Text),                        # their own lines that state the right answer
+    sa.Column("people_json", sa.Text),                          # cited team authors, one-way hashes
+    sa.Column("reviewer", sa.Integer),                          # 1 when a reviewer of the agent stated it
+    sa.Column("occurred_at", sa.Float),                         # when the cited messages were written
 )
 
 dream_topics = sa.Table(

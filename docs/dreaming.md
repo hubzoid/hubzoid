@@ -44,7 +44,9 @@ Dreaming spends model calls, so it is **off** until the owner turns it on.
    again, giving up) or neither (the agent was plainly wrong and nobody
    reacted). Each finding has a severity, a confidence and how much a fix
    would help next time, and points at the messages it rests on. Hubzoid
-   checks those messages exist and counts people itself.
+   checks those messages exist and counts people itself: the team members
+   who wrote the lines it cites. A finding the model is less than half sure
+   of, or a one-off no fix would help, is reported but never counted.
 4. **Groups by meaning.** One more call sees every problem of the last 30
    days as one line and groups the same problem under one topic, however it
    was worded ("order prices", "pricing of orders"). It reuses a topic name
@@ -52,8 +54,10 @@ Dreaming spends model calls, so it is **off** until the owner turns it on.
 5. **Weighs the evidence** into a strength from 0 to 100 (below). A topic is
    ready at 70.
 6. **Plans one edit per topic** with one more tool-free call. Only a team
-   member's own words may supply a fact: a correction, or their own line in
-   the chat.
+   member's own words may supply a fact: a correction they typed, or a line
+   of theirs that says what is right. A guest in a shared channel, text the
+   agent read elsewhere, or "This is wrong" with no words can show a
+   problem, never supply the fix.
 7. **Suggests it** as a learning, runs the hub's evals on it, and writes a
    report. One topic has at most one waiting suggestion.
 
@@ -79,13 +83,16 @@ chat that nobody reacted to, waits.
 When people had trouble but nobody said what is right, for example three
 people giving up on returns, Dreaming doesn't guess. It asks a reviewer:
 "People seemed to have trouble with returns in 3 chats. What is the right
-answer?" Your answer becomes a learning to review.
+answer?" Your answer becomes a learning to review. A run asks at most 5 new
+questions, and a question is planned again as soon as someone says what is
+right. Questions hold counts only, never anyone's words.
 
 ## What Dreaming never reads
 
 - anyone's personal [Memory](memory.md),
 - temporary or deleted chats,
-- people who opted out, even what they recorded before opting out,
+- people who opted out, even what they recorded before opting out, and
+  chats they were in,
 - channels the hub excluded,
 - tool arguments, tool results and attachments.
 

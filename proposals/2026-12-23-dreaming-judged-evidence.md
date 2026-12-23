@@ -1,6 +1,7 @@
 # Dreaming judges evidence instead of counting it
 
-Status: plan v1, for Codex review. Builds on Hubzoid 2.2.7 (PR 226).
+Status: final plan, after Codex's review of plan v1 (see "After the plan
+review" at the end). Builds on Hubzoid 2.2.7 (PR 226).
 
 ## Problem
 
@@ -75,23 +76,26 @@ problems whether people **said** them, **showed** them, or neither:
 
 Hubzoid still checks every cited message is in the batch and in one chat,
 stores no names and no quotes, and drops anything else. A finding is an
-incident when it rests on a person (`stated` or `implied` with a team
-member's line) or is `observed` with severity 3. Migration `op_0101` adds
-nullable `evidence`, `severity`, `confidence`, `lesson` columns to
-`hz_dream_findings` (expand only).
+incident when the model is at least 0.5 sure, its lesson is at least 0.3,
+and it rests on a person (`stated` or `implied` with a team member's line) or
+is `observed` with severity 3. Migration `op_0102` adds nullable `evidence`,
+`severity`, `confidence`, `lesson`, `rule`, `fact_ids_json`, `people_json`,
+`reviewer` and `occurred_at` columns to `hz_dream_findings` (expand only).
 
 ### 3. Group by meaning (new, the reflector)
 
 One tool-free call per run (chunks of 150 items) sees every item in the
 window as one line: new and stored findings (`f<id>`: kind, label, summary)
-and signals with a topic or note (`s<id>`), plus the open topic names in
-`hz_dream_topics` and the hub's editable files (`knowledge/**/*.md`,
-`skills/*/SKILL.md`, `AGENTS.md`). It returns issues:
+and signals with a topic (`s<id>`: kind and label, never the person's note),
+plus the open topic names in `hz_dream_topics` and the hub's unlocked
+`knowledge/**/*.md` notes. It returns issues:
 `{topic, item_ids, file, lesson}`. The topic reuses an open name when it is
 the same problem. Hubzoid validates ids, keeps unassigned items under their
-own label, normalises topics with `_topic()`, persists the canonical topic on
-stored findings so later runs stay consistent, and treats `file` as a hint
-only when it exists. A dry run makes no call and groups by label as today.
+own label, normalises topics with `_topic()` (Unicode letters kept), feeds
+each chunk's new names into the next chunk, leaves an item that two groups
+claim under its own label, persists the canonical topic on stored findings
+so later runs stay consistent, and treats `file` as a hint only when it is
+one of the listed notes. A dry run makes no call and groups by label as today.
 
 ### 4. Score (replaces the fixed count)
 
@@ -122,7 +126,8 @@ Worked (recent, lesson 1, confidence 1 unless said):
 | 2 people, wrong fact | 0.76 | suggest |
 | a reviewer once, wrong fact | 0.72 | suggest |
 | 1 person in 4 chats, blocked | 0.73 | suggest |
-| 3 thumbs down from 2 people, no comment | 0.70 | question |
+| 3 thumbs down from 3 people, no comment | 0.74 | question |
+| 3 thumbs down from 2 people, no comment | 0.696 | waits (compared before rounding) |
 | 3 people visibly frustrated (implied, 0.8), no fact | 0.72 | question |
 | plain error in 6 chats, nobody reacted (observed, 0.8) | 0.89 | question |
 | 2 people, blocked | 0.69 | waits |
@@ -141,21 +146,24 @@ wrong fact)".
 For a ready issue, as today one waiting suggestion per topic, and
 `max_pending` still pauses:
 
-* Facts come from correction notes **and** the team members' own lines that
-  stated findings cite (read live from the chat at plan time, scrubbed, only
-  if the chat is still live and its owner has not opted out). Model
-  summaries stay hints.
-* Target file: the grouping call's `file` if it exists, else today's rule.
-  Style or workflow issues may target `AGENTS.md` or a skill (approval rules
-  for those files are unchanged).
-* No fact: a question for a reviewer, which now says what went wrong
-  ("people seemed stuck on refunds in 4 chats").
+* Facts come from correction notes **and** the team lines a `stated` finding
+  names in `fact_ids` (read live at plan time, only while the chat passes the
+  same eligibility check as a review, and only lines that are still a team
+  member's own words). Model summaries stay hints. A note Hubzoid generated
+  ("Reported X as wrong") is no one's words.
+* Target file: the files the answers read first; the grouping call's note
+  only after them.
+* No fact: a question for a reviewer built from counts and kinds only ("People
+  seemed to have trouble with refunds in 4 chats. What is the right
+  answer?"), never the model's wording. At most 5 new questions a run. An
+  open question is planned again once someone states the answer.
 * The `why` line uses the reasons, not "Seen 3 times by 2 people".
 
 ### 6. Page
 
-The topics table keeps Corrections and People and adds a Strength bar
-(score out of 100 with the bar marked). The bar hint becomes "Dreaming
+The topics table shows a Strength bar on a fixed 0 to 100 scale with a mark
+at the bar, the reasons under it, and "Seen n · m people". "Close to the
+bar" means within 10 points and at most one short of any floor. The bar hint becomes "Dreaming
 suggests a learning when the evidence is strong enough: who raised it, how
 clearly, how serious and how often." A run summary from 2.2.7 still renders.
 
@@ -183,3 +191,34 @@ chat is read.
   and `max_pending`.
 * Weights are a guess. They are constants in one place, documented, and the
   run report shows the parts, so they can be tuned from real runs.
+
+## After the plan review
+
+Codex reviewed plan v1 (summary in `dreaming-logic/codex-plan-review.md`). It
+agreed with the direction and found 7 serious gaps. What changed:
+
+| Point | Change |
+|---|---|
+| Facts could come from any cited line | Facts only from `fact_ids` on a `stated` finding, checked to be cited team lines, read live |
+| Slack guests counted as team | A line is `team` only when the author is a hub account and the words are their own; guests can show a problem, never a fact |
+| Privacy checks differed by path | One `eligible_chats()` check for review, stored findings, fact lines and answers: live, nobody in it opted out, channel not excluded (mapped through the channel's threads); chat review off means stored findings and chat lines are not used |
+| Model wording in questions | Questions built from counts and kinds only |
+| A finding the model doubted still counted | `confidence < 0.5` or `lesson < 0.3` is reported, never counted |
+| Unstable grouping | Unicode topics, names carried across chunks, double-claimed items keep their label |
+| File hint outranked evidence | Evidence paths first; hint only for an unlocked note |
+| Shared chat credited to the owner | People are the authors of the cited team lines |
+| Window used review time | `occurred_at` from the cited messages; the same finding is not stored twice |
+| Incident key ignored topic | Key is topic and message; two problems in one answer stay two |
+| Answer and explain ignored findings | Both include stored findings; an open question is re-planned when a fact arrives |
+| Legacy rows read as `stated` | Read as `implied`, confidence 0.8, no facts |
+| Cost | Grouping calls counted per 150 lines in a dry run; at most 5 questions a run; fact lines fetched by id |
+| Branches and long messages | The branch the person last saw; a long message keeps its start and end |
+| Rounding | Full precision decides; the page floors for display |
+
+Deferred, and why:
+
+* **Stable issue ids** across runs. Open topic names are fed back into the
+  grouping, which covers the common case; a real id needs its own table.
+* **Deletion linkage** from a question or learning back to the chats behind
+  it. Questions now hold no chat wording, and learnings are approved text.
+* **Persisted signal assignments.** Signals are regrouped each run.

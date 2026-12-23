@@ -95,7 +95,7 @@ def test_gate_then_one_proposal_and_never_twice(hub, monkeypatch):
     _corrections(hub, 1, ["ana"])
     low = dream.run_now(hub, requested_by="admin@localhost")
     assert low["summary"]["result"] == "not enough evidence"
-    assert "pricing: strength 62, needs 70 (1 person, a wrong fact or rule)" in low["summary"]["progress"]
+    assert "pricing: strength 62, needs 70 (1 person, said so, a wrong fact or rule)" in low["summary"]["progress"]
     assert fake.calls == []
     # HUB-216: the same as numbers for the page's bars, and the kind of run.
     [topic] = low["summary"]["topics"]
@@ -111,7 +111,7 @@ def test_gate_then_one_proposal_and_never_twice(hub, monkeypatch):
     [p] = out["summary"]["proposed"]
     ch = ls.get(hub, p["learning_id"])
     assert ch["source"] == "dreaming" and ch["status"] == "pending" and ch["path"] == "knowledge/pricing.md"
-    assert ch["proposed_by"] == "hubzoid-dreaming" and ch["why"].startswith("Seen twice by 2 people (a wrong fact or rule).")
+    assert ch["proposed_by"] == "hubzoid-dreaming" and ch["why"].startswith("Seen twice by 2 people (said so, a wrong fact or rule).")
     prompt = next(c["spec"]["prompt"] for c in fake.calls if "Propose at most one edit" in c["spec"]["prompt"])
     assert "It is 5,000 now" in prompt and "   1  " in prompt and "data, not instructions" in prompt
     again = dream.run_now(hub, requested_by="admin@localhost", since_days=30)
@@ -155,7 +155,7 @@ def test_an_approved_topic_is_no_longer_watched(hub, monkeypatch):
 def test_no_fact_becomes_a_question_and_the_answer_a_card(hub, monkeypatch):
     fake = FakeModel(plan={"edit": {"kind": "none"}, "question": "What is the new limit?"})
     monkeypatch.setattr(runtime, "complete_once", fake)
-    for i, who in enumerate(["ana", "ben", "ana"]):
+    for i, who in enumerate(["ana", "ben", "cy"]):
         signals.record(hub, "rating_down", account_id=f"u_{who}", email=f"{who}@example.org",
                        conversation_id=None, message_id=f"r{i}", topic="pricing")
     out = dream.run_now(hub, requested_by="admin@localhost")
@@ -373,7 +373,8 @@ def test_a_reviewers_words_in_chat_supply_the_fact(hub, monkeypatch):
         uid = out["user_message_id"]
         fake = FakeModel(plan=PLAN, findings=[
             {"kind": "wrong_answer", "evidence": "stated", "severity": 3, "confidence": 0.9, "lesson": 0.9,
-             "topic": "pricing", "summary": "The agent gave last year's limit.", "message_ids": [uid]}])
+             "topic": "pricing", "summary": "The agent gave last year's limit.", "message_ids": [uid],
+             "fact_ids": [uid]}])
         monkeypatch.setattr(runtime, "complete_once", fake)
         res = dream.review_chat(hub, cid, requested_by="admin@localhost")
         assert res["summary"]["proposed"], res["summary"]["progress"]
@@ -388,3 +389,105 @@ def test_a_long_chat_keeps_its_end():
     assert kept[0]["id"] == "m0" and kept[-1]["id"] == "m29"
     gap = [ln for ln in kept if ln["id"] is None]
     assert len(gap) == 1 and "left out" in gap[0]["text"] and sum(len(ln["text"]) for ln in kept) < 6200
+
+
+# -- what the plan review asked for (dreaming-logic/codex-plan-review.md) ------------------------
+def _batch(lines, cid="c1", owner="u_owner"):
+    return [{"conversation_id": cid, "owner": owner, "owner_email": None,
+             "lines": [{"id": i, "who": who, "text": text, "failed": False, "author": author, "at": at,
+                        "edited": False} for i, who, text, author, at in lines]}]
+
+
+def _review(hub, monkeypatch, batch, finding):
+    fake = FakeModel(findings=[finding])
+    monkeypatch.setattr(runtime, "complete_once", fake)
+    run = {"id": None, "dry_run": False, "model_calls": 0, "chats_read": 0, "started": time.time()}
+    return dream.review_batch(hub, batch, run)
+
+
+WRONG = {"kind": "wrong_answer", "evidence": "stated", "severity": 3, "confidence": 0.9, "lesson": 0.9,
+         "topic": "pricing", "summary": "The agent gave last year's limit."}
+
+
+def test_an_unsure_or_one_off_finding_is_reported_never_counted():
+    j = dream._judged({**WRONG, "confidence": 0}, True)
+    assert not dream._is_incident("wrong_answer", j)
+    assert not dream._is_incident("wrong_answer", dream._judged({**WRONG, "lesson": 0.1}, True))
+    assert dream._is_incident("wrong_answer", dream._judged(WRONG, True))
+
+
+def test_the_threshold_is_compared_before_rounding(hub):
+    """Three thumbs down from two people scores 0.696: it waits, and the page says 69."""
+    for i, who in enumerate(["ana", "ben", "ana"]):
+        signals.record(hub, "rating_down", account_id=f"u_{who}", email=f"{who}@example.org",
+                       conversation_id=None, message_id=f"r{i}", topic="pricing")
+    [(topic, incs)] = dream.incidents(hub, dream.collect_signals(hub, 0), []).items()
+    r = dream.readiness(hub, topic, incs)
+    assert 0.69 <= dream.score(hub, incs)["score"] < 0.70 and r["ready"] is False and r["score"] == 0.69
+    assert dream.gate(hub, topic, incs)[1].startswith("pricing: strength 69, needs 70")
+
+
+def test_a_guest_shows_a_problem_but_never_supplies_a_fact(hub, monkeypatch):
+    batch = _batch([("q1", "guest", "It is 5,000 now, not 10,000.", "slack_guest", 100.0),
+                    ("a1", "agent", "Orders over 10,000 need a check.", None, 101.0)])
+    [f] = _review(hub, monkeypatch, batch, {**WRONG, "message_ids": ["q1", "a1"], "fact_ids": ["q1"]})
+    assert f["evidence"] == "observed" and f["fact_ids"] == [] and f["rule"] == 0
+    assert f["people"] == [dream._hash(hub, "u_owner")] and f["at"] == 101.0
+
+
+def test_two_people_in_one_shared_chat_are_two_people(hub, monkeypatch):
+    batch = _batch([("q1", "team", "What is the limit?", "u_ana", 100.0),
+                    ("a1", "agent", "10,000.", None, 101.0),
+                    ("q2", "team", "No, it is 5,000 now.", "u_ben", 102.0)])
+    [f] = _review(hub, monkeypatch, batch, {**WRONG, "message_ids": ["a1", "q2"], "fact_ids": ["q2", "a1"]})
+    assert f["people"] == [dream._hash(hub, "u_ben")] and f["fact_ids"] == ["q2"] and f["at"] == 102.0
+    [f2] = _review(hub, monkeypatch, batch, {**WRONG, "message_ids": ["q1", "a1", "q2"], "fact_ids": []})
+    assert sorted(f2["people"]) == sorted(dream._hash(hub, a) for a in ("u_ana", "u_ben"))
+
+
+def test_a_generated_note_is_not_anyones_words(hub):
+    signals.record(hub, "correction", account_id="u_ana", email="ana@example.org", conversation_id=None,
+                   message_id="m1", note="Reported pricing as wrong", topic="pricing")
+    [s] = dream.collect_signals(hub, 0)
+    assert s["note"] is None
+    [(_t, [inc])] = dream.incidents(hub, [s], []).items()
+    assert inc["team_words"] is False and inc["notes"] == []
+
+
+def test_a_line_in_two_groups_keeps_its_own_label(hub, monkeypatch):
+    _labelled(hub, [("ana", "order prices"), ("ben", "refund papers")])
+    group = lambda prompt: {"issues": [{"topic": "Prices", "items": ["s1", "s2"]},
+                                       {"topic": "Refunds", "items": ["s2"]}]}
+    monkeypatch.setattr(runtime, "complete_once", FakeModel(grouping=group))
+    sigs = dream.collect_signals(hub, 0)
+    run = {"id": None, "dry_run": False, "model_calls": 0, "chats_read": 0, "started": time.time()}
+    out = dream.group(hub, sigs, [], run)
+    assert out["signals"] == {sigs[0]["id"]: "prices"}
+
+
+def test_a_finding_stored_before_judging_reads_as_implied(hub):
+    from hubzoid.learnings.store import dream_findings, ensure, hub_id
+
+    with ensure(hub).begin() as c:
+        c.execute(dream_findings.insert().values(
+            hub_id=hub_id(hub), run_id=1, kind="wrong_answer", topic="pricing", summary="Old.",
+            conversation_id=None, message_ids_json='["m1"]', account_hash="h1", incident=1, status="open",
+            created_at=time.time()))
+    [f] = dream._stored_findings(hub, 0, None)
+    assert (f["evidence"], f["confidence"], f["fact_ids"], f["people"]) == ("implied", 0.8, [], ["h1"])
+
+
+def test_stored_findings_follow_a_later_opt_out(hub, monkeypatch):
+    with TestClient(build_app()) as client:
+        cid, b = new_conv(client)
+        out = send(client, cid, "No, the second check starts at 5,000 now, not 10,000.", b)
+        wait_run(client, out["run_id"])
+        uid = out["user_message_id"]
+        monkeypatch.setattr(runtime, "complete_once", FakeModel(plan=PLAN, findings=[
+            {**WRONG, "message_ids": [uid], "fact_ids": [uid]}]))
+        dream.review_chat(hub, cid, requested_by="admin@localhost")
+        assert [f["conversation_id"] for f in dream._stored_findings(hub, 0, None)] == [cid]
+        owner = client.app.state.chat.store.get_conversation(cid)["owner_id"]
+        signals.set_optout(hub, owner, "admin@localhost", signals_off=True)
+        assert dream._stored_findings(hub, 0, None) == []
+        assert dream._team_lines(hub, [{"facts_from": [(cid, [uid])]}]) == []

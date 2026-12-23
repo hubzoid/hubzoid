@@ -19,10 +19,12 @@ const going = (r: DreamRun) => r.state === "queued" || r.state === "running";
 const ts = (v: number | null | undefined) => (v ? v * 1000 : Date.now());
 const minutes = (r: DreamRun) => Math.max(0, Math.floor((Date.now() - ts(r.started_at ?? r.created_at)) / 60_000));
 
-/** A topic close to the bar: within 10 points of strength, or (an older run) one correction or one person short. */
+/** A topic close to the bar: within 10 points of strength and at most one short of any floor
+ *  (an older run has no strength: one correction or one person short). */
+const nearFloors = (x: DreamTopic) => x.seen + 1 >= x.need_seen && x.people + 1 >= x.need_people;
 const close = (x: DreamTopic) => !x.state && !x.ready && (x.score !== undefined && x.need_score !== undefined
-  ? x.score + 0.1 >= x.need_score
-  : x.need_seen > 0 && x.seen + 1 >= x.need_seen && x.people + 1 >= x.need_people);
+  ? x.score + 0.1 >= x.need_score && nearFloors(x)
+  : x.need_seen > 0 && nearFloors(x));
 const pts = (v: number) => Math.round(v * 100);
 
 /** The topics still worth watching: one whose learning was approved since is done. */
@@ -398,7 +400,7 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
                 {x.score !== undefined && x.need_score !== undefined ? (<>
                   {/* Strength against the bar; what it rests on is the hover and the line under it. */}
                   <span role="cell" className="min-w-0" title={(x.reasons ?? []).join(", ")}>
-                    <Bar n={pts(x.score)} of={pts(x.need_score)} bare />
+                    <Bar n={pts(x.score)} of={pts(x.need_score)} scale bare />
                     {(x.reasons ?? []).length > 0 && <span className="block truncate text-[12px] text-mute">{x.reasons!.join(", ")}</span>}
                   </span>
                   <span role="cell" className="tabular-nums text-secondary">{D.seenBy(x.seen, x.people)}</span>
@@ -440,11 +442,14 @@ function RunPage({ run: r, agent, agentName, onBack, onOpenLearning, onSuggest }
   );
 }
 
-function Bar({ n, of, bare }: { n: number; of: number; bare?: boolean }) {
-  const pct = of > 0 ? Math.min(100, Math.round((n / of) * 100)) : 0;
+/** Counts fill toward their bar. A strength (``scale``) is drawn on 0 to 100 with
+ *  a mark at the bar, so 90 and 70 don't both look full. */
+function Bar({ n, of, bare, scale }: { n: number; of: number; bare?: boolean; scale?: boolean }) {
+  const pct = scale ? Math.min(100, Math.max(0, n)) : of > 0 ? Math.min(100, Math.round((n / of) * 100)) : 0;
   return (
     <span role={bare ? undefined : "cell"} className="hz-dream-bar" aria-label={of ? D.of(n, of) : String(n)}>
-      <span className="hz-dream-bar-track"><span style={{ width: `${pct}%` }} /></span>
+      <span className="hz-dream-bar-track"><span style={{ width: `${pct}%` }} />
+        {scale && of > 0 && <i className="hz-dream-bar-mark" style={{ left: `${Math.min(100, of)}%` }} aria-hidden />}</span>
       <span className="tabular-nums">{of ? D.of(n, of) : n}</span>
     </span>
   );
