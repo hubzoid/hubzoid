@@ -227,7 +227,7 @@ export type DreamRun = {
 
 export type ReviewChat = { id: string; title: string; owner: string; source: string | null; updated_at: number; messages: number; preview: string };
 
-export type ReviewLogRow = { id: number; at: number; reviewer: string; via: string; credential: string | null; action: string; query: string | null; conversations: string[]; messages: number };
+export type ReviewLogRow = { id: number; at: number; reviewer: string; via: string; credential: string | null; action: string; query: string | null; conversations: string[]; messages: number; admin?: boolean };
 
 /** "5 Dec", with today and yesterday as words. whenFull gives the exact time for a title. */
 export function when(v: number | string | null | undefined): string {

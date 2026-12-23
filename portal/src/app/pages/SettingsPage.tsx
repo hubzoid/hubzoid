@@ -434,6 +434,10 @@ function SectionBody({ item }: { item: Item }) {
               <Section title={t.account.profile} description={t.account.profileHelp}>
                 <ProfileForm />
               </Section>
+              {/* Near the top, so it shows without scrolling (founder review). */}
+              <Section title={t.account.session} description={t.account.sessionHelp}>
+                <SignOut />
+              </Section>
               {/* Only someone who signs in with a Hubzoid password has one to change:
                   a Google or company sign-in has none (founder review, HUB-140). */}
               {app.user?.has_password && app.user?.password_enabled !== false ? (
@@ -450,11 +454,6 @@ function SectionBody({ item }: { item: Item }) {
           <Section title={t.myAccess.title} description={t.myAccess.help}>
             <MyAccess />
           </Section>
-          {!app.isLocal && (
-            <Section title={t.account.session} description={t.account.sessionHelp}>
-              <SignOut />
-            </Section>
-          )}
         </>
       );
     case "security":

@@ -329,7 +329,7 @@ function WorkflowRows({ hub, workflows }: { hub: Hub; workflows: Workflow[] }) {
             <div className="hz-workflow-info">
               <a className="hz-workflow-name hz-row-name" href={runsHref(hub, w.name)}>{w.title ?? w.name}</a>
               {w.purpose && <Text type="secondary">{w.purpose}</Text>}
-              {w.as_tool && <div><Tag>Run in chat</Tag>{w.schedulable && <Tag>Personal schedules</Tag>}</div>}
+              {w.as_tool && <Space size={4} wrap><Tag>Run in chat</Tag>{w.schedulable && <Tag>Personal schedules</Tag>}</Space>}
             </div>
           ),
         },

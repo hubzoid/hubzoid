@@ -133,7 +133,7 @@ def test_permissions_yaml_labels_restricted_but_cannot_change_builtins(dep, capl
     with caplog.at_level(logging.WARNING, logger="hubzoid.capabilities"):
         by = _by_id(dep.svc.catalog("finance"))
     assert by["curator"]["label"] == "Edit this agent from chat" and not by["curator"]["sensitive"]
-    assert by["manage_access"]["label"] == "Manage access"
+    assert by["manage_access"]["label"] == "Agent manager"
     assert by["payroll"]["label"] == "Run payroll" and by["payroll"]["sensitive"]
     assert "built-in 'curator'" in caplog.text
 

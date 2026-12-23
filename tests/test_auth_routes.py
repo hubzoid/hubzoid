@@ -92,6 +92,18 @@ def test_signed_in_session_describes_the_person(hub):
     assert "password_hash" not in str(c.get("/api/auth/session").json())
 
 
+def test_session_shows_the_persons_own_phone_read_only(hub):
+    """Profile shows the phone an administrator set; empty when there is none."""
+    from hubzoid.access import store_for
+
+    person(hub)
+    c = client(hub)
+    sign_in(c)
+    assert me(c)["phone"] == ""
+    store_for(hub).upsert_identity(email="ana@example.com", phone="+91 98000 00001")
+    assert me(c)["phone"] == "919800000001"
+
+
 class _Opens:
     """The files opened while it is open, by name."""
 

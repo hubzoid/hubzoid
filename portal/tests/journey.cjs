@@ -212,7 +212,7 @@ function step(name) {
     await priyaRow.getByText("Read ledger", { exact: true }).waitFor();
     await priyaRow.getByText("Manage invoices", { exact: true }).waitFor();
     await priyaRow.getByText("Active", { exact: true }).waitFor();
-    await rows().filter({ hasText: "Aisha Rahman" }).getByText("Manage access · inherited").waitFor();
+    await rows().filter({ hasText: "Aisha Rahman" }).getByText("Administrator · inherited").waitFor();
     await rows().filter({ hasText: "daniel.okafor" }).getByText("Not signed up yet").waitFor();
     // Not signed up yet: access waits for an account, and People has no page for it.
     assert.equal(await rows().filter({ hasText: "daniel.okafor" }).getByRole("link").count(), 0, "no profile before sign-up");
@@ -1558,17 +1558,17 @@ function step(name) {
     await page.getByRole("button", { name: "Edit access for Aisha Rahman" }).click();
     assert.equal(await headerText("Administration"), "Administration · 1 selected", "inherited rights are counted");
     await expand("Administration");
-    assert.equal(await drawer().getByRole("checkbox", { name: /Manage access/ }).isDisabled(), true);
+    assert.equal(await drawer().getByRole("checkbox", { name: /Agent manager/ }).isDisabled(), true);
     assert.equal(await drawer().getByRole("checkbox", { name: /Use this agent/ }).isDisabled(), true);
     await drawer().getByText("Inherited", { exact: true }).first().waitFor();
-    const inheritedHelp = drawer().getByRole("button", { name: "About Manage access", exact: true });
+    const inheritedHelp = drawer().getByRole("button", { name: "About Agent manager", exact: true });
     await inheritedHelp.click();
     await (await controlled(inheritedHelp)).getByText("Held through organization administrator rights", { exact: false }).waitFor();
     assert.equal(await drawer().getByRole("button", { name: "Remove all access" }).count(), 0);
     await drawer().getByRole("button", { name: "Cancel" }).click();
     await page.getByRole("button", { name: "Edit access for Finance Admin" }).click();
     await expand("Administration");
-    const delegateHelp = drawer().getByRole("button", { name: "About Manage access", exact: true });
+    const delegateHelp = drawer().getByRole("button", { name: "About Agent manager", exact: true });
     await delegateHelp.click();
     await (await controlled(delegateHelp)).getByText("Only organization administrators can change this.", { exact: false }).waitFor();
     await drawer().getByRole("button", { name: "Cancel" }).click();
@@ -1608,9 +1608,9 @@ function step(name) {
     await drawer().getByRole("group", { name: "From chat", exact: true })
       .locator('[data-permission="access_tools"]').getByText("Admins only", { exact: true }).waitFor();
     await drawer().locator('[data-permission="workflows_manage"]').getByText("Outside your access").waitFor();
-    await group("Built-in tools").click(); // closed again, so "Manage access" below is unambiguous
+    await group("Built-in tools").click(); // closed again, so "Agent manager" below is unambiguous
     await expand("Administration");
-    assert.equal(await drawer().getByRole("checkbox", { name: /Manage access/ }).isDisabled(), true, "never an administrator");
+    assert.equal(await drawer().getByRole("checkbox", { name: /Agent manager/ }).isDisabled(), true, "never an administrator");
     // Refused by the server as well, whatever the page allows.
     await assert.rejects(fixture.handle("POST", "/accounts", {}, {
       email: "x@addusers.local", name: "X", password: TYPED_PASSWORD, grants: [{ hub: "finance", permission: "payroll" }],

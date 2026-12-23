@@ -59,6 +59,7 @@ const STATE_TAG: Record<string, string> = { active: "green", testing: "blue", pa
 const REPORT_STATE: Record<string, [string, string]> = {
   live: ["Live", "green"], failed: ["Last update failed", "gold"], stopped: ["No longer updating", "default"],
 };
+const NOWRAP: React.CSSProperties = { whiteSpace: "nowrap" };
 const live = (s: Row) => s.state === "active" || s.state === "testing";
 const adminPaused = (s: Row) => s.state === "paused" && s.reason === "admin";
 const at = (seconds: number | null | undefined) => (seconds ? new Date(seconds * 1000).toISOString() : null);
@@ -246,8 +247,8 @@ function SchedulesTable({
         onRow={(s) => ({ onClick: () => setOpenId(s.id) })}
         locale={{ emptyText: <Empty description={empty} /> }}
         columns={[
-          ...(mine ? [] : [{ title: "Person", key: "owner", render: (_: unknown, s: Row) => <Text className="identity">{s.owner}</Text> }]),
-          ...(agentName ? [{ title: "Agent", key: "agent", render: (_: unknown, s: Row) => agentName(s.hub) }] : []),
+          ...(mine ? [] : [{ title: "Person", key: "owner", render: (_: unknown, s: Row) => <Text title={s.owner} style={NOWRAP}>{(s.owner ?? "").split("@")[0]}</Text> }]),
+          ...(agentName ? [{ title: "Agent", key: "agent", render: (_: unknown, s: Row) => <span style={NOWRAP}>{agentName(s.hub)}</span> }] : []),
           {
             title: "Schedule", key: "name",
             render: (_, s) => <><button type="button" className="row-name hz-row-name" onClick={(e) => { e.stopPropagation(); setOpenId(s.id); }}>{s.name}</button>
@@ -262,14 +263,14 @@ function SchedulesTable({
               {s.inputs && <Text type="secondary">{s.inputs}</Text>}
             </>,
           },
-          { title: "When", key: "when", render: (_, s) => <><div>{s.when}</div><Text type="secondary" style={{ whiteSpace: "nowrap" }}>{s.timezone}</Text></> },
+          { title: "When", key: "when", render: (_, s) => <><div style={NOWRAP}>{s.when}</div><Text type="secondary" style={NOWRAP}>{s.timezone}</Text></> },
           {
             title: "Next run", key: "next",
-            render: (_, s) => s.next_fire ? <When value={at(s.next_fire)} /> : <Text type="secondary">—</Text>,
+            render: (_, s) => s.next_fire ? <span style={NOWRAP}><When value={at(s.next_fire)} /></span> : <Text type="secondary">—</Text>,
           },
           {
             title: "Last result", key: "last",
-            render: (_, s) => s.last_status === "failed" ? <Dot tone="red" label={s.last_label} /> : <Text>{s.last_label}</Text>,
+            render: (_, s) => <LastResult s={s} />,
           },
           ...(mine ? [] : [{
             title: <span style={{ whiteSpace: "nowrap" }}>30-day cost</span>, key: "cost",
@@ -281,6 +282,15 @@ function SchedulesTable({
       <ScheduleDrawer edit={edit} row={open} close={() => setOpenId(null)} runsPath={runsPath} mine={mine} act={act} />
     </>
   );
+}
+
+/** "Failed Mon 21 Dec, 09:30: it stopped with an error" as a state, and the
+ *  rest under it, so a long sentence never pushes the buttons off the page. */
+function LastResult({ s }: { s: Row }) {
+  const word = s.last_label.split(" ")[0];
+  const tone = { failed: "red", updated: "green", no_change: "default" }[s.last_status ?? ""];
+  if (!tone || (word !== "Failed" && word !== "Updated")) return <Text>{s.last_label}</Text>;
+  return <><Dot tone={tone} label={word} /><div><Text type="secondary">{s.last_label.slice(word.length + 1)}</Text></div></>;
 }
 
 /** Pause or Resume, and a menu with Run now (own schedules) and Stop. An

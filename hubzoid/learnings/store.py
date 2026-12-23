@@ -2,7 +2,7 @@
 
 All of them live in the operational store (``db.operational_engine``), next to
 ``hz_hub_changes``, so every bridge of a deployment agrees on them. The schema is
-migration ``op_0100``. Each row carries ``hub_id`` so agents sharing one database
+migrations ``op_0100`` and ``op_0101``. Each row carries ``hub_id`` so agents sharing one database
 stay apart.
 
 Times are Unix seconds (float), as in the rest of the operational store.
@@ -270,6 +270,9 @@ review_log = sa.Table(
     sa.Column("conversation_ids_json", sa.Text),
     sa.Column("owner_ids_json", sa.Text),                       # whose chats were shown, so each person sees their own reads
     sa.Column("message_count", sa.Integer, nullable=False, server_default="0"),
+    # 1: the reader was an organization administrator then. Kept in the owner's log, left out of
+    # "Who opened your chats" (op_0101; rows written before it read 0, so they stay listed).
+    sa.Column("reviewer_admin", sa.Integer, nullable=False, server_default="0"),
 )
 
 
