@@ -162,6 +162,10 @@ and **Access by agent**. For organization administrators they also show:
   sign-in is managed through Google instead.
 - **Delete user**, in the **…** menu. See below.
 
+**Name** and **Phone** can be changed here by organization administrators, and
+by an agent manager for someone whose details they manage (see [A person's name
+and phone](#a-persons-name-and-phone-implemented)).
+
 You cannot change your own role or account here. Changing an account's email is not offered: grants are keyed on the
 email, so create a new account instead.
 
@@ -264,6 +268,37 @@ A delegate can create a normal account, but only with at least one grant in an
 agent they manage and within their ceiling, never an administrator. **Try
 again** after a partial create is checked the same way. Organization
 administrators keep their full scope.
+
+### A person's name and phone (implemented)
+
+An agent manager (a delegate) can change the **name** and **phone** of someone
+whose access is all theirs to give: the person has access in at least one agent
+the manager manages, every grant they hold is in an agent the manager manages
+and within the manager's ceiling there, and they are not blocked. That rules
+out organization administrators, other managers and the manager themselves.
+For anyone else, such as a person who also uses an agent this manager doesn't
+manage, the manager changes access in their own agent only: the person's
+details sign them in everywhere, so they stay with organization
+administrators. The server checks this on every change; one refusal,
+`403 cannot_edit_details`, covers every reason.
+
+A phone number is how WhatsApp and Telegram messages are matched to a person.
+A number an agent manager records (on the person, or on **Add user**) works
+only in agents that manager manages. It is kept apart from confirmed numbers
+(`hz_manager_phones`), so a sender with that number is the person in the
+manager's agents and unknown in any other, even if the person is given another
+agent later. It stops working there too if the manager loses Manage access or
+is blocked. People shows it as **Set by** the manager. An organization
+administrator's **Confirm** makes it work in every agent the person can use. A
+number an administrator records is confirmed from the start, and replaces a
+manager's.
+
+Managers see a phone number only for people whose details they manage. A
+person sees their own number, read only, on **Account > Profile**. Nobody
+changes their own email or phone; email can't be changed here at all (see
+above). A name your company directory manages is changed in the directory.
+Changes are audited as `account_name`, `phone_set`, `phone_set_by_manager`,
+`phone_confirmed` and `phone_clear`.
 
 ## Management API (implemented)
 

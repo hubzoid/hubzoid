@@ -590,6 +590,25 @@ export function describeAccessChange(row: AuditRow, ctx: ActivityContext): Sente
         parts: [actor(who), text(" deleted "), person(subjectName), text("’s account")],
         detail: "Their access was removed first.",
       };
+    // A person's details. The subject is the email.
+    case "account_name":
+      return { tone: "neutral", parts: [actor(who), text(" changed the name of "), person(subjectName)] };
+    case "phone_set":
+      return { tone: "neutral", parts: [actor(who), text(" set the phone number of "), person(subjectName)] };
+    case "phone_set_by_manager":
+      return {
+        tone: "neutral",
+        parts: [actor(who), text(" set the phone number of "), person(subjectName)],
+        detail: "It works only in agents they manage until an organization administrator confirms it.",
+      };
+    case "phone_confirmed":
+      return {
+        tone: "positive",
+        parts: [actor(who), text(" confirmed the phone number of "), person(subjectName)],
+        detail: "It now works in every agent they can use.",
+      };
+    case "phone_clear":
+      return { tone: "negative", parts: [actor(who), text(" removed the phone number of "), person(subjectName)] };
     // Sign-in events of Hubzoid accounts. The subject is the account's email;
     // `permission` holds how they signed in (password, google, link, ...).
     case "signed_in":
