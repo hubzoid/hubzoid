@@ -1,0 +1,1 @@
+export{a as copyText}from"./App-BN-1v0fd.js";

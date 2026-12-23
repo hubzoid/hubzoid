@@ -236,7 +236,7 @@ export function DiagnosticsScreen({ hubs, embedded = false }: { hubs: Hub[]; emb
                 </Space>
               }
             >
-              <Descriptions size="small" column={2} colon={false} style={{ marginBottom: 12 }}>
+              <Descriptions size="small" column={{ xs: 1, sm: 2 }} colon={false} style={{ marginBottom: 12 }}>
                 <Descriptions.Item label="Status">
                   <StatusTag p={reportStatus(selected.status)} />
                   {selected.status === "interrupted" && <Text type="secondary">{reportStatus("interrupted").hint}</Text>}
