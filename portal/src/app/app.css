@@ -3552,7 +3552,8 @@
 }
 @media (max-width: 767px) {
   /* One row that scrolls sideways, rather than a tab wrapping onto its own line. */
-  .hz-agent-tabs { column-gap: 20px; margin-top: 12px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  /* The tabs scroll on a phone; the fade at the right edge says more follow. */
+  .hz-agent-tabs { column-gap: 20px; margin-top: 12px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-right: 32px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
   .hz-agent-tabs > a, .hz-agent-tabs > button { flex: none; white-space: nowrap; }
   /* A row of filter choices scrolls sideways instead of being cut off. */
   .console-embed .ant-segmented { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
@@ -3912,6 +3913,10 @@ button.hz-line-main:focus-visible { outline: 2px solid var(--hz-accent); outline
 .hz-cdiff-t { white-space: pre-wrap; overflow-wrap: anywhere; }
 .hz-cdiff-rows li.is-add { color: var(--hz-ink); background: color-mix(in srgb, #2f9e5b 17%, transparent); box-shadow: inset 3px 0 0 #2f9e5b; }
 .hz-cdiff-rows li.is-del { color: var(--hz-ink); background: color-mix(in srgb, #d14343 17%, transparent); box-shadow: inset 3px 0 0 #d14343; }
+/* A stopped learning: its change, greyed, so it doesn't read as in use. */
+.hz-change.is-past .hz-cdiff-rows li:is(.is-add, .is-del) { color: var(--hz-secondary); background: var(--hz-hover); box-shadow: inset 3px 0 0 var(--hz-line); text-decoration: none; }
+.hz-change.is-past .hz-cdiff-rows li:is(.is-add, .is-del) :is(.hz-cdiff-s, mark) { color: inherit; background: transparent; }
+.hz-change.is-past .hz-cdiff-head [class*="text-success"], .hz-change.is-past .hz-cdiff-head .is-add { color: var(--hz-mute); }
 .hz-cdiff-rows li.is-add .hz-cdiff-s { color: var(--hz-success); }
 .hz-cdiff-rows li.is-del .hz-cdiff-s { color: var(--hz-danger); }
 .hz-cdiff-rows li mark { color: inherit; border-radius: 3px; padding: 1px 0; }
@@ -3955,7 +3960,8 @@ a.hz-by:hover b { text-decoration: underline; text-underline-offset: 3px; }
 /* New, Edit and Stop using say what a reviewer decides: larger and bolder. */
 .hz-kind:is(.is-new, .is-edit, .is-retire) { height: 26px; gap: 6px; padding: 0 10px 0 8px; border-radius: 7px; font-size: .8929rem; font-weight: 600; }
 .hz-kind:is(.is-new, .is-edit, .is-retire) > svg { width: 14px; height: 14px; }
-.hz-kind.is-new { color: var(--hz-success); background: var(--hz-success-soft); border-color: color-mix(in srgb, var(--hz-success) 45%, transparent); }
+/* New is neutral, not green: green reads as approved, and a new learning may remove or change a line. */
+.hz-kind.is-new { color: var(--hz-ink); background: var(--hz-code-bg); border-color: color-mix(in srgb, var(--hz-ink) 28%, transparent); }
 .hz-kind.is-edit { color: var(--hz-warning); background: var(--hz-warning-soft); border-color: color-mix(in srgb, var(--hz-warning) 45%, transparent); }
 .hz-kind.is-retire { color: var(--hz-danger); background: var(--hz-danger-soft); border-color: color-mix(in srgb, var(--hz-danger) 45%, transparent); }
 .hz-kind.is-weekly { color: var(--hz-info); background: var(--hz-info-soft); border-color: color-mix(in srgb, var(--hz-info) 45%, transparent); }
@@ -3972,6 +3978,15 @@ a.hz-by:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .hz-learnings .hz-btn-secondary, .hz-decide-bar .hz-btn-secondary { border-color: color-mix(in srgb, var(--hz-ink) 32%, transparent); }
 .hz-review-reject { grid-column: 2 / -1; padding-top: 8px; }
 .hz-review-title { margin: 0; font-size: 1rem; font-weight: 600; color: var(--hz-ink); overflow-wrap: anywhere; }
+/* What a change does, in one line: the lines themselves are in the details. */
+.hz-review-what { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 3px 0 0; font-size: .9286rem; color: var(--hz-secondary); }
+.hz-review-what > svg { flex: none; color: var(--hz-mute); }
+.hz-review-what > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hz-hist-row .hz-review-what { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hz-review-flag { margin: 2px 0 0; font-size: .9286rem; font-weight: 500; }
+.hz-review-why { margin: 2px 0 0; font-size: .9286rem; color: var(--hz-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* Approve and Reject stay in reach under a long change, on a phone too. */
+.hz-learnings .hz-decide { position: sticky; bottom: 0; z-index: 2; margin-top: 4px; padding: 10px 0 12px; background: var(--hz-bg); border-top: 1px solid var(--hz-line); }
 @container (max-width: 560px) {
   .hz-review-row { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
   .hz-review-reject { grid-column: 1; }
@@ -4060,3 +4075,17 @@ a.hz-by:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .hz-fold-body { display: flex; flex-direction: column; gap: 10px; padding: 2px 2px 12px; }
 .hz-learn-meta { font-size: 0.8571rem; color: var(--hz-mute); }
 .hz-quiet-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 0.8571rem; color: var(--hz-mute); }
+
+/* Two lines, then an ellipsis: a table cell that must say a little more than one line. */
+.hz-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+/* Deleting someone: a box of its own that reads as a warning, apart from the account's settings. */
+.agent-access.hz-danger-zone { padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--hz-danger) 50%, transparent); border-radius: 10px; background: var(--hz-danger-soft); }
+/* An audit line: its tag keeps its size and the sentence wraps beside it, on a phone too. */
+.hz-audit-what { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.hz-audit-what > .ant-tag { flex: none; margin-inline-end: 0; }
+/* A read-only settings page: values stay readable, not greyed like a form that failed to load. */
+.hz-read-only .ant-select-disabled .ant-select-selector, .hz-read-only .ant-input-disabled, .hz-read-only .ant-input[disabled],
+.hz-read-only .ant-checkbox-wrapper-disabled span, .hz-read-only .ant-select-disabled .ant-select-selection-item { color: var(--hz-ink) !important; }
+.hz-read-only .ant-select-disabled .ant-select-selector, .hz-read-only .ant-input-disabled, .hz-read-only .ant-input[disabled] { background: transparent !important; }
+.hz-read-only .ant-switch-disabled { opacity: .85; }
+.hz-read-only .ant-input-number-disabled, .hz-read-only .ant-input-number-disabled input { color: var(--hz-ink) !important; background: transparent !important; }

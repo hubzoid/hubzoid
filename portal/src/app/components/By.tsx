@@ -1,4 +1,4 @@
-// Who something comes from: a person with their initials and name, or Dreaming
+// Who something comes from: a person with their initials and full name, or Dreaming
 // with its own mark. The name links to that person (People, for those who
 // manage an agent; else what they suggested) or to the Dreaming run.
 import { createContext, useContext } from "react";
@@ -6,7 +6,7 @@ import { Sparkles } from "lucide-react";
 import { t } from "../i18n/en";
 import { enc } from "../lib/api";
 import { useApp } from "../lib/app-context";
-import { shortName } from "../lib/learning";
+import { useNames } from "../lib/people";
 import { UserAvatar, cx } from "./ui";
 
 /** The agent the page is about, as it stands in a link. */
@@ -23,7 +23,8 @@ export function By({ actor, run, size = 24 }: { actor: string; run?: number | nu
   const team = !app.isLocal && (app.isAdmin || !!app.user?.console);
   const href = own ? undefined : dreaming ? `${here}tab=dreamingRuns${run ? `&run=${run}` : ""}`
     : team ? `/settings#/people/${enc(actor)}` : `${here}tab=all&filter=all&find=${enc(actor)}`;
-  const name = own ? "Hubzoid" : dreaming ? t.dreaming.title : shortName(actor);
+  const nameOf = useNames(undefined, own || dreaming ? [] : [actor]);
+  const name = own ? "Hubzoid" : dreaming ? t.dreaming.title : nameOf(actor);
   const body = (
     <>
       {dreaming ? (

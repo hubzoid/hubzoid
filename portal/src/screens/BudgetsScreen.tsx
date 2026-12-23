@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { compactTime } from "../lib/format";
 import { PAGED } from "../components/common";
 import { useEditing } from "../app/lib/editing";
 import { Alert, App, Button, Card, Descriptions, Empty, Input, Modal, Select, Space, Spin, Table, Tag, Typography } from "antd";
@@ -30,7 +31,7 @@ limits:
   month:
     max_output_tokens: 2000000
 `;
-const when = (t: number) => new Date(t * 1000).toLocaleString();
+const when = (t: number) => compactTime(t);
 const errorMessage = (e: unknown) => {
   if (e instanceof ApiError) {
     const detail = e.data?.detail as { message?: string } | string | undefined;

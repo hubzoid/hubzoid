@@ -11,7 +11,7 @@ import {
   Tooltip,
   Typography,
 } from "antd";
-import { Copy, KeyRound, Link2 } from "lucide-react";
+import { Check, Copy, KeyRound, Link2 } from "lucide-react";
 import {
   type ApiError,
   request,
@@ -106,10 +106,11 @@ export function OneTimePassword({ password }: { password: string }) {
 export function OneTimeLink({ link, expiresAt }: { link: string; expiresAt?: number }) {
   const { message } = App.useApp();
   const url = shareableLink(link);
+  const [copied, setCopied] = useState(false);
   async function copy() {
     try {
       await navigator.clipboard.writeText(url);
-      message.success("Sign-in link copied.");
+      setCopied(true);
     } catch {
       message.warning("Couldn’t copy. Select the link and copy it yourself.");
     }
@@ -121,8 +122,8 @@ export function OneTimeLink({ link, expiresAt }: { link: string; expiresAt?: num
       </label>
       <Space.Compact style={{ width: "100%" }}>
         <Input id="one-time-link" readOnly value={url} className="identity" onFocus={(e) => e.target.select()} />
-        <Button icon={<Copy size={16} />} onClick={() => void copy()}>
-          Copy sign-in link
+        <Button type="primary" icon={copied ? <Check size={16} /> : <Copy size={16} />} onClick={() => void copy()}>
+          {copied ? "Copied" : "Copy sign-in link"}
         </Button>
       </Space.Compact>
       <Text type="secondary" className="field-help">
@@ -650,7 +651,8 @@ export function AccountDrawer({
       </Space>
     ) : (
       <Space className="drawer-actions">
-        <Button type="primary" onClick={finish}>
+        {/* With a link still to copy, Copy sign-in link is the main action, not Done. */}
+        <Button type={created?.link ? "default" : "primary"} onClick={finish}>
           Done
         </Button>
       </Space>

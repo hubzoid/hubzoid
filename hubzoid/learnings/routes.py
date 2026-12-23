@@ -4,6 +4,7 @@
   PUT  /api/learning/settings                 {key, on}: the owner only, a person's own session
   GET  /api/learnings?status=&source=         learnings (reviewers see all, others their own and approved)
   GET  /api/learnings/inbox                   what waits for me: learnings and hub changes in one list
+  GET  /api/learnings/people?who=a,b          full names for the people these pages name
   GET  /api/learnings/{id}                    one, with its diff, status lines and revisions
   POST /api/learnings                         suggest {file, kind, title, replace, text, why}
   POST /api/learnings/{id}/decision           {decision, revision, digest, note}: a person, never a key
@@ -26,7 +27,7 @@ from __future__ import annotations
 import logging
 import time
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import PlainTextResponse
 
 from .. import memories
@@ -136,6 +137,27 @@ def mount(app: FastAPI, ctx) -> None:
         items = await db(service.inbox, hub_dir, email)
         return {"items": items}
 
+    @app.get("/api/learnings/people")
+    async def people(request: Request, who_: str = Query("", alias="who")):
+        """Full names for the people a learning, a run or a read names, so a page
+        says "Ana Smith", not "ana". A reviewer, a manager or someone who reviews
+        chats gets any name asked for; anyone else only their own and those of
+        the people behind the learnings they can see. An unknown name is left out
+        and the page falls back to the address."""
+        _user, email = await who(request)
+        asked = {s.strip().lower() for s in who_.split(",") if "@" in s}
+        asked = set(sorted(asked)[:200])
+        if not asked:
+            return {"names": {}}
+        wide = (await db(service.can_review_any, hub_dir, email)
+                or await db(service._can, hub_dir, email, "review_conversations"))
+        if not wide:
+            seen = {email}
+            for c in await db(service.visible, hub_dir, email):
+                seen.update(str(c.get(k) or "").lower() for k in ("proposed_by", "decided_by"))
+            asked &= seen
+        return {"names": await db(_names, hub_dir, asked)}
+
     @app.get("/api/learnings/publish")
     async def publish_status(request: Request):
         _user, email = await who(request)
@@ -171,7 +193,8 @@ def mount(app: FastAPI, ctx) -> None:
                         r["title"] = named.get(int(r["target"]))
             except Exception:  # noqa: BLE001 - history still shows without titles
                 logger.warning("learnings: could not name agent changes in the history", exc_info=True)
-        return {"items": items}
+        # Only a manager may download it: a reviewer isn't offered a button that refuses.
+        return {"items": items, "can_export": await db(service.is_manager, hub_dir, email)}
 
     @app.get("/api/learnings/history/export")
     async def history_export(request: Request):
@@ -382,6 +405,29 @@ def mount(app: FastAPI, ctx) -> None:
         user, email = await who(request, mutation=True)
         n = await db(memories.delete_all, hub_dir, user.id, email, via=_origin(request, user))
         return {"deleted": n}
+
+
+def _names(hub_dir, subjects) -> dict[str, str]:
+    """Each person's name as the organization knows it, for those it knows."""
+    from pathlib import Path
+
+    from ..access import store_for
+
+    try:
+        store = store_for(Path(hub_dir))
+    except Exception:  # noqa: BLE001 - the page keeps the addresses
+        logger.warning("learnings: could not read people's names", exc_info=True)
+        return {}
+    out = {}
+    for s in subjects:
+        try:
+            row = store.identity(s)
+        except Exception:  # noqa: BLE001
+            row = None
+        name = str((row or {}).get("display") or "").strip()
+        if name and name.lower() != s:
+            out[s] = name
+    return out
 
 
 def _database(hub_dir) -> str:
