@@ -965,7 +965,7 @@ body .ant-alert .ant-alert-icon { font-size: 16px; align-self: flex-start; margi
 .capabilities .capability:hover .capability-info,
 .capabilities .capability:focus-within .capability-info { color: var(--mute); }
 .capabilities .capability-info[aria-expanded="true"] { color: var(--accent); }
-.capabilities .capability-title .ant-tag { margin-inline-end: 0; padding-inline: 6px; border: 0; border-radius: 4px; background: color-mix(in srgb, #d97706 16%, transparent); font-size: 11px; line-height: 18px; }
+.capabilities .capability-title .ant-tag { margin-inline-end: 0; padding-inline: 6px; border: 0; border-radius: 4px; background: var(--hz-warning-soft); color: var(--hz-warning); font-size: 11px; line-height: 18px; }
 .capabilities .capability-info { width: 24px; height: 24px; }
 .capabilities .help-text { margin-bottom: 8px; }
 @media (max-width: 767px) {
