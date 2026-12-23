@@ -284,15 +284,11 @@ def _hub_check(path: str) -> tuple[str, str] | None:
     return None
 
 
-def _hub_upstreams(slug: str, routes: tuple[EdgeRoute, ...]) -> tuple[str, ...]:
-    """The bridges of the hub at ``/b/<slug>``: those of its routes that strip
-    that prefix (its web app calls), in order. Empty for a slug the edge does
-    not serve."""
-    out: list[str] = []
-    for r in routes:
-        if r.strip_prefix.rstrip('/') == f"/b/{slug}":
-            out += [u for u in r.upstreams() if u not in out]
-    return tuple(out)
+def _hub_route(slug: str, routes: tuple[EdgeRoute, ...]) -> EdgeRoute | None:
+    """The route of the hub at ``/b/<slug>``: the first that strips that
+    prefix (its web app calls), as ordinary requests to it are routed. None
+    for a slug the edge does not serve."""
+    return next((r for r in routes if r.strip_prefix.rstrip('/') == f"/b/{slug}"), None)
 
 
 def _unavailable(state: str = "") -> Response:
@@ -552,13 +548,15 @@ def build_edge_app(
             # only, never the first hub's: /readyz there is that hub's database
             # and schema.
             if hub_check is None:
-                candidates = default_bases
+                hit = _match(path, norm_routes)
+                candidates = hit.upstreams() if hit is not None else default_bases
             else:
                 slug, check = hub_check
-                candidates = _hub_upstreams(slug, norm_routes)
-                if not candidates:
+                hit = _hub_route(slug, norm_routes)
+                if hit is None:
                     return JSONResponse({'status': 'unknown'}, status_code=404)
-                if table.states.get(slug, "") in ("failed", "stopped"):
+                candidates = hit.upstreams()
+                if table.states.get(hit.hub or slug, "") in ("failed", "stopped"):
                     candidates = ()
             ok = False
             for base in candidates:

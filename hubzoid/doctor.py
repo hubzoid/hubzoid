@@ -627,7 +627,7 @@ def _schema(hub: Path) -> list[Check]:
             continue
         finally:
             engine.dispose()
-        if cur == head:
+        if state == "current":
             out.append(Check(check_id, "ok", f"Schema at {head}"))
         elif cur is None:
             out.append(Check(check_id, "info", f"Unversioned; upgraded to {head} at next start"))

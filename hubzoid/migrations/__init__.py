@@ -44,6 +44,7 @@ import contextlib
 import functools
 import logging
 import threading
+import time
 from pathlib import Path
 from weakref import WeakKeyDictionary
 
@@ -65,6 +66,9 @@ BASE_COMPATIBLE = {
     "hub": "hub_0001",
 }
 _ROOT = Path(__file__).parent
+#: How often, and how far apart, an apparently incompatible store is read
+#: again before it is refused (a newer Hubzoid may be mid-migration).
+_SETTLE_TRIES, _SETTLE_SECONDS = 3, 1.0
 _done: "WeakKeyDictionary[Engine, set[str]]" = WeakKeyDictionary()
 _lock = threading.Lock()
 
@@ -248,6 +252,15 @@ def _usable(engine: Engine, store: str, script) -> bool:
     must be upgraded. Raises ``SchemaError`` when a newer Hubzoid made it
     incompatible with this one."""
     found, why = _classify(engine, store, script)
+    for _ in range(_SETTLE_TRIES):
+        # The revision and the record are two reads: a newer Hubzoid migrating
+        # between them (or, on SQLite, between its last revision and its
+        # record) looks like a mismatch for a moment. Read again before
+        # refusing; a database that stays that way is refused.
+        if found != "incompatible":
+            break
+        time.sleep(_SETTLE_SECONDS)
+        found, why = _classify(engine, store, script)
     if found == "current":
         return True
     if found == "behind":
@@ -309,8 +322,6 @@ def _record_compatible(conn, store: str, script) -> None:
     Hubzoid keeps working on it. A reader trusts the record only for the
     revision it names, so a database stamped by hand or left between two
     revisions is refused, never vouched for."""
-    import time
-
     from sqlalchemy import text
 
     from .. import __version__

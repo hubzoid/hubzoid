@@ -1006,7 +1006,8 @@ def run(
             console.print("[cyan]→ check[/cyan]   asking the hub's model one test question")
             check = _start_model_check(hub, dict(bridge_env))
         console.print(f"[cyan]→ bridge[/cyan]  http://127.0.0.1:{br_port}  (hub: {hub.name})")
-        if not sup.start_all([unit]).get(unit.name):
+        bridge_ok = bool(sup.start_all([unit]).get(unit.name))
+        if not bridge_ok:
             console.print(f"[red]bridge failed to come up[/red]  ({escape(unit.error or unit.last_exit)}). "
                           f"It is tried again; `hubzoid logs {unit.name}` shows why.")
         else:
@@ -1023,8 +1024,12 @@ def run(
         mode = "sign-in on" if auth_on else "local mode, sign-in off"
         # One line each, never wrapped, so the URL and the command copy cleanly
         # from any terminal or log viewer.
-        console.print(f"[bold green]✓ Hubzoid is ready:[/bold green] {escape(url)}  [dim]({mode})[/dim]",
-                      soft_wrap=True)
+        if bridge_ok:
+            console.print(f"[bold green]✓ Hubzoid is ready:[/bold green] {escape(url)}  [dim]({mode})[/dim]",
+                          soft_wrap=True)
+        else:  # the edge runs on its own readiness; the agent answers once its retry starts
+            console.print(f"[yellow]→ web app[/yellow]  {escape(url)} is up, but the agent is not: it "
+                          "answers \"restarting\" until its next try starts it.", soft_wrap=True)
         if mcp_url:
             console.print(f"  [dim]Connect Claude Code:[/dim] claude mcp add --transport http "
                           f"{escape(_mcp_client_name(hub))} {escape(mcp_url)}", soft_wrap=True)
@@ -2143,8 +2148,12 @@ def _gateway_web_app_serve(*, gp, procs, bridges, process_env, dep_secret, dep_v
     mode = "sign-in on" if appmode.auth_enabled(gp.backends[0].hub_dir) else "local mode, sign-in off"
     # The local address: the public URL may come from the deployment secret,
     # and no value from it is printed.
-    console.print(f"[bold green]✓ Hubzoid is ready:[/bold green] {escape(display_url)}  "
-                  f"[dim]({mode})[/dim]", soft_wrap=True)
+    if ready:
+        console.print(f"[bold green]✓ Hubzoid is ready:[/bold green] {escape(display_url)}  "
+                      f"[dim]({mode})[/dim]", soft_wrap=True)
+    else:  # the edge runs on its own readiness; each agent answers once its retry starts it
+        console.print(f"[yellow]→ web app[/yellow]  {escape(display_url)} is up, but no agent is yet: they "
+                      "answer \"restarting\" until a retry starts them.", soft_wrap=True)
     _wait_any(procs, supervisor=sup)
 
 
