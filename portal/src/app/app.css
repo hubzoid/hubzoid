@@ -3952,6 +3952,9 @@ a.hz-by:hover b { text-decoration: underline; text-underline-offset: 3px; }
 /* A label, sized like Settings' other tags, so it never reads as a button. */
 .hz-kind { display: inline-flex; align-items: center; gap: 5px; flex: none; height: 22px; padding: 0 8px 0 6px; border: 1px solid; border-radius: 6px; font-size: .8214rem; font-weight: 500; line-height: 1; white-space: nowrap; }
 .hz-kind > svg { width: 12px; height: 12px; }
+/* New, Edit and Stop using say what a reviewer decides: larger and bolder. */
+.hz-kind:is(.is-new, .is-edit, .is-retire) { height: 26px; gap: 6px; padding: 0 10px 0 8px; border-radius: 7px; font-size: .8929rem; font-weight: 600; }
+.hz-kind:is(.is-new, .is-edit, .is-retire) > svg { width: 14px; height: 14px; }
 .hz-kind.is-new { color: var(--hz-success); background: var(--hz-success-soft); border-color: color-mix(in srgb, var(--hz-success) 45%, transparent); }
 .hz-kind.is-edit { color: var(--hz-warning); background: var(--hz-warning-soft); border-color: color-mix(in srgb, var(--hz-warning) 45%, transparent); }
 .hz-kind.is-retire { color: var(--hz-danger); background: var(--hz-danger-soft); border-color: color-mix(in srgb, var(--hz-danger) 45%, transparent); }
