@@ -327,8 +327,8 @@ Both the public port (the edge) and each bridge answer these:
 
 | Path | Use it for |
 |---|---|
-| `/healthz` | Liveness, for a container health check. It does not touch the database, so a database outage does not make the platform replace healthy tasks. |
-| `/readyz` | Readiness, for a load balancer's target group. On a bridge it answers 503 while the database does not answer, or its schema is behind or was made incompatible by a newer Hubzoid, so traffic waits and a bad deploy can roll back. A newer schema that the newer Hubzoid says this version keeps working on is ready (`"schema": "newer"`), so an older bridge stays in rotation during a rolling upgrade. On the edge it answers for the edge itself and asks no hub: there is one edge, so taking it out of rotation can't help a hub that is down or restarting. |
+| `/healthz` | Liveness, for a container health check. It does not touch the database, so a database outage does not make the platform replace healthy tasks. On the edge it says the edge process answers, and asks no hub. |
+| `/readyz` | Readiness, for a load balancer's target group. On a bridge it answers 503 while the database does not answer, or its schema is behind or was made incompatible by a newer Hubzoid, so traffic waits and a bad deploy can roll back. A newer schema that the newer Hubzoid says this version keeps working on is ready (`"schema": "newer"`), so an older bridge stays in rotation during a rolling upgrade. On the edge it answers for the edge itself and asks no hub: taking the front door out of rotation can't help a hub that is down or restarting. The one exception is an edge that starts beside another during a deploy ([the edge with no downtime](#deploying-the-edge-with-no-downtime)): it answers 503 `{"status": "waiting"}` until every agent has answered as itself, and from then on 200. |
 | `/b/<hub>/healthz`, `/b/<hub>/readyz` | The same for one hub, through the edge. |
 | `/healthz/workflows` | On the edge: 200 when every hub's workflow engine is healthy. |
 
@@ -998,7 +998,8 @@ Share two things between the edge and every hub service, at the same paths in
 each: the hub folders, and the edge's data folder (`--data-dir`, which holds
 `deployment.json`). EFS works for both, with the databases in PostgreSQL. The
 edge writes `deployment.json` and a pointer in each hub's `.hubzoid/` folder
-at start, so it needs write access. The edge reads each hub's `AGENTS.md`,
+at start, so it needs write access. An edge that starts beside another one
+leaves them as they are. The edge reads each hub's `AGENTS.md`,
 `.env` flags, branding and webhook routes.
 
 ### Deploys
@@ -1023,7 +1024,7 @@ two copies of one hub run, each part behaves like this:
 | Publishing learnings | Safe. Both copies may try a publish. One does it and the other finds nothing to do. A publish cut off by a stop is taken up again only once it is abandoned. |
 | Dreaming | Safe. One copy starts the run and the other is told Dreaming is busy, so the model is paid for once. |
 | MCP sessions | A session lives in the copy that opened it. When the old copy stops, the assistant opens a new one. With `MCP_STATELESS=true` there is no session to lose, and no question through MCP. |
-| The edge | One copy only. Its supervisor holds a lock on the deployment's state folder, and a second `hubzoid run` there refuses to start. A hub started with `--behind` is outside that supervisor: the edge routes to it and checks its health, but your orchestrator starts, stops and restarts it. |
+| The edge | A separate question: see [the edge with no downtime](#deploying-the-edge-with-no-downtime). A hub started with `--behind` is outside the edge's supervisor: the edge routes to it and checks its health, but your orchestrator starts, stops and restarts it. |
 | Database upgrades | One copy upgrades at a time. The other waits for it. See the last paragraph for two versions on one database. |
 
 To deploy a hub with an overlap (ECS: `minimumHealthyPercent` 100 and
@@ -1052,7 +1053,8 @@ opened again.
 
 Do not overlap:
 
-- The edge. Stop the old one first.
+- The edge, except as described in
+  [the edge with no downtime](#deploying-the-edge-with-no-downtime).
 - A release that removes or renames a table or column the old version still
   uses: an upgrade that skips a release, or one from before 2.0.9. Stop the
   old copy first.
@@ -1078,6 +1080,65 @@ older copy still refuses to start once the new version has upgraded the
 database: finish the deploy on every service, edge included, before anything
 on the old version restarts. See
 [Rolling upgrades and older servers](UPGRADING.md#rolling-upgrades-and-older-servers).
+
+### Deploying the edge with no downtime
+
+The edge is the only public door, so stopping it before its replacement
+starts is an outage of a few minutes. A new edge can instead start beside the
+old one, take requests once it has checked every agent, and the old one then
+stops. This works when all of these hold:
+
+- every agent runs as its own service (`HUBZOID_BRIDGE_UPSTREAM`), so the edge
+  runs no agent itself;
+- the database is PostgreSQL;
+- `HUBZOID_SECRET_KEY` is set;
+- the deploy leaves the deployment as it is: the same agents (folder, slug,
+  model label and workflow database), the same database, sign-in, public
+  address and deployment secret.
+
+Anything else starts as before: the second edge refuses to start, so stop the
+old one first. That includes the first deploy of a release with this feature
+(the running edge is older and holds the deployment alone), and a deploy that
+adds or removes an agent. The refusal comes before the new edge changes
+anything: it has not upgraded the database or rewritten `deployment.json`, so
+the old edge carries on. It names what the deploy changes ("agents removed:
+sales").
+
+What the two edges share, and what they keep to themselves:
+
+| Part | With two edges |
+|---|---|
+| Starting | `hubzoid run` decides first, under `publish.lock` in the state folder (start-ups wait for each other, up to 2 minutes). Alone, it holds the deployment as before, then lets the next deploy's edge start beside it. Beside another edge, it changes nothing shared. |
+| Taking requests | The new edge's `/readyz` answers 503 until every agent has answered its health check as itself (its name and model). An agent that answers as another, from a wrong configuration, keeps it at 503, so the load balancer never sends it anyone and the deploy rolls back. If the old edge stops meanwhile, the new one takes requests at once. Once it takes requests, `/readyz` never looks at the agents again. |
+| An agent that answers as another | No request is sent to it, on any edge: people see "This agent is not available right now." `hubzoid status` shows it as `mismatch`. |
+| Routing table, control socket, unit logs | Each edge keeps its own, in its own temporary folder. `hubzoid status` inside a task reaches that task's edge. |
+| Workflow alerts | Every edge checks each agent's workflow engine, for its `/healthz/workflows`. One edge records and sends an agent's "workflows stopped" and "workflows are back" alerts: the one holding that agent's lock in the database. It gives the lock up when it stops, and the other edge takes over within about 15 seconds; if it was killed, when the database notices its connection is gone (about a minute). One alert is recorded per outage and destination. A webhook may be sent twice, with the same `Idempotency-Key`, if an edge stopped in the middle of sending it. |
+| Chat | Safe. A reply runs in the agent, not the edge, and is stored as it goes. When the old edge stops, a browser's live connection to it closes and reconnects to the new edge, which shows the reply so far and continues it. A message sent at that moment is sent again with the same key, so it is posted once. |
+| Database upgrades | The new edge upgrades the database while the old one serves. Releases from 2.0.9 only add, so the old edge keeps working. A release whose upgrade notes say older versions stop working needs the old edge stopped first. |
+
+A stopping edge lets requests in flight finish for up to 10 seconds, then
+closes the live connections that remain. Anything longer than the load
+balancer's drain plus those 10 seconds is cut: a large upload or download, a
+streamed `/v1/chat/completions` answer, a long MCP call.
+
+To deploy the edge this way on ECS:
+
+| Setting | Value |
+|---|---|
+| Edge service `minimumHealthyPercent` / `maximumPercent` | 100 / 200 |
+| Deployment circuit breaker | On, with rollback |
+| Target group health check | `/readyz` |
+| Target group deregistration delay | 60 seconds |
+| Task `stopTimeout` | 30 seconds |
+| Health check grace period | Long enough for the image to start |
+| A deploy that changes the agents | Stop the old edge first (`minimumHealthyPercent` 0, `maximumPercent` 100), as before |
+
+On Kubernetes the same holds: a rolling update with `maxUnavailable: 0`, a
+readiness probe on `/readyz`, and a `terminationGracePeriodSeconds` of 30.
+
+The two edges must see the state folder through a file system that supports
+`flock` between machines. EFS does. If yours does not, each edge believes it
+is alone: keep stopping the old edge first.
 
 ### What each process keeps in memory
 
