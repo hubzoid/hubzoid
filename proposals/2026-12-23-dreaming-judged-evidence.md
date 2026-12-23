@@ -194,7 +194,7 @@ chat is read.
 
 ## After the plan review
 
-Codex reviewed plan v1 (summary in `dreaming-logic/codex-plan-review.md`). It
+Codex reviewed plan v1. It
 agreed with the direction and found 7 serious gaps. What changed:
 
 | Point | Change |
