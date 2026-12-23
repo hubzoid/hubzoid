@@ -204,6 +204,19 @@ def _hub_changes(hub_dir: Path, user: AuthUser) -> bool:
         return False
 
 
+def _phone(hub_dir: Path, user: AuthUser) -> str:
+    """The person's own phone number (digits, country code first), shown read
+    only on their Profile: administrators set it. Empty when none or unread."""
+    try:
+        from ..access import store_for
+        from ..access.identity import normalize
+
+        return ((store_for(hub_dir).identity(normalize(user.email)) or {}).get("phone")) or ""
+    except Exception:  # noqa: BLE001 — only hides a read-only line
+        log.warning("auth: could not read the phone number")
+        return ""
+
+
 def _user_view(hub_dir: Path, user: AuthUser) -> dict:
     """The signed-in person for the web app: the public fields, how this
     session signed in, whether there is a password to change, and whether the
@@ -216,6 +229,7 @@ def _user_view(hub_dir: Path, user: AuthUser) -> dict:
     return {**user.public(), "method": user.method,
             "password_enabled": bool(row.get("password_enabled")),
             "has_password": bool(row.get("has_password")),
+            "phone": _phone(hub_dir, user),
             "console": console, "hub_changes": console or _hub_changes(hub_dir, user),
             # The Open WebUI parity ledger is maintainers' tooling, not a customer page.
             "parity": console and (os.environ.get("HUBZOID_PARITY_LEDGER") or "").strip().lower()

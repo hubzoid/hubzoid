@@ -218,7 +218,7 @@ function Devices({ devices, reload }: { devices: Device[]; reload: () => void })
               </div>
             </div>
             {!d.current && (
-              <Button size="sm" variant="ghost" onClick={() => void del(`/api/me/sessions/${d.id}`).then(reload).catch((e) => toast(describeError(e), "error"))}>
+              <Button size="sm" variant="secondary" className="flex-none" onClick={() => void del(`/api/me/sessions/${d.id}`).then(reload).catch((e) => toast(describeError(e), "error"))}>
                 {S.signOutDevice}
               </Button>
             )}

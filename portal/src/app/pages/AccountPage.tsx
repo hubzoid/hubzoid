@@ -56,6 +56,15 @@ export function ProfileForm() {
         <p className="m-0 text-[14px] text-body">{app.user?.email}</p>
       </div>
       <div>
+        <div className="hz-label">{t.account.phone}</div>
+        {app.user?.phone ? (
+          <p className="m-0 text-[14px] text-body">+{app.user.phone}</p>
+        ) : (
+          <p className="m-0 text-[14px] text-mute">{t.account.noPhone}</p>
+        )}
+        <p className="hz-help">{t.account.contactHelp}</p>
+      </div>
+      <div>
         <div className="hz-label">{t.account.role}</div>
         <p className="m-0 text-[14px] text-body">{app.isAdmin ? t.account.admin : t.account.member}</p>
       </div>
