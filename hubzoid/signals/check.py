@@ -150,7 +150,10 @@ def run(hub_dir: Path, lid: int, *, actor: str, limit: int = DEFAULT_LIMIT, answ
             else:
                 row["runs"] = 1
         except Exception as exc:  # noqa: BLE001 - one case's error never hides the others
-            row.update(error=f"{type(exc).__name__}: {exc}"[:300])
+            from ..budgets import BudgetError
+
+            # A spending limit says so in plain words, as everywhere else.
+            row.update(error=(exc.message if isinstance(exc, BudgetError) else f"{type(exc).__name__}: {exc}")[:300])
         results.append(row)
     summary = {
         "ran": len([r for r in results if "error" not in r]),

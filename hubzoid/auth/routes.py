@@ -1090,9 +1090,15 @@ def build_router(hub_dir: Path) -> APIRouter:
                 "linked": any(i["provider"] == "google" for i in st.identities_for(user.id)),
                 "signed_in_with_google": user.method == "google",
                 "people": len(affected), "outside_domains": len(outside),
-                # People whose password went when they moved to Google.
+                # People with no password who sign in with their own Google (the
+                # move to Google ends a password only for them), so the notice on
+                # turning it off is true of each: not someone on Microsoft, or
+                # someone with no way in at all.
                 "google_only": sum(1 for u in st.list() if u["status"] == "active" and not u["managed_by"]
-                                   and not u["has_password"] and not u["password_enabled"]),
+                                   and not u["has_password"] and not u["password_enabled"]
+                                   and any(i["provider"] == "google"
+                                           and not users.link_is_foreign(i.get("email"), u["email"])
+                                           for i in st.identities_for(u["id"]))),
                 # Linked under another email: whoever owns it signs in as them.
                 "mismatched": [{"id": m["user_id"], "email": m["email"], "provider": m["provider"],
                                 "linked_email": m["linked_email"]} for m in st.mismatched_links()]}
