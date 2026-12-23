@@ -415,6 +415,19 @@ function PersonDrawer({
   );
   const path = person ? `/accounts/${encodeURIComponent(person.subject)}` : "";
   const role = info.data?.administrator;
+  // One person's open panel (a delete half-typed, a password just shown) never
+  // carries over to the next person opened, such as after a deletion.
+  const [panelsFor, setPanelsFor] = useState(subject);
+  if (panelsFor !== subject) {
+    setPanelsFor(subject);
+    setPanel("");
+    setPassword("");
+    setShown("");
+    setShownLink(null);
+    setTyped("");
+    setError("");
+    setRoleRetry("");
+  }
 
   function close() {
     if (busy) return;
