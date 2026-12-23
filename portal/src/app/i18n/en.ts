@@ -538,7 +538,7 @@ export const en = {
     email: "Email",
     phone: "Phone",
     noPhone: "Not set",
-    contactHelp: "An administrator changes your email and phone. Your agent's manager can change your phone too.",
+    contactHelp: "Your email can't be changed. An administrator changes your phone, and your agent's manager can too.",
     role: "Role",
     nameSaved: "Name saved.",
     nameRequired: "Enter a name.",

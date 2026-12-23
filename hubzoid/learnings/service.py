@@ -376,12 +376,17 @@ def preview_diff(hub_dir: Path, ch: dict, e: Effect | None = None) -> str:
 def changes(hub_dir: Path, ch: dict, e: Effect | None = None) -> dict:
     """The same difference as rows to show: ``sign`` is "+", "-", " " (a line
     around the change) or "@" (lines left out), with the file's line number.
-    A blank line at the edge of a change is spacing, so it is left out."""
+    A blank line at the edge of a change is spacing: it is left out, or shown as
+    a line around the change where the numbers would seem to skip one."""
     import difflib
 
-    def lines(sign: str, first: int, texts: list[str]) -> list[dict]:
+    def lines(sign: str, first: int, texts: list[str], *, before: bool = False, after: bool = False) -> list[dict]:
         full = [i for i, x in enumerate(texts) if x.strip()]
-        return [{"sign": sign, "line": first + i, "text": texts[i]} for i in range(full[0], full[-1] + 1)] if full else []
+        if not full:
+            return []
+        start, end = 0 if before else full[0], len(texts) if after else full[-1] + 1
+        return [{"sign": sign if full[0] <= i <= full[-1] else " ", "line": first + i, "text": texts[i]}
+                for i in range(start, end)]
 
     e = e or effect(hub_dir, ch)
     a, b = (t.strip("\n").split("\n") if t.strip() else [] for t in (e.before, e.after))
@@ -393,7 +398,8 @@ def changes(hub_dir: Path, ch: dict, e: Effect | None = None) -> dict:
             if tag == "equal":
                 rows += [{"sign": " ", "line": e.first_line + b1 + i, "text": x} for i, x in enumerate(b[b1:b2])]
                 continue
-            rows += lines("-", e.first_line + a1, a[a1:a2]) + lines("+", e.first_line + b1, b[b1:b2])
+            rows += lines("-", e.first_line + a1, a[a1:a2], before=tag == "delete")
+            rows += lines("+", e.first_line + b1, b[b1:b2], before=tag == "insert", after=tag == "insert")
     n = {s: sum(r["sign"] == s and bool(r["text"].strip()) for r in rows) for s in "+-"}
     return {"path": e.path, "rows": rows, "fits": e.fits, "on_disk": e.on_disk, "added": n["+"], "removed": n["-"],
             # A note that exists only as learnings starts with the first one and goes with the last.
