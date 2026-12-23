@@ -137,7 +137,10 @@ def _phone_conflict(exc: IntegrityError) -> bool:
     """Recognize only the phone constraint; preserve unrelated integrity errors."""
     return (getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
             == "hz_identities_phone_unique"
-            or "UNIQUE constraint failed: hz_identities.phone" in str(exc.orig))
+            or "UNIQUE constraint failed: hz_identities.phone" in str(exc.orig)
+            or getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+            == "hz_manager_phones_phone_unique"
+            or "UNIQUE constraint failed: hz_manager_phones.phone" in str(exc.orig))
 
 
 class PhoneTaken(ValueError):
@@ -958,11 +961,30 @@ class GrantStore:
             raise
         return subject
 
+    def _phone_holders(self, conn, digits: str) -> set[str]:
+        """Everyone whose number this is: confirmed (``hz_identities.phone``)
+        or set by an agent manager (``hz_manager_phones``)."""
+        holders = {r[0] for r in conn.execute(
+            text("SELECT subject FROM hz_identities WHERE phone=:p"), {"p": digits})}
+        holders |= {r[0] for r in conn.execute(
+            text("SELECT subject FROM hz_manager_phones WHERE phone=:p"), {"p": digits})}
+        return holders
+
     def set_phone(self, subject: str, phone: str | None, *, actor: str,
+                  set_by: str | None = None,
                   surface: str | None = None, request_id: str | None = None) -> str:
         """Record (or with an empty `phone`, clear) the phone number a person's
         WhatsApp and Telegram messages come from. One number belongs to one
-        person: PhoneTaken when someone else has it. Returns the stored digits."""
+        person: PhoneTaken when someone else has it. Returns the stored digits.
+
+        `set_by` is the account id of the agent manager recording it. Their
+        number goes to ``hz_manager_phones``, not the confirmed column, so it
+        matches senders only in agents that manager manages
+        (`phone_match`) and an older process never sees it. Without `set_by`
+        (an organization administrator) the number is confirmed and any
+        manager's number for this person is dropped. Clearing removes both."""
+        import time
+
         subject = normalize(subject)
         if not subject or subject == EVERYONE or "@" not in subject:
             raise ValueError("a person is required")
@@ -970,18 +992,75 @@ class GrantStore:
         try:
             with self._engine.begin() as conn:
                 self._ensure_identity(conn, subject)
-                conn.execute(text("UPDATE hz_identities SET phone=:p WHERE subject=:s"),
-                             {"p": digits or None, "s": subject})
-                self._audit(conn, actor, "phone_set" if digits else "phone_clear", subject, ORG,
-                            None, surface, request_id)
+                if digits and self._phone_holders(conn, digits) - {subject}:
+                    raise PhoneTaken("This number already belongs to someone else.")
+                conn.execute(text("DELETE FROM hz_manager_phones WHERE subject=:s"), {"s": subject})
+                if digits and set_by:
+                    conn.execute(text("UPDATE hz_identities SET phone=NULL WHERE subject=:s"),
+                                 {"s": subject})
+                    conn.execute(
+                        text("INSERT INTO hz_manager_phones (subject, phone, set_by, created) "
+                             "VALUES (:s, :p, :b, :t)"),
+                        {"s": subject, "p": digits, "b": str(set_by), "t": time.time()})
+                    action = "phone_set_by_manager"
+                else:
+                    conn.execute(text("UPDATE hz_identities SET phone=:p WHERE subject=:s"),
+                                 {"p": digits or None, "s": subject})
+                    action = "phone_set" if digits else "phone_clear"
+                self._audit(conn, actor, action, subject, ORG, None, surface, request_id)
         except IntegrityError as exc:
             if _phone_conflict(exc):
                 raise PhoneTaken("This number already belongs to someone else.") from exc
             raise
         return digits
 
-    def subject_for_phone(self, phone: str | None) -> str | None:
-        """The person whose recorded phone number this is, or None."""
+    def confirm_phone(self, subject: str, *, actor: str, surface: str | None = None,
+                      request_id: str | None = None) -> str | None:
+        """Make the number an agent manager set a confirmed one, which matches
+        in every agent the person can use. Returns its digits, or None when
+        there is no manager's number to confirm."""
+        subject = normalize(subject)
+        try:
+            with self._engine.begin() as conn:
+                row = conn.execute(
+                    text("SELECT phone FROM hz_manager_phones WHERE subject=:s"), {"s": subject},
+                ).fetchone()
+                if not row:
+                    return None
+                digits = row[0]
+                if self._phone_holders(conn, digits) - {subject}:
+                    raise PhoneTaken("This number already belongs to someone else.")
+                conn.execute(text("DELETE FROM hz_manager_phones WHERE subject=:s"), {"s": subject})
+                conn.execute(text("UPDATE hz_identities SET phone=:p WHERE subject=:s"),
+                             {"p": digits, "s": subject})
+                self._audit(conn, actor, "phone_confirmed", subject, ORG, None, surface,
+                            request_id)
+        except IntegrityError as exc:
+            if _phone_conflict(exc):
+                raise PhoneTaken("This number already belongs to someone else.") from exc
+            raise
+        return digits
+
+    def manager_phones(self) -> dict[str, dict]:
+        """{subject: {"phone", "set_by"}} for every number an agent manager set."""
+        with self._engine.connect() as conn:
+            return {r[0]: {"phone": r[1], "set_by": r[2]} for r in conn.execute(
+                text("SELECT subject, phone, set_by FROM hz_manager_phones"))}
+
+    def manager_phone(self, subject: str) -> dict | None:
+        """The number an agent manager set for this person, with the manager's
+        account id: {"phone", "set_by"}, or None."""
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT phone, set_by FROM hz_manager_phones WHERE subject=:s"),
+                {"s": normalize(subject)},
+            ).fetchone()
+        return {"phone": row[0], "set_by": row[1]} if row else None
+
+    def phone_match(self, phone: str | None) -> tuple[str, str | None] | None:
+        """Whose number this is: (subject, None) for a confirmed number,
+        (subject, manager account id) for one an agent manager set, or None
+        when nobody (or, defensively, more than one person) has it."""
         try:
             digits = phone_digits(phone)
         except ValueError:
@@ -989,9 +1068,27 @@ class GrantStore:
         if not digits:
             return None
         with self._engine.connect() as conn:
-            rows = conn.execute(text("SELECT subject FROM hz_identities WHERE phone=:p"),
-                                {"p": digits}).fetchmany(2)
+            rows = [(r[0], None) for r in conn.execute(
+                text("SELECT subject FROM hz_identities WHERE phone=:p"), {"p": digits}
+            ).fetchmany(2)]
+            rows += [(r[0], r[1]) for r in conn.execute(
+                text("SELECT subject, set_by FROM hz_manager_phones WHERE phone=:p"), {"p": digits}
+            ).fetchmany(2)]
+        return rows[0] if len(rows) == 1 else None
+
+    def subject_for_account(self, account_id: str | None) -> str | None:
+        """The subject bound to a chat account id, or None."""
+        if not account_id:
+            return None
+        with self._engine.connect() as conn:
+            rows = conn.execute(text("SELECT subject FROM hz_identities WHERE owui_id=:o"),
+                                {"o": str(account_id)}).fetchmany(2)
         return rows[0][0] if len(rows) == 1 else None
+
+    def subject_for_phone(self, phone: str | None) -> str | None:
+        """The person whose confirmed phone number this is, or None."""
+        match = self.phone_match(phone)
+        return match[0] if match and match[1] is None else None
 
     @per_request(copy=True)
     def identity(self, subject: str) -> dict | None:
@@ -1020,9 +1117,14 @@ class GrantStore:
         replace: bool = False,
         surface: str | None = None,
         request_id: str | None = None,
+        phone: str | None = None,
+        phone_set_by: str | None = None,
     ) -> int:
         """Bind a just-created chat account to its subject and apply its initial
         grants in ONE transaction, audited as `account_create` plus each grant.
+        An optional `phone` is recorded in the same transaction (`set_phone`'s
+        rules, `phone_set_by` for an agent manager's number); PhoneTaken
+        refuses the whole binding.
 
         `grants` maps hub -> (action, permission) operations. An identity already
         bound to a different chat account is the account-replacement case: it is
@@ -1034,6 +1136,7 @@ class GrantStore:
         import time
 
         subject = normalize(subject)
+        digits = phone_digits(phone)
         planned = {
             normalize(h): [(a, normalize(p)) for a, p in ops] for h, ops in grants.items()
         }
@@ -1085,6 +1188,23 @@ class GrantStore:
                 )
             self._meta_set(conn, "account_unavailable:" + subject, "0")
             self._audit(conn, actor, "account_create", subject, ORG, None, surface, request_id)
+            if digits:
+                if self._phone_holders(conn, digits) - {subject}:
+                    raise PhoneTaken("This number already belongs to someone else.")
+                conn.execute(text("DELETE FROM hz_manager_phones WHERE subject=:s"), {"s": subject})
+                if phone_set_by:
+                    conn.execute(text("UPDATE hz_identities SET phone=NULL WHERE subject=:s"),
+                                 {"s": subject})
+                    conn.execute(
+                        text("INSERT INTO hz_manager_phones (subject, phone, set_by, created) "
+                             "VALUES (:s, :p, :b, :t)"),
+                        {"s": subject, "p": digits, "b": str(phone_set_by), "t": time.time()})
+                else:
+                    conn.execute(text("UPDATE hz_identities SET phone=:p WHERE subject=:s"),
+                                 {"p": digits, "s": subject})
+                self._audit(conn, actor,
+                            "phone_set_by_manager" if phone_set_by else "phone_set",
+                            subject, ORG, None, surface, request_id)
             for hub, ops in planned.items():
                 for action, p in ops:
                     if action == "revoke":
