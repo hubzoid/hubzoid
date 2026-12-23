@@ -5,6 +5,19 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+### Added
+
+- **Agent managers change the name and phone of their own people.** Someone
+  whose access is all in agents the manager manages (and within what the
+  manager could give) can have their name and WhatsApp and Telegram number
+  changed by that manager, on People or when they're added. For anyone who
+  also uses other agents, the details stay with organization administrators.
+  A number a manager records works only in agents they manage until an
+  organization administrator confirms it. Organization administrators can now
+  change anyone's name too. New migration `op_0101` adds one table
+  (`hz_manager_phones`); an older version running during the upgrade never
+  reads it.
+
 ## [2.2.7]
 
 A Learnings page you can read at a glance, and sign-in that is easier to run.

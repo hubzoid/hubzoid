@@ -604,23 +604,30 @@ def build_router(hub_dir, admin_resolver=None) -> APIRouter:
                 continue
             rows.append(person)
         page = rows[offset : offset + limit]
-        _details_facts(page, all_grants, admin.actor(), admin.is_org_admin)
+        _details_facts(page, snap, admin.actor(), admin.is_org_admin)
         _sign_in_facts(page, full=admin.is_org_admin)
         return {"people": page, "total": len(rows)}
 
-    def _details_facts(people: list[dict], all_grants, viewer: Actor, org_admin: bool) -> None:
+    def _details_facts(people: list[dict], snap, viewer: Actor, org_admin: bool) -> None:
         """Whether the viewer may change each person's name and phone
         (`can_edit_details`), and their number. A phone is personal data: an
         agent manager sees it only for people whose details they manage. A
-        number a manager set carries `phone_set_by`, that manager's email."""
-        editable = service.editable_details(viewer, [p["subject"] for p in people], all_grants)
-        pending = store_for(hub_dir).manager_phones() if people else {}
+        number a manager set carries `phone_set_by`, that manager's email.
+        A fixed number of reads, whatever the page size."""
+        if not people:
+            return
+        gs = store_for(hub_dir)
+        editable = service.editable_details(viewer, [p["subject"] for p in people], snap)
+        pending = gs.manager_phones()
+        setters: dict[str, str] = {}
+        if any(p["subject"] in pending for p in people):
+            setters = {str(i["owui_id"]): i["subject"] for i in gs.identities() if i.get("owui_id")}
         for person in people:
             person["can_edit_details"] = person["subject"] in editable
             confirmed = person.pop("phone", None)
             if org_admin or person["can_edit_details"]:
-                person.update(service.phone_view(person["subject"], pending.get(person["subject"]),
-                                                 confirmed))
+                person.update(service.phone_view(pending.get(person["subject"]), confirmed,
+                                                 setters.get))
 
     def _sign_in_facts(people: list[dict], *, full: bool) -> None:
         """How each person signs in, from their account; ``None`` where there

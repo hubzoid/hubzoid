@@ -1469,26 +1469,32 @@ class AccessService:
     # ---- a person's details: name and phone -------------------------------------
 
     def _may_edit_details(self, actor: Actor, scope: Scope, subject: str,
-                          grants: list[tuple[str, str, str]] | None = None) -> bool:
+                          grants: list[tuple[str, str, str]] | None = None, *,
+                          suspended: bool | None = None,
+                          ceilings: dict[str, frozenset[str]] | None = None) -> bool:
         """Whether `actor` may change this person's name and phone. Organization
         administrators: any person. An agent manager: someone else, not blocked,
         whose access is all in agents they manage and within what they could
         give there (`_holds_beyond`), with at least one grant in one of them.
         Anyone holding more is someone else's to manage, so their details,
-        which sign them in everywhere, stay with organization administrators."""
+        which sign them in everywhere, stay with organization administrators.
+        `grants`, `suspended` and `ceilings` let a caller checking many people
+        read each once (`editable_details`)."""
         subject = normalize(subject)
         if not subject or subject == EVERYONE or "@" not in subject \
                 or subject.startswith("workflow:"):
             return False
         if scope.org_admin:
             return True
-        if subject == normalize(actor.subject) or self.store.is_suspended(subject):
+        if subject == normalize(actor.subject):
+            return False
+        if self.store.is_suspended(subject) if suspended is None else suspended:
             return False
         held = [g for g in (self.store.list_grants() if grants is None else grants)
                 if g[0] == subject]
         if not any(h in scope.hubs for _s, h, _p in held):
             return False
-        ceilings: dict[str, frozenset[str]] = {}
+        ceilings = {} if ceilings is None else ceilings
         for _s, hub, perm in held:
             if hub == ORG or hub not in scope.hubs:
                 return False
@@ -1498,17 +1504,20 @@ class AccessService:
                 return False
         return True
 
-    def editable_details(self, actor: Actor, subjects, grants) -> set[str]:
+    def editable_details(self, actor: Actor, subjects, snapshot: "PeopleSnapshot") -> set[str]:
         """The subjects among `subjects` whose details `actor` may change, from
-        one grant snapshot (People lists many people at once)."""
+        one People snapshot: no reads per person."""
         scope = self.scope(actor)
         if not scope.any:
             return set()
         by_subject: dict[str, list] = {}
-        for g in grants:
+        for g in snapshot.grants:
             by_subject.setdefault(g[0], []).append(g)
+        ceilings: dict[str, frozenset[str]] = {}
         return {normalize(s) for s in subjects
-                if self._may_edit_details(actor, scope, s, by_subject.get(normalize(s), []))}
+                if self._may_edit_details(actor, scope, s, by_subject.get(normalize(s), []),
+                                          suspended=normalize(s) in snapshot.suspended,
+                                          ceilings=ceilings)}
 
     def _details_target(self, actor: Actor, subject: str) -> Scope:
         """The guard for a change to someone's name or phone. One refusal for
@@ -1564,15 +1573,16 @@ class AccessService:
                          "This person has no number waiting to be confirmed.")
         return dict(subject=subject, phone=digits, phone_set_by=None)
 
-    def phone_view(self, subject: str, manager_phone: dict | None = None,
-                   confirmed: str | None = None) -> dict:
+    def phone_view(self, manager_phone: dict | None, confirmed: str | None,
+                   setter_of=None) -> dict:
         """A person's number for Settings: `phone` and, for a number an agent
-        manager set, `phone_set_by` (that manager's email, read now)."""
-        if manager_phone is None:
-            manager_phone = self.store.manager_phone(subject)
+        manager set, `phone_set_by` (that manager's email, read now).
+        `setter_of` maps a manager's account id to their email; by default it
+        is read from the store."""
         if manager_phone:
-            setter = self.store.subject_for_account(manager_phone["set_by"])
-            return dict(phone=manager_phone["phone"], phone_set_by=setter or "a former manager")
+            setter_of = setter_of or self.store.subject_for_account
+            return dict(phone=manager_phone["phone"],
+                        phone_set_by=setter_of(manager_phone["set_by"]) or "a former manager")
         return dict(phone=confirmed, phone_set_by=None)
 
     def set_name(self, actor: Actor, subject: str, name: str) -> dict:

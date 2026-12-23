@@ -254,8 +254,14 @@ export type Person = {
   reader?: boolean;
   access: Record<string, string[]>;
   /** The number their WhatsApp and Telegram messages come from (digits).
-   *  Shown to organization administrators only. */
+   *  Shown to organization administrators, and to agent managers for people
+   *  whose details they manage. */
   phone?: string | null;
+  /** The agent manager who set `phone`: it works only in agents they manage
+   *  until an organization administrator confirms it. Null when confirmed. */
+  phone_set_by?: string | null;
+  /** Whether the viewer may change this person's name and phone. */
+  can_edit_details?: boolean;
   /** Organization administrators only: when they last signed in (seconds)
    *  and whether two-step sign-in is on; null without an account. */
   last_sign_in?: number | null;
