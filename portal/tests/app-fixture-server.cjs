@@ -113,6 +113,8 @@ function seed() {
   const s = {
     mode: process.env.HZ_FIXTURE_MODE === "local" ? "local" : "accounts",
     flags: { no_agents: false, signup: true, chat_fail: false, upload_slow: false, one_agent: false, many_agents: false, branded: false, editing: true },
+    // Settings > Sign-in > How people sign in (GET/PUT /api/auth/sign-in-method).
+    signInMethod: { method: "any", choices: ["any", "google"], google: true, linked: false, signed_in_with_google: false, people: 12, outside_domains: 1 },
     users: [
       { id: "u_ada00001", email: "ada@example.com", name: "Ada Okafor", role: "admin", password: PASSWORD, status: "active" },
       { id: "u_sam00001", email: "sam@example.com", name: "Sam Rivera", role: "user", password: PASSWORD, status: "active" },
@@ -650,10 +652,20 @@ function createApp(options = {}) {
         mode: state.mode,
         ...(user ? { user: publicUser(user) } : {}),
         providers: state.mode === "local" ? [] : [{ id: "google", name: "Google" }],
-        password: state.mode !== "local",
-        signup: state.mode !== "local" && state.flags.signup,
+        password: state.mode !== "local" && state.signInMethod.method !== "google",
+        signup: state.mode !== "local" && state.flags.signup && state.signInMethod.method !== "google",
         branding_name: "Hubzoid",
       });
+    }
+    if (pathname === "/api/auth/sign-in-method") {
+      requireUser(req);
+      if (method === "PUT") {
+        const body = await readJson(req);
+        if (body.method === "google" && !state.signInMethod.signed_in_with_google)
+          throw fail(409, "google_first", "Sign in with Google yourself first, so you can't be locked out.");
+        state.signInMethod.method = body.method;
+      }
+      return send(res, 200, state.signInMethod);
     }
     if (pathname === "/api/auth/login" && method === "POST") {
       const body = await readJson(req);
@@ -683,6 +695,7 @@ function createApp(options = {}) {
     }
     let m;
     if ((m = /^\/api\/auth\/link\/([^/]+)$/.exec(pathname))) {
+      if (state.signInMethod.method === "google" && method === "GET") return send(res, 200, { valid: false, sign_in: "google" });
       const link = state.links.get(decodeURIComponent(m[1]));
       if (method === "GET") {
         if (!link || link.used) return send(res, 200, { valid: false });

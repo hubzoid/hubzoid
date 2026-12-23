@@ -459,8 +459,8 @@ journey("signin", "Sign-in: wrong password, return to the requested page", async
 
   step("Signing in returns to the page that asked for it");
   await ctx.signIn(page, ADMIN);
-  await page.waitForURL(`${ctx.BASE}/account/connections`);
-  await page.getByRole("heading", { name: "Connections", level: 1 }).waitFor();
+  await page.waitForURL(`${ctx.BASE}/settings#/me/connections`);
+  await page.getByRole("heading", { name: "Connected accounts" }).waitFor();
   await context.close();
 });
 
@@ -1143,6 +1143,7 @@ journey("account", "Account: display name, password change ends other sessions, 
   assert.equal(me.user.name, "Lee P. Park");
 
   step("A wrong current password is refused in plain words");
+  await first.page.getByRole("button", { name: "Change password" }).click();
   await first.page.getByLabel("Current password").fill("not-my-password");
   await first.page.getByLabel("New password", { exact: true }).fill(dummyPassword("lee-second", 2));
   await first.page.getByLabel("Confirm new password").fill(dummyPassword("lee-second", 2));
@@ -1291,6 +1292,81 @@ journey("people", "Console People: Add user with a one-time link, access, Reset 
 });
 
 
+journey("manager", "An agent manager adds people: a new account, an unused invitation and an account in use", async (ctx) => {
+  const mira = { email: "mira@example.com", name: "Mira Rao", password: dummyPassword("mira") };
+  const theo = { email: "theo@example.com", name: "Theo Lind", password: dummyPassword("theo") };
+  const uma = { email: "uma@example.com", name: "Uma Reyes", password: dummyPassword("uma") };
+  const setup = await ctx.admin();
+  const hub = (await (await setup.get("/portal/api/hubs")).json()).hubs[0].key;
+  await createMember(ctx, mira, [{ hub, permission: "use_hub" }, { hub, permission: "manage_access" }]);
+  await createMember(ctx, uma, []); // has used their account; no access here yet
+
+  const manager = await ctx.signedIn(mira);
+  ctx.setDiagnostic(manager.page);
+  const page = manager.page;
+  const drawer = () => page.locator(".ant-drawer-section[role=dialog]");
+  const add = async (who) => {
+    await page.getByRole("button", { name: "Add user" }).click();
+    await drawer().getByLabel("Name").fill(who.name);
+    await drawer().getByLabel("Email address").fill(who.email);
+    await drawer().getByRole("button", { name: AGENT_NAME }).first().click();
+    await drawer().getByRole("checkbox", { name: /Use this agent/ }).check();
+    await drawer().getByRole("button", { name: "Review" }).click();
+    await drawer().getByRole("button", { name: "Create account" }).click();
+  };
+
+  step("An agent manager finds People in Settings and adds a new person");
+  await page.goto(`${ctx.BASE}/settings`);
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "People", exact: true }).click();
+  await add(theo);
+  const first = await drawer().locator("#one-time-link").inputValue();
+  await drawer().getByRole("button", { name: "Done" }).click();
+  await drawer().waitFor({ state: "hidden" });
+
+  step("Adding them again before they sign in offers a new link, which replaces the first");
+  await add(theo);
+  await drawer().getByText("Theo Lind already had an account and now has access").waitFor();
+  await ctx.shot(page, "45-add-invited-again");
+  await drawer().getByRole("button", { name: "Make a new sign-in link" }).click();
+  const second = await drawer().locator("#one-time-link").inputValue();
+  assert.notEqual(second, first);
+  await ctx.shot(page, "46-new-sign-in-link");
+  await drawer().getByRole("button", { name: "Done" }).click();
+  await drawer().waitFor({ state: "hidden" });
+  const invited = await ctx.open();
+  await invited.page.goto(first);
+  await invited.page.getByRole("heading", { name: "This link can't be used" }).waitFor();
+  await invited.page.getByText("Ask the person who sent it to you for a new one", { exact: false }).waitFor();
+  await invited.page.goto(second);
+  await invited.page.getByLabel("New password").fill(theo.password);
+  await invited.page.getByLabel("Confirm password").fill(theo.password);
+  await invited.page.getByRole("button", { name: "Save password and sign in" }).click();
+  await invited.page.waitForURL(`${ctx.BASE}/`);
+  await invited.page.getByRole("heading", { name: "What would you like to work on?" }).waitFor();
+
+  step("Someone who uses their account gets the access, stays signed in, and gets no new link");
+  const working = await ctx.signedIn(uma);
+  assert.equal((await ctx.apiGet(working.context, "/api/agents")).json.agents.length, 0);
+  await add(uma);
+  await drawer().getByText("How they sign in hasn’t changed.", { exact: false }).waitFor();
+  assert.equal(await drawer().getByRole("button", { name: "Make a new sign-in link" }).count(), 0);
+  await ctx.shot(page, "47-add-existing-account");
+  assert.equal((await ctx.apiGet(working.context, "/api/agents")).json.agents.length, 1, "the same session has the access");
+
+  step("The manager opens their profile, and sees how they sign in");
+  await drawer().getByRole("link", { name: "View profile" }).click();
+  await drawer().getByText("Signs in with").waitFor();
+  await drawer().getByText("A password", { exact: true }).waitFor();
+  assert.equal(await drawer().getByRole("button", { name: "Reset password" }).count(), 0, "administrators only");
+  await ctx.shot(page, "48-manager-person");
+  await page.goto(`${ctx.BASE}/settings#/agents/${encodeURIComponent(hub)}/access`);
+  await page.getByRole("button", { name: "Edit access for Uma Reyes" }).click();
+  await drawer().getByRole("link", { name: "View profile" }).waitFor();
+  await working.context.close();
+  await invited.context.close();
+  await manager.context.close();
+});
+
 journey("console", "Settings: team sections for administrators only; the old Console address leads there", async (ctx) => {
   step("A member's Settings has no team sections, and /portal/ shows only their own");
   const sam = await ctx.signedIn(SAM);
@@ -1338,7 +1414,7 @@ journey("connections", "Connections: empty state, a connector to a second hub's 
   const page = ada.page;
 
   step("Before any connector exists the page says how to get one");
-  await page.getByRole("heading", { name: "Connections", level: 1 }).waitFor();
+  await page.getByRole("heading", { name: "Connected accounts" }).waitFor();
   await page.getByText("Nothing to connect yet. Ask your administrator for an app to connect.").waitFor();
   await ctx.shot(page, "31-connections-empty");
   await ctx.axe(page, "connections");
@@ -1384,7 +1460,7 @@ journey("connections", "Connections: empty state, a connector to a second hub's 
   const page2 = sam.page;
 
   step("Sam connects it through the other hub's sign-in and consent page");
-  await page2.getByRole("heading", { name: "Connections", level: 1 }).waitFor();
+  await page2.getByRole("heading", { name: "Connected accounts" }).waitFor();
   const row = page2.getByTestId(/^connection-/).filter({ hasText: "Remote Notes" });
   await row.getByText("Not connected").waitFor();
   await ctx.shot(page2, "34-connections-not-connected");
@@ -1403,7 +1479,7 @@ journey("connections", "Connections: empty state, a connector to a second hub's 
   await page2.getByRole("button", { name: "Allow connection" }).click();
 
   step("Back on Hubzoid the connection shows as connected");
-  await page2.waitForURL(`${ctx.BASE}/account/connections?connected=remote_notes`);
+  await page2.waitForURL(/\/settings#\/me\/connections/);
   await page2.getByText("Remote Notes connected.").waitFor();
   await row.getByText("Connected", { exact: true }).waitFor();
   await ctx.shot(page2, "37-connections-connected");
@@ -1506,6 +1582,80 @@ journey("signout", "Sign out from the account menu ends the session", async (ctx
   await sam.page.goto(`${ctx.BASE}/account`);
   await sam.page.waitForURL(/\/auth\?redirect=%2Faccount$/);
   await sam.context.close();
+});
+
+journey("review", "Reading chats: an admin's reads stay in the owner's log, a reviewer's show to the person", async (ctx) => {
+  // Ada is an organization administrator; Rae is a reviewer who isn't one; Ana writes the chat.
+  const rae = { email: "rae@example.com", password: dummyPassword("rae-review"), name: "Rae Morgan" };
+  const ana = { email: "ana@example.com", password: dummyPassword("ana-member"), name: "Ana Diaz" };
+  await createMember(ctx, rae);
+  await createMember(ctx, ana);
+  const setup = await ctx.admin();
+  const hubKey = (await (await setup.get("/portal/api/hubs")).json()).hubs[0].key;
+  for (const who of [ADMIN, rae]) {
+    const granted = await setup.post("/portal/api/access/grant", {
+      data: { subject: who.email, hub: hubKey, permission: "review_conversations" },
+    });
+    assert.ok(granted.ok(), `grant ${who.email}: ${granted.status()} ${await granted.text()}`);
+  }
+
+  step("Ana has a chat with the agent");
+  const person = await ctx.signedIn(ana);
+  ctx.setDiagnostic(person.page);
+  const c = ctx.chat(person.page);
+  await c.settled();
+  await c.send("Where is the refund policy?");
+  await person.page.waitForURL(/\/c\//);
+  await c.idle();
+
+  const openAnasChat = async (page) => {
+    await page.getByTestId("review-list").waitFor();
+    await page.getByTestId("review-chat-row").filter({ hasText: "ana" }).first().getByTestId("review-chat-open").click();
+    await page.getByTestId("review-chat").getByText("Where is the refund policy?", { exact: true }).waitFor();
+  };
+
+  step("Ada, an admin, is told her reads show only in the owner's log, and opens Ana's chat");
+  const admin = await ctx.signedIn(ADMIN, "/settings#/me/conversations");
+  ctx.setDiagnostic(admin.page);
+  await admin.page.getByTestId("review-seen").getByText("You're an admin, so your reads show only in the owner's log").waitFor();
+  await openAnasChat(admin.page);
+  await ctx.shot(admin.page, "review-01-admin-reads");
+
+  step("Rae, a reviewer who isn't an admin, is told Ana can see it, and opens the chat");
+  const reviewer = await ctx.signedIn(rae, "/settings#/me/conversations");
+  ctx.setDiagnostic(reviewer.page);
+  await reviewer.page.getByTestId("review-seen").getByText("They can see when you opened theirs.").waitFor();
+  await openAnasChat(reviewer.page);
+  await ctx.shot(reviewer.page, "review-02-reviewer-reads");
+
+  step("Ana's Who opened your chats lists Rae, not Ada, and says admins' reads aren't listed");
+  ctx.setDiagnostic(person.page);
+  await person.page.goto(`${ctx.BASE}/settings#/me/memory?privacy=1`);
+  const mine = person.page.getByTestId("my-reads");
+  await mine.getByTestId("my-reads-admins").waitFor();
+  await mine.getByTestId("my-read").first().waitFor();
+  const listed = await mine.getByTestId("my-read").allInnerTexts();
+  assert.ok(listed.length >= 2 && listed.every((t) => /rae/i.test(t) && !/ada/i.test(t)), `Ana's list: ${listed.join(" | ")}`);
+  await ctx.axe(person.page, "who opened your chats");
+  await mine.scrollIntoViewIfNeeded();
+  await ctx.shot(person.page, "review-03-who-opened-your-chats");
+  const reads = (await ctx.apiGet(person.context, "/api/review/my-reads")).json.items;
+  assert.deepEqual([...new Set(reads.map((r) => r.reviewer))], [rae.email]);
+
+  step("Ada's Who read what has every read, hers marked admin");
+  ctx.setDiagnostic(admin.page);
+  await admin.page.goto(`${ctx.BASE}/settings#/me/conversations`);
+  await admin.page.getByTestId("review-log-tab").click();
+  const rows = admin.page.getByTestId("review-log-row");
+  await rows.first().waitFor();
+  const adaRows = rows.filter({ has: admin.page.getByTestId("review-log-admin") });
+  assert.ok((await adaRows.count()) >= 2, "Ada's browse and open are in the log, marked admin");
+  const raeRows = rows.filter({ hasNot: admin.page.getByTestId("review-log-admin") });
+  assert.ok((await raeRows.count()) >= 2, "Rae's browse and open are in the log, not marked");
+  await ctx.axe(admin.page, "who read what");
+  await ctx.shot(admin.page, "review-04-who-read-what");
+
+  for (const s of [person, admin, reviewer]) await s.context.close();
 });
 
 journey("local", "Local mode: no sign-in page and no Sign out", async (ctx) => {
