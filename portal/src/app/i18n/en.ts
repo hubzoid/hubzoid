@@ -364,9 +364,11 @@ export const en = {
     personal: "Someone whose email Google doesn't manage should link Google in Settings, Security before you do this.",
     turnOn: "Move everyone to Google",
     done: "Saved.",
-    backTitle: "Each person signs in their own way again",
+    backTitle: "Let each person sign in their own way?",
+    back: "The password form and sign-in links come back, and anyone who still has a password can use it again.",
     noPassword: (n: number) =>
-      `${n === 1 ? "1 person has no password and signs in with their own Google." : `${n} people have no password and sign in with their own Google.`} They can keep using it. To give someone a password, open them in People.`,
+      `${n === 1 ? "1 person has no password now and keeps signing in with Google." : `${n} people have no password now and keep signing in with Google.`} To give someone a password, open them in People.`,
+    turnOff: "Let each person choose",
   },
 
   peopleSecurity: {
