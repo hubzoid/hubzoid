@@ -252,6 +252,12 @@ export const en = {
     linkProvider: (name: string) => `Link ${name}`,
     linkedTo: (name: string, email: string) => (email ? `${name} (${email})` : name),
     linkDone: "Linked. You can now sign in with it.",
+    unlink: "Unlink",
+    unlinkTitle: (name: string) => `Unlink ${name}?`,
+    unlinkBody: (name: string, email: string) =>
+      `You won't be able to sign in with ${email ? `${name} (${email})` : name} any more, and anyone signed in with it is signed out. You can link the right account again afterwards.`,
+    unlinkDone: (name: string) => `${name} unlinked.`,
+    unlinkLast: "This is your only way to sign in, so it can't be unlinked. Set a password first, or ask an administrator.",
     revokeAll: "Sign out everywhere and end all keys",
     revokeAllHelp: "Signs out every other device, API key and assistant connection.",
     revokedAll: "Done. Everything else is signed out.",
