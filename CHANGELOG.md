@@ -114,6 +114,9 @@ database.
 - **Manage access is now called Agent manager.** It runs an agent's settings,
   people, runs and schedules. The `manage_access` id and everyone's access are
   unchanged.
+- **One back arrow.** A learning, a Dreaming run, a chat you read and a shared
+  change have the same arrow button beside the title, and Learnings keeps its
+  tabs while one is open.
 - **Buttons look like buttons.** Quiet buttons get a soft fill, and Download
   the export is a button. Account, Profile shows Sign out near the top, the
   password fields only after Change password, and your phone number, read-only.
