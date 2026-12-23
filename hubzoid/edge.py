@@ -276,6 +276,21 @@ def _pinned(path: str) -> bool:
     return any(path == p or path.startswith(p + "/") for p in _PINNED_TO_DEFAULT)
 
 
+def _hub_check(path: str) -> tuple[str, str] | None:
+    """``(slug, check)`` for exactly ``/b/<slug>/healthz`` or ``/b/<slug>/readyz``."""
+    parts = path.split('/')
+    if len(parts) == 4 and parts[0] == '' and parts[1] == 'b' and parts[2] and parts[3] in ('healthz', 'readyz'):
+        return parts[2], parts[3]
+    return None
+
+
+def _hub_route(slug: str, routes: tuple[EdgeRoute, ...]) -> EdgeRoute | None:
+    """The route of the hub at ``/b/<slug>``: the first that strips that
+    prefix (its web app calls), as ordinary requests to it are routed. None
+    for a slug the edge does not serve."""
+    return next((r for r in routes if r.strip_prefix.rstrip('/') == f"/b/{slug}"), None)
+
+
 def _unavailable(state: str = "") -> Response:
     """No bridge answered (or the hub is draining). The text is neutral: why is
     in `hubzoid status` and the logs, never on the public port."""
@@ -518,14 +533,31 @@ def build_edge_app(
         norm_routes, default_base, default_bases = table.routes, table.default_base, table.default_bases
         path, query = _path_and_query(request)
         check = path.rsplit('/', 1)[-1]
-        if request.method in ('GET', 'HEAD') and check in ('healthz', 'readyz') and (
-                path == '/' + check or (path.startswith('/b/') and path.endswith('/' + check))):
-            # The public health check (also a gateway hub's /b/<slug>/healthz):
-            # whether a bridge answers, and nothing about the hub or its model.
-            # Start-up checks ask the bridge itself. /readyz asks the bridge's
-            # readiness (its database and schema) instead: for a load balancer.
-            hit = _match(path, norm_routes)
-            candidates = hit.upstreams() if hit is not None else default_bases
+        if request.method in ('GET', 'HEAD') and path == '/readyz':
+            # The edge's own readiness, for the load balancer in front of it:
+            # it is serving. Never one hub's: there is one edge, so taking it
+            # out of rotation (or having the platform replace it) can't help a
+            # hub that is down or mid-upgrade, and the other agents keep
+            # working through it. /b/<hub>/readyz asks that hub.
+            return JSONResponse({'status': 'ok'})
+        hub_check = _hub_check(path)
+        if request.method in ('GET', 'HEAD') and (path == '/healthz' or hub_check is not None):
+            # The public health check, and one hub's (/b/<slug>/healthz or
+            # /b/<slug>/readyz): whether a bridge answers, and nothing about
+            # the hub or its model. A hub's own check asks that hub's bridges
+            # only, never the first hub's: /readyz there is that hub's database
+            # and schema.
+            if hub_check is None:
+                hit = _match(path, norm_routes)
+                candidates = hit.upstreams() if hit is not None else default_bases
+            else:
+                slug, check = hub_check
+                hit = _hub_route(slug, norm_routes)
+                if hit is None:
+                    return JSONResponse({'status': 'unknown'}, status_code=404)
+                candidates = hit.upstreams()
+                if table.states.get(hit.hub or slug, "") in ("failed", "stopped"):
+                    candidates = ()
             ok = False
             for base in candidates:
                 try:

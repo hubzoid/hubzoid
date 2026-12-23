@@ -6,6 +6,7 @@ switch and no account sync. A deployment that still needs Open WebUI stays on
 the 1.x line (`pip install "hubzoid<2"`). The sections for 1.x releases below
 describe those releases as they were.
 
+- [Rolling upgrades and older servers](#rolling-upgrades-and-older-servers)
 - [Upgrading to 2.2.7](#upgrading-to-227)
 - [Upgrading to 2.2.6](#upgrading-to-226)
 - [Upgrading to 2.2.5](#upgrading-to-225)
@@ -22,6 +23,27 @@ describe those releases as they were.
 - [Upgrading to 1.2: MCP connectors in the Console](#upgrading-to-12-mcp-connectors-in-the-console)
 - [Upgrading to 1.1 from 1.0.x](#upgrading-to-11-from-10x)
 - [Upgrading to 1.0.1 from 0.9.x](#upgrading-to-101-from-09x)
+
+## Rolling upgrades and older servers
+
+The first server on a new release upgrades the database when it starts. A
+server still on the older release keeps running meanwhile. From the first
+release after 2.2.7, an older server can also start again on the upgraded
+database, and its `/readyz` answers 200 with `"schema": "newer"`, when the
+new release says the older one keeps working on it. Each upgrade records the
+oldest release that does; a release that removes something older code uses
+excludes it, and an excluded server refuses to start with a message that says
+so. A database that is behind still answers 503 until it is upgraded.
+
+This works only when the older server has this check too, so it protects
+upgrades that start from the first release after 2.2.7. Servers on 2.2.7 or
+older still refuse to start on a database a later release has upgraded
+("upgraded by a newer Hubzoid"), so upgrade every server, edge included,
+before any of them restarts on the old version.
+
+The edge's own `/readyz` no longer repeats one agent's answer. It says whether
+the edge is serving, so an agent that is down or not ready no longer takes the
+edge out of the load balancer. Ask `/b/<agent>/readyz` for one agent.
 
 ## Upgrading to 2.2.7
 

@@ -996,7 +996,7 @@ def run(
     probe = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host.strip("[]")
     probe = f"[{probe}]" if ":" in probe else probe
     edge = sup_lib.Unit(name="edge", kind="edge", specs=[edge_spec],
-                        health_url=f"http://{probe}:{ui_port}/healthz")
+                        health_url=f"http://{probe}:{ui_port}/readyz")  # the edge's own: it asks no hub
     sup = _supervisor([unit, edge], state, table={
         "default": f"http://127.0.0.1:{br_port}", "default_fallbacks": [], "routes": routes})
     previous = _install_shutdown_handlers()
@@ -1006,7 +1006,8 @@ def run(
             console.print("[cyan]→ check[/cyan]   asking the hub's model one test question")
             check = _start_model_check(hub, dict(bridge_env))
         console.print(f"[cyan]→ bridge[/cyan]  http://127.0.0.1:{br_port}  (hub: {hub.name})")
-        if not sup.start_all([unit]).get(unit.name):
+        bridge_ok = bool(sup.start_all([unit]).get(unit.name))
+        if not bridge_ok:
             console.print(f"[red]bridge failed to come up[/red]  ({escape(unit.error or unit.last_exit)}). "
                           f"It is tried again; `hubzoid logs {unit.name}` shows why.")
         else:
@@ -1023,8 +1024,12 @@ def run(
         mode = "sign-in on" if auth_on else "local mode, sign-in off"
         # One line each, never wrapped, so the URL and the command copy cleanly
         # from any terminal or log viewer.
-        console.print(f"[bold green]✓ Hubzoid is ready:[/bold green] {escape(url)}  [dim]({mode})[/dim]",
-                      soft_wrap=True)
+        if bridge_ok:
+            console.print(f"[bold green]✓ Hubzoid is ready:[/bold green] {escape(url)}  [dim]({mode})[/dim]",
+                          soft_wrap=True)
+        else:  # the edge runs on its own readiness; the agent answers once its retry starts
+            console.print(f"[yellow]→ web app[/yellow]  {escape(url)} is up, but the agent is not: it "
+                          "answers \"restarting\" until its next try starts it.", soft_wrap=True)
         if mcp_url:
             console.print(f"  [dim]Connect Claude Code:[/dim] claude mcp add --transport http "
                           f"{escape(_mcp_client_name(hub))} {escape(mcp_url)}", soft_wrap=True)
@@ -2108,7 +2113,7 @@ def _gateway_web_app_serve(*, gp, procs, bridges, process_env, dep_secret, dep_v
     ]
     probe_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     edge = sup_lib.Unit(name="edge", kind="edge", specs=[sup_lib.Spec(edge_cmd, edge_env, role="edge")],
-                        health_url=f"http://{probe_host}:{ui_port}/healthz")
+                        health_url=f"http://{probe_host}:{ui_port}/readyz")  # the edge's own: it asks no hub
     sup = _supervisor(units + [edge], gw_data, table={
         "default": bridges[0], "default_fallbacks": bridges[1:], "routes": gp.edge_routes()})
     from . import deployfile
@@ -2143,8 +2148,12 @@ def _gateway_web_app_serve(*, gp, procs, bridges, process_env, dep_secret, dep_v
     mode = "sign-in on" if appmode.auth_enabled(gp.backends[0].hub_dir) else "local mode, sign-in off"
     # The local address: the public URL may come from the deployment secret,
     # and no value from it is printed.
-    console.print(f"[bold green]✓ Hubzoid is ready:[/bold green] {escape(display_url)}  "
-                  f"[dim]({mode})[/dim]", soft_wrap=True)
+    if ready:
+        console.print(f"[bold green]✓ Hubzoid is ready:[/bold green] {escape(display_url)}  "
+                      f"[dim]({mode})[/dim]", soft_wrap=True)
+    else:  # the edge runs on its own readiness; each agent answers once its retry starts it
+        console.print(f"[yellow]→ web app[/yellow]  {escape(display_url)} is up, but no agent is yet: they "
+                      "answer \"restarting\" until a retry starts them.", soft_wrap=True)
     _wait_any(procs, supervisor=sup)
 
 
@@ -2786,6 +2795,8 @@ def restore_cmd(
                 else:
                     rows = ", ".join(f"{v} {k.removeprefix('hz_')}" for k, v in (d.get("rows") or {}).items())
                     console.print(f"  [green]✓[/green] {name}" + (" upgraded" if d.get("upgraded") else "")
+                                  + (f" used as it is (newer schema {d.get('revision')})"
+                                     if d.get("schema") == "newer" else "")
                                   + (f": {rows}" if rows else ""))
             for line in report["problems"] if not report["databases"] else []:
                 console.print(f"  [red]✗[/red] {escape(line)}")

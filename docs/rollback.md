@@ -28,8 +28,11 @@ passes before it goes live ([CI](ci.md)).
 
 ## Roll back the Hubzoid version
 
-An upgrade can change the operational store's schema, and an earlier version
-refuses a schema it does not know. So going back is always restore, then
+An upgrade can change the operational store's schema. An earlier version
+refuses a schema it does not know, unless the later release recorded that the
+earlier one keeps working on it (from the first release after 2.2.7; see
+[rolling upgrades](UPGRADING.md#rolling-upgrades-and-older-servers)). Even
+then the later release's data stays in place, so going back is restore, then
 install.
 
 1. **Before every upgrade**, take a backup and check it:

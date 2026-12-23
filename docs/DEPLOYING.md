@@ -328,7 +328,7 @@ Both the public port (the edge) and each bridge answer these:
 | Path | Use it for |
 |---|---|
 | `/healthz` | Liveness, for a container health check. It does not touch the database, so a database outage does not make the platform replace healthy tasks. |
-| `/readyz` | Readiness, for a load balancer's target group. It answers 503 while the database does not answer or its schema is behind, so traffic waits and a bad deploy can roll back. On the edge it asks the bridge's readiness. |
+| `/readyz` | Readiness, for a load balancer's target group. On a bridge it answers 503 while the database does not answer, or its schema is behind or was made incompatible by a newer Hubzoid, so traffic waits and a bad deploy can roll back. A newer schema that the newer Hubzoid says this version keeps working on is ready (`"schema": "newer"`), so an older bridge stays in rotation during a rolling upgrade. On the edge it answers for the edge itself and asks no hub: there is one edge, so taking it out of rotation can't help a hub that is down or restarting. |
 | `/b/<hub>/healthz`, `/b/<hub>/readyz` | The same for one hub, through the edge. |
 | `/healthz/workflows` | On the edge: 200 when every hub's workflow engine is healthy. |
 
@@ -935,7 +935,8 @@ database, check first how it treats session advisory locks: the workflow
 owner and migrations hold one on a direct connection.
 
 Point the container health check at `/healthz` and the load balancer's target
-group at `/readyz` ([health checks](#health-checks)).
+group at `/readyz` ([health checks](#health-checks)). ECS replaces a task that
+fails its target group's health checks, not only its container health check.
 
 ### Run an agent as its own service
 
@@ -1029,7 +1030,8 @@ To deploy a hub with an overlap (ECS: `minimumHealthyPercent` 100 and
 `maximumPercent` 200 for that hub's service):
 
 1. Start the new copy. It upgrades the database if the release needs it.
-2. Wait until its `/readyz` answers 200.
+2. Wait until its `/readyz` answers 200. Ask the new copy at its own
+   address: through the edge, `/b/<hub>/readyz` can reach the old copy.
 3. Stop the old copy with the orchestrator's normal stop (SIGTERM), not a
    kill. It gives up the workflow engine and closes its databases. What has
    not ended after 8 seconds is killed.
@@ -1054,12 +1056,28 @@ Do not overlap:
 - A release that removes or renames a table or column the old version still
   uses: an upgrade that skips a release, or one from before 2.0.9. Stop the
   old copy first.
+- A release whose upgrade notes say older versions stop working on its
+  database. Stop every copy on the older version first, the edge and any
+  AgentCore runtime included: such a copy refuses to start again, but one
+  that is already running keeps running until it is stopped.
 
 A new version upgrades the database when it starts, while the old version may
 still run. From 2.0.9, a release only adds tables and columns, and removes
 one a release after the code stopped using it, so the old version keeps
 working during the deploy. Read [UPGRADING.md](UPGRADING.md) for releases
 before that.
+
+An old copy that restarts during the deploy, or an old edge that the platform
+replaces, finds a database the new version has already upgraded. Each upgrade
+records which older versions keep working on it, and an old copy that is
+listed starts and reports ready (a bridge's own `/readyz` says
+`"schema": "newer"`). One that is not listed refuses to start, as when a
+release removes something the old version uses. This needs the old version to read the record too, so it
+protects upgrades that start from the first release after 2.2.7. A 2.2.7 or
+older copy still refuses to start once the new version has upgraded the
+database: finish the deploy on every service, edge included, before anything
+on the old version restarts. See
+[Rolling upgrades and older servers](UPGRADING.md#rolling-upgrades-and-older-servers).
 
 ### What each process keeps in memory
 
@@ -1121,7 +1139,7 @@ Run `hubzoid doctor <hub>` first.
 | `hubzoid run <hub> --behind` stops with a list of problems | Each line names the missing setting. See [Run an agent as its own service](#run-an-agent-as-its-own-service). |
 | Everyone is locked out of sign-in together | The proxy's address is counted for everyone. List it in `HUBZOID_TRUSTED_PROXIES`. |
 | The start stops: `HUBZOID_REQUIRE_SECRET_KEY is on` | Set `HUBZOID_SECRET_KEY` to the deployment's key ([secrets](secrets.md#the-deployment-key)). |
-| `/readyz` answers 503 | The database does not answer, or its schema is behind. The response body says which. |
+| A bridge's `/readyz` answers 503 | The database does not answer, a schema is behind, or a newer Hubzoid upgraded it in a way this version can't use (`"schema": "incompatible"`): finish the upgrade. Ask the bridge at its own address: its body says which (`"schema": "unknown"` when the hub's own database can't be read). Through the edge, `/b/<hub>/readyz` only says `unavailable`. |
 | `db.network_fs` fails | A SQLite file is on NFS or EFS. Move it to local disk or use PostgreSQL. |
 | The start stops naming an Open WebUI setting (`WEBUI_AUTH`, `WEBUI_URL`, `HUBZOID_UI=openwebui` and similar) | Rename or remove it as the message says. See [upgrading to 2.0](UPGRADING.md#upgrading-to-20-open-webui-removed). |
 | TLS certificate never issues | DNS for the hostname has not propagated, or the box cannot reach the certificate issuer. Check the proxy's logs (`journalctl -u caddy`, `/var/log/nginx/error.log`). |
