@@ -13,6 +13,7 @@ in Git like the rest of the hub.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -138,8 +139,9 @@ class Limits:
     max_chats: int = 100
     max_pending: int = 20
     evidence_days: int = 30
-    min_incidents: int = 3
-    min_people: int = 2
+    min_score: float = 0.70              # evidence strength a topic needs (0 to 1), see dreaming.score()
+    min_incidents: int = 1               # optional floors under the score; older hubs set 3 and 2
+    min_people: int = 1
     max_model_calls: int = 40
     model: str = ""
 
@@ -233,6 +235,13 @@ def limits(hub_dir: Path) -> Limits:
         lim.max_chats = num(dr.get("max_chats"), lim.max_chats, 1, 1000)
         lim.max_pending = num(dr.get("max_pending"), lim.max_pending, 1, 200)
         lim.evidence_days = num(dr.get("evidence_days"), lim.evidence_days, 1, 365)
+        try:
+            if dr.get("min_score") is not None and not isinstance(dr.get("min_score"), bool):
+                v = float(dr["min_score"])
+                if math.isfinite(v):     # .nan or .inf keeps the default, never a weaker bar
+                    lim.min_score = min(1.0, max(0.1, v))
+        except (TypeError, ValueError):
+            pass
         lim.min_incidents = num(dr.get("min_incidents"), lim.min_incidents, 1, 50)
         lim.min_people = num(dr.get("min_people"), lim.min_people, 1, 50)
         lim.max_model_calls = num(dr.get("max_model_calls"), lim.max_model_calls, 1, 500)

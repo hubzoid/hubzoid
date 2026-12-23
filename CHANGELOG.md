@@ -13,9 +13,11 @@ says what each run read, found and did
 ([#223](https://github.com/hubzoid/hubzoid/pull/223)). Adding someone who
 already has an account gives them the access, an invitation that ran out can be
 made again, and an organization can have everyone sign in with Google
-([#225](https://github.com/hubzoid/hubzoid/pull/225)). One added column
-(`hz_review_log.reviewer_admin`, migration `op_0101`), so an older version
-keeps working during an upgrade.
+([#225](https://github.com/hubzoid/hubzoid/pull/225)). Dreaming weighs how
+strong the evidence is instead of counting corrections
+([#232](https://github.com/hubzoid/hubzoid/pull/232)). The database changes only
+add columns (`op_0101`, `op_0102`), so a 2.2.6 server that is running keeps
+working while others upgrade. It can't start again on the upgraded database.
 
 ### Changed
 
@@ -62,6 +64,15 @@ keeps working during an upgrade.
   reloads the agent like any approval. Edit sends the new text for review
   while the current text stays in use. A learning's page lists what became of
   earlier edits and stops (approved, rejected, withdrawn).
+- **Dreaming judges evidence instead of counting it.** It reads whole chats,
+  notices trouble people said, showed or didn't mention, groups the same
+  problem however it was worded, and suggests a learning when the strength of
+  the evidence reaches 70 of 100 (new setting `min_score`, 0.70). Five people
+  with one problem, two people correcting the same fact, or a reviewer once is
+  enough. Only a team member's own words supply a fact; otherwise it asks a
+  reviewer, at most 5 new questions a run. `min_incidents` and `min_people`
+  now default to 1; a hub that sets them keeps them as extra floors. Findings
+  from earlier versions still count, as signs and never as facts.
 - **A topic Dreaming got approved is done.** It leaves the topics being
   watched, its run says Suggestion approved, and Dreaming only looks at the
   topic again after a new correction. The rule for a suggestion is a hover on
@@ -70,7 +81,7 @@ keeps working during an upgrade.
   says in one sentence whether weekly runs are on and whether a run is going;
   Run now gives way to Stop while one is. Each run says what it read, what
   it found and whether anything was suggested or changed, and opens to its
-  topics as progress bars (corrections and people against the bar) with
+  topics with their strength against the bar and the reasons, with
   Suggest on each, and its own notes under Details (why a ready topic got no
   suggestion). A run that stopped part way never claims nothing was
   suggested. "Open the chat" goes through Review conversations, so a

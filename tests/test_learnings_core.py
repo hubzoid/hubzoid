@@ -292,7 +292,7 @@ def test_limits_come_from_the_deployment_file_with_a_per_hub_override(tmp_path):
         "  hubs:\n    team/hub-a:\n      locked: [knowledge/legal]\n      dreaming: {min_people: 3}\n")
     a, b = sw.limits(tmp_path / "team" / "hub-a"), sw.limits(tmp_path / "team" / "hub-b")
     assert (a.dreaming_schedule, a.max_chats, a.min_people, a.locked) == ("daily", 50, 3, ["knowledge/legal"])
-    assert (b.dreaming_schedule, b.max_chats, b.min_people, b.locked) == ("daily", 50, 2, [])
+    assert (b.dreaming_schedule, b.max_chats, b.min_people, b.locked) == ("daily", 50, 1, [])
     from hubzoid import deployfile
 
     deployfile.load(tmp_path / "hubzoid.yaml")   # the new shape is a valid deployment file
@@ -626,6 +626,18 @@ def test_history_keeps_the_lines_of_each_step(hub):
     assert rows[1]["title"] == "Quotes are valid for 30 days" and rows[1]["path"] == ch["path"]
     _approve(hub, _suggest(hub))      # one that replaces a passage of the file
     assert [x["sign"] for x in ls.with_lines(hub, activity.history(hub, kind="learning"))[0]["lines"]] == ["-", "+"]
+
+
+def test_history_keeps_a_waiting_edits_earlier_text(hub):
+    from hubzoid.learnings import log as activity
+
+    ch = _suggest(hub, kind="add", title="Quotes", find_text=None, new_text="A quote is valid for 30 days.")
+    _approve(hub, ch)
+    ed = ls.change(hub, ch["id"], actor=ANA, action="edit", new_text="A quote is valid for 45 days.")
+    ls.change(hub, ed["id"], actor=ANA, action="edit", new_text="A quote is valid for 60 days.")
+    later, first = ls.with_lines(hub, activity.history(hub, kind="learning"))[:2]
+    assert [x["text"] for x in first["lines"]] == ["A quote is valid for 30 days.", "A quote is valid for 45 days."]
+    assert later["lines"][-1]["text"] == "A quote is valid for 60 days."
 
 
 def test_changes_of_a_learning_whose_text_is_in_the_file(hub):
