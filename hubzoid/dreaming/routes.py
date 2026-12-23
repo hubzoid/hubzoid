@@ -43,10 +43,25 @@ def mount(app: FastAPI, ctx) -> None:
             raise error(403, "permission_denied", "Only reviewers and managers can use Dreaming.")
         return user, email
 
+    async def for_viewer(email: str, *runs: dict | None) -> None:
+        """A reviewer who can't read other people's chats sees no chat on a topic,
+        nor which chat someone else asked Dreaming to review."""
+        from ..learnings import service as ls
+
+        topics = [x for r in runs for x in ((r or {}).get("summary") or {}).get("topics") or []]
+        others = [r for r in runs if r and r.get("conversation_id") and r.get("requested_by") != email]
+        if (topics or others) and not await db(ls._can, hub_dir, email, "review_conversations"):
+            for x in topics:
+                x["chat"] = None
+            for r in others:
+                r["conversation_id"] = None
+
     @app.get("/api/dreaming")
     async def status(request: Request):
-        await reviewer(request)
-        return await db(service.status, hub_dir)
+        _user, email = await reviewer(request)
+        out = await db(service.status, hub_dir)
+        await for_viewer(email, out["running"], out["last_run"])
+        return out
 
     @app.post("/api/dreaming/run")
     async def run(request: Request):
@@ -61,30 +76,37 @@ def mount(app: FastAPI, ctx) -> None:
         except service.DreamError as exc:
             raise _err(exc)
         if dry:
-            return await db(service.execute, hub_dir, rid, notify=False)
+            out = await db(service.execute, hub_dir, rid, notify=False)
+            await for_viewer(email, out)
+            return out
         asyncio.get_running_loop().run_in_executor(None, lambda: service.execute(hub_dir, rid))
         return {"id": rid, "state": "queued", "note": "Running. Its report appears under Runs when it finishes."}
 
     @app.get("/api/dreaming/runs")
     async def runs(request: Request, limit: int = 20):
-        await reviewer(request)
-        return {"runs": await db(service.list_runs, hub_dir, limit)}
+        _user, email = await reviewer(request)
+        out = await db(service.list_runs, hub_dir, limit)
+        await for_viewer(email, *out)
+        return {"runs": out}
 
     @app.get("/api/dreaming/runs/{rid}")
     async def one_run(rid: int, request: Request):
-        await reviewer(request)
+        _user, email = await reviewer(request)
         r = await db(service.get_run, hub_dir, rid)
         if r is None:
             raise error(404, "not_found", "Run not found.")
+        await for_viewer(email, r)
         return r
 
     @app.post("/api/dreaming/runs/{rid}/cancel")
     async def cancel(rid: int, request: Request):
         _user, email = await reviewer(request, mutation=True)
         try:
-            return await db(service.cancel, hub_dir, rid, actor=email)
+            out = await db(service.cancel, hub_dir, rid, actor=email)
         except service.DreamError as exc:
             raise _err(exc)
+        await for_viewer(email, out)
+        return out
 
     @app.get("/api/dreaming/explain")
     async def explain(request: Request, topic: str):
