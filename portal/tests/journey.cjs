@@ -1052,7 +1052,7 @@ function step(name) {
     await page.getByRole("link", { name: "mc-2026-09-01" }).click();
     await page.getByText("Closed August 2026: 412 entries reconciled").waitFor();
     await page.getByText("Succeeded").first().waitFor();
-    await page.getByText("reconcile", { exact: true }).waitFor();
+    await page.getByText("Reconcile", { exact: true }).waitFor();
     assert.equal(await hash(), "#/agents/finance/runs/monthly_close/mc-2026-09-01");
     await page.screenshot({ path: path.join(shots, "hubzoid-portal-run.png"), fullPage: true });
     await go("/agents/finance/runs/monthly_close/mc-2026-08-01");

@@ -1659,6 +1659,24 @@ def review_chat(hub_dir: Path, conversation_id: str, *, requested_by: str) -> di
     return out
 
 
+def _line_like(hub_dir: Path, path: str, answer: str) -> str | None:
+    """The file's line that says nearly the same as the answer ("open 9:00 to
+    17:00" for "open 9:00 to 18:00"), so the answer replaces it rather than
+    standing beside it. Only a close match that is there once."""
+    from difflib import SequenceMatcher
+
+    from ..learnings import service as ls, view
+
+    lines = [ln.strip() for ln in view.body(hub_dir, path, ls.file_body(hub_dir, path) or "").splitlines()]
+    best, ratio = None, 0.8
+    for ln in lines:
+        if ln and not ln.startswith("#") and ln != answer and lines.count(ln) == 1:
+            r = SequenceMatcher(None, ln.lower(), answer.lower(), autojunk=False).ratio()
+            if r > ratio:
+                best, ratio = ln, r
+    return best
+
+
 def answer_question(hub_dir: Path, topic: str, text: str, *, actor: str) -> dict:
     """A reviewer answers a Dreaming question: the answer comes back as a card to approve."""
     from ..learnings import service as ls
@@ -1685,8 +1703,11 @@ def answer_question(hub_dir: Path, topic: str, text: str, *, actor: str) -> dict
         # note, in that file or a new one under knowledge/. Asking the same
         # question again would lose what the reviewer just typed.
         slug = re.sub(r"[^a-z0-9]+", "-", topic).strip("-") or "notes"
-        planned = {"path": planned.get("path") or f"knowledge/{slug}.md",
-                   "edit": {"kind": "add", "new_text": clean, "title": f"About {topic}"}}
+        path = planned.get("path")
+        old = _line_like(hub_dir, path, clean) if path else None
+        planned = {"path": path or f"knowledge/{slug}.md",
+                   "edit": {"kind": "correct" if old else "add", "find_text": old, "new_text": clean,
+                            "title": f"About {topic}"}}
     _set_topic(hub_dir, topic, "gathering")
     res = propose(hub_dir, topic, planned, run, incs or [{"accounts": {actor}}])
     return res

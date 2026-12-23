@@ -177,6 +177,14 @@ def test_an_answer_is_kept_when_the_model_only_asks_again(hub, monkeypatch):
     assert made["status"] == "pending" and "photo of the receipt" in made["new_text"]
 
 
+def test_an_answer_replaces_the_line_it_corrects(hub):
+    path = "knowledge/pricing.md"
+    text = ls.file_body(hub, path)
+    line = next(ln for ln in text.splitlines() if "10,000" in ln)
+    assert dream._line_like(hub, path, line.replace("10,000", "5,000")) == line.strip()
+    assert dream._line_like(hub, path, "Refunds need a photo of the receipt.") is None
+
+
 def test_rate_limit_pauses_and_scheduler_waits(hub, monkeypatch):
     fake = FakeModel(fail="429 rate limit reached")
     monkeypatch.setattr(runtime, "complete_once", fake)
