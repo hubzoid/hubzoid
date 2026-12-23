@@ -516,7 +516,7 @@ export function AccountDrawer({
         name: name.trim(),
         sign_in: google ? "google" : "password",
         ...(google || links ? {} : { password }),
-        ...(me.org_admin && phone.trim() ? { phone: phone.trim() } : {}),
+        ...(phone.trim() ? { phone: phone.trim() } : {}),
         grants,
       });
       setCreated(result);
@@ -713,24 +713,22 @@ export function AccountDrawer({
                 {touched && emailIssue ? emailIssue : "They sign in with this email. Access is granted to it."}
               </Text>
             </div>
-            {me.org_admin && (
-              <div className="field">
-                <label className="field-label" htmlFor="account-phone">
-                  Phone <Text type="secondary">(optional)</Text>
-                </label>
-                <Input
-                  id="account-phone"
-                  autoComplete="off"
-                  inputMode="tel"
-                  placeholder="+91 98000 00001"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                />
-                <Text type="secondary" className="field-help">
-                  With the country code. Their WhatsApp and Telegram messages come from this number.
-                </Text>
-              </div>
-            )}
+            <div className="field">
+              <label className="field-label" htmlFor="account-phone">
+                Phone <Text type="secondary">(optional)</Text>
+              </label>
+              <Input
+                id="account-phone"
+                autoComplete="off"
+                inputMode="tel"
+                placeholder="+91 98000 00001"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+              />
+              <Text type="secondary" className="field-help">
+                With the country code. Their WhatsApp and Telegram messages come from this number.{!me.org_admin && " It works in agents you manage until an organization administrator confirms it."}
+              </Text>
+            </div>
             <NewUserSignIn
               id="account-password"
               signIn={signIn}

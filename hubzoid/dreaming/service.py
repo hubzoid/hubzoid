@@ -1160,7 +1160,7 @@ def last_run(hub_dir: Path) -> dict | None:
     with ensure(hub_dir).connect() as c:
         r = c.execute(sa.select(dream_runs).where(dream_runs.c.hub_id == hub_id(hub_dir))
                       .order_by(dream_runs.c.id.desc()).limit(1)).first()
-    return _run_public(r) if r else None
+    return _with_outcomes(hub_dir, [_run_public(r)])[0] if r else None
 
 
 def run_kind(dry_run, scope: str | None, requested_by: str | None) -> str:

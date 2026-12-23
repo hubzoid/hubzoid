@@ -628,6 +628,18 @@ def test_history_keeps_the_lines_of_each_step(hub):
     assert [x["sign"] for x in ls.with_lines(hub, activity.history(hub, kind="learning"))[0]["lines"]] == ["-", "+"]
 
 
+def test_history_keeps_a_waiting_edits_earlier_text(hub):
+    from hubzoid.learnings import log as activity
+
+    ch = _suggest(hub, kind="add", title="Quotes", find_text=None, new_text="A quote is valid for 30 days.")
+    _approve(hub, ch)
+    ed = ls.change(hub, ch["id"], actor=ANA, action="edit", new_text="A quote is valid for 45 days.")
+    ls.change(hub, ed["id"], actor=ANA, action="edit", new_text="A quote is valid for 60 days.")
+    later, first = ls.with_lines(hub, activity.history(hub, kind="learning"))[:2]
+    assert [x["text"] for x in first["lines"]] == ["A quote is valid for 30 days.", "A quote is valid for 45 days."]
+    assert later["lines"][-1]["text"] == "A quote is valid for 60 days."
+
+
 def test_changes_of_a_learning_whose_text_is_in_the_file(hub):
     ch = _suggest(hub, kind="add", title="VAT", find_text=None, new_text="Prices are without VAT.")
     _approve(hub, ch)

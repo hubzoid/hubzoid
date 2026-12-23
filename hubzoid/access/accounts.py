@@ -150,7 +150,7 @@ class HubzoidAccounts:
 
         return {"id": user["id"], "email": user["email"], "name": user.get("name") or "",
                 "role": "pending" if user["status"] == "pending" else user["role"],
-                "sign_in": sign_in_of(user)}
+                "sign_in": sign_in_of(user), "managed": bool(user.get("managed_by"))}
 
     def create(self, *, email: str, name: str, password: str | None = None,
                role: str = "user", password_enabled: bool = True,

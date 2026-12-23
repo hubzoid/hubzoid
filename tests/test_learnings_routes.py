@@ -194,6 +194,34 @@ def test_stop_using_from_the_page(client):
     assert client.get(f"/api/learnings/{made['id']}", headers=rev).json()["status"] == "retired"
 
 
+def test_stop_using_now_never_stops_a_newer_version(client, monkeypatch):
+    """An edit approved between the page's check and the stop: the stop is
+    refused and taken back, and the learning stays in use with its new text."""
+    from hubzoid.learnings import service
+
+    ana, rev = who("ana"), who("rev")
+    lid = _suggest(client, ana).json()["id"]
+    _approve(client, lid)
+    edit = client.post(f"/api/learnings/{lid}/change", headers=ana,
+                       json={"action": "edit", "text": "Orders over 6,000 need a second check."}).json()
+    cur = client.get(f"/api/learnings/{lid}", headers=rev).json()
+    real = service.change
+
+    def edited_first(hub_dir, target, **kw):
+        out = real(hub_dir, target, **kw)
+        if kw["action"] == "retire":
+            service.decide(hub_dir, edit["id"], actor=cur["decided_by"], decision="approve")
+        return out
+
+    monkeypatch.setattr(service, "change", edited_first)
+    r = client.post(f"/api/learnings/{lid}/change", headers=rev, json={
+        "action": "retire", "now": True, "revision": cur["revision"], "digest": cur["digest"]})
+    assert r.status_code == 409, r.text
+    now = client.get(f"/api/learnings/{lid}", headers=rev).json()
+    assert now["status"] == "approved" and now["new_text"] == "Orders over 6,000 need a second check."
+    assert client.get("/api/learnings/inbox", headers=rev).json()["items"] == []
+
+
 def _approve(client, lid):
     one = client.get(f"/api/learnings/{lid}", headers=who("rev")).json()
     r = client.post(f"/api/learnings/{lid}/decision", headers=who("rev"),
@@ -222,6 +250,7 @@ def test_a_stopped_learning_is_not_in_use_through_an_old_edit(client):
     seen = ids(ana)      # hers: the learning, stopped, and her edit, which says so
     assert seen[lid]["status"] == "retired" and seen[edit["id"]]["target_status"] == "retired"
     assert client.get(f"/api/learnings/{edit['id']}", headers=ana).json()["target_status"] == "retired"
+    assert client.get(f"/api/learnings/{edit['id']}", headers=ben).status_code == 404   # as in the list
     assert {lid, edit["id"], stop.json()["id"]} <= set(ids(rev))
 
 

@@ -292,6 +292,16 @@ def test_chat_review_findings_checked_and_private(hub, monkeypatch):
         # the API: a reviewer sees status; the chat's owner may review their own chat
         st = client.get("/api/dreaming", headers=ORIGIN).json()
         assert st["on"] is False and st["last_run"]["scope"] == "own_chat"
+        assert st["last_run"]["conversation_id"] == cid
+        # someone else's own-chat review never says which chat to a reviewer who can't read chats
+        from hubzoid.learnings import service as ls
+        from hubzoid.learnings.store import ensure
+
+        with ensure(hub).begin() as c:
+            c.exec_driver_sql("UPDATE hz_dream_runs SET requested_by = 'ana@example.org'")
+        monkeypatch.setattr(ls, "_can", lambda _h, _e, permission: permission != "review_conversations")
+        assert client.get("/api/dreaming", headers=ORIGIN).json()["last_run"]["conversation_id"] is None
+        assert client.get("/api/dreaming/runs", headers=ORIGIN).json()["runs"][0]["conversation_id"] is None
         dry = client.post("/api/dreaming/run", headers=ORIGIN, json={"dry_run": True}).json()
         assert dry["dry_run"] is True and dry["model_calls"] == 0
 
