@@ -13,18 +13,29 @@ A deployment may override tokens in ``branding/theme.json``::
                     "baseSize": 16, "lineHeight": 1.5},
      "shape": {"controlRadius": 8, "cardRadius": 14}}
 
-Everything not given inherits the built-in Hubzoid theme. Colours are opaque
-six-digit hex only: no alpha, URLs, CSS expressions or variable names. Every
-mode is checked for contrast (4.5:1 text, 3:1 focus and control boundaries)
-and a failure names the mode, the pair and the measured ratio. Customer colours
-are never adjusted silently.
+Colours are opaque six-digit hex only: no alpha, URLs, CSS expressions or
+variable names. Every mode is checked for contrast (4.5:1 text, 3:1 focus and
+control boundaries) and a failure names the mode, the pair and the measured
+ratio. Customer colours are never adjusted silently.
 
-The default palette is the Hubzoid Studio design seed (HubzoidStudio
-``tokens/tokens.json``), extended with the semantic pairs a full contract needs.
+The built-in palettes come from ``hubzoid-theme.json`` beside this file, a byte
+copy of Hubzoid Studio's ``hubzoid-theme-app.json`` export (HubzoidStudio
+``tokens/tokens.json``, app part). Change the theme in Studio, then copy the
+file. ``tests/test_chat_theme_source.py`` checks its shape, its contrast and that it
+ships in the wheel.
+
+A deployment that overrides any colour of a mode was checked against the
+palette that came before Studio's export. That mode keeps filling its other
+tokens from that earlier palette (``LEGACY``), so its look and its contrast do
+not move under it. Dark overrides also keep OLED on the earlier palette. A mode
+with no colour override gets the current built-in palette. Typography and
+shape fill from the current defaults either way.
 """
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 from typing import Any
 
 MODES = ("light", "dark", "oled")
@@ -41,7 +52,9 @@ TOKENS = (
     "infoText", "infoBackground", "infoBorder",
 )
 
-_LIGHT = {
+# The palette before Studio's export (to 2.2.7). Frozen: deployments that override
+# colours fill the rest of that mode from here. Do not change these values.
+_LEGACY_LIGHT = {
     # Studio: white page, soft neutral sidebar, restrained boundaries.
     "canvas": "#FFFFFF", "surface": "#FAFAF8", "elevated": "#FFFFFF", "sunken": "#F2F2F0",
     "hover": "#E7E6E2", "pressed": "#DDDCDA",
@@ -58,7 +71,7 @@ _LIGHT = {
     "infoText": "#B5471F", "infoBackground": "#FBEDE7", "infoBorder": "#F1CDBE",
 }
 
-_DARK = {
+_LEGACY_DARK = {
     # Studio: neutral near-black, raised menus, quiet hairlines and Signal Orange.
     "canvas": "#111113", "surface": "#151516", "elevated": "#222224", "sunken": "#222224",
     "hover": "#222224", "pressed": "#2C2C30",
@@ -75,13 +88,29 @@ _DARK = {
 }
 
 # Black: true black surfaces for OLED screens, otherwise the dark palette.
-_OLED = dict(_DARK, **{
+_LEGACY_OLED = dict(_LEGACY_DARK, **{
     "canvas": "#000000", "surface": "#000000", "elevated": "#141414", "sunken": "#1C1C1C",
     "hover": "#191919", "pressed": "#222222", "border": "#262626", "borderSoft": "#1A1A1A",
     "actionSoft": "#2B1F1A", "selection": "#2B1F1A",
 })
 
-BUILTIN = {"light": _LIGHT, "dark": _DARK, "oled": _OLED}
+LEGACY = {"light": _LEGACY_LIGHT, "dark": _LEGACY_DARK, "oled": _LEGACY_OLED}
+
+#: Hubzoid Studio's app theme export, shipped with the package.
+SOURCE = Path(__file__).with_name("hubzoid-theme.json")
+
+
+def _load_builtin() -> dict[str, dict[str, str]]:
+    data = json.loads(SOURCE.read_text(encoding="utf-8"))
+    palettes = data["palettes"]
+    for mode in MODES:
+        if set(palettes[mode]) != set(TOKENS):
+            raise RuntimeError(f"{SOURCE.name}: {mode} does not carry exactly the theme tokens")
+    return {mode: dict(palettes[mode]) for mode in MODES}
+
+
+BUILTIN = _load_builtin()
+_LIGHT, _DARK, _OLED = BUILTIN["light"], BUILTIN["dark"], BUILTIN["oled"]
 #: Background tokens a dark override does not carry into OLED.
 _OLED_OWN = ("canvas", "surface", "elevated", "sunken", "hover", "pressed", "border",
              "borderSoft")
@@ -226,10 +255,14 @@ def resolve(manifest: dict | None = None, *, check: bool = True) -> dict:
     manifest = validate_manifest(manifest) if manifest else {"version": 1, "palettes": {},
                                                                "typography": {}, "shape": {}}
     given = manifest["palettes"]
+    # A mode with colour overrides keeps the palette it was checked against (see the module notes).
+    light = LEGACY["light"] if given.get("light") else BUILTIN["light"]
+    dark = LEGACY["dark"] if given.get("dark") else BUILTIN["dark"]
+    oled = LEGACY["oled"] if given.get("dark") or given.get("oled") else BUILTIN["oled"]
     palettes = {
-        "light": {**_LIGHT, **given.get("light", {})},
-        "dark": {**_DARK, **given.get("dark", {})},
-        "oled": {**_OLED,
+        "light": {**light, **given.get("light", {})},
+        "dark": {**dark, **given.get("dark", {})},
+        "oled": {**oled,
                  **{k: v for k, v in given.get("dark", {}).items() if k not in _OLED_OWN},
                  **given.get("oled", {})},
     }
