@@ -2866,7 +2866,7 @@ def doctor(
         marks = {"ok": "[green]✓[/green]", "info": "[dim]·[/dim]", "warn": "[yellow]![/yellow]",
                  "fail": "[red]✗[/red]", "pending": "[cyan]…[/cyan]"}
         for c in checks:
-            console.print(f"{marks[c.status]} {c.summary} [dim]({c.id})[/dim]")
+            console.print(f"{marks[c.status]} {escape(c.summary)} [dim]({c.id})[/dim]")
             if c.id == "config.layers" and isinstance(c.detail, list):
                 # Names and sources only. The report never holds a value.
                 for row in c.detail:

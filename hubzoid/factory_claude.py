@@ -260,7 +260,8 @@ def tool_free_options(system: str, model_pin: str | None = None, model: str | No
     """One plain model turn: no tools, no MCP servers, no settings, one turn.
     Used by `hub.call_llm` on claude-local and the eval judge. `model` is the
     call's own model setting, which decides whether an inherited key is blanked.
-    `effort` becomes a thinking budget, as REASONING_EFFORT does for agent turns."""
+    `effort` becomes Claude's effort setting plus a thinking budget for older
+    models, as REASONING_EFFORT does for agent turns."""
     opts: dict[str, Any] = dict(
         system_prompt=system, tools=[], allowed_tools=[], mcp_servers={},
         setting_sources=[], max_turns=1,
@@ -268,12 +269,23 @@ def tool_free_options(system: str, model_pin: str | None = None, model: str | No
     budget = reasoninglib.claude_thinking_budget(effort)
     if budget is not None:
         opts["max_thinking_tokens"] = budget
+    if effort:
+        opts["effort"] = effort
     if model_pin is not None:
         opts["model"] = model_pin
     child_env = _child_env(model)
+    _pin_effort(child_env, effort)
     if child_env:
         opts["env"] = child_env
     return claude_options(**opts)
+
+
+def _pin_effort(child_env: dict[str, str], effort: str | None) -> None:
+    """With a hub-chosen effort, set CLAUDE_CODE_EFFORT_LEVEL to it too: the CLI
+    ranks an inherited one above --effort, so a host's `max` would otherwise
+    override a call's `low`. Unset, whatever the host has is left alone."""
+    if effort:
+        child_env["CLAUDE_CODE_EFFORT_LEVEL"] = effort
 
 
 _billing_logged = False
@@ -612,6 +624,7 @@ def build_claude_runtime(hub_dir: Path, *, extra_tools: dict | None = None,
         include_partial_messages=True,  # token-level deltas via StreamEvent
     )
     child_env = _child_env(hub_model)
+    _pin_effort(child_env, settings.reasoning_effort)
     if agent_defs:
         # A delegate answers within the turn, as on the other backends.
         child_env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = "1"
@@ -624,9 +637,11 @@ def build_claude_runtime(hub_dir: Path, *, extra_tools: dict | None = None,
     if max_turns is not None:
         opts_kwargs["max_turns"] = max_turns
     # REASONING_EFFORT (how much) + SHOW_THINKING (how much to surface) ->
-    # extended-thinking config. `display="summarized"` is what makes the
-    # reasoning text streamable; without it Opus 4.7+ returns signature-only
-    # thinking and the panel stays empty. See hubzoid.reasoning.
+    # Claude's effort setting plus the thinking config. `display="summarized"`
+    # is what makes the reasoning text streamable; without it Opus 4.7+ returns
+    # signature-only thinking and the panel stays empty. See hubzoid.reasoning.
+    if settings.reasoning_effort:
+        opts_kwargs["effort"] = settings.reasoning_effort
     thinking_mode = settings.thinking_mode  # off | indicator | full
     thinking_cfg = reasoninglib.claude_thinking_config(
         settings.reasoning_effort, thinking_mode
@@ -645,6 +660,7 @@ def build_claude_runtime(hub_dir: Path, *, extra_tools: dict | None = None,
         opts_kwargs.pop("max_turns", None)
         opts_kwargs.pop("max_thinking_tokens", None)
         opts_kwargs.pop("thinking", None)
+        opts_kwargs.pop("effort", None)
         # If the SDK is too old for `agents`, delegates can't be dispatched.
         # Revert the spawn-tool gate too, so we never leave the Agent tool
         # enabled with no AgentDefinitions behind it (which would let the model
