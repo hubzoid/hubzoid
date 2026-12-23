@@ -30,6 +30,13 @@ Who signs in (contract 6.1):
     in, no other provider linked). Never on an unverified email, never onto an
     account already in use: its owner links the provider while signed in
     (``link_start``).
+  * When the organization signs in with Google (``settings.google_sign_in``), a
+    Google sign-in connects to the account with its email even if that account
+    has been used, once: its password, sessions and keys end
+    (``_connect_google``). Only for an address Google itself vouches for
+    (Gmail, or a Google Workspace account), and never onto an account that
+    already has another provider. An account that had linked Google before loses
+    its password, sessions and keys the same way, at its next Google sign-in.
   * ``OAUTH_ALLOWED_DOMAINS`` (``*`` or unset: any) limits every external
     sign-in to those email domains, judged on a verified email only (a linked
     sign-in whose current email is unverified is judged on its account's
@@ -38,7 +45,9 @@ Who signs in (contract 6.1):
     work address is refused.
   * With ``ENABLE_OAUTH_SIGNUP`` a new account is created ``pending`` (an
     administrator approves it), or ``active`` when its verified email is in an
-    explicitly allowed domain. Without it: ``/auth?error=no_account``.
+    explicitly allowed domain. Without it: ``/auth?error=no_account``. In an
+    organization that signs in with Google, only people at the domains company
+    report links are shared with get one, as readers.
 """
 from __future__ import annotations
 
@@ -580,13 +589,22 @@ def account_for(hub_dir: Path, p: Provider, claims: Mapping,
                 if user is None:
                     raise SignInRefused("unavailable")
         st.touch_identity(issuer, subject, email or user["email"])
+        if p.id == "google" and (user["password_enabled"] or user["has_password"]):
+            from . import settings as auth_settings
+
+            if user["status"] == "active" and auth_settings.google_sign_in(Path(hub_dir), env):
+                # Linked while passwords still worked: the password goes now.
+                user = st.end_password_sign_in(user["id"]) or user
         return user
     if not email:
         raise SignInRefused("no_email")
     if users.is_local_address(email):
         raise SignInRefused("no_account")
+    from . import settings as auth_settings
+
+    google_org = auth_settings.google_sign_in(Path(hub_dir), env)
     existing = st.find_by_email(email)
-    if existing is None and signup_enabled(env):
+    if existing is None and joins_at_sign_in(email, env, google_org=google_org):
         active = verified and domains is not None and domain_allowed(p.id, email, claims, domains)
         try:
             existing = st.create(email=email, name=_display_name(claims, email), role="user",
@@ -602,6 +620,10 @@ def account_for(hub_dir: Path, p: Provider, claims: Mapping,
                 st.purge(existing["id"])  # a concurrent first sign-in linked another account
                 return winner
             users.sync_identity(Path(hub_dir), existing)
+            if google_org:
+                from ..access import store_for
+
+                store_for(Path(hub_dir)).set_reader(email)  # reports, until given access
             log.info("auth: %s sign-up created %s account %s", p.id, existing["status"], email)
             if existing.get("status") == "active":
                 from .. import telemetry
@@ -612,6 +634,8 @@ def account_for(hub_dir: Path, p: Provider, claims: Mapping,
         raise SignInRefused("no_account")
     if not verified:
         raise SignInRefused("email_not_verified")
+    if google_org and p.id == "google":
+        return _connect_google(Path(hub_dir), st, p, issuer, subject, existing, email, claims)
     if not merge_by_email(env):
         raise SignInRefused("not_linked")
     if existing.get("source") == "local":
@@ -631,6 +655,66 @@ def account_for(hub_dir: Path, p: Provider, claims: Mapping,
     if winner["id"] == existing["id"]:
         log.info("auth: %s sign-in linked to the existing account %s", p.id, email)
     return winner
+
+
+def joins_at_sign_in(email: str, env: Mapping[str, str] | None = None, *,
+                     google_org: bool = False) -> bool:
+    """Whether someone with no account gets one by signing in with a provider.
+    In an organization that signs in with Google nobody joins that way, with
+    any provider; only the people company report links are for still do, to read them."""
+    if not signup_enabled(env):
+        return False
+    if not google_org:
+        return True
+    from ..artifacts import domains
+
+    return domains.email_allowed(email, env)
+
+
+def google_vouches(email: str, claims: Mapping) -> bool:
+    """Whether Google is the authority for this address today: Gmail, or an
+    account in a Google Workspace (``hd``). A personal Google account opened
+    with a work address was only checked once, when it was opened."""
+    return email.rsplit("@", 1)[-1] in GOOGLE_CONSUMER_DOMAINS or bool(str(claims.get("hd") or "").strip())
+
+
+def _connect_google(hub_dir: Path, st, p: Provider, issuer: str, subject: str, user: dict,
+                    email: str, claims: Mapping) -> dict:
+    """An existing account's first Google sign-in in an organization that signs
+    in with Google. The account, its chats and access stay; its password,
+    sessions, API keys and unused links end, so whoever set them is out."""
+    from ..access import store_for
+    from ..access.store import ORG
+    from . import users
+
+    if user.get("source") == "local":
+        raise SignInRefused("no_account")
+    if user.get("managed_by"):
+        raise SignInRefused("managed_account")
+    if store_for(hub_dir).is_suspended(email):
+        raise SignInRefused("suspended")
+    used = user.get("last_login_at") is not None or user.get("has_password")
+    vouched = google_vouches(email, claims)
+    if used and not vouched:
+        raise SignInRefused("google_not_confirmed")
+    try:
+        connected = st.connect_provider(user["id"], provider=p.id, issuer=issuer,
+                                        subject=subject, email=email, only_unused=not vouched)
+    except users.AccountExists:
+        linked = st.find_identity(issuer, subject)  # the same sign-in, finished in another tab
+        connected = st.get(linked["user_id"]) if linked else None
+        if connected is None:
+            raise SignInRefused("unavailable")
+        return connected
+    if connected is None:
+        raise SignInRefused("google_not_connected")
+    log.info("auth: an existing account now signs in with %s: %s", p.id, email)
+    try:
+        store_for(hub_dir).audit_event(email, "sign_in_linked", subject=email, hub=ORG,
+                                       permission=p.id, surface="web")
+    except Exception:  # noqa: BLE001 (the account is already connected)
+        log.warning("auth: could not record a Google connection in Activity")
+    return connected
 
 
 def _link(st, p: Provider, issuer: str, subject: str, user: dict, email: str) -> dict:

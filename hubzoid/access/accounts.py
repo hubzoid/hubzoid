@@ -63,13 +63,19 @@ def sign_in_options(hub_dir: Path) -> dict:
     Google sign-in is limited to some domains. A new account (and a password
     reset) gets a one-time sign-in link. "google" is true when Google is
     configured and ``OAUTH_MERGE_ACCOUNTS_BY_EMAIL`` lets a Google sign-in
-    attach to the account by its verified email."""
+    attach to the account by its verified email. "method" is "google" when the
+    whole organization signs in with Google (``auth.settings.google_sign_in``)."""
     from ..auth import oidc
+    from ..auth import settings as auth_settings
     from ..auth.routes import password_login_enabled
 
     env = _env(hub_dir)
-    google = oidc.provider("google", env) is not None and oidc.merge_by_email(env)
-    out: dict = {"password": password_login_enabled(), "google": google, "links": True}
+    everyone = auth_settings.google_sign_in(hub_dir, env)
+    google = everyone or (oidc.provider("google", env) is not None and oidc.merge_by_email(env))
+    out: dict = {"password": password_login_enabled() and not everyone, "google": google,
+                 "links": True}
+    if everyone:
+        out["method"] = "google"  # the organization's one way: nothing to choose
     domains = oidc.allowed_domains(env)
     if google and domains is not None:
         out["google_domains"] = domains
@@ -248,6 +254,34 @@ class HubzoidAccounts:
         except ValueError:
             raise AccountError(409, "local_owner", "This is the local owner of a server without "
                                                    "sign-in. It has no password to set.")
+        return {"link": links.url(token, appmode.public_url()), "expires_at": expires}
+
+    def invitation(self, account_id: str) -> dict:
+        """``{"open", "invited_by"}`` (``auth.links.invitation``)."""
+        from ..auth import links
+
+        return self._run(links.invitation, self.hub_dir, account_id)
+
+    def renew_invitation(self, account_id: str, *, created_by: str | None = None,
+                         latest_by: str | None = None, check=None) -> dict:
+        """A new one-time link for an account nobody has used yet. Unlike
+        ``reset_with_link`` it never touches an account in use (409 ``account_used``).
+        ``latest_by`` and ``check`` as in ``auth.links.create``."""
+        from .. import appmode
+        from ..auth import links
+
+        try:
+            token, expires = self._run(links.create, self.hub_dir, account_id,
+                                       created_by=created_by, only_unused=True,
+                                       latest_by=latest_by, check=check)
+        except links.AccountUsed:
+            raise AccountError(409, "account_used", "This person has already used their account, "
+                                                    "so there is no invitation to renew.")
+        except links.InviterChanged:
+            raise AccountError(409, "conflict", "Someone else has just made this person a new "
+                                                "link. Nothing was changed.")
+        except KeyError:
+            raise AccountError(409, "not_found", "The account no longer exists.")
         return {"link": links.url(token, appmode.public_url()), "expires_at": expires}
 
     def reset_with_link(self, account_id: str, *, created_by: str | None = None) -> dict:

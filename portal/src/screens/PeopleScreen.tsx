@@ -354,6 +354,8 @@ type AccountInfo = {
   administrator?: string;
 };
 
+const SIGN_IN_WORDS = { password: "A password", google: "Google or single sign-on", directory: "Your company directory" };
+
 const MISMATCH: Record<string, string> = {
   console_only: "Their administrator role is only partly set. Choose a role to fix it.",
   chat_only: "Their administrator role is only partly set. Choose a role to fix it.",
@@ -711,10 +713,12 @@ function PersonDrawer({
   // Their sign-in, when Hubzoid doesn't hold a password for them.
   const passwordHelp =
     info.data?.sign_in === "directory" ? "Signs in through your company directory, which manages their password."
-    : "Signs in with Google, which manages their password.";
-  const passwordReset = info.data?.sign_in !== "directory" && info.data?.sign_in !== "google";
+    : info.data?.sign_in === "google" ? "Signs in with Google, which manages their password."
+    : "People here sign in with Google, so there is no password to reset.";
+  const googleOrganization = me.sign_in?.method === "google";
+  const passwordReset = !googleOrganization && info.data?.sign_in !== "directory" && info.data?.sign_in !== "google";
   // Offered where a new account could be Google-only: Google attaches by email here.
-  const toGoogle = info.data?.sign_in === "password" && !!me.sign_in?.google;
+  const toGoogle = !googleOrganization && info.data?.sign_in === "password" && !!me.sign_in?.google;
   const toPassword = info.data?.sign_in === "google" && !!me.sign_in?.password;
 
   return (
@@ -839,6 +843,10 @@ function PersonDrawer({
               items={[
                 { key: "role", label: "Role", children: roleControl() },
                 { key: "status", label: "Status", children: <AccountTag status={person.status} /> },
+                // Administrators have the Sign-in section below, with its actions.
+                ...(!manageAccount && person.sign_in
+                  ? [{ key: "sign_in", label: "Signs in with", children: SIGN_IN_WORDS[person.sign_in] }]
+                  : []),
                 ...(person.two_step != null
                   ? [{ key: "two_step", label: "Two-step", children: person.two_step
                       ? <StatusDot color="green" label="On" /> : <StatusDot color="gold" label="Off" /> }]

@@ -102,7 +102,7 @@ INTERRUPTED = ("This change was interrupted while it was being applied. Check th
                "Settings, then ask again if it is not there.")
 # Refusals that happen before anything is written; a confirmation that hits one
 # leaves its request pending so the manager can correct the input.
-_RETRYABLE = frozenset({"rejected", "invalid_password"})
+_RETRYABLE = frozenset({"rejected", "invalid_password", "google_sign_in"})
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 _EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
@@ -613,9 +613,10 @@ class AccessService:
         if not self.links_mode():
             return False
         from ..auth import oidc
-        from ..auth.routes import signup_enabled
+        from ..auth.routes import signup_open
 
-        if signup_enabled() or oidc.signup_enabled():
+        if signup_open(self.hub_dir) or oidc.joins_at_sign_in(
+                subject, google_org=self._google_organization()):
             return False
         from .accounts import AccountError
 
@@ -804,6 +805,17 @@ class AccessService:
 
         return accountlib.sign_in_options(self.hub_dir)
 
+    def _google_organization(self) -> bool:
+        """Whether everyone here who would use a password signs in with Google."""
+        return self.sign_in_options().get("method") == "google"
+
+    def _refuse_password_sign_in(self) -> None:
+        if self._google_organization():
+            raise Denied(409, "google_sign_in",
+                         "People here sign in with Google, so there is no password or sign-in "
+                         "link to make. An administrator can change that in Settings, "
+                         "Organization, Sign-in.")
+
     def _new_password(self, email: str, password: str | None, sign_in: str) -> str | None:
         """The password to create the account with, checked before anything is
         created. Google sign-in only: a random one nobody is told.
@@ -813,6 +825,7 @@ class AccessService:
         sign-in only account has no password at all."""
         links = self.links_mode()
         if sign_in == "password":
+            self._refuse_password_sign_in()
             if links:
                 return check_hubzoid_password(password) if password else None
             return check_password(password)
@@ -843,13 +856,13 @@ class AccessService:
                          f"Google sign-in here accepts only these domains: {allowed}.")
 
     def create_account(self, actor: Actor, *, email: str, name: str, password: str | None = None,
-                       grants: list[tuple[str, str]], sign_in: str = "password",
+                       grants: list[tuple[str, str]], sign_in: str | None = None,
                        request_id: str | None = None) -> dict:
         """Create a chat login (role `user`), bind it and apply initial grants.
 
         `sign_in` is "password" (the caller's password) or "google" (Google
-        sign-in only; see `_new_password`). Everything that can be checked is
-        checked before the chat app is called. Binding and grants then commit
+        sign-in only; see `_new_password`); None is the organization's way.
+        Everything that can be checked is checked before the chat app is called. Binding and grants then commit
         in one store transaction. If that fails the account still exists: it is
         bound on its own when possible and the refusal says the account was
         created without access (`partial`), so a retry grants access to it
@@ -866,6 +879,8 @@ class AccessService:
         if not name or len(name) > 200:
             raise Denied(422, "invalid_name", "Enter the person's name.")
         links = self.links_mode()
+        if sign_in is None:
+            sign_in = "google" if not password and self._google_organization() else "password"
         secret = self._new_password(email, password, sign_in)
         wants_link = links and sign_in == "password" and not secret
         by_hub = self._group_grants(grants)
@@ -1039,22 +1054,75 @@ class AccessService:
             # Whoever sets the password can use every grant already waiting for
             # this email, so a delegate may create it only when all of those are
             # within their own ceiling.
-            ceilings: dict[str, frozenset[str]] = {}
-            for _s, hub, perm in (g for g in gs.list_grants() if g[0] == email):
-                if hub == ORG or hub not in scope.hubs:
-                    beyond = True
-                else:
-                    if hub not in ceilings:
-                        ceilings[hub] = self._ceiling(actor, scope, hub)
-                    beyond = perm not in ceilings[hub]
-                if beyond:
-                    raise Denied(403, "outside_ceiling",
-                                 "This email already holds access you don't manage. Ask an "
-                                 "organization administrator to create the account.")
+            if self._holds_beyond(actor, scope, email):
+                raise Denied(403, "outside_ceiling",
+                             "This email already holds access you don't manage. Ask an "
+                             "organization administrator to create the account.")
         for hub, perms in by_hub.items():
             self._check_ops(actor, scope, email, hub, [("grant", p) for p in sorted(perms)],
                             new_account=True)
         return scope, replace
+
+    def _holds_beyond(self, actor: Actor, scope: Scope, email: str) -> bool:
+        """Whether `email` holds any access a delegate could not give themselves."""
+        ceilings: dict[str, frozenset[str]] = {}
+        for _s, hub, perm in (g for g in self.store.list_grants() if g[0] == email):
+            if hub == ORG or hub not in scope.hubs:
+                return True
+            if hub not in ceilings:
+                ceilings[hub] = self._ceiling(actor, scope, hub)
+            if perm not in ceilings[hub]:
+                return True
+        return False
+
+    def _may_renew(self, actor: Actor, scope: Scope, email: str, identity: dict) -> bool:
+        """Whether `actor` may make a new link for this open invitation. A link
+        signs in as that person, so apart from organization administrators only
+        the manager who made the latest one may, and only while everything the
+        account holds is access they could give, in an agent they manage."""
+        if email == normalize(actor.subject) or not identity.get("owui_id"):
+            return False
+        directory = self.accounts()
+        if not callable(getattr(directory, "renew_invitation", None)) or self._google_organization():
+            return False
+        state = self._directory_call(directory.invitation, identity["owui_id"])
+        if not state["open"] or self.store.is_suspended(email):
+            return False
+        if scope.org_admin:
+            return True
+        return (normalize(state["invited_by"] or "") == normalize(actor.subject)
+                and any(s == email and h in scope.hubs for s, h, _p in self.store.list_grants())
+                and not self._holds_beyond(actor, scope, email))
+
+    def renew_invitation(self, actor: Actor, subject: str) -> dict:
+        """A new one-time link for someone who was invited and never signed in:
+        ``{"link", "expires_at"}``. The earlier link stops working. Never for an
+        account in use: that is Reset password, for organization administrators."""
+        from .. import read_once
+
+        gs, email = self.store, normalize(subject)
+        for _ in range(3):  # access changed while checking: check again
+            read_once.forget()  # nothing this request read before the revision
+            revision = gs.revision()
+            scope = self._require_scope(actor)
+            identity = gs.identity(email) or {}
+            if not self._may_renew(actor, scope, email, identity):
+                # One answer for every reason, so it tells nothing about the account.
+                raise Denied(403, "cannot_renew",
+                             "You can't make a new sign-in link for this person. Ask an "
+                             "organization administrator, or whoever invited them.")
+            directory = self.accounts()
+            self._live_account(directory, identity)
+            try:
+                result = self._directory_call(
+                    directory.renew_invitation, identity["owui_id"], created_by=actor.subject,
+                    latest_by=None if scope.org_admin else actor.subject,
+                    check=lambda conn, revision=revision: gs.require_revision(conn, revision))
+            except RevisionConflict:
+                continue
+            self._audit(actor, "account_invitation_renewed", subject=email, hub=ORG)
+            return result
+        raise Denied(409, "conflict", "Access kept changing, so no link was made. Try again.")
 
     def _account_gone(self, account_id: str) -> bool:
         """Whether the directory no longer has this account (default mode)."""
@@ -1158,7 +1226,13 @@ class AccessService:
                 )
             granted[hub] = sorted(by_hub[hub])
         self._teammate_added()
-        return dict(subject=email, name=identity.get("display") or None, grants=granted)
+        out = dict(subject=email, name=identity.get("display") or None, grants=granted)
+        try:
+            out["can_renew_invitation"] = self._may_renew(actor, scope, email, identity)
+        except Exception:  # noqa: BLE001 - the access is given; a new link is only an extra
+            log.warning("account grant: whether the invitation is still open could not be read")
+            out["can_renew_invitation"] = False
+        return out
 
     def _teammate_added(self) -> None:
         """Another person now has usable access: the once-per-install
@@ -1300,7 +1374,9 @@ class AccessService:
             return dict(subject=email, sign_in=sign_in, changed=False)
         if sign_in == "google":
             self._check_google(email)
-        elif not self.sign_in_options().get("password"):
+        else:
+            self._refuse_password_sign_in()
+        if sign_in == "password" and not self.sign_in_options().get("password"):
             raise Denied(409, "password_sign_in_off",
                          "Password sign-in is turned off on this deployment (ENABLE_LOGIN_FORM or "
                          "ENABLE_PASSWORD_AUTH), so a password link would not work. Turn it on first.")
@@ -1343,6 +1419,7 @@ class AccessService:
                          "Security first.")
 
     def _reset_with_link(self, actor: Actor, identity: dict, password: str | None) -> dict:
+        self._refuse_password_sign_in()
         if password:
             check_hubzoid_password(password)
         directory = self.accounts()

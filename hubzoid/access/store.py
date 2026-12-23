@@ -214,6 +214,14 @@ class GrantStore:
             ).fetchone()
         return int(row[0]) if row else 0
 
+    def require_revision(self, conn, expected: int) -> None:
+        """Hold the policy write lock for the rest of ``conn``'s transaction, and
+        raise RevisionConflict if access changed since ``expected``: for work
+        outside this store that was decided on what someone may do."""
+        current = self._read_revision_locked(conn)
+        if current != expected:
+            raise RevisionConflict("access changed; reload and try again")
+
     def access_snapshot(self) -> tuple[int, list[tuple[str, str, str]]]:
         """A consistent (revision, every grant) pair, so the portal can hand the
         editor a revision that matches exactly the rows it shows. Reading the two

@@ -33,3 +33,12 @@ export function partialDetail(error: ApiError): string {
     ? `${reason} Try again to grant access. The account won’t be created twice.`
     : error.message;
 }
+
+/** What is true about their access when giving it to an existing account failed.
+ *  A lost answer, or an agent granted before a later one failed, is never
+ *  called "nothing changed". */
+export function unchangedText(error: ApiError | null): string {
+  if (error?.data.granted) return "Some of the access was given. See below.";
+  if (error && !error.certain) return "Check their access before trying again: it may have been saved.";
+  return "Nothing was changed.";
+}

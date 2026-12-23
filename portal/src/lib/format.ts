@@ -570,6 +570,12 @@ export function describeAccessChange(row: AuditRow, ctx: ActivityContext): Sente
         parts: [actor(who), text(" reset the password for "), person(subjectName)],
         detail: "Their existing chat sessions were signed out.",
       };
+    case "account_invitation_renewed":
+      return {
+        tone: "neutral",
+        parts: [actor(who), text(" made a new sign-in link for "), person(subjectName)],
+        detail: "They hadn’t signed in yet. The earlier link stopped working.",
+      };
     case "account_role":
       // The new chat-app role is kept in the permission column.
       return {
@@ -624,6 +630,11 @@ export function describeAccessChange(row: AuditRow, ctx: ActivityContext): Sente
         tone: "neutral", tag: "Security",
         parts: [actor(who), text(" set two-step sign-in to "),
           text(row.permission === "all" ? "required for everyone" : row.permission === "none" ? "optional" : "required for administrators")],
+      };
+    case "sign_in_method_changed":
+      return {
+        tone: "neutral", tag: "Security",
+        parts: [actor(who), text(row.permission === "google" ? " moved everyone to Google sign-in" : " let people sign in each their own way")],
       };
     case "session_ended":
       return { tone: "neutral", tag: "Signed out", parts: [person(subjectName), text(" signed out a device")] };

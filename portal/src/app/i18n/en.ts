@@ -102,6 +102,9 @@ export const en = {
     passwordTooShort: "Use at least 8 characters for your password.",
     codes: {
       invalid_credentials: "That email and password don't match. Check them and try again.",
+      // Said to everyone when a provider is offered, so it never tells whether an email has an account.
+      invalid_credentials_providers:
+        "That email and password don't match. Check them and try again. If you don't use a password here, choose one of the buttons below.",
       pending:
         "Your account is waiting for an administrator to approve it. You can sign in once it's approved.",
       suspended: "Your account is blocked. Ask an administrator.",
@@ -136,6 +139,10 @@ export const en = {
       managed_account: "This account signs in through your company directory. Use that button instead.",
       not_linked: "That email already has an account here. Sign in the usual way, then link this provider in Settings > Security.",
       linked_elsewhere: "That sign-in already belongs to another account.",
+      google_not_confirmed:
+        "Google doesn't manage that email address, so it can't open an account that is already in use. Sign in with your work Google account, or ask an administrator.",
+      google_not_connected: "This account already signs in another way. Use that button instead.",
+      google_sign_in: "People here sign in with Google. Go to sign in and choose Google.",
       google_only: "This account signs in with Google only. Use the Google button.",
       sign_in_first: "Sign in first.",
       not_you: "That sign-in belongs to a different person.",
@@ -148,7 +155,7 @@ export const en = {
     } as Record<string, string>,
     oauthFallback: "Sign-in didn't complete. Try again, or use another way to sign in.",
     forgot: "Forgot password?",
-    forgotHelp: "Ask your administrator to send you a link to set a new password.",
+    forgotHelp: "Ask an administrator to send you a link to set a new password.",
     codeTitle: "Enter your code",
     codeSubtitle: (email: string) => `Open your authenticator app and enter the 6-digit code for ${email}.`,
     code: "6-digit code",
@@ -321,6 +328,33 @@ export const en = {
     turnedOffBy: "Turned off by the directory",
   },
 
+  signInMethod: {
+    title: "How people sign in",
+    help: "People who already use Microsoft, single sign-on or company sign-in keep it either way.",
+    any: "Each person their own way",
+    anyHelp: "A password, or another sign-in that is set up here.",
+    google: "Everyone with Google",
+    googleHelp: "No passwords, sign-in links or sign-up. New people sign in with Google.",
+    unavailable: "Google sign-in isn't set up on this server.",
+    unavailableHow: "How to set it up",
+    linkFirst: "Link your own Google account first, so you can't be locked out.",
+    link: "Link Google",
+    signInFirst: "Now sign in with Google once yourself, to check it works.",
+    signIn: "Sign in with Google",
+    confirmTitle: "Move everyone to Google?",
+    confirm: (n: number) =>
+      n === 1
+        ? "1 person can use a password today. They sign in with Google next time, with the same email, and keep their chats and access. Their password and API keys stop working then."
+        : `${n} people can use a password today. They sign in with Google next time, with the same email, and keep their chats and access. Their password and API keys stop working then.`,
+    outside: (n: number) =>
+      n === 1
+        ? "1 person's email is outside the domains Google sign-in accepts here. They won't be able to sign in."
+        : `${n} people's emails are outside the domains Google sign-in accepts here. They won't be able to sign in.`,
+    personal: "Someone whose email Google doesn't manage should link Google in Settings, Security before you do this.",
+    turnOn: "Move everyone to Google",
+    done: "Saved.",
+  },
+
   peopleSecurity: {
     mfaRule: "Two-step sign-in",
     mfaRuleHelp: "Who must use a code from an app when they sign in.",
@@ -346,9 +380,11 @@ export const en = {
     mismatch: "The two passwords don't match.",
     invalidTitle: "This link can't be used",
     invalid:
-      "This link has expired or was already used. Ask your administrator for a new one, or sign in if you already set a password.",
+      "This link has expired or was already used. Ask the person who sent it to you for a new one, or sign in if you already set a password.",
     missingToken: "This page needs the link from your invitation or reset email.",
     toSignIn: "Go to sign in",
+    googleTitle: "Sign in with Google",
+    google: "People here sign in with Google now, so you don't need this link. Use the Google account with your work email.",
   },
 
   sidebar: {

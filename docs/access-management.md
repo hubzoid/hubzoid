@@ -45,10 +45,20 @@ Administrator role is set from the person's details once the account exists.
 
 What happens when something goes wrong:
 
-- **The email already has an account.** Nothing is created or changed. Settings
-  says the user already exists and links to them (**Edit this user**, or **Edit
-  their access** on an agent). There is no way to grant from this message:
-  edit their access, review it, and save.
+- **The email already has an account.** The account gets the access you
+  reviewed, and says so. Nothing else about it changes: not its name, not how
+  the person signs in, and no second account is made. This is also how to add
+  back someone whose access you removed.
+  - If they were invited and never signed in, **Make a new sign-in link**
+    replaces the link sent before. Organization administrators can do this, and
+    so can the manager who made the latest link while everything the account
+    holds is access they could give. It is audited as
+    `account_invitation_renewed`. An account someone has used never gets one:
+    that is **Reset password**, for organization administrators.
+  - If the access can't be saved, Settings says what was and wasn't given and
+    links to the person's access.
+- **The email is awaiting approval.** Nothing changes until an organization
+  administrator approves it.
 - **The account was created but access could not be saved.** Hubzoid keeps the
   account, records it without access, and says exactly that. **Try again**
   grants the access to that account. It is never created twice, and nothing is
@@ -69,6 +79,14 @@ use_hub --hub <hub>` or the management API.
   use, with **Edit access**. **Add an agent** opens the editor for an agent
   they can't use yet; choose what they can do, starting with Use this agent.
 
+People who manage an agent have **People & access** in Settings too. It lists
+the people who hold access to their agents, and opens each one's profile, with
+how they sign in. When they last signed in, two-step sign-in and the account
+actions stay with organization administrators.
+
+Removing someone's access never deletes their account. Add them again with the
+same email.
+
 Either way you review the change before it is saved. A blocked user is shown as
 blocked, and new access for them is refused before saving.
 
@@ -87,6 +105,10 @@ only those domains. The user's details then say their sign-in is managed
 through Google, and Settings does not reset it. Adding a user never changes
 sign-in policy: merging, sign-up and domains stay operator settings (see
 [authentication](auth.md)).
+
+When [everyone signs in with Google](auth.md#everyone-signs-in-with-google), Add
+user shows no choice: every new account is Google only, and
+`OAUTH_MERGE_ACCOUNTS_BY_EMAIL` is not needed.
 
 A gateway records these facts in its deployment manifest as flags, for example
 `"sign_in": {"google": true, "merge_by_email": true}` plus any allowed domains,

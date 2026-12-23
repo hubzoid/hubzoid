@@ -21,6 +21,8 @@ export type SignInOptions = {
   google: boolean;
   /** Only these email domains may sign in with Google (absent: any). */
   google_domains?: string[];
+  /** The whole organization signs in with Google: there is nothing to choose. */
+  method?: "google";
 };
 export type SignIn = "password" | "google" | "directory";
 /** What the hub folder holds, counted without loading it (GET /hubs). */
@@ -258,6 +260,8 @@ export type Person = {
    *  and whether two-step sign-in is on; null without an account. */
   last_sign_in?: number | null;
   two_step?: boolean | null;
+  /** How they sign in; null without an account. */
+  sign_in?: SignIn | null;
 };
 
 // The /people/block response carries the resulting state and a plain-language
@@ -456,6 +460,9 @@ export type AccountGranted = {
   subject: string;
   name: string | null;
   grants: Record<string, string[]>;
+  /** They were invited and never signed in, and this viewer may make them a
+   *  new one-time link (`POST /accounts/{subject}/invitation`). */
+  can_renew_invitation?: boolean;
 };
 
 export async function request<T>(
@@ -771,6 +778,11 @@ export type SignInLink = {
   link_error?: string;
 };
 export type AccountCreatedWithLink = AccountCreated & SignInLink;
+
+/** Whether a new account signs in with Google: the organization's way, or the choice made. */
+export function newUserUsesGoogle(options: SignInOptions | undefined, chosen: SignIn): boolean {
+  return !!options?.google && (options.method === "google" || chosen === "google");
+}
 
 /** Whether this deployment hands out one-time sign-in links. */
 export function usesSignInLinks(me?: Me | null): boolean {

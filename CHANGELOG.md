@@ -40,6 +40,31 @@ All notable changes to Hubzoid. Versions follow the package version in
   review", "Learning added: <title> · In use". A stop or an edit asked in
   chat says so ("Stop using suggested", "Learning stopped"), and Open goes to
   the learning on the same agent.
+- **Adding someone who already has an account gives them the access.** Add user
+  used to stop at "already has an account". It now gives the access you
+  reviewed and leaves the account, and how they sign in, as they are. The API
+  is unchanged: `POST /portal/api/accounts` still answers 409 `account_exists`.
+- **People who manage an agent have People in Settings**, and can open the
+  profile of anyone who holds access to their agents, with how that person
+  signs in.
+- Sign-in messages say what to do next: a wrong password also points to the
+  other sign-in buttons when there are any, and an expired link says to ask the
+  person who sent it.
+
+### Added
+
+- **How people sign in**, one setting for the organization (Settings,
+  Organization, Sign-in). Off by default. On, everyone who would use a password
+  signs in with Google: no password form, links or sign-up. Existing people
+  move over at their next sign-in and keep their account, chats and access. An
+  administrator must be signed in with Google to turn it on, and `hubzoid admin
+  sign-in-method any` turns it off from the server. Nobody joins by signing
+  in with any provider, and people who already use Microsoft or single sign-on
+  keep doing so.
+- **Make a new sign-in link** for someone who was invited and never signed in,
+  from Add user or `POST /portal/api/accounts/{email}/invitation`. The earlier
+  link stops working. Organization administrators can use it, and so can the
+  manager who invited them.
 
 ## [2.2.6]
 

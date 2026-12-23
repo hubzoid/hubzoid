@@ -20,8 +20,10 @@ import {
   type Hub,
   type Me,
   type SignIn,
+  type SignInLink,
   type SignInOptions,
   shareableLink,
+  newUserUsesGoogle,
   usesSignInLinks,
 } from "../../api";
 import { useCatalogs } from "../../hooks/useCatalogs";
@@ -30,7 +32,7 @@ import { MANAGE_ACCESS, USE_HUB, capabilityLabel, formatTime, groupCapabilities,
 import { orderCapabilities, toggle } from "../access/plan";
 import { CapabilityGroup, CapabilitySection } from "../access/AccessParts";
 import { generatePassword, passwordProblem } from "./password";
-import { asApiError, emailProblem, googleDomainProblem, partialDetail } from "./accountRules";
+import { asApiError, emailProblem, googleDomainProblem, partialDetail, unchangedText } from "./accountRules";
 
 const { Text, Title, Paragraph } = Typography;
 
@@ -157,9 +159,19 @@ export function NewUserSignIn({
   links?: boolean;
 }) {
   const available = !!options?.google;
-  const google = available && signIn === "google";
+  const google = newUserUsesGoogle(options, signIn);
   const domains = options?.google_domains?.filter(Boolean) ?? [];
   const problem = touched && !google && !links ? passwordProblem(password) : null;
+  if (options?.method === "google") {
+    return (
+      <div className="field">
+        <div className="field-label">Sign-in</div>
+        <Text type="secondary" className="field-help" id={id}>
+          They sign in with Google using this email{domains.length ? ` (${domains.join(", ")} only)` : ""}. Nothing to share.
+        </Text>
+      </div>
+    );
+  }
   const choice = (
     <Checkbox
       checked={google}
@@ -217,6 +229,92 @@ export function NewUserSignIn({
         </>
       )}
     </div>
+  );
+}
+
+/** After a try with no answer: the account found now may be the one it made. */
+export function AttemptPassword({ password }: { password: string }) {
+  return (
+    <>
+      <Paragraph style={{ margin: 0 }}>
+        It may be the account your earlier attempt created. If so, it signs in with the password you set:
+      </Paragraph>
+      <OneTimePassword password={password} />
+    </>
+  );
+}
+
+/** Add user found an account that already existed and gave it the access. The
+ *  account itself is untouched. An invitation nobody has used can get a new
+ *  link here, on request, because it stops the one sent before. */
+export function AccessGiven({
+  granted,
+  access,
+  attempt,
+  onOpen,
+}: {
+  granted: AccountGranted;
+  access: string;
+  /** An earlier try here had no answer, so this may be the account it made:
+   *  the password that try set, or "" when accounts use one-time links. */
+  attempt?: string;
+  /** Closes the drawer when their profile opens. */
+  onOpen: () => void;
+}) {
+  const [link, setLink] = useState<SignInLink | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  // A lost answer: the link may have been made, and the one before it stopped.
+  const [unsure, setUnsure] = useState(false);
+  const name = granted.name || granted.subject;
+  async function renew() {
+    setBusy(true);
+    setError(null);
+    try {
+      setLink(await request<SignInLink>(`/accounts/${encodeURIComponent(granted.subject)}/invitation`, {}));
+    } catch (e) {
+      const err = asApiError(e);
+      setError(err);
+      if (!err.certain) setUnsure(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <Alert
+        type="success"
+        showIcon
+        title={`${name} already had an account and now has access`}
+        description={`${access}${granted.can_renew_invitation || attempt !== undefined ? "" : " How they sign in hasn’t changed."}`}
+      />
+      {!!attempt && <AttemptPassword password={attempt} />}
+      {granted.can_renew_invitation && (link?.link ? (
+        <>
+          <Paragraph style={{ margin: 0 }}>Send this link so they can set a password and sign in.</Paragraph>
+          <OneTimeLink link={link.link} expiresAt={link.expires_at} />
+        </>
+      ) : (
+        <>
+          <Paragraph style={{ margin: 0 }}>
+            {unsure
+              ? "The earlier link may have stopped working. Make a new one to send them."
+              : "They haven’t signed in yet. An earlier link still works until it expires. A new link replaces it."}
+          </Paragraph>
+          <div>
+            <Button icon={<Link2 size={16} />} loading={busy} onClick={() => void renew()}>
+              Make a new sign-in link
+            </Button>
+          </div>
+        </>
+      ))}
+      {error && (
+        <Alert type="error" showIcon title={unsure ? "Couldn’t confirm the new link" : "No new link was made"} description={error.message} />
+      )}
+      <a href={personHref(granted.subject)} onClick={onOpen}>
+        View profile
+      </a>
+    </>
   );
 }
 
@@ -291,7 +389,7 @@ export function SignInDetails({
   );
 }
 
-type Step = "edit" | "review" | "done" | "exists" | "partial" | "uncertain" | "failed";
+type Step = "edit" | "review" | "done" | "granted" | "exists" | "partial" | "uncertain" | "failed";
 
 /** Add user from People: a new account with initial access in agents the viewer manages. */
 export function AccountDrawer({
@@ -326,12 +424,14 @@ export function AccountDrawer({
   // A retry of "grant access" that failed, shown under the outcome it retried.
   const [retryError, setRetryError] = useState<ApiError | null>(null);
   const [created, setCreated] = useState<AccountCreatedWithLink | null>(null);
+  // They already had an account, and the access chosen here was given to it.
+  const [granted, setGranted] = useState<AccountGranted | null>(null);
   // The previous attempt's outcome was unknown: a duplicate now may be that attempt.
   const [afterUncertain, setAfterUncertain] = useState(false);
 
   const grantable = me.grantable ?? {};
   const options = me.sign_in;
-  const google = signIn === "google" && !!options?.google;
+  const google = newUserUsesGoogle(options, signIn);
   // Hubzoid accounts: no password is set here; they get a one-time link.
   const links = usesSignInLinks(me);
   // Agents this viewer manages, in the Console's order.
@@ -368,6 +468,7 @@ export function AccountDrawer({
     setFailure(null);
     setRetryError(null);
     setCreated(null);
+    setGranted(null);
     setAfterUncertain(false);
   }, []);
   const guard = useMemo(
@@ -397,6 +498,15 @@ export function AccountDrawer({
     });
   }
 
+  /** Agents granted before a later one failed need no retry: drop them. */
+  function keepUngranted(e: unknown): ApiError {
+    const err = asApiError(e);
+    const done = (err.data.granted ?? {}) as Record<string, string[]>;
+    if (Object.keys(done).length)
+      setSelected((all) => Object.fromEntries(Object.entries(all).filter(([h]) => !(h in done))));
+    return err;
+  }
+
   async function save() {
     setBusy(true);
     setRetryError(null);
@@ -415,6 +525,18 @@ export function AccountDrawer({
     } catch (e) {
       const err = asApiError(e);
       setFailure(err);
+      // They already have an account: give it the access just reviewed. Their
+      // account and how they sign in stay as they are.
+      if (err.code === "account_exists" && grants.length) {
+        try {
+          setGranted(await request<AccountGranted>("/accounts/grant", { email: subject, grants }));
+          setFailure(null);
+          setStep("granted");
+          return;
+        } catch (e2) {
+          setRetryError(keepUngranted(e2));
+        }
+      }
       // A sign-up awaiting approval (409 pending, #208) is the same dead end:
       // the account exists, so the way on is that person's page.
       if (err.code === "account_exists" || err.code === "pending") setStep("exists");
@@ -447,12 +569,7 @@ export function AccountDrawer({
       });
       setStep("done");
     } catch (e) {
-      const err = asApiError(e);
-      // Agents granted before a later one failed need no retry.
-      const done = (err.data.granted ?? {}) as Record<string, string[]>;
-      if (Object.keys(done).length)
-        setSelected((all) => Object.fromEntries(Object.entries(all).filter(([h]) => !(h in done))));
-      setRetryError(err);
+      setRetryError(keepUngranted(e));
     } finally {
       setBusy(false);
       onCreated();
@@ -469,6 +586,7 @@ export function AccountDrawer({
         edit: "Add user",
         review: "Review the new user",
         done: "User added",
+        granted: "Access given",
         exists: "This user already exists",
         partial: "Account created, access not granted",
         uncertain: "Not confirmed",
@@ -821,6 +939,14 @@ export function AccountDrawer({
           </>
         )}
 
+        {step === "granted" && granted && (
+          <AccessGiven granted={granted} access={accessLine(granted.grants)} onOpen={finish}
+            attempt={afterUncertain && !google ? (links ? "" : password) : undefined} />
+        )}
+
+        {step === "exists" && retryError && (
+          <Alert type="error" showIcon title={retryError.data.granted ? "Access wasn’t granted everywhere" : "Access wasn’t granted"} description={retryError.message} />
+        )}
         {step === "exists" && (
           <>
             <Alert
@@ -828,7 +954,7 @@ export function AccountDrawer({
               showIcon
               title={failure?.code === "pending" ? `${subject} is awaiting approval` : `${subject} already has an account`}
               // The server's reason only when it adds something (awaiting approval).
-              description={failure?.code !== "pending" && failure?.data.subject ? "Nothing was changed." : failure?.message}
+              description={failure?.code !== "pending" && failure?.data.subject ? unchangedText(retryError) : failure?.message}
             />
             {/* Their details only for those who see everyone; Give access in each agent chosen. */}
             <Space wrap>
@@ -849,14 +975,7 @@ export function AccountDrawer({
                   </a>
                 ))}
             </Space>
-            {afterUncertain && !google && !links && (
-              <>
-                <Paragraph style={{ margin: 0 }}>
-                  It may be the account your earlier attempt created. If so, it signs in with the password you set:
-                </Paragraph>
-                <OneTimePassword password={password} />
-              </>
-            )}
+            {afterUncertain && !google && !links && <AttemptPassword password={password} />}
             {afterUncertain && !google && links && (
               <Paragraph style={{ margin: 0 }}>
                 It may be the account your earlier attempt created.{" "}

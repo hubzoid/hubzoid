@@ -196,4 +196,4 @@ export type Connection = {
   agents?: string[];
 };
 
-export type AuthLink = { valid: boolean; purpose?: string; email?: string };
+export type AuthLink = { valid: boolean; purpose?: string; email?: string; sign_in?: "google" };
