@@ -239,3 +239,42 @@ def test_a_stopped_hubs_check_answers_503_without_asking(tmp_path, monkeypatch):
     with TestClient(app) as client:
         assert client.get("/b/sales/readyz").status_code == 503
         assert asked == []
+
+
+def test_a_hubs_check_follows_the_route_its_requests_take(monkeypatch):
+    """Two routes may strip the same /b/<slug> (a slug two folders share). The
+    check asks the bridge the hub's own requests reach, the first route's, not
+    any bridge under that prefix."""
+    from starlette.testclient import TestClient
+
+    from hubzoid import edge
+
+    real_client = httpx.AsyncClient
+
+    def bridge(request):
+        return httpx.Response(503 if request.url.host == "first" else 200, json={})
+
+    monkeypatch.setattr(edge.httpx, "AsyncClient", lambda **kwargs: real_client(
+        **kwargs, transport=httpx.MockTransport(bridge)))
+    routes = [edge.EdgeRoute("/b/sales/api", "http://first", strip_prefix="/b/sales", hub="sales"),
+              edge.EdgeRoute("/b/sales/artifacts", "http://second", strip_prefix="/b/sales", hub="sales")]
+    with TestClient(edge.build_edge_app(default_base="http://desk", routes=routes)) as client:
+        assert client.get("/b/sales/readyz").status_code == 503
+
+
+def test_the_root_health_check_still_follows_an_explicit_route(monkeypatch):
+    from starlette.testclient import TestClient
+
+    from hubzoid import edge
+
+    real_client = httpx.AsyncClient
+
+    def bridge(request):
+        return httpx.Response(503 if request.url.host == "dedicated" else 200, json={})
+
+    monkeypatch.setattr(edge.httpx, "AsyncClient", lambda **kwargs: real_client(
+        **kwargs, transport=httpx.MockTransport(bridge)))
+    routes = [edge.EdgeRoute("/healthz", "http://dedicated")]
+    with TestClient(edge.build_edge_app(default_base="http://desk", routes=routes)) as client:
+        assert client.get("/healthz").status_code == 503
+        assert client.get("/readyz").status_code == 200

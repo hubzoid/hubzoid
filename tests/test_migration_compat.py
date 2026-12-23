@@ -23,8 +23,9 @@ HEAD = "op_0102"  # this version's head; a test that fails here after a new revi
 
 
 @pytest.fixture(autouse=True)
-def _fresh_cache():
+def _fresh_cache(monkeypatch):
     migrations._done.clear()
+    monkeypatch.setattr(migrations, "_SETTLE_SECONDS", 0)
     yield
     migrations._done.clear()
 
@@ -187,6 +188,67 @@ def test_a_newer_hubzoid_migrating_while_this_one_waits_for_the_lock(tmp_path, m
     assert "newer than this Hubzoid" in caplog.text
 
 
+def test_a_mismatch_seen_mid_migration_is_read_again(tmp_path, monkeypatch):
+    """A newer Hubzoid committing between the revision read and the record
+    read looks incompatible for a moment: read again before refusing."""
+    eng = _sqlite(tmp_path / "ops.db")
+    _upgraded_by_newer(eng, oldest="op_0102")
+    real, calls = migrations._classify, []
+
+    def first_mismatched(*a):
+        calls.append(1)
+        return ("incompatible", "mid-migration") if len(calls) == 1 else real(*a)
+
+    monkeypatch.setattr(migrations, "_classify", first_mismatched)
+    migrations.upgrade(eng, "operational")
+    assert len(calls) == 2
+
+
+def test_an_incompatible_upgrade_while_waiting_for_the_lock_is_refused(tmp_path, monkeypatch):
+    import contextlib
+
+    eng = _sqlite(tmp_path / "ops.db")
+    migrate_to(eng, "op_0100")
+    real_lock = migrations._cross_process_lock
+
+    @contextlib.contextmanager
+    def lock_after_an_excluding_hubzoid(engine, store):
+        with engine.begin() as c:
+            c.execute(text("CREATE TABLE hz_alembic_operational_compat (database_head TEXT, oldest_head TEXT, "
+                           "written_by TEXT, written_at FLOAT)"))
+        _stamp_newer(engine, oldest="op_0200")
+        with real_lock(engine, store):
+            yield
+
+    monkeypatch.setattr(migrations, "_cross_process_lock", lock_after_an_excluding_hubzoid)
+    with pytest.raises(SchemaError, match="op_0200"):
+        migrations.upgrade(eng, "operational")
+    assert migrations.current(eng, "operational") == "op_9999"
+
+
+def test_postgres_a_failed_record_write_rolls_the_migration_back(postgres_url, monkeypatch):
+    """On PostgreSQL the record is written in the migration's transaction: a
+    database never reaches a new revision without it."""
+    from tests.test_migrations import _reset_pg
+
+    _reset_pg(postgres_url)
+    eng = create_engine(postgres_url)
+    try:
+        migrate_to(eng, "op_0101")
+
+        def fail(*a, **k):
+            raise RuntimeError("record write failed")
+
+        monkeypatch.setattr(migrations, "_record_compatible", fail)
+        with pytest.raises(RuntimeError, match="record write failed"):
+            migrations.upgrade(eng, "operational")
+        assert migrations.current(eng, "operational") == "op_0101"
+        assert "lesson" not in {c["name"] for c in inspect(eng).get_columns("hz_dream_findings")}  # op_0102's
+    finally:
+        eng.dispose()
+        _reset_pg(postgres_url)
+
+
 @pytest.mark.parametrize("oldest,ok", [("op_0101", True), (None, False), ("op_0200", False)])
 def test_a_runner_follows_the_same_rule(tmp_path, monkeypatch, oldest, ok):
     """An AgentCore runner or MCP process never migrates. It used to accept any
@@ -265,6 +327,12 @@ def _schema(conn) -> dict:
         key = tuple(insp.get_pk_constraint(t).get("constrained_columns") or ())
         out[t] = {"cols": cols, "shape": shape, "key": key, "unique": unique, "foreign": foreign,
                   "checks": checks}
+    # SQLAlchemy skips expression and partial indexes when it reflects SQLite;
+    # SQLite keeps each index's own SQL, which says UNIQUE.
+    for table, sql in conn.execute(text("SELECT tbl_name, sql FROM sqlite_master "
+                                        "WHERE type = 'index' AND sql IS NOT NULL")):
+        if table in out and "UNIQUE" in sql.upper():
+            out[table]["unique"].add(" ".join(sql.split()))
     return out
 
 
@@ -282,6 +350,8 @@ def _breaks_older_code(before: dict, after: dict) -> list[str]:
                 out.append(f"dropped column {t}.{col}")
             elif nullable and not new["cols"][col][0]:
                 out.append(f"made {t}.{col} NOT NULL")
+            elif not nullable and new["cols"][col][0]:
+                out.append(f"made {t}.{col} nullable")  # an older reader may not expect NULL
         for col, (nullable, default) in new["cols"].items():
             if col not in old["cols"] and not nullable and not default:
                 out.append(f"added NOT NULL column {t}.{col} without a default")
@@ -344,6 +414,23 @@ def test_each_revision_that_breaks_older_code_says_so(tmp_path, store):
         assert checked[:2] == ["op_0082", "op_0090"] and checked[-1] == migrations.head(store)
 
 
+def test_the_guard_sees_a_unique_expression_index_sqlalchemy_does_not_reflect(tmp_path):
+    import warnings
+
+    eng = _sqlite(tmp_path / "x.db")
+    with eng.begin() as c:
+        c.execute(text("CREATE TABLE hz_t (id INTEGER PRIMARY KEY, uid TEXT)"))
+    with eng.connect() as c, warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        before = _schema(c)
+    with eng.begin() as c:
+        c.execute(text("CREATE UNIQUE INDEX hz_t_uid ON hz_t (lower(uid))"))
+    with eng.connect() as c, warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        found = _breaks_older_code(before, _schema(c))
+    assert any("unique" in f and "lower(uid)" in f for f in found), found
+
+
 def test_the_guard_sees_a_breaking_change():
     before = {"hz_x": {"cols": {"a": (True, False), "b": (True, False)}, "unique": set(),
                        "foreign": set(), "checks": set()}}
@@ -358,6 +445,10 @@ def test_the_guard_sees_a_breaking_change():
     assert _breaks_older_code(before, {}) == ["dropped table hz_x"]
     typed = {"hz_x": {**before["hz_x"], "shape": {"a": ("TEXT", "None")}, "key": ("a",)}}
     retyped = {"hz_x": {**before["hz_x"], "shape": {"a": ("INTEGER", "'0'")}, "key": ()}}
+    loosened = {"hz_x": {**before["hz_x"], "cols": {"a": (True, False), "b": (True, False)}}}
+    assert "made hz_x.a nullable" in _breaks_older_code(after, {"hz_x": {**after["hz_x"], **loosened["hz_x"],
+                                                                        "cols": {**after["hz_x"]["cols"],
+                                                                                 "a": (True, False)}}})
     found = _breaks_older_code(typed, retyped)
     assert "changed the type of hz_x.a (TEXT to INTEGER)" in found
     assert "changed the default of hz_x.a" in found and "changed the primary key of hz_x" in found
@@ -386,3 +477,20 @@ def test_every_revision_after_the_base_decides_and_the_history_stays_linear(stor
         floor = declared
     assert migrations.oldest_compatible(store) == floor
     assert script.get_current_head() in order[order.index(base):]
+
+
+def test_a_backup_rehearsal_reports_each_store(tmp_path):
+    """Rehearsing a restore with an older Hubzoid: a newer operational store it
+    may use is reported as used as it is, and a hub store it may not use is a
+    problem, as the bridge would refuse it."""
+    from hubzoid import backup
+
+    eng = _sqlite(tmp_path / "hub.db")
+    migrations.upgrade(eng, "operational")
+    migrations.upgrade(eng, "hub")
+    _stamp_newer(eng, oldest="op_0102")
+    _stamp_newer(eng, store="hub", oldest="hub_0002", revision="hub_9999")
+    migrations._done.clear()
+    out = backup._upgrade_and_count(eng, migrations, inspect, text)
+    assert out["schema"] == "newer" and out["upgraded"] is False and out["revision"] == "op_9999"
+    assert out["hub_schema"] == "incompatible" and out["problems"]

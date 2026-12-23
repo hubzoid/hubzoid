@@ -155,6 +155,18 @@ def test_unknown_schema_revision_fails(hub):
     assert c.status == "fail" and "newer" in c.summary
 
 
+def test_two_heads_one_of_them_unknown_fails(hub):
+    from sqlalchemy import text
+
+    from hubzoid.access import store_for
+
+    gs = store_for(hub)
+    with gs._engine.begin() as c:
+        c.execute(text("INSERT INTO hz_alembic_operational (version_num) VALUES ('op_9999')"))
+    c = _by_id(doc.run(hub))["db.operational"]
+    assert c.status == "fail"
+
+
 def test_a_newer_schema_this_version_keeps_working_on_is_ok(hub):
     """Mid rolling upgrade: a newer Hubzoid migrated the database and recorded
     that this version still works on it."""
