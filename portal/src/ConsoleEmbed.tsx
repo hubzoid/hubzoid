@@ -13,6 +13,22 @@ import { displayName } from "./app/lib/format";
 import { consoleScreen, SchedulesScreen, WorkItemsScreen } from "./consoleScreens";
 import "./portal.css";
 
+/** `a` over `b` at weight `w`, for hex or rgb() colours; `a` if either can't be read. */
+function mix(a: string, b: string, w: number): string {
+  const rgb = (c: string) => {
+    const hex = c.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (hex) {
+      const h = hex[1].length === 3 ? hex[1].replace(/./g, "$&$&") : hex[1];
+      return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+    }
+    const m = c.match(/^rgba?\(([^)]+)\)/);
+    return m ? m[1].split(/[ ,/]+/).slice(0, 3).map(Number) : null;
+  };
+  const x = rgb(a), y = rgb(b);
+  if (!x || !y || [...x, ...y].some(Number.isNaN)) return a;
+  return "#" + x.map((v, i) => Math.round(v * w + y[i] * (1 - w)).toString(16).padStart(2, "0")).join("");
+}
+
 export default function ConsoleEmbed({ personal }: { personal?: "schedules" | "work" }) {
   const { config: base, isDark } = useThemeMode();
   const view = usePresentation();
@@ -23,6 +39,9 @@ export default function ConsoleEmbed({ personal }: { personal?: "schedules" | "w
   const ink = v("--hz-ink", "#ececec");
   const mute = v("--hz-mute", "#9b9b9b");
   const scale = parseFloat(css.fontSize) / 14;
+  // A field's edge as the chat app draws it (55% of the input colour over the
+  // line colour), so an unfocused field is visible in light and dark.
+  const field = { colorBorder: mix(v("--hz-input", "#89898F"), v("--hz-line", "#E7E6E2"), 0.55) };
   const config: ThemeConfig = {
     ...base,
     // Compact spacing should not shrink text a second time. Keep the native
@@ -32,7 +51,10 @@ export default function ConsoleEmbed({ personal }: { personal?: "schedules" | "w
     components: {
       ...base.components,
       Button: { ...(base.components?.Button ?? {}), colorPrimary: v("--hz-accent", "#B5471F"), colorPrimaryHover: v("--hz-accent-hover", "#913617"), colorPrimaryActive: v("--hz-accent-active", "#7D2E18"), primaryColor: v("--hz-accent-ink", "#FFFFFF"), primaryShadow: "none", defaultColor: ink, defaultHoverColor: ink, defaultActiveColor: ink, defaultHoverBg: v("--hz-hover", "#E7E6E2"), defaultActiveBg: v("--hz-active", "#DDDCDA"), defaultHoverBorderColor: v("--hz-input", "#89898F"), defaultActiveBorderColor: v("--hz-input", "#89898F"), textHoverBg: v("--hz-hover", "#E7E6E2") },
-      Select: { ...(base.components?.Select ?? {}), optionSelectedBg: v("--hz-active", "#DDDCDA"), optionSelectedColor: ink, optionActiveBg: v("--hz-hover", "#E7E6E2"), optionSelectedFontWeight: 500, activeBorderColor: v("--hz-focus", "#6B6B70"), hoverBorderColor: v("--hz-input", "#89898F"), activeOutlineColor: "transparent" },
+      Input: { ...(base.components?.Input ?? {}), ...field },
+      InputNumber: { ...(base.components?.InputNumber ?? {}), ...field },
+      DatePicker: { ...(base.components?.DatePicker ?? {}), ...field },
+      Select: { ...(base.components?.Select ?? {}), ...field, optionSelectedBg: v("--hz-active", "#DDDCDA"), optionSelectedColor: ink, optionActiveBg: v("--hz-hover", "#E7E6E2"), optionSelectedFontWeight: 500, activeBorderColor: v("--hz-focus", "#6B6B70"), hoverBorderColor: v("--hz-input", "#89898F"), activeOutlineColor: "transparent" },
       Segmented: { ...(base.components?.Segmented ?? {}), itemSelectedBg: v("--hz-active", "#DDDCDA"), itemSelectedColor: ink, itemHoverBg: v("--hz-hover", "#E7E6E2"), itemHoverColor: ink },
       Menu: { ...(base.components?.Menu ?? {}), itemSelectedBg: v("--hz-active", "#DDDCDA"), itemSelectedColor: ink, itemHoverColor: ink, itemHoverBg: v("--hz-hover", "#E7E6E2") },
       Tabs: { ...(base.components?.Tabs ?? {}), inkBarColor: v("--hz-accent", "#B5471F"), itemSelectedColor: ink, itemHoverColor: ink, itemActiveColor: ink, itemColor: mute, titleFontSize: 13 * scale },

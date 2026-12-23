@@ -3281,11 +3281,16 @@
   color: var(--hz-ink) !important;
   font-weight: 500;
 }
-.console-embed .identity {
+/* Emails and ids read as text, in drawers too, and a table cell keeps an
+   email on one line rather than breaking it mid-word to make room. */
+:is(.console-embed, .hz-native-overlay) .identity {
   font-family: inherit !important;
   font-size: 0.8929rem !important;
   color: var(--hz-mute);
 }
+:is(.console-embed, .hz-native-overlay) td .identity { overflow-wrap: break-word; }
+/* Section headings inside an eval result sit below the drawer's title. */
+.eval-case h4.ant-typography { font-size: 0.9286rem; margin: 14px 0 6px; }
 .console-embed .ant-tag {
   font-size: 0.8214rem !important;
   line-height: 20px !important;
@@ -3546,7 +3551,11 @@
   .hz-workspace-files { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 767px) {
-  .hz-agent-tabs { column-gap: 20px; margin-top: 12px; }
+  /* One row that scrolls sideways, rather than a tab wrapping onto its own line. */
+  .hz-agent-tabs { column-gap: 20px; margin-top: 12px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .hz-agent-tabs > a, .hz-agent-tabs > button { flex: none; white-space: nowrap; }
+  /* A row of filter choices scrolls sideways instead of being cut off. */
+  .console-embed .ant-segmented { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .hz-agent-tabs > a, .hz-agent-tabs > button { min-height: 44px; }
   .hz-workflow-list > li { flex-direction: column; gap: 14px; }
   .hz-workflow-actions { flex-direction: row; flex-wrap: wrap; justify-content: flex-start; }

@@ -1047,7 +1047,7 @@ function step(name) {
     await close.getByText(/^On, .*\(Asia\/Kolkata\)\./).waitFor();
     await rows().filter({ hasText: "reissue_invoice" }).getByText("Runs when started.", { exact: true }).waitFor();
     await close.getByRole("link", { name: "View runs" }).click();
-    await page.getByRole("heading", { name: /Runs of monthly_close/ }).waitFor();
+    await page.getByRole("heading", { name: /Runs of (Monthly close|monthly_close)/ }).waitFor();
     await rows().filter({ hasText: "mc-2026-08-01" }).getByText("Failed").waitFor();
     await page.getByRole("link", { name: "mc-2026-09-01" }).click();
     await page.getByText("Closed August 2026: 412 entries reconciled").waitFor();
@@ -1233,10 +1233,10 @@ function step(name) {
     });
     // A run control from an agent tool says who, which workflow, where from, and
     // the run (filtered first: a page holds 20 rows).
-    const started = rows().filter({ hasText: "started the monthly_close workflow" });
+    const started = rows().filter({ hasText: "started the Monthly close workflow" });
     await started.getByText("Aisha Rahman").waitFor();
     assert.match((await started.locator(".sentence").textContent()).replace(/\s+/g, " "),
-      /Aisha Rahman started the monthly_close workflow in Finance Assistant over MCP\s*Run mc-2026-10-01/);
+      /Aisha Rahman started the Monthly close workflow in Finance Assistant over MCP\s*Run mc-2026-10-01/);
     assert.ok((await hash()).includes("action=run_start"), await hash());
     await go("/agents/finance/activity");
     await page.getByText("allowed").first().waitFor();

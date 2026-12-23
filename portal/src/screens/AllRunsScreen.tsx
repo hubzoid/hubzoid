@@ -15,7 +15,7 @@ import { useData } from "../hooks/useData";
 import { useHashQuery, href } from "../hooks/useRoute";
 import { LoadState, RunStatusTag, When } from "../components/common";
 import { ROW_OPENS } from "../lib/rows";
-import { formatDuration, formatTime, relativeTime } from "../lib/format";
+import { compactTime, formatDuration, relativeTime, workflowTitle } from "../lib/format";
 import { resultSummary, shortRunId } from "../lib/results";
 
 const { Text, Title } = Typography;
@@ -289,7 +289,7 @@ export function AllRunsScreen({ hubs }: { hubs: Hub[] }) {
               title: "Workflow",
               key: "workflow",
               width: 180,
-              render: (_, r) => <a className="hz-row-name" href={detailHref(r)}>{r.name}</a>,
+              render: (_, r) => <a className="hz-row-name" href={detailHref(r)} title={r.name}>{workflowTitle(r.name)}</a>,
             },
             {
               title: "Run",
@@ -314,7 +314,7 @@ export function AllRunsScreen({ hubs }: { hubs: Hub[] }) {
                 <>
                   <When value={r.started} />
                   <div>
-                    <Text type="secondary">{formatTime(r.started)}</Text>
+                    <Text type="secondary">{compactTime(r.started)}</Text>
                   </div>
                 </>
               ),

@@ -231,11 +231,11 @@ export function AgentFeedback({ hub }: { hub: Hub }) {
                   title: "Open",
                   render: (_, r) =>
                     r.context?.kind === "conversation" ? (
-                      <a href={`/c/${encodeURIComponent(r.context.conversation_id)}`}>Conversation</a>
+                      <Button size="small" href={`/c/${encodeURIComponent(r.context.conversation_id)}`}>Open chat</Button>
                     ) : r.context?.kind === "intake" ? (
-                      <a href={href(`/agents/${encodeURIComponent(hub.key)}/intake/${encodeURIComponent(r.context.intake_id)}`)}>
+                      <Button size="small" href={href(`/agents/${encodeURIComponent(hub.key)}/intake/${encodeURIComponent(r.context.intake_id)}`)}>
                         Intake item
-                      </a>
+                      </Button>
                     ) : (
                       ""
                     ),
