@@ -373,7 +373,7 @@ pyjwt==2.15.1
     # via
     #   githubkit
     #   mcp
-pypdf==7.1.1
+pypdf==7.4.2
     # via hubzoid (pyproject.toml)
 pyperclip==1.11.0
     # via fastmcp-slim
