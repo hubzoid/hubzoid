@@ -112,8 +112,9 @@ Every learning in use has **Edit** and **Stop using** on its page. Stop
 using asks first. A reviewer's stop applies at once; anyone else's waits for
 review. An edit always waits for review, and the current text stays in use
 until it is approved. Whatever waits for a reviewer is in their **To review**
-tab and nowhere else in the list, each with **Review** and **Reject**, and
-marked New learning, Edit or Stop using. **Undo** right after your own **Add**
+tab and nowhere else in the list, marked New learning, Edit or Stop using, with
+one line on what it changes. **View details** opens the full change, with
+**Approve** and **Reject**. **Undo** right after your own **Add**
 takes effect at once. Under any answer,
 **Report as wrong** records a correction and, if the answer was based on a
 learning, a reviewer sees it there and can retire it.
