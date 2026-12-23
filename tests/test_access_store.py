@@ -301,24 +301,24 @@ def test_a_deleted_accounts_number_goes_to_the_next_person(postgres_url, tmp_pat
     gs = GrantStore(engine)
     for n, email in enumerate(("gone@x.org", "old@x.org", "away@x.org", "blocked@x.org", "waiting@x.org")):
         gs.upsert_identity(email=email, owui_id=f"u{n}", pending=email == "waiting@x.org")
-        gs.set_phone(email, f"+1555000111{n}", actor="admin@x.org")
+        gs.set_phone(email, f"+1555000222{n}", actor="admin@x.org")
     gs.mark_account_removed("gone@x.org", actor="admin@x.org")
-    assert gs.identity("gone@x.org")["phone"] is None and gs.subject_for_phone("15550001110") is None
+    assert gs.identity("gone@x.org")["phone"] is None and gs.subject_for_phone("15550002220") is None
     # Deleted by an older release (the number kept), and one gone from the
     # account directory: either gives the number up.
     gs.mark_account_removed("old@x.org", actor="admin@x.org")
     gs.set_metadata(DELETED_MARKER + "old@x.org", "u1")
     with engine.begin() as conn:
-        conn.execute(text("UPDATE hz_identities SET phone='15550001111' WHERE subject='old@x.org'"))
+        conn.execute(text("UPDATE hz_identities SET phone='15550002221' WHERE subject='old@x.org'"))
         gs._flag(conn, "account_unavailable:away@x.org", True)  # noqa: SLF001 — as a sync finds it gone
     assert gs.account_removed("old@x.org") and gs.account_removed("away@x.org")
-    gs.set_phone("new@x.org", "15550001111", actor="admin@x.org")
-    gs.set_phone("new2@x.org", "15550001112", actor="admin@x.org")
-    assert gs.subject_for_phone("15550001111") == "new@x.org"
-    assert gs.subject_for_phone("15550001112") == "new2@x.org"
+    gs.set_phone("new@x.org", "15550002221", actor="admin@x.org")
+    gs.set_phone("new2@x.org", "15550002222", actor="admin@x.org")
+    assert gs.subject_for_phone("15550002221") == "new@x.org"
+    assert gs.subject_for_phone("15550002222") == "new2@x.org"
     assert gs.identity("old@x.org")["phone"] is None and gs.identity("away@x.org")["phone"] is None
     gs.suspend("blocked@x.org", actor="admin@x.org")
-    for email, digits in (("blocked@x.org", "15550001113"), ("waiting@x.org", "15550001114")):
+    for email, digits in (("blocked@x.org", "15550002223"), ("waiting@x.org", "15550002224")):
         assert not gs.account_removed(email)
         with pytest.raises(PhoneTaken):
             gs.set_phone("new3@x.org", digits, actor="admin@x.org")
