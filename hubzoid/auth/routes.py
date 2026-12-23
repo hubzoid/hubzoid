@@ -1042,7 +1042,10 @@ def build_router(hub_dir: Path) -> APIRouter:
                 "google": oidc.provider("google") is not None,
                 "linked": any(i["provider"] == "google" for i in st.identities_for(user.id)),
                 "signed_in_with_google": user.method == "google",
-                "people": len(affected), "outside_domains": len(outside)}
+                "people": len(affected), "outside_domains": len(outside),
+                # Linked under another email: whoever owns it signs in as them.
+                "mismatched": [{"id": m["user_id"], "email": m["email"], "provider": m["provider"],
+                                "linked_email": m["linked_email"]} for m in st.mismatched_links()]}
 
     @router.get("/api/auth/sign-in-method")
     def get_sign_in_method(request: Request, user: AuthUser = Depends(signed_in)):
@@ -1100,6 +1103,61 @@ def build_router(hub_dir: Path) -> APIRouter:
             st._revoke(conn, target["id"], time.time(), credentials=True)  # noqa: SLF001
         _audit(hub_dir, admin.email, "mfa_reset", subject=target["email"])
         return JSONResponse({"reset": True}, headers=_NO_STORE)
+
+    def _person(account_id: str, admin: AuthUser) -> dict:
+        target = users.get(hub_dir, account_id)
+        if target is None or target["status"] == users.DELETED:
+            raise error(404, "not_found", "This account no longer exists.")
+        if target["id"] == admin.id:
+            raise error(409, "self_change", "Use your own Security settings for your account.")
+        return target
+
+    def _sign_ins_of(target: dict) -> dict:
+        from . import settings as auth_settings
+
+        return {
+            "linked": [{"provider": i["provider"], "email": i.get("email") or "",
+                        "matches": users.normalize_email(i.get("email")) == target["email"]}
+                       for i in users.store(hub_dir).identities_for(target["id"])],
+            "password": bool(target["password_enabled"] and target["has_password"]),
+            "google_org": auth_settings.google_sign_in(hub_dir),
+        }
+
+    @router.get("/api/people/{account_id}/sign-ins")
+    def person_sign_ins(account_id: str, request: Request, admin: AuthUser = Depends(signed_in)):
+        """The sign-ins linked to someone's account, each saying whether its
+        email is the account's own (organization administrators)."""
+        if admin.role != "admin":
+            raise error(403, "forbidden", "Only administrators can see this.")
+        try:
+            return JSONResponse(_sign_ins_of(_person(account_id, admin)), headers=_NO_STORE)
+        except SQLAlchemyError:
+            raise _unavailable()
+
+    @router.delete("/api/people/{account_id}/identity-links/{provider_id}")
+    def admin_unlink(account_id: str, provider_id: str, request: Request, last: bool = False,
+                     admin: AuthUser = Depends(same_site_admin)):
+        """An administrator takes a linked sign-in off someone's account (one
+        linked to the wrong person's Google, say). Every session that signed
+        in with it ends. When it is their only way in, ``last=true`` says the
+        administrator was told: in an organization that signs in with Google
+        they connect their own Google at their next sign-in; otherwise they
+        can't sign in until switched back to a password."""
+        need_recent(request)
+        target = _person(account_id, admin)
+        try:
+            ended = users.store(hub_dir).unlink_provider(target["id"], provider_id, allow_last=last)
+            after = _sign_ins_of(users.get(hub_dir, target["id"]) or target)
+        except KeyError:
+            raise error(404, "not_linked", "That sign-in isn't linked to this account.")
+        except users.InvalidAccount:
+            raise error(409, "last_sign_in", "This is their only way to sign in. Unlinking it "
+                                             "needs your confirmation.")
+        except SQLAlchemyError:
+            raise _unavailable()
+        _audit(hub_dir, admin.email, "sign_in_unlinked", subject=target["email"], detail=provider_id[:32])
+        return JSONResponse({"unlinked": provider_id, "sessions_ended": ended, **after},
+                            headers=_NO_STORE)
 
     @router.post("/api/people/{account_id}/revoke-credentials")
     def admin_revoke_credentials(account_id: str, request: Request, admin: AuthUser = Depends(same_site_admin)):

@@ -354,6 +354,9 @@ export const en = {
       n === 1
         ? "1 person can use a password today. They sign in with Google next time, with the same email, and keep their chats and access. Their password and API keys stop working then."
         : `${n} people can use a password today. They sign in with Google next time, with the same email, and keep their chats and access. Their password and API keys stop working then.`,
+    mismatchedTitle: (n: number) => (n === 1 ? "1 linked sign-in has a different email" : `${n} linked sign-ins have a different email`),
+    mismatched: "Whoever owns each of these accounts signs in as the person it's linked to. Open the person in People and unlink it.",
+    mismatchedRow: (email: string, provider: string, linked: string) => `${email}: ${provider} (${linked})`,
     outside: (n: number) =>
       n === 1
         ? "1 person's email is outside the domains Google sign-in accepts here. They won't be able to sign in."
