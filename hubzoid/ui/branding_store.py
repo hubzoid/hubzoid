@@ -96,9 +96,22 @@ class BrandingService:
         target = self.asset_dir / key
         if not target.exists():
             self.asset_dir.mkdir(parents=True, exist_ok=True)
-            tmp = target.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_bytes(checked.data)
-            tmp.replace(target)
+            # A name of its own: processes in two containers on one shared
+            # volume can have the same process id.
+            import tempfile
+
+            fd, tmp = tempfile.mkstemp(prefix=f".{key}.", suffix=".tmp", dir=self.asset_dir)
+            try:
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(checked.data)
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, target)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
         kind = self.asset_dir / f"{key}.type"
         if not kind.exists():   # files kept by the database-era store have no type beside them
             kind.write_text(checked.media_type)

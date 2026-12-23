@@ -136,6 +136,9 @@ _PATH_SAFE = "/:@!$&'()*+,;="
 EDGE_MAX_CONNECTIONS = 1000
 EDGE_KEEPALIVE_CONNECTIONS = 100
 EDGE_POOL_WAIT = 10.0
+# What a stopping edge spends on its own cleanup (the alert monitor and its
+# locks, the connections to the bridges), after requests in flight.
+EDGE_CLEANUP_SECONDS = 3.0
 
 # With fallback upstreams (a gateway's other bridges), a body of up to this
 # many bytes is held so a refused connection can be retried on the next one. A
@@ -300,6 +303,21 @@ def _hub_route(slug: str, routes: tuple[EdgeRoute, ...]) -> EdgeRoute | None:
     return next((r for r in routes if r.strip_prefix.rstrip('/') == f"/b/{slug}"), None)
 
 
+def _own_check(path: str, table: "_Table") -> Response:
+    """The edge's own checks, never a hub's: there is one front door, so taking
+    it out of rotation (or having the platform replace it) can't help an agent
+    that is down or mid-upgrade, and the other agents keep working through it.
+
+    /healthz: the edge process answers (the image's HEALTHCHECK, and the
+    supervisor's start check). /readyz, for the load balancer: it serves, and,
+    when it started beside another edge during a deploy, every agent has
+    answered as itself (``admitted`` in the routing table). /b/<hub>/readyz
+    asks that hub."""
+    if path == '/readyz' and not table.admitted:
+        return JSONResponse({'status': 'waiting'}, status_code=503)
+    return JSONResponse({'status': 'ok'})
+
+
 def _unavailable(state: str = "") -> Response:
     """No bridge answered (or the hub is draining). The text is neutral: why is
     in `hubzoid status` and the logs, never on the public port."""
@@ -319,6 +337,15 @@ class _Table:
     routes: tuple[EdgeRoute, ...]
     default_bases: tuple[str, ...]
     states: dict
+    # False while an edge that started beside another waits for every agent
+    # to answer as itself: its /readyz says 503 meanwhile.
+    admitted: bool = True
+
+    def refused(self) -> frozenset[str]:
+        """The upstreams of hubs that answered as another hub: nothing is
+        sent there, it would reach the wrong agent."""
+        return frozenset(u for r in self.routes if r.hub and self.states.get(r.hub) == "mismatch"
+                         for u in r.upstreams())
 
 
 def _routes_from(spec) -> tuple[EdgeRoute, ...]:
@@ -363,7 +390,8 @@ def table_from_json(data: dict) -> _Table:
     default = str(data["default"]).rstrip("/")
     fallbacks = tuple(str(f).rstrip("/") for f in data.get("default_fallbacks", ()))
     return _Table(default_base=default, routes=_routes_from(data.get("routes", [])),
-                  default_bases=(default, *fallbacks), states=dict(data.get("states") or {}))
+                  default_bases=(default, *fallbacks), states=dict(data.get("states") or {}),
+                  admitted=data.get("admitted") is not False)
 
 
 def _match(path: str, routes: tuple[EdgeRoute, ...]) -> EdgeRoute | None:
@@ -531,44 +559,42 @@ def build_edge_app(
         try:
             yield
         finally:
-            if monitor_task is not None:
-                monitor_task.cancel()
-                try:
-                    await monitor_task
-                except asyncio.CancelledError:
-                    pass
-            await app.state.client.aclose()
+            async def cleanup() -> None:
+                if monitor_task is not None:
+                    monitor_task.cancel()  # its alert locks are released on the way out
+                    try:
+                        await monitor_task
+                    except asyncio.CancelledError:
+                        pass
+                await app.state.client.aclose()
+
+            # Bounded: the supervisor stops the edge 15 s after asking, and
+            # uvicorn already gave requests in flight up to 10 of them. A lock
+            # left behind ends with its database connection.
+            try:
+                await asyncio.wait_for(cleanup(), EDGE_CLEANUP_SECONDS)
+            except Exception:  # noqa: BLE001 - the stop goes ahead either way
+                log.warning("edge: stopping took longer than %.0f s; leaving the rest", EDGE_CLEANUP_SECONDS)
 
     async def http_handler(request: Request) -> Response:
         table = source.current() if source is not None else static
         norm_routes, default_base, default_bases = table.routes, table.default_base, table.default_bases
         path, query = _path_and_query(request)
-        check = path.rsplit('/', 1)[-1]
-        if request.method in ('GET', 'HEAD') and path == '/readyz':
-            # The edge's own readiness, for the load balancer in front of it:
-            # it is serving. Never one hub's: there is one edge, so taking it
-            # out of rotation (or having the platform replace it) can't help a
-            # hub that is down or mid-upgrade, and the other agents keep
-            # working through it. /b/<hub>/readyz asks that hub.
-            return JSONResponse({'status': 'ok'})
+        if request.method in ('GET', 'HEAD') and path in ('/healthz', '/readyz'):
+            return _own_check(path, table)
         hub_check = _hub_check(path)
-        if request.method in ('GET', 'HEAD') and (path == '/healthz' or hub_check is not None):
-            # The public health check, and one hub's (/b/<slug>/healthz or
-            # /b/<slug>/readyz): whether a bridge answers, and nothing about
-            # the hub or its model. A hub's own check asks that hub's bridges
-            # only, never the first hub's: /readyz there is that hub's database
-            # and schema.
-            if hub_check is None:
-                hit = _match(path, norm_routes)
-                candidates = hit.upstreams() if hit is not None else default_bases
-            else:
-                slug, check = hub_check
-                hit = _hub_route(slug, norm_routes)
-                if hit is None:
-                    return JSONResponse({'status': 'unknown'}, status_code=404)
-                candidates = hit.upstreams()
-                if table.states.get(hit.hub or slug, "") in ("failed", "stopped"):
-                    candidates = ()
+        if request.method in ('GET', 'HEAD') and hub_check is not None:
+            # One hub's check (/b/<slug>/healthz or /b/<slug>/readyz): whether
+            # its bridge answers, and nothing about the hub or its model. It
+            # asks that hub's bridges only, never the first hub's: /readyz
+            # there is that hub's database and schema.
+            slug, check = hub_check
+            hit = _hub_route(slug, norm_routes)
+            if hit is None:
+                return JSONResponse({'status': 'unknown'}, status_code=404)
+            candidates = hit.upstreams()
+            if table.states.get(hit.hub or slug, "") in ("failed", "stopped", "mismatch"):
+                candidates = ()
             ok = False
             for base in candidates:
                 try:
@@ -598,10 +624,18 @@ def build_edge_app(
         bases = matched.upstreams() if matched is not None else (
             default_bases[:1] if _pinned(path) else default_bases)
         state = table.states.get(matched.hub, "") if matched is not None and matched.hub else ""
+        if state == "mismatch":
+            # Answers as another hub: its requests would reach the wrong agent.
+            return _unavailable("failed")
         if state in ("failed", "stopped") or (state == "draining" and path.startswith(_WEBHOOK_PREFIXES)):
             # A draining hub takes no new webhooks (the sender retries); a
             # stopped or failed one takes nothing.
             return _unavailable(state)
+        refused = table.refused()
+        if refused and matched is None:
+            bases = tuple(b for b in bases if b not in refused)
+            if not bases:
+                return _unavailable("failed")
         # Tell a bridge which /b/<slug> prefix was stripped (and never pass a
         # client's own claim on).
         prefix = matched.strip_prefix if matched is not None and matched.strip_prefix else ""

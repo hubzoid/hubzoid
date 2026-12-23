@@ -303,9 +303,55 @@ def control_file(state_dir: Path) -> Path:
     return Path(state_dir) / "control.json"
 
 
+def _state_key(state_dir: Path) -> str:
+    return hashlib.sha256(str(state_dir).encode()).hexdigest()[:16]
+
+
+def local_root(state_dir: Path) -> Path:
+    """Where the edges of this deployment that run on this machine (or in
+    this container) keep their own files, one folder each."""
+    return _socket_dir() / _state_key(Path(state_dir))
+
+
+def local_dir(state_dir: Path) -> Path:
+    """A new folder of this machine's own, for one edge of a deployment whose
+    state folder is shared with another edge: its routing table, control
+    pointer and unit logs. Two edges never write the same file."""
+    folder = local_root(state_dir) / os.urandom(6).hex()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
+
+
+def _local_pointers(state_dir: Path) -> list[Path]:
+    """This machine's control pointers for the deployment, newest first."""
+    found = []
+    for pointer in local_root(state_dir).glob("*/control.json") if os.name != "nt" else ():
+        try:
+            found.append((pointer.stat().st_mtime, pointer))
+        except OSError:
+            continue
+    return [p for _, p in sorted(found, reverse=True)]
+
+
+def running_here(state_dir: Path) -> bool:
+    """Whether a supervisor of this deployment left a control pointer to try."""
+    return control_file(state_dir).is_file() or bool(_local_pointers(state_dir))
+
+
 def request(state_dir: Path, payload: dict, *, timeout: float = 600.0) -> dict:
     """Send one command to the supervisor of the deployment whose state is in
-    ``state_dir``. Raises ConnectionError with a plain message when none runs."""
+    ``state_dir``: an edge on this machine first (one that shares the state
+    folder with another edge keeps its pointer here), else the one the state
+    folder names. Raises ConnectionError with a plain message when none runs."""
+    for pointer in _local_pointers(state_dir):
+        try:
+            path = json.loads(pointer.read_text()).get("socket") or ""
+        except (OSError, ValueError, AttributeError):
+            continue
+        try:
+            return _send(path, payload, timeout=timeout)
+        except _NoAnswer:
+            continue  # an edge that stopped without tidying up
     pointer = control_file(state_dir)
     try:
         info = json.loads(pointer.read_text())
@@ -317,13 +363,25 @@ def request(state_dir: Path, payload: dict, *, timeout: float = 600.0) -> dict:
         # The state folder is shared (a network volume): the control socket is
         # on the machine or container that runs the deployment.
         raise ConnectionError(f"The deployment in {state_dir} runs on {host}, not here. Run the command there.")
+    try:
+        return _send(path, payload, timeout=timeout)
+    except _NoAnswer:
+        raise ConnectionError(f"The deployment in {state_dir} is not running (no answer on its "
+                              "control socket). Start it with `hubzoid run`.") from None
+
+
+class _NoAnswer(OSError):
+    """Nothing listens on a control socket."""
+
+
+def _send(path: str, payload: dict, *, timeout: float) -> dict:
+    """One command over a control socket. _NoAnswer when nothing listens there."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         s.settimeout(timeout)
         try:
             s.connect(path)
-        except OSError:
-            raise ConnectionError(f"The deployment in {state_dir} is not running (no answer on its "
-                                  "control socket). Start it with `hubzoid run`.")
+        except OSError as exc:
+            raise _NoAnswer(str(exc)) from None
         s.sendall(json.dumps(payload).encode() + b"\n")
         data = b""
         while not data.endswith(b"\n"):
@@ -341,10 +399,14 @@ class Supervisor:
                  grace: float = GRACE_SECONDS, probe: Callable[[Unit], bool | str] | None = None,
                  validate: Callable[[Unit], list[str]] | None = None,
                  say: Callable[[str], None] = print, start_concurrency: int = 3,
-                 ready_wait: float = 180.0):
+                 ready_wait: float = 180.0, local: Path | None = None):
         self.units = {u.name: u for u in units}
         self.state_dir = Path(state_dir)
-        self.log_dir = self.state_dir / "logs"
+        # With a folder of its own (`local_dir`: another edge may share the
+        # state folder), the routing table, control pointer and logs go there.
+        self.local = Path(local) if local is not None else None
+        self.log_dir = (self.local or self.state_dir) / "logs"
+        self.table_path = (self.local or self.state_dir) / "routes.json"
         self.table = table or {}
         self.grace = grace
         self.probe = probe or _probe
@@ -355,7 +417,13 @@ class Supervisor:
         self._stop = threading.Event()
         self._table_lock = threading.Lock()
         self._server = None
+        self._socket_path: Path | None = None
         self._lock_fh = None
+        self.hold = None             # deploylock.Hold, when the CLI took the lock
+        # An overlapping edge takes requests only once every agent has answered
+        # as itself (`admitted`); an edge alone takes them as soon as it serves.
+        self.admitted = True
+        self._alone_check = 0.0
         self.generation = os.urandom(6).hex()
         # More folders to leave the control pointer in (the deployment folder,
         # when its state is kept elsewhere with --data-dir).
@@ -393,7 +461,8 @@ class Supervisor:
             self._write_table()
             self.say(f"→ {unit.name}  ready")
         else:
-            self._schedule_retry(unit, ok if isinstance(ok, str) else "does not answer its health check")
+            self._schedule_retry(unit, ok if isinstance(ok, str) else "does not answer its health check",
+                                 mismatch=isinstance(ok, str))
 
     def await_ready(self, unit: Unit, *, wait: float | None = None) -> bool:
         """Wait for a launched unit's health check: ready, or a failed start
@@ -407,7 +476,7 @@ class Supervisor:
                 return self._failed_start(unit, f"exited during start (status {unit.procs[0].poll()})")
             ok = self.probe(unit)
             if isinstance(ok, str):
-                return self._failed_start(unit, ok)
+                return self._failed_start(unit, ok, mismatch=True)
             if ok:
                 unit.state, unit.ready_since = "ready", time.time()
                 self._write_table()
@@ -416,20 +485,23 @@ class Supervisor:
             time.sleep(0.5)
         return self._failed_start(unit, f"did not answer within {wait:.0f} s")
 
-    def _failed_start(self, unit: Unit, why: str) -> bool:
+    def _failed_start(self, unit: Unit, why: str, *, mismatch: bool = False) -> bool:
         stop_procs(unit.procs, timeout=5)
         unit.last_exit = why
-        self._schedule_retry(unit, why)
+        self._schedule_retry(unit, why, mismatch=mismatch)
         return False
 
-    def _schedule_retry(self, unit: Unit, why: str) -> None:
+    def _schedule_retry(self, unit: Unit, why: str, *, mismatch: bool = False) -> None:
         now = time.time()
         if unit.kind == "external":
             # Its own service restarts it: keep checking, never give up on it.
+            # One that answers as another hub ("mismatch") gets no requests:
+            # they would reach the wrong agent.
+            state = "mismatch" if mismatch else "restarting"
             unit.retry_at, unit.delay = now + EXTERNAL_PROBE_SECONDS, EXTERNAL_PROBE_SECONDS
-            if unit.state != "restarting" or unit.error != why:
+            if unit.state != state or unit.error != why:
                 self.say(f"→ {unit.name}  {why}; its own service runs it, checking again")
-            unit.state, unit.error = "restarting", why
+            unit.state, unit.error = state, why
             self._write_table()
             return
         unit.failures = [t for t in unit.failures if now - t < FAIL_WINDOW] + [now]
@@ -542,7 +614,7 @@ class Supervisor:
         for unit in list(self.units.values()):
             if unit.busy or unit.lock.locked():
                 continue
-            if unit.state == "restarting" and now >= unit.retry_at:
+            if unit.state in ("restarting", "mismatch") and now >= unit.retry_at:
                 threading.Thread(target=self._retry, args=(unit,), daemon=True).start()
                 continue
             if unit.state != "ready":
@@ -577,9 +649,11 @@ class Supervisor:
                 unit.misses = 0
                 return
             unit.misses += 1
-            if unit.misses >= EXTERNAL_MISSES:
+            if isinstance(ok, str) or unit.misses >= EXTERNAL_MISSES:
+                # Answering as another hub is never a passing blip: at once.
                 unit.misses = 0
-                self._schedule_retry(unit, ok if isinstance(ok, str) else "does not answer its health check")
+                self._schedule_retry(unit, ok if isinstance(ok, str) else "does not answer its health check",
+                                     mismatch=isinstance(ok, str))
         finally:
             unit.lock.release()
 
@@ -588,7 +662,7 @@ class Supervisor:
             return
         try:
             unit.busy = True
-            if unit.state == "restarting" and unit.kind == "external":
+            if unit.state in ("restarting", "mismatch") and unit.kind == "external":
                 self._await_external(unit)
             elif unit.state == "restarting":
                 unit.restarts += 1
@@ -612,16 +686,66 @@ class Supervisor:
 
     # -- the routing table -------------------------------------------------------------
     def _write_table(self) -> None:
+        """Publish the routing table. The snapshot is taken under the lock, so
+        a thread that read older states can't write after a newer one."""
         if not self.table:
             return
-        data = dict(self.table)
-        data["states"] = {u.slug: u.state for u in self.units.values() if u.slug}
-        path = self.state_dir / "routes.json"
+        import tempfile
+
+        path = self.table_path
         with self._table_lock:
+            data = dict(self.table)
+            data["states"] = {u.slug: u.state for u in self.units.values() if u.slug}
+            data["admitted"] = self._admitted()
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(data, indent=1))
-            tmp.replace(path)
+            fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+            try:
+                with os.fdopen(fd, "w") as fh:
+                    fh.write(json.dumps(data, indent=1))
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+
+    def _admitted(self) -> bool:
+        """Whether the edge takes requests. An edge that started beside another
+        (overlapping) waits until every agent has answered as itself: until
+        then the other edge serves, and a wrong configuration here never
+        reaches anyone. Once admitted it stays so, whatever the agents do
+        later: one agent down must not take the front door away."""
+        if not self.admitted:
+            hubs = [u for u in self.units.values() if u.kind != "edge"]
+            if all(u.state == "ready" for u in hubs):
+                self.admitted = True
+                self.say("→ edge  every agent answered as itself: taking requests")
+        return self.admitted
+
+    def adopt(self, hold) -> None:
+        """Hold the deployment with the lock the CLI took before changing
+        anything (`deploylock.take`), for this process's lifetime."""
+        self.hold = hold
+        self._lock_fh = hold.fh
+        self.admitted = not hold.overlapping
+
+    def _check_alone(self) -> None:
+        """An overlapping edge still waiting to take requests: if the other
+        edge has gone meanwhile, this one is alone and takes them now (an agent
+        that is down then answers "restarting", as with one edge)."""
+        if self.admitted or self.hold is None or time.monotonic() < self._alone_check:
+            return
+        self._alone_check = time.monotonic() + 5.0
+        try:
+            alone = self.hold.alone_now()
+        except OSError:
+            return
+        if alone:
+            self.admitted = True
+            self.say("→ edge  the other edge has stopped: taking requests")
+            self._write_table()
 
     # -- control commands --------------------------------------------------------------
     def _named(self, names) -> tuple[list[Unit], list[str]]:
@@ -665,20 +789,27 @@ class Supervisor:
             return {"ok": all(r.get("ok") for r in results), "results": results}
         return {"ok": False, "error": f"unknown command {op!r}"}
 
+    def _pointer_folders(self) -> list[Path]:
+        # With a folder of its own, the pointer stays on this machine: the
+        # shared one would be replaced, or deleted, by the other edge.
+        return [self.local] if self.local is not None else [self.state_dir, *self.pointers]
+
     def _serve_control(self) -> None:
         if os.name == "nt":
             return
-        path = _socket_dir() / f"{hashlib.sha256(str(self.state_dir).encode()).hexdigest()[:16]}.sock"
+        name = _state_key(self.state_dir) + (f"-{self.generation}" if self.local is not None else "")
+        path = _socket_dir() / f"{name}.sock"
         if path.exists():
-            path.unlink()  # stale: this supervisor holds the deployment lock
+            path.unlink()  # stale: this supervisor holds the deployment lock, or the name is its own
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         srv.bind(str(path))
         os.chmod(path, 0o600)
         srv.listen(8)
         self._server = srv
+        self._socket_path = path
         info = json.dumps({"socket": str(path), "pid": os.getpid(), "generation": self.generation,
                            "host": socket.gethostname()})
-        for folder in [self.state_dir, *self.pointers]:
+        for folder in self._pointer_folders():
             try:
                 Path(folder).mkdir(parents=True, exist_ok=True)
                 control_file(folder).write_text(info)
@@ -761,6 +892,7 @@ class Supervisor:
         try:
             while not self._stop.is_set():
                 self.check_once()
+                self._check_alone()
                 time.sleep(interval)
         finally:
             self.shutdown()
@@ -772,9 +904,14 @@ class Supervisor:
                 self._server.close()
             except OSError:
                 pass
-        for folder in [self.state_dir, *self.pointers]:
+        for folder in self._pointer_folders():
             try:
                 control_file(folder).unlink()
+            except OSError:
+                pass
+        if self.local is not None and self._socket_path is not None:
+            try:
+                self._socket_path.unlink()
             except OSError:
                 pass
         hubs = [u for u in self.units.values() if u.kind != "edge"]
