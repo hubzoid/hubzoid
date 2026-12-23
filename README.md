@@ -138,7 +138,7 @@ hubzoid admin create you@example.com my-hub --owner
 hubzoid run my-hub
 ```
 
-Open the one-time sign-in link it prints, set a password, and add teammates in **Settings → People & access**. Each person gets the agents and capabilities they need. Shared knowledge does not mean shared credentials or access to another person's private results.
+Open the one-time sign-in link it prints, set a password, and add teammates in **Settings → People**. Each person gets the agents and capabilities they need. Shared knowledge does not mean shared credentials or access to another person's private results.
 
 The container options work the same way: one image built from the hub's Git repository, one durable folder at `/data`, sign-in on, one public address, and weekly verified backups.
 

@@ -20,7 +20,7 @@ an existing account.
 
 ### Add a user (implemented)
 
-1. Open **Agents → the agent → Access → Add user**, or **People & access →
+1. Open **Agents → the agent → Access → Add user**, or **People →
    Add user**. From an agent, type their email in **Add someone** and choose
    **Continue**: a new email goes on to create their account, and someone who
    already has one opens their access instead.
@@ -32,8 +32,11 @@ an existing account.
    Inside, optional groups start collapsed and show how many are selected.
    Anything you may not give is shown as **Outside your access** or **Admins
    only** and cannot be selected. Capabilities this agent hasn't set up yet
-   sit behind one **more not set up** line. Descriptions are in tooltips.
-4. **Review**, then **Create account**.
+   sit behind one **more not set up** line. Each row's help button says what
+   it allows and, when it is locked, why. A choice that is no longer allowed is
+   marked in place and keeps **Review** off until you change it.
+4. **Review**, then **Create account**. The review warns about sensitive
+   capabilities, as Edit access does.
 5. The one-time sign-in link is shown once, with **Copy**. Share it yourself:
    no invitation or email is sent. The person opens it, sets a password and is
    signed in. It lasts 72 hours and works once ([authentication](auth.md#passwords)).
@@ -79,7 +82,7 @@ use_hub --hub <hub>` or the management API.
   use, with **Edit access**. **Add an agent** opens the editor for an agent
   they can't use yet; choose what they can do, starting with Use this agent.
 
-People who manage an agent have **People & access** in Settings too. It lists
+People who manage an agent have **People** in Settings too. It lists
 the people who hold access to their agents, and opens each one's profile, with
 how they sign in. When they last signed in, two-step sign-in and the account
 actions stay with organization administrators.
@@ -212,9 +215,12 @@ details and chooses **Reactivate** in the "…" menu (or calls
 false}`), or deletes them. Reactivating does not restore the grants the block
 removed.
 
-The capability picker shows names and compact Inherited, Required or Locked
-labels. Question-mark buttons expose descriptions and restriction details on
-hover, keyboard focus or tap. Review and confirm before changes are saved.
+Add user (from an agent or from People) and Edit access show the same
+capability list: the same groups in the same order, the same labels
+(**Included**, **Required**, **Inherited**, **Outside your access**, **Admins
+only**) and the same help button on each row, which opens the description and,
+for a locked row, who can change it. Review and confirm before changes are
+saved.
 
 ## Agent capabilities
 

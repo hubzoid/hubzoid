@@ -116,11 +116,14 @@ database.
   unchanged.
 - **Add user and Edit access show the same list** of what someone can do: the
   same groups, order, help and labels, and what isn't set up in the agent is
-  folded away. Boxes you can tick are easy to see in dark, and a locked one
-  says who can change it.
+  folded away. Each row's help is a button, not a hover. A choice that is no
+  longer allowed is marked in place and holds back Review. Boxes you can tick
+  are easy to see in dark, and a locked one says who can change it
+  ([#246](https://github.com/hubzoid/hubzoid/pull/246)).
 - **One back arrow.** A learning, a Dreaming run, a chat you read and a shared
-  change have the same arrow button beside the title, and Learnings keeps its
-  tabs while one is open.
+  change have the same arrow button beside the title, which says where it goes,
+  and Learnings keeps its tabs while one is open: pressing the open tab goes
+  back to its list ([#244](https://github.com/hubzoid/hubzoid/pull/244)).
 - **Buttons look like buttons.** Quiet buttons get a soft fill, and Download
   the export is a button. Account, Profile shows Sign out near the top, the
   password fields only after Change password, and your phone number, read-only.
@@ -139,7 +142,8 @@ database.
   People or when they're added. For anyone who also uses other agents, the
   details stay with organization administrators, who can now change anyone's
   name too. A number a manager records works at once, in every agent the person
-  uses.
+  uses, with no approval step
+  ([#245](https://github.com/hubzoid/hubzoid/pull/245)).
 - **How people sign in**, one setting for the organization (Settings,
   Organization, Sign-in). Off by default. On, everyone who would use a password
   signs in with Google: no password form, links or sign-up. Existing people
@@ -147,7 +151,9 @@ database.
   account, chats and access. A Google account linked earlier under another
   email never ends the account's password. An
   administrator must be signed in with Google to turn it on, and `hubzoid admin
-  sign-in-method any` turns it off from the server. Nobody joins by signing
+  sign-in-method any` turns it off from the server. Turning it off in Settings
+  asks first too, and says how many people have no password and keep signing in
+  with Google ([#243](https://github.com/hubzoid/hubzoid/pull/243)). Nobody joins by signing
   in with any provider, and people who already use Microsoft or single sign-on
   keep doing so.
 - **Make a new sign-in link** for someone who was invited and never signed in,
@@ -197,6 +203,10 @@ database.
   can remove it there.
 - After deleting someone in People, the next person opened no longer shows the
   delete box with the previous email still typed in.
+- The docs say who gives Suggest learnings and Review learnings: an
+  organization administrator, or a manager of the agent who was given that
+  permission too. Managing an agent alone lets someone suggest and review, but
+  not give these to others.
 - **`hubzoid backup` finds a PostgreSQL database named in the hub's `.env`.**
   It used to read only the shell's environment, so on a hub whose
   `DATABASE_URL` was set in its `.env` it saved the files, left out the

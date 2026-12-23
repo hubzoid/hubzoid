@@ -17,7 +17,7 @@ hubzoid gateway ./finance ./operations --data-dir ./gateway-data
 ```
 
 On a fresh deployment this creates the first administrator. Sign in with that
-account, then add people in **Settings**, **People & access**. Hubzoid gives
+account, then add people in **Settings**, **People**. Hubzoid gives
 one-time sign-in links and sends no email. See [authentication](auth.md).
 
 ## Settings
@@ -176,7 +176,7 @@ is a guest, including someone whose account is blocked or removed, because
 Hubzoid cannot tell who they are: keep the scope granted while open mode is
 on (doctor warns when it is missing).
 
-**People & access** shows accounts awaiting signup, pending approval, active,
+**People** shows accounts awaiting signup, pending approval, active,
 services and blocked. **Refresh accounts** re-reads the account directory
 and creates nothing.
 
