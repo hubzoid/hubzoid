@@ -44,13 +44,17 @@ def mount(app: FastAPI, ctx) -> None:
         return user, email
 
     async def for_viewer(email: str, *runs: dict | None) -> None:
-        """A reviewer who can't read other people's chats sees no chat on a topic."""
+        """A reviewer who can't read other people's chats sees no chat on a topic,
+        nor which chat someone else asked Dreaming to review."""
         from ..learnings import service as ls
 
         topics = [x for r in runs for x in ((r or {}).get("summary") or {}).get("topics") or []]
-        if topics and not await db(ls._can, hub_dir, email, "review_conversations"):
+        others = [r for r in runs if r and r.get("conversation_id") and r.get("requested_by") != email]
+        if (topics or others) and not await db(ls._can, hub_dir, email, "review_conversations"):
             for x in topics:
                 x["chat"] = None
+            for r in others:
+                r["conversation_id"] = None
 
     @app.get("/api/dreaming")
     async def status(request: Request):

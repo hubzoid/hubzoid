@@ -346,6 +346,18 @@ def test_an_existing_account_switches_to_google_only_and_back(hub, owner, monkey
     assert links.inspect(hub, back["link"].split("token=", 1)[1])["valid"]
 
 
+def test_an_existing_account_is_found_before_googles_domains(hub, owner, monkeypatch):
+    """Where new accounts sign in with Google, someone outside its domains who
+    already has an account is still recognised, so their access can be added."""
+    service = AccessService(hub)
+    service.create_account(actor(), email="bo@example.com", name="Bo", grants=[])
+    _google(monkeypatch, domains="example.org")
+    for email, code in (("bo@example.com", "account_exists"), ("new@example.com", "google_domain")):
+        with pytest.raises(Denied) as exc:
+            service.create_account(actor(), email=email, name="Bo", grants=[], sign_in="google")
+        assert exc.value.code == code
+
+
 def test_google_only_switch_is_refused_where_it_cant_work(hub, owner, monkeypatch):
     service = AccessService(hub)
     _google(monkeypatch, domains="example.org")
