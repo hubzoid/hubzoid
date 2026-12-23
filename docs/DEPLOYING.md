@@ -1070,9 +1070,9 @@ before that.
 An old copy that restarts during the deploy, or an old edge that the platform
 replaces, finds a database the new version has already upgraded. Each upgrade
 records which older versions keep working on it, and an old copy that is
-listed starts and reports ready (its `/readyz` says `"schema": "newer"`). One
-that is not listed refuses to start, as when a release removes something the
-old version uses. This needs the old version to read the record too, so it
+listed starts and reports ready (a bridge's own `/readyz` says
+`"schema": "newer"`). One that is not listed refuses to start, as when a
+release removes something the old version uses. This needs the old version to read the record too, so it
 protects upgrades that start from the first release after 2.2.7. A 2.2.7 or
 older copy still refuses to start once the new version has upgraded the
 database: finish the deploy on every service, edge included, before anything
@@ -1139,7 +1139,7 @@ Run `hubzoid doctor <hub>` first.
 | `hubzoid run <hub> --behind` stops with a list of problems | Each line names the missing setting. See [Run an agent as its own service](#run-an-agent-as-its-own-service). |
 | Everyone is locked out of sign-in together | The proxy's address is counted for everyone. List it in `HUBZOID_TRUSTED_PROXIES`. |
 | The start stops: `HUBZOID_REQUIRE_SECRET_KEY is on` | Set `HUBZOID_SECRET_KEY` to the deployment's key ([secrets](secrets.md#the-deployment-key)). |
-| `/readyz` answers 503 | The database does not answer, its schema is behind, or a newer Hubzoid upgraded it in a way this version can't use (`"schema": "incompatible"`): finish the upgrade. The response body says which. |
+| A bridge's `/readyz` answers 503 | The database does not answer, a schema is behind, or a newer Hubzoid upgraded it in a way this version can't use (`"schema": "incompatible"`): finish the upgrade. Ask the bridge at its own address: its body says which (`"schema": "unknown"` when the hub's own database can't be read). Through the edge, `/b/<hub>/readyz` only says `unavailable`. |
 | `db.network_fs` fails | A SQLite file is on NFS or EFS. Move it to local disk or use PostgreSQL. |
 | The start stops naming an Open WebUI setting (`WEBUI_AUTH`, `WEBUI_URL`, `HUBZOID_UI=openwebui` and similar) | Rename or remove it as the message says. See [upgrading to 2.0](UPGRADING.md#upgrading-to-20-open-webui-removed). |
 | TLS certificate never issues | DNS for the hostname has not propagated, or the box cannot reach the certificate issuer. Check the proxy's logs (`journalctl -u caddy`, `/var/log/nginx/error.log`). |
