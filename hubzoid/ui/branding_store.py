@@ -113,8 +113,27 @@ class BrandingService:
                     pass
                 raise
         kind = self.asset_dir / f"{key}.type"
-        if not kind.exists():   # files kept by the database-era store have no type beside them
-            kind.write_text(checked.media_type)
+        try:
+            known = kind.read_text().strip()
+        except OSError:  # files kept by the database-era store have no type beside them
+            known = ""
+        if not known:
+            # Written whole, as the file above: one left empty by a stop
+            # half-way would be served with no type for a year.
+            import tempfile
+
+            fd, tmp = tempfile.mkstemp(prefix=f".{key}.type.", suffix=".tmp", dir=self.asset_dir)
+            try:
+                with os.fdopen(fd, "w") as fh:
+                    fh.write(checked.media_type)
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, kind)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
         return {"digest": dig, "media_type": checked.media_type, "size": len(checked.data),
                 "width": checked.width, "height": checked.height, "extension": checked.extension}
 
