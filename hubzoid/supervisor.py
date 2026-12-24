@@ -401,6 +401,10 @@ class Supervisor:
                  say: Callable[[str], None] = print, start_concurrency: int = 3,
                  ready_wait: float = 180.0, local: Path | None = None):
         self.units = {u.name: u for u in units}
+        if len(self.units) != len(units):
+            same = sorted({u.name for u in units if sum(v.name == u.name for v in units) > 1})
+            raise ValueError("Two parts of this deployment have the same name: " + ", ".join(same) + ". "
+                             "A hub's folder can't be named `edge` (the edge's own name): rename the folder.")
         self.state_dir = Path(state_dir)
         # With a folder of its own (`local_dir`: another edge may share the
         # state folder), the routing table, control pointer and logs go there.
@@ -424,6 +428,9 @@ class Supervisor:
         # as itself (`admitted`); an edge alone takes them as soon as it serves.
         self.admitted = True
         self._alone_check = 0.0
+        self._lost_said = False
+        # Called once when an edge that started beside another takes requests.
+        self.on_admitted: Callable[[], None] | None = None
         self.generation = os.urandom(6).hex()
         # More folders to leave the control pointer in (the deployment folder,
         # when its state is kept elsewhere with --data-dir).
@@ -496,7 +503,10 @@ class Supervisor:
         if unit.kind == "external":
             # Its own service restarts it: keep checking, never give up on it.
             # One that answers as another hub ("mismatch") gets no requests:
-            # they would reach the wrong agent.
+            # they would reach the wrong agent. It stays so until it answers
+            # as itself: a check it then misses proves nothing.
+            if unit.state == "mismatch" and not mismatch:
+                mismatch, why = True, unit.error or why
             state = "mismatch" if mismatch else "restarting"
             unit.retry_at, unit.delay = now + EXTERNAL_PROBE_SECONDS, EXTERNAL_PROBE_SECONDS
             if unit.state != state or unit.error != why:
@@ -720,9 +730,17 @@ class Supervisor:
         if not self.admitted:
             hubs = [u for u in self.units.values() if u.kind != "edge"]
             if all(u.state == "ready" for u in hubs):
-                self.admitted = True
-                self.say("→ edge  every agent answered as itself: taking requests")
+                self._admit("every agent answered as itself: taking requests")
         return self.admitted
+
+    def _admit(self, why: str) -> None:
+        self.admitted = True
+        self.say(f"→ edge  {why}")
+        if self.on_admitted is not None:
+            try:
+                self.on_admitted()
+            except Exception:  # noqa: BLE001 - a record of where it listens; never stops the edge
+                pass
 
     def adopt(self, hold) -> None:
         """Hold the deployment with the lock the CLI took before changing
@@ -735,16 +753,31 @@ class Supervisor:
         """An overlapping edge still waiting to take requests: if the other
         edge has gone meanwhile, this one is alone and takes them now (an agent
         that is down then answers "restarting", as with one edge)."""
-        if self.admitted or self.hold is None or time.monotonic() < self._alone_check:
+        if self.hold is None or time.monotonic() < self._alone_check:
+            return
+        if self.admitted and not getattr(self.hold, "lost", False):
             return
         self._alone_check = time.monotonic() + 5.0
+        if getattr(self.hold, "lost", False):
+            # Taken away by an older Hubzoid's exclusive lock: say so once,
+            # keep serving, and hold the deployment again when it lets go.
+            if not self._lost_said:
+                self._lost_said = True
+                self.say("→ edge  another process holds this deployment's lock exclusively; "
+                         "an older Hubzoid? This edge keeps serving and takes the lock back when it can")
+            try:
+                if self.hold.regain():
+                    self._lost_said = False
+                    self.say("→ edge  holds the deployment's lock again")
+            except OSError:
+                pass
+            return
         try:
             alone = self.hold.alone_now()
         except OSError:
             return
         if alone:
-            self.admitted = True
-            self.say("→ edge  the other edge has stopped: taking requests")
+            self._admit("the other edge has stopped: taking requests")
             self._write_table()
 
     # -- control commands --------------------------------------------------------------
@@ -791,8 +824,13 @@ class Supervisor:
 
     def _pointer_folders(self) -> list[Path]:
         # With a folder of its own, the pointer stays on this machine: the
-        # shared one would be replaced, or deleted, by the other edge.
-        return [self.local] if self.local is not None else [self.state_dir, *self.pointers]
+        # shared one would be replaced, or deleted, by the other edge. It is
+        # also found from the deployment folder (`hubzoid status` run there,
+        # the state kept elsewhere with --data-dir): this machine's folder
+        # for that folder's key.
+        if self.local is not None:
+            return [self.local, *(local_root(p) / self.local.name for p in self.pointers)]
+        return [self.state_dir, *self.pointers]
 
     def _serve_control(self) -> None:
         if os.name == "nt":
@@ -849,14 +887,10 @@ class Supervisor:
         RuntimeError when another supervisor holds it."""
         if os.name == "nt":
             return
-        import fcntl
+        from . import deploylock
 
-        self.state_dir.mkdir(parents=True, exist_ok=True)
-        fh = open(self.state_dir / "supervisor.lock", "a+")
-        try:
-            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            fh.close()
+        fh = deploylock.exclusive(self.state_dir)
+        if fh is None:
             raise RuntimeError(f"Another `hubzoid run` is already running this deployment "
                                f"({self.state_dir}). Use `hubzoid status`.")
         fh.seek(0)
@@ -909,6 +943,11 @@ class Supervisor:
                 control_file(folder).unlink()
             except OSError:
                 pass
+            if self.local is not None and folder != self.local:
+                try:
+                    folder.rmdir()  # this edge's own folder under the deployment folder's key
+                except OSError:
+                    pass
         if self.local is not None and self._socket_path is not None:
             try:
                 self._socket_path.unlink()
@@ -927,9 +966,11 @@ class Supervisor:
             stop_procs(u.procs)
 
 
-def _probe(unit: Unit) -> bool | str:
+def _probe(unit: Unit, *, strict: bool = False) -> bool | str:
     """True when ready, False while not answering yet, a reason when the port
-    answers as something else."""
+    answers as something else. An older bridge doesn't say which agent it
+    loads: it passes, unless ``strict`` (an edge beside another takes an
+    agent only once it has said both)."""
     import httpx
 
     if not unit.health_url:
@@ -946,12 +987,16 @@ def _probe(unit: Unit) -> bool | str:
         body = r.json()
     except ValueError:
         return False
+    expected = unit.identity.get("expected_model")
     if (body.get("hub") == unit.identity.get("expected_hub")
-            and unit.identity.get("expected_model") in (None, body.get("model"))):
+            and (expected in (None, body.get("model")) or (body.get("model") is None and not strict))):
         return True
     # Something answers on the port, but not this hub as configured (another
     # program, or a folder that now names a different agent): waiting won't help.
     if body.get("hub") != unit.identity.get("expected_hub"):
         return f"port answers as {body.get('hub')!r}, not {unit.identity.get('expected_hub')!r}"
+    if body.get("model") is None:
+        return (f"it doesn't say which agent it loads (expected {expected!r}): an older Hubzoid? "
+                "Update it before starting an edge beside another")
     return (f"the agent now loads as {body.get('model')!r}, not {unit.identity.get('expected_model')!r}: "
             f"check AGENTS.md (a renamed agent needs `hubzoid stop` and `hubzoid run`)")

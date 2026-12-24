@@ -17,6 +17,7 @@ Path defaults to `.` (the current directory) everywhere.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.resources as resources
 import json
 import logging
@@ -2206,7 +2207,13 @@ def _gateway_web_app_serve(*, gp, procs, bridges, process_env, dep_secret, dep_v
     if not edge_ok:
         console.print(f"[red]→ web app[/red]  failed to start. Check logs. URL: {display_url}")
         raise typer.Exit(1)
-    _record_listener(_local_url(host, ui_port), [gw_data, *sup.pointers])
+    listening = _local_url(host, ui_port)
+    if sup.admitted:
+        _record_listener(listening, [gw_data, *sup.pointers])
+    else:
+        # Beside another edge, links the CLI prints keep pointing at it until
+        # this one takes requests: an edge that never does leaves it alone.
+        sup.on_admitted = lambda: _record_listener(listening, [gw_data, *sup.pointers])
     from . import appmode
 
     mode = "sign-in on" if appmode.auth_enabled(gp.backends[0].hub_dir) else "local mode, sign-in off"
@@ -2251,6 +2258,11 @@ def _supervisor(units, state_dir: Path, *, table: dict, hold=None, local: Path |
     from . import supervisor as sup_lib
 
     def probe(unit) -> bool | str:
+        if unit.kind == "external" and not sup.admitted:
+            # Beside another edge, an agent is taken only once it has said both
+            # its name and its agent (`_wait_for` lets an older bridge that
+            # doesn't say which agent it loads through).
+            return sup_lib._probe(unit, strict=True)
         if _wait_for(unit.health_url, timeout=2.0, **unit.identity):
             return True
         return sup_lib._probe(unit)   # still starting (False), or why it answers as another hub
@@ -2262,9 +2274,15 @@ def _supervisor(units, state_dir: Path, *, table: dict, hold=None, local: Path |
         concurrency = int(os.environ.get("HUBZOID_START_CONCURRENCY") or 3)
     except ValueError:
         concurrency = 3
-    sup = sup_lib.Supervisor(units, state_dir=state_dir, table=table, probe=probe, say=say,
-                             validate=_validate_hub_unit, start_concurrency=concurrency,
-                             ready_wait=_gateway_bridge_timeout(), local=local)
+    try:
+        sup = sup_lib.Supervisor(units, state_dir=state_dir, table=table, probe=probe, say=say,
+                                 validate=_validate_hub_unit, start_concurrency=concurrency,
+                                 ready_wait=_gateway_bridge_timeout(), local=local)
+    except ValueError as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        if hold is not None:
+            hold.close()
+        raise typer.Exit(2) from None
     if hold is not None:
         sup.adopt(hold)
         return sup
@@ -2274,6 +2292,19 @@ def _supervisor(units, state_dir: Path, *, table: dict, hold=None, local: Path |
         console.print(f"[red]{escape(str(exc))}[/red]")
         raise typer.Exit(2)
     return sup
+
+
+@contextlib.contextmanager
+def _exclusive_file(path: Path):
+    """An exclusive lock on ``path`` while the block runs (none on Windows)."""
+    if os.name == "nt":
+        yield
+        return
+    import fcntl
+
+    with open(path, "a+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
 
 
 def _deployment_bridge_key(state_dir: Path) -> str:
@@ -2305,8 +2336,14 @@ def _deployment_bridge_key(state_dir: Path) -> str:
                 existing = path.read_text().strip()
                 if existing:
                     return existing
-                os.replace(tmp, path)  # an empty file left by an older start
-                tmp = None
+                # An empty file left by an older start: replaced by one start
+                # only, so two starting at once agree on the key.
+                with _exclusive_file(path.parent / ".bridge.key.lock"):
+                    existing = path.read_text().strip()
+                    if existing:
+                        return existing
+                    os.replace(tmp, path)
+                    tmp = None
         finally:
             if tmp is not None:
                 os.unlink(tmp)

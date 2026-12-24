@@ -357,6 +357,28 @@ def _routes_from(spec) -> tuple[EdgeRoute, ...]:
         for r in spec)
 
 
+async def _stop_within(monitor_task, client, seconds: float) -> None:
+    """Stop the alert monitor (its locks are released on the way out) and
+    close the client, all within ``seconds``: the supervisor stops the edge
+    15 s after asking, and uvicorn already gave requests in flight up to 10 of
+    them. A lock left behind ends with its database connection."""
+    async def cleanup() -> None:
+        if monitor_task is not None:
+            monitor_task.cancel()
+            # Waited for without taking its cancellation as this one's: when
+            # the time is up, this stops too, instead of closing the client
+            # with no limit.
+            await asyncio.wait({monitor_task})
+            if not monitor_task.cancelled():
+                monitor_task.exception()
+        await client.aclose()
+
+    try:
+        await asyncio.wait_for(cleanup(), seconds)
+    except Exception:  # noqa: BLE001 - the stop goes ahead either way
+        log.warning("edge: stopping took longer than %.0f s; leaving the rest", seconds)
+
+
 class _TableFile:
     """The supervisor's routing table file, re-read at most once a second when
     its modification time changes. A file that can't be read keeps the last
@@ -533,7 +555,10 @@ def build_edge_app(
                   tuple(f.rstrip("/") for f in r.fallbacks), r.hub) for r in routes
     )
     default_bases = (default_base, *(f.rstrip("/") for f in default_fallbacks))
-    static = _Table(default_base, norm_routes, default_bases, {})
+    # With the supervisor's table, nothing is ready until it has been read:
+    # an edge beside another one must not take requests before its supervisor
+    # says every agent answered as itself.
+    static = _Table(default_base, norm_routes, default_bases, {}, admitted=not table_file)
     source = _TableFile(table_file, static) if table_file else None
 
     @asynccontextmanager
@@ -559,22 +584,7 @@ def build_edge_app(
         try:
             yield
         finally:
-            async def cleanup() -> None:
-                if monitor_task is not None:
-                    monitor_task.cancel()  # its alert locks are released on the way out
-                    try:
-                        await monitor_task
-                    except asyncio.CancelledError:
-                        pass
-                await app.state.client.aclose()
-
-            # Bounded: the supervisor stops the edge 15 s after asking, and
-            # uvicorn already gave requests in flight up to 10 of them. A lock
-            # left behind ends with its database connection.
-            try:
-                await asyncio.wait_for(cleanup(), EDGE_CLEANUP_SECONDS)
-            except Exception:  # noqa: BLE001 - the stop goes ahead either way
-                log.warning("edge: stopping took longer than %.0f s; leaving the rest", EDGE_CLEANUP_SECONDS)
+            await _stop_within(monitor_task, app.state.client, EDGE_CLEANUP_SECONDS)
 
     async def http_handler(request: Request) -> Response:
         table = source.current() if source is not None else static
@@ -671,6 +681,15 @@ def build_edge_app(
                 try:
                     resp = await client.send(upstream_req, stream=True)
                     break
+                except asyncio.CancelledError:
+                    # The edge's own stop ran out of time before the agent
+                    # answered. uvicorn would answer a bare 500, which nobody
+                    # sends again; a 503 is sent again by the web app, with the
+                    # same key, and reaches the other edge.
+                    log.info("edge: stopping before the agent answered %s %s", request.method, path)
+                    return JSONResponse({"error": {"message": "The service is restarting. Try again in a moment.",
+                                                   "type": "restarting"}},
+                                        status_code=503, headers={"Retry-After": "2", "Connection": "close"})
                 except httpx.PoolTimeout:
                     # Every connection to the bridges is in use: say so now
                     # rather than queue the visitor without end.

@@ -144,19 +144,28 @@ class Alerts:
         conn = self._conns.get(key)
         return conn is not None and not conn.invalidated and Path(hub_dir).name in self._owned.get(key, ())
 
-    def transition(self, hub_dir, healthy: bool) -> str | None:
+    def transition(self, hub_dir, healthy: bool, *, again=None) -> str | None:
         """`transition` for a hub this edge owns (taking it when free);
-        None, recording nothing, when another edge owns it."""
+        None, recording nothing, when another edge owns it.
+
+        ``again`` observes the hub afresh. An edge that has just taken the
+        hub over looks again before it records: what it saw before it held
+        the lock may be older than what the previous owner recorded since
+        (an outage that has already ended)."""
         engine = events._engine(hub_dir)
         if engine.dialect.name != 'postgresql':
             with engine.connect() as conn:
                 return transition(conn, hub_dir, healthy)
         with self._mutex:
             key = self._key(engine)
-            conn = self._claim(engine, key, Path(hub_dir).name)
+            hub = Path(hub_dir).name
+            had = hub in self._owned.get(key, ()) and key in self._conns
+            conn = self._claim(engine, key, hub)
             if conn is None:
                 return None
             try:
+                if again is not None and not had:
+                    healthy = again(hub_dir)
                 return transition(conn, hub_dir, healthy)
             except sa_exc.DBAPIError:
                 # Its connection may be gone, and its locks with it: never
@@ -226,12 +235,18 @@ def _due_health_alerts(hub_dir):
         return conn.execute(text("SELECT id FROM hz_workflow_alerts WHERE hub=:h AND kind IN ('engine_stale','engine_recovered') AND state='pending' AND due<=:n ORDER BY due LIMIT 10"), {'h': Path(hub_dir).name, 'n': time.time()}).scalars().all()
 
 
-async def _deliver(hubs) -> None:
-    """Send what is due for the hubs this edge owns."""
+async def _deliver(hubs, owner: Alerts | None = None) -> None:
+    """Send what is due for the hubs this edge owns, and stop sending a hub's
+    alerts as soon as it no longer owns it (another edge then sends them)."""
     for hub_dir in hubs:
         try:
-            await asyncio.to_thread(alerts.recover_deliveries, hub_dir)
+            if owner is not None and not owner.owns(hub_dir):
+                continue
+            await asyncio.to_thread(alerts.recover_deliveries, hub_dir, hub=Path(hub_dir).name,
+                                    kinds=alerts.ENGINE_KINDS)
             for aid in await asyncio.to_thread(_due_health_alerts, hub_dir):
+                if owner is not None and not owner.owns(hub_dir):
+                    break
                 await alerts.deliver(hub_dir, aid)
         except asyncio.CancelledError:
             raise
@@ -257,7 +272,7 @@ async def poll(hubs, status, *, interval: float = POLL_SECONDS):
                     continue
                 status[str(hub_dir)] = healthy
                 try:
-                    await asyncio.to_thread(owner.transition, hub_dir, healthy)
+                    await asyncio.to_thread(owner.transition, hub_dir, healthy, again=observe)
                 except asyncio.CancelledError:
                     raise
                 except Exception:
@@ -273,7 +288,7 @@ async def poll(hubs, status, *, interval: float = POLL_SECONDS):
                     except Exception:  # noqa: BLE001 - this hub's database: not this pass
                         continue
                 if owned:
-                    delivery = asyncio.create_task(_deliver(owned))
+                    delivery = asyncio.create_task(_deliver(owned, owner))
             await asyncio.sleep(interval)
     finally:
         if delivery is not None:

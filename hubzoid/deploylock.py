@@ -63,6 +63,9 @@ class Hold:
     fh: object | None = None
     shared: bool = False
     may_overlap: bool = False
+    # The shared lock was taken away (only an older Hubzoid, which takes no
+    # publish.lock, can do that): `regain` takes it back when it can.
+    lost: bool = False
     _publish: object | None = field(default=None, repr=False)
 
     @property
@@ -85,7 +88,13 @@ class Hold:
     def alone_now(self) -> bool:
         """For an overlapping edge: whether every other edge has gone. Checked
         only while no edge is starting (publish.lock free); the lock goes back
-        to shared either way."""
+        to shared either way.
+
+        Linux turns a shared lock into an exclusive one in two steps: it lets
+        the shared lock go, then tries for the exclusive one. When that fails
+        this edge holds nothing, so it takes the shared lock back at once.
+        Nothing can take the deployment in between: edges start, and
+        `hubzoid upgrade` takes it, under publish.lock, which this holds."""
         if self.fh is None:
             return True
         import fcntl
@@ -96,16 +105,28 @@ class Hold:
             try:
                 fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
+                self.regain()
                 return False
-            try:
-                fcntl.flock(self.fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except OSError:
-                # Only an older Hubzoid, which takes no publish.lock, can get
-                # in between: it holds the deployment now, so this edge is not
-                # alone and must not say it is.
+            if not self.regain():
                 return False
             self.mode = ALONE
             return True
+
+    def regain(self) -> bool:
+        """Hold the shared lock again (after an exclusive attempt, or once it
+        was lost). False, and ``lost``, when another process holds the
+        deployment exclusively: only an older Hubzoid can."""
+        if self.fh is None:
+            return True
+        import fcntl
+
+        try:
+            fcntl.flock(self.fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            self.lost = True
+            return False
+        self.lost, self.shared = False, True
+        return True
 
     def release_publish(self) -> None:
         fh, self._publish = self._publish, None
@@ -145,6 +166,27 @@ def _take_publish(state_dir: Path, *, wait: float):
                 fh.close()
                 return None
             time.sleep(0.2)
+
+
+def exclusive(state_dir: Path, *, wait: float = 5.0):
+    """supervisor.lock, exclusive and kept (the open file), or None when
+    another process holds the deployment. Taken under publish.lock, so it
+    never lands in the moment an overlapping edge checks whether it is alone
+    (`Hold.alone_now`)."""
+    import fcntl
+
+    state_dir = Path(state_dir)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    with _publishing(state_dir, wait=wait) as got:
+        if not got:
+            return None
+        fh = open(state_dir / "supervisor.lock", "a+")
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            fh.close()
+            return None
+        return fh
 
 
 def take(state_dir: Path, *, may_overlap: bool, wait: float = PUBLISH_WAIT_SECONDS) -> Hold:

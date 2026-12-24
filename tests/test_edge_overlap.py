@@ -616,3 +616,291 @@ def test_inspect_records_once_per_outage(hub):
                      {"h": hub.name, "e": time.time() + 90, "r": '{"v": 1}'})
     assert monitor.inspect(hub) is True
     assert sorted(_kinds(hub)) == ["engine_recovered", "engine_stale"]
+
+
+# ---------------------------------------------------------------------------
+# review fixes: the lock, admission, alerts, the edge's stop, shared files
+# ---------------------------------------------------------------------------
+def test_a_failed_check_for_alone_keeps_this_edge_in_the_deployment(tmp_path):
+    """Linux lets a shared lock go before it tries for an exclusive one. When
+    the try fails the edge takes its shared lock back, so the other edge
+    stopping later can't let `hubzoid upgrade` (exclusive) in while it serves."""
+    other = _held(tmp_path / "supervisor.lock", fcntl.LOCK_SH)
+    running = deploylock.Hold(tmp_path, deploylock.OVERLAPPING, open(tmp_path / "supervisor.lock", "a+"))
+    fcntl.flock(running.fh, fcntl.LOCK_SH)
+    assert not running.alone_now() and running.overlapping and not running.lost
+    other.close()
+    assert deploylock.exclusive(tmp_path, wait=0) is None
+    with pytest.raises(OSError):
+        _held(tmp_path / "supervisor.lock", fcntl.LOCK_EX)
+    assert running.alone_now() and running.mode == deploylock.ALONE
+    with pytest.raises(OSError):        # still held, shared, for the next deploy's edge
+        _held(tmp_path / "supervisor.lock", fcntl.LOCK_EX)
+    running.close()
+    deploylock.exclusive(tmp_path, wait=0).close()
+
+
+def test_upgrade_waits_while_an_edge_starts_or_checks(tmp_path):
+    starting = _held(tmp_path / "publish.lock", fcntl.LOCK_EX)
+    assert deploylock.exclusive(tmp_path, wait=0.3) is None
+    starting.close()
+    held = deploylock.exclusive(tmp_path, wait=0.3)
+    assert held is not None
+    held.close()
+
+
+def test_an_edge_whose_lock_was_taken_says_so_once_and_takes_it_back(tmp_path):
+    older = _held(tmp_path / "supervisor.lock", fcntl.LOCK_EX)   # an older Hubzoid
+    hold = deploylock.Hold(tmp_path, deploylock.OVERLAPPING, open(tmp_path / "supervisor.lock", "a+"))
+    assert not hold.regain() and hold.lost
+    said: list[str] = []
+    sup = sup_lib.Supervisor([], state_dir=tmp_path, table={"default": "http://a", "routes": []},
+                             probe=lambda u: True, say=said.append, local=tmp_path / "local")
+    sup.adopt(hold)
+    sup.admitted = True                 # checked also once it takes requests
+    for _ in range(2):
+        sup._alone_check = 0.0
+        sup._check_alone()
+    assert sum("holds this deployment's lock exclusively" in s for s in said) == 1
+    older.close()
+    sup._alone_check = 0.0
+    sup._check_alone()
+    assert not hold.lost and said[-1] == "→ edge  holds the deployment's lock again"
+    with pytest.raises(OSError):
+        _held(tmp_path / "supervisor.lock", fcntl.LOCK_EX)
+    hold.close()
+
+
+def test_an_agent_that_answered_as_another_stays_refused_when_it_then_misses_a_check(tmp_path):
+    a = _external("a")
+    answers: dict = {"a": "port answers as 'b', not 'a'"}
+    sup = _sup(tmp_path, [a], probe=lambda u: answers[u.name])
+    sup.adopt(_FakeHold(overlapping=False))
+    sup.start_all([a])
+    assert _table(sup)["states"] == {"a": "mismatch"}
+    answers["a"] = False                # then it doesn't answer (restarting, or slow)
+    a.retry_at = 0
+    sup._retry(a)
+    assert _table(sup)["states"] == {"a": "mismatch"} and "answers as 'b'" in a.error
+    answers["a"] = True                 # until it answers as itself
+    a.retry_at = 0
+    sup._retry(a)
+    assert _table(sup)["states"] == {"a": "ready"}
+
+
+def test_a_hub_folder_named_edge_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="named `edge`"):
+        sup_lib.Supervisor([_external("edge"), sup_lib.Unit(name="edge", kind="edge", specs=[])],
+                           state_dir=tmp_path)
+
+
+def test_an_edge_whose_routing_table_is_not_there_yet_is_not_ready(tmp_path):
+    app = edge.build_edge_app(default_base="http://a", table_file=str(tmp_path / "routes.json"))
+    with TestClient(app) as client:
+        assert client.get("/healthz").status_code == 200
+        r = client.get("/readyz")
+        assert (r.status_code, r.json()) == (503, {"status": "waiting"})
+
+
+def test_beside_another_edge_an_agent_must_say_which_agent_it_loads(tmp_path, monkeypatch):
+    unit = sup_lib.Unit(name="sales", slug="sales", specs=[], kind="external", health_url="http://sales/healthz",
+                        identity={"expected_hub": "sales", "expected_model": "sales-v2"})
+    says = {"hub": "sales"}             # an older bridge: no model
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: httpx.Response(200, json=says))
+    assert sup_lib._probe(unit) is True                        # one edge: as before
+    why = sup_lib._probe(unit, strict=True)
+    assert isinstance(why, str) and "doesn't say which agent it loads" in why
+    sup = cli._supervisor([unit], tmp_path, table={"default": "http://a", "routes": []}, hold=_FakeHold(),
+                          local=tmp_path / "local")
+    assert isinstance(sup.probe(unit), str)                    # beside another edge: not taken
+    says["model"] = "sales-v2"
+    assert sup.probe(unit) is True
+    says.pop("model")
+    sup.admitted = True                 # taking requests: an older bridge answers as before
+    assert sup.probe(unit) is True
+
+
+def test_beside_another_edge_where_it_listens_is_recorded_once_it_takes_requests(tmp_path):
+    a = _external("a")
+    answers = {"a": False}
+    sup = _sup(tmp_path, [a], probe=lambda u: answers[u.name])
+    sup.adopt(_FakeHold())
+    recorded: list[int] = []
+    sup.on_admitted = lambda: recorded.append(1)
+    sup._write_table()
+    assert recorded == []
+    answers["a"], a.state, a.retry_at = True, "restarting", 0
+    sup._retry(a)
+    assert recorded == [1] and _table(sup)["admitted"] is True
+    sup._write_table()
+    assert recorded == [1]
+
+
+def test_control_commands_find_the_edge_from_the_deployment_folder_with_its_state_elsewhere(tmp_path):
+    state, folder = tmp_path / "shared" / "state", tmp_path / "app" / ".hubzoid"
+    sup = sup_lib.Supervisor([], state_dir=state, local=sup_lib.local_dir(state))
+    sup.pointers.append(folder)
+    sup._serve_control()
+    try:
+        assert sup_lib.running_here(state) and sup_lib.running_here(folder)
+        assert sup_lib.request(folder, {"op": "status"}, timeout=5)["generation"] == sup.generation
+        assert not sup_lib.control_file(folder).exists()       # nothing in the shared folders
+    finally:
+        sup.shutdown()
+    assert not sup_lib.running_here(folder) and not sup_lib.running_here(state)
+
+
+def test_an_empty_bridge_key_left_by_an_older_start_becomes_one_key(tmp_path):
+    import threading
+
+    (tmp_path / "bridge.key").write_text("")
+    got: list[str] = []
+    gate = threading.Barrier(6)
+
+    def start():
+        gate.wait()
+        got.append(cli._deployment_bridge_key(tmp_path))
+
+    threads = [threading.Thread(target=start) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(set(got)) == 1 and got[0].startswith("hzb_")
+    assert (tmp_path / "bridge.key").read_text().strip() == got[0]
+
+
+def test_an_edge_that_takes_over_records_what_it_sees_then(hub, monkeypatch):
+    """`Alerts` on SQLite records as it is told; the look again after taking a
+    hub over is in test_postgres_edge_alerts.py. Here: the poll passes it."""
+    seen = []
+
+    def transition(self, hub_dir, healthy, *, again=None):
+        seen.append(again)
+
+    monkeypatch.setattr(monitor.Alerts, "transition", transition)
+    monkeypatch.setattr(monitor, "_due_health_alerts", lambda _: [])
+
+    async def one_pass():
+        task = asyncio.create_task(monitor.poll([hub], {}, interval=0.05))
+        for _ in range(500):
+            if seen:
+                break
+            await asyncio.sleep(0.01)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(one_pass())
+    assert seen and all(a is monitor.observe for a in seen)
+
+
+def test_an_edge_that_loses_a_hub_stops_sending_its_alerts(tmp_path, monkeypatch):
+    sent = []
+
+    class Owner:
+        mine = True
+
+        def owns(self, hub_dir):
+            return self.mine
+
+    owner = Owner()
+    monkeypatch.setattr(monitor.alerts, "recover_deliveries", lambda *a, **k: None)
+    monkeypatch.setattr(monitor, "_due_health_alerts", lambda _: ["a1", "a2", "a3"])
+
+    async def deliver(hub_dir, aid, **k):
+        sent.append(aid)
+        owner.mine = False              # the next pass lost the lock while this one sent
+
+    monkeypatch.setattr(monitor.alerts, "deliver", deliver)
+    asyncio.run(monitor._deliver([tmp_path], owner))
+    assert sent == ["a1"]
+
+
+def test_an_edge_recovers_only_the_engine_alerts_of_its_own_hub(hub):
+    events._engine(hub)
+    past = time.time() - 10
+    with events._engine(hub).begin() as conn:
+        for aid, h, kind in (("a1", hub.name, "engine_stale"), ("a2", "other", "engine_stale"),
+                             ("a3", hub.name, "run_failed")):
+            conn.execute(text("INSERT INTO hz_workflow_alerts (id,hub,kind,payload,destination,state,attempt,due,"
+                              "created) VALUES (:i,:h,:k,'{}','{}','sending',1,:d,:d)"),
+                         {"i": aid, "h": h, "k": kind, "d": past})
+
+    def states():
+        with events._engine(hub).connect() as conn:
+            return dict(conn.execute(text("SELECT id, state FROM hz_workflow_alerts")).all())
+
+    alerts.recover_deliveries(hub, hub=hub.name, kinds=alerts.ENGINE_KINDS)          # the edge
+    assert states() == {"a1": "pending", "a2": "sending", "a3": "sending"}
+    alerts.recover_deliveries(hub, hub=hub.name, exclude=alerts.ENGINE_KINDS)        # the agent
+    assert states() == {"a1": "pending", "a2": "sending", "a3": "pending"}
+
+
+def test_a_request_the_edge_stop_cuts_before_the_answer_is_sent_again():
+    """uvicorn ends requests still open when the edge's 10 s stop runs out. One
+    still waiting for its agent gets a 503, which the web app sends again (same
+    key, to the other edge), not uvicorn's bare 500."""
+    async def run():
+        started = asyncio.Event()
+
+        async def upstream(request):
+            started.set()
+            await asyncio.Event().wait()            # the agent takes its time
+
+        app = edge.build_edge_app(default_base="http://a")
+        app.state.client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        sent = []
+
+        async def receive():
+            return {"type": "http.request", "body": b"{}", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
+                 "scheme": "http", "path": "/api/conversations/c1/queue", "raw_path": b"/api/conversations/c1/queue",
+                 "query_string": b"", "root_path": "", "client": ("127.0.0.1", 5000), "server": ("127.0.0.1", 3080),
+                 "headers": [(b"host", b"edge"), (b"content-type", b"application/json")]}
+        task = asyncio.create_task(app(scope, receive, send))
+        await asyncio.wait_for(started.wait(), 5)
+        task.cancel()
+        await task
+        await app.state.client.aclose()
+        head = next(m for m in sent if m["type"] == "http.response.start")
+        return head["status"], dict(head["headers"])
+
+    status, headers = asyncio.run(run())
+    assert status == 503 and headers[b"retry-after"] == b"2"
+
+
+def test_the_edge_stop_keeps_to_its_deadline():
+    async def run():
+        async def monitor_pass():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0.5)            # giving its alert locks back takes a while
+
+        class SlowClient:
+            async def aclose(self):
+                await asyncio.sleep(5)
+
+        task = asyncio.create_task(monitor_pass())
+        await asyncio.sleep(0)
+        started = time.monotonic()
+        await edge._stop_within(task, SlowClient(), 0.2)
+        took = time.monotonic() - started
+        closed = []
+
+        class Client:
+            async def aclose(self):
+                closed.append(True)
+
+        await edge._stop_within(None, Client(), 1.0)
+        return took, closed
+
+    took, closed = asyncio.run(run())
+    assert took < 1.0 and closed == [True]

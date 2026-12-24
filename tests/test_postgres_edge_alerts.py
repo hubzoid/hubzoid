@@ -67,6 +67,26 @@ def test_one_edge_records_and_the_other_takes_over_at_a_clean_stop(pg_hub):
         new.release()
 
 
+def test_an_edge_that_takes_over_looks_again_before_it_records(pg_hub):
+    """The new edge saw the outage, then waited for the lock. Meanwhile the
+    engine recovered and the old edge recorded that and stopped. What the new
+    edge saw is older than that record: it looks again, and records nothing."""
+    old, new = monitor.Alerts(), monitor.Alerts()
+    try:
+        assert old.transition(pg_hub, False) == "engine_stale"
+        assert new.transition(pg_hub, False, again=lambda _: False) is None     # not its hub
+        assert old.transition(pg_hub, True) == "engine_recovered"
+        old.release()
+        assert new.transition(pg_hub, False, again=lambda _: True) is None
+        assert new.owns(pg_hub)
+        assert _kinds(pg_hub) == ["engine_recovered", "engine_stale"]
+        # Its own hub now: what it sees is recorded as it sees it.
+        assert new.transition(pg_hub, False, again=lambda _: True) == "engine_stale"
+    finally:
+        old.release()
+        new.release()
+
+
 def test_two_versions_that_disagree_never_take_turns(pg_hub):
     """One judges the engine stale, the other healthy: only the owner speaks."""
     stale_one, healthy_one = monitor.Alerts(), monitor.Alerts()
