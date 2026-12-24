@@ -661,7 +661,10 @@ def test_a_full_pool_answers_busy_instead_of_waiting(monkeypatch):
     release = threading.Event()
     uport, eport = _free_port(), _free_port()
     upstream = _Server(_held_streams_app(release), uport)
-    front = _Server(edge.build_edge_app(default_base=f"http://127.0.0.1:{uport}"), eport)
+    bridge = f"http://127.0.0.1:{uport}"
+    sales = edge.EdgeRoute(prefix="/b/sales/api", upstream=bridge, strip_prefix="/b/sales", hub="sales",
+                           fallbacks=(bridge, bridge))
+    front = _Server(edge.build_edge_app(default_base=bridge, routes=(sales,)), eport)
     upstream.start()
     front.start()
     client = None
@@ -672,12 +675,13 @@ def test_a_full_pool_answers_busy_instead_of_waiting(monkeypatch):
         r = httpx.get(f"http://127.0.0.1:{eport}/api/models", timeout=5)
         assert r.status_code == 503 and r.json()["error"]["type"] == "busy"
         assert r.headers["retry-after"] == "5" and time.monotonic() - started < 3
-        # A health check says busy too, once, instead of waiting for the pool
-        # for each bridge in turn.
+        # An agent's health check says busy too, once, instead of waiting for
+        # the pool for each of its bridges in turn. The edge's own asks none.
         started = time.monotonic()
-        r = httpx.get(f"http://127.0.0.1:{eport}/healthz", timeout=20)
+        r = httpx.get(f"http://127.0.0.1:{eport}/b/sales/healthz", timeout=20)
         assert (r.status_code, r.json(), r.headers.get("retry-after")) == (503, {"status": "busy"}, "5")
         assert time.monotonic() - started < 3
+        assert httpx.get(f"http://127.0.0.1:{eport}/healthz", timeout=5).status_code == 200
     finally:
         release.set()
         if client is not None:
