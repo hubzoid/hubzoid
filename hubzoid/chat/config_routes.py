@@ -235,7 +235,8 @@ def mount(app: FastAPI, hub_dir: Path, **_ctx) -> None:
     async def offline_shell():
         from fastapi.responses import HTMLResponse
 
-        return HTMLResponse(devices.OFFLINE_SHELL, headers={"Cache-Control": "no-cache"})
+        _, resolved = await asyncio.to_thread(active_theme, hub_dir)
+        return HTMLResponse(devices.offline_shell(resolved), headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/chat/capabilities")
     async def capabilities(request: Request):
