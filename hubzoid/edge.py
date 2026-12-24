@@ -128,6 +128,15 @@ def client_address(request: Request) -> str | None:
 # "%" included, is percent-encoded on the way to an upstream.
 _PATH_SAFE = "/:@!$&'()*+,;="
 
+# Connections the edge may hold open to its bridges at once. Every open
+# conversation keeps one (its event stream), so httpx's default of 100 let the
+# 101st open conversation hold every later request, with no limit on the wait.
+# A request that still finds no connection within EDGE_POOL_WAIT seconds is
+# answered 503 instead of waiting.
+EDGE_MAX_CONNECTIONS = 1000
+EDGE_KEEPALIVE_CONNECTIONS = 100
+EDGE_POOL_WAIT = 10.0
+
 # With fallback upstreams (a gateway's other bridges), a body of up to this
 # many bytes is held so a refused connection can be retried on the next one. A
 # longer body streams to the first upstream only: the edge never buffers a
@@ -493,7 +502,9 @@ def build_edge_app(
         # policy allows no domain stores nothing (httpx.Cookies would copy it
         # into a default jar and lose the policy).
         app.state.client = httpx.AsyncClient(
-            timeout=httpx.Timeout(connect=10.0, read=None, write=None, pool=None),
+            timeout=httpx.Timeout(connect=10.0, read=None, write=None, pool=EDGE_POOL_WAIT),
+            limits=httpx.Limits(max_connections=EDGE_MAX_CONNECTIONS,
+                                max_keepalive_connections=EDGE_KEEPALIVE_CONNECTIONS),
             follow_redirects=False,
             cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[])),
         )
@@ -529,9 +540,14 @@ def build_edge_app(
             ok = False
             for base in candidates:
                 try:
-                    if (await request.app.state.client.get(base.rstrip('/') + '/' + check, timeout=5)).status_code == 200:
+                    if (await request.app.state.client.get(base.rstrip('/') + '/' + check, timeout=httpx.Timeout(
+                            5.0, pool=min(5.0, EDGE_POOL_WAIT)))).status_code == 200:
                         ok = True
                         break
+                except httpx.PoolTimeout:
+                    # Every connection to the bridges is in use, and the other
+                    # bridges share them: say so now, not after waiting for each.
+                    return JSONResponse({'status': 'busy'}, status_code=503, headers={'Retry-After': '5'})
                 except httpx.HTTPError:
                     continue
             return JSONResponse({'status': 'ok' if ok else 'unavailable'}, status_code=200 if ok else 503)
@@ -594,6 +610,14 @@ def build_edge_app(
                 try:
                     resp = await client.send(upstream_req, stream=True)
                     break
+                except httpx.PoolTimeout:
+                    # Every connection to the bridges is in use: say so now
+                    # rather than queue the visitor without end.
+                    log.warning("edge: no free connection to the bridges for %s %s within %.0f s",
+                                request.method, path, EDGE_POOL_WAIT)
+                    return JSONResponse({"error": {"message": "The service is busy. Try again in a moment.",
+                                                   "type": "busy"}},
+                                        status_code=503, headers={"Retry-After": "5"})
                 except httpx.ConnectError:
                     break  # try the next bridge, if any
                 except httpx.TransportError as exc:

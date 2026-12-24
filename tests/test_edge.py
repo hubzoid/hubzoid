@@ -598,3 +598,89 @@ def test_only_a_direct_local_request_reaches_a_bridge_without_an_address(monkeyp
     monkeypatch.setenv("HUBZOID_TRUSTED_PROXIES", "")
     out = edge._request_headers(_peer_request("127.0.0.1", headers), "https")
     assert any(k == b"x-forwarded-for" for k, _ in out) is (not local)
+
+
+def _held_streams_app(release: threading.Event) -> Starlette:
+    """An upstream whose /events streams stay open until `release` is set, as a
+    browser's conversation stream does, and whose other paths answer at once."""
+    async def events(request):
+        async def gen():
+            yield b": open\n\n"
+            while not release.is_set():
+                await asyncio.sleep(0.05)
+        return StreamingResponse(gen(), media_type="text/event-stream")
+
+    async def any_path(request):
+        return PlainTextResponse("ok")
+
+    return Starlette(routes=[Route("/events", events), Route("/{path:path}", any_path)])
+
+
+def _open_streams(url: str, count: int):
+    """`count` streams held open through the edge. Returns the client and each
+    stream's reader, which must stay referenced: a reader that is dropped
+    closes its stream."""
+    client = httpx.Client(timeout=10, limits=httpx.Limits(max_connections=count + 10))
+    readers = []
+    for _ in range(count):
+        r = client.send(client.build_request("GET", url), stream=True)
+        reader = r.iter_bytes()
+        next(reader)                  # the first bytes arrived: the stream is open end to end
+        readers.append((r, reader))
+    return client, readers
+
+
+def test_more_than_a_hundred_open_streams_leave_room_for_other_requests():
+    """Each open conversation holds a connection from the edge to its bridge.
+    httpx's default pool (100, no wait limit) let the 101st open stream hold
+    every later request; the edge's own pool leaves room."""
+    release = threading.Event()
+    uport, eport = _free_port(), _free_port()
+    upstream = _Server(_held_streams_app(release), uport)
+    front = _Server(edge.build_edge_app(default_base=f"http://127.0.0.1:{uport}"), eport)
+    upstream.start()
+    front.start()
+    client = None
+    try:
+        client, opened = _open_streams(f"http://127.0.0.1:{eport}/events", 120)
+        assert len(upstream._server.server_state.connections) == 120
+        r = httpx.get(f"http://127.0.0.1:{eport}/api/models", timeout=5)
+        assert (r.status_code, r.text) == (200, "ok")
+    finally:
+        release.set()
+        if client is not None:
+            client.close()
+        front.stop()
+        upstream.stop()
+
+
+def test_a_full_pool_answers_busy_instead_of_waiting(monkeypatch):
+    monkeypatch.setattr(edge, "EDGE_MAX_CONNECTIONS", 2)
+    monkeypatch.setattr(edge, "EDGE_KEEPALIVE_CONNECTIONS", 2)
+    monkeypatch.setattr(edge, "EDGE_POOL_WAIT", 0.3)
+    release = threading.Event()
+    uport, eport = _free_port(), _free_port()
+    upstream = _Server(_held_streams_app(release), uport)
+    front = _Server(edge.build_edge_app(default_base=f"http://127.0.0.1:{uport}"), eport)
+    upstream.start()
+    front.start()
+    client = None
+    try:
+        client, opened = _open_streams(f"http://127.0.0.1:{eport}/events", 2)
+        assert len(upstream._server.server_state.connections) == 2
+        started = time.monotonic()
+        r = httpx.get(f"http://127.0.0.1:{eport}/api/models", timeout=5)
+        assert r.status_code == 503 and r.json()["error"]["type"] == "busy"
+        assert r.headers["retry-after"] == "5" and time.monotonic() - started < 3
+        # A health check says busy too, once, instead of waiting for the pool
+        # for each bridge in turn.
+        started = time.monotonic()
+        r = httpx.get(f"http://127.0.0.1:{eport}/healthz", timeout=20)
+        assert (r.status_code, r.json(), r.headers.get("retry-after")) == (503, {"status": "busy"}, "5")
+        assert time.monotonic() - started < 3
+    finally:
+        release.set()
+        if client is not None:
+            client.close()
+        front.stop()
+        upstream.stop()
