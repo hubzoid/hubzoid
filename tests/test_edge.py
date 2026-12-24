@@ -672,6 +672,12 @@ def test_a_full_pool_answers_busy_instead_of_waiting(monkeypatch):
         r = httpx.get(f"http://127.0.0.1:{eport}/api/models", timeout=5)
         assert r.status_code == 503 and r.json()["error"]["type"] == "busy"
         assert r.headers["retry-after"] == "5" and time.monotonic() - started < 3
+        # A health check says busy too, once, instead of waiting for the pool
+        # for each bridge in turn.
+        started = time.monotonic()
+        r = httpx.get(f"http://127.0.0.1:{eport}/healthz", timeout=20)
+        assert (r.status_code, r.json(), r.headers.get("retry-after")) == (503, {"status": "busy"}, "5")
+        assert time.monotonic() - started < 3
     finally:
         release.set()
         if client is not None:

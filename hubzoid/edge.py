@@ -540,9 +540,14 @@ def build_edge_app(
             ok = False
             for base in candidates:
                 try:
-                    if (await request.app.state.client.get(base.rstrip('/') + '/' + check, timeout=5)).status_code == 200:
+                    if (await request.app.state.client.get(base.rstrip('/') + '/' + check, timeout=httpx.Timeout(
+                            5.0, pool=min(5.0, EDGE_POOL_WAIT)))).status_code == 200:
                         ok = True
                         break
+                except httpx.PoolTimeout:
+                    # Every connection to the bridges is in use, and the other
+                    # bridges share them: say so now, not after waiting for each.
+                    return JSONResponse({'status': 'busy'}, status_code=503, headers={'Retry-After': '5'})
                 except httpx.HTTPError:
                     continue
             return JSONResponse({'status': 'ok' if ok else 'unavailable'}, status_code=200 if ok else 503)
