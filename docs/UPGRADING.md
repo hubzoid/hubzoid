@@ -58,26 +58,22 @@ start, before it changes anything.
 
 ## Upgrading to 2.2.8
 
-No database change: the schema stays at `op_0102`, as in 2.2.7. The first
-2.2.8 start adds only a one-row record next to each version table
-(`hz_alembic_operational_compat`, `hz_alembic_hub_compat`), which 2.2.7
-ignores, so a 2.2.7 server keeps working and can restart while others
-upgrade. To go back to 2.2.7, install it again and restart; no restore is
-needed.
+No database change: the schema stays at `op_0102`, as in 2.2.7, and 2.2.8
+writes nothing to a 2.2.7 database when it starts. A 2.2.7 server keeps
+working, and can restart, while others upgrade. To go back to 2.2.7, install
+it again and restart; no restore is needed.
 
 **Upgrade the agents first, the edge last.** This first deploy is still
 stop-first for the edge: the running 2.2.7 edge holds the deployment alone, so
 a 2.2.8 edge beside it refuses to start, before it changes anything. Stop the
-old edge, then start the new one. **The 2.2.7 edge can still be taken out of
-the load balancer while agents restart:** its `/readyz` repeats the first
-agent's answer, so an agent that is restarting can make it fail its health
-check, and a platform that replaces unhealthy tasks may restart it. That is
-fixed from 2.2.8 on (the edge's `/readyz` answers for the edge), so it can
-happen on this upgrade but not on the next one. To avoid it, upgrade in a
-quiet moment, or point the load balancer's health check at a path that
-doesn't ask an agent for the length of this deploy. From 2.2.8 on, the edge
-can restart with no downtime: see
-[Deploying the edge with no downtime](DEPLOYING.md#deploying-the-edge-with-no-downtime).
+old edge, then start the new one.
+
+2.2.7 servers don't read the record a newer release leaves about which older
+versions keep working on its database, so that protection starts with
+upgrades from 2.2.8. It makes no difference to this upgrade, which doesn't
+change the database: an old edge that the platform restarts meanwhile starts
+on it as before. From 2.2.8 on, the edge can also restart with no downtime:
+see [Deploying the edge with no downtime](DEPLOYING.md#deploying-the-edge-with-no-downtime).
 A new edge beside a running one waits until every agent's `/healthz` says
 which hub and agent it serves, as configured, so keep upgrading agents before
 the edge there too.
