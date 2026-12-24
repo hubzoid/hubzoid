@@ -456,8 +456,10 @@ class Hub:
         Passing a Pydantic model class as `response_model` asks for JSON
         matching its schema and returns a validated instance.
         `model` overrides the hub's model (any LiteLLM id, or claude-local).
-        `effort` ("low", "medium" or "high") sets this call's reasoning effort,
-        mapped per engine as for agent turns; unset, the model's own default.
+        `effort` ("low", "medium", "high", "xhigh" or "max") sets this call's
+        reasoning effort, mapped per engine as for agent turns; unset, the
+        model's own default. A model without the level falls back (Claude) or
+        refuses the call (some OpenAI models).
         Side-effect free, so a failed call may be retried."""
         if _LLM is None:
             raise RuntimeError(
@@ -469,9 +471,10 @@ class Hub:
         if effort is not None:
             from .. import reasoning
 
-            if reasoning.normalize(effort) is None:
-                raise ValueError('effort must be "low", "medium" or "high"')
-            effort = reasoning.normalize(effort)
+            level = reasoning.normalize(effort) if isinstance(effort, str) else None
+            if level is None:   # a ValueError, as before
+                raise reasoning.InvalidEffort(reasoning.invalid_message(str(effort), "effort"))
+            effort = level
         schema = None
         if response_model is not None:
             response_format = "json"

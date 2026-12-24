@@ -1257,6 +1257,23 @@ def _legacy_management_flag() -> Check | None:
                  "Settings to the managers who use them, then remove the setting.")
 
 
+def _reasoning_effort() -> Check | None:
+    """REASONING_EFFORT, when set: a value that isn't a level is not applied
+    (the model's own default runs), so it fails here rather than go unnoticed."""
+    from . import reasoning
+
+    raw = os.environ.get("REASONING_EFFORT")
+    if not raw or not raw.strip():
+        return None
+    try:
+        level = reasoning.parse(raw)
+    except reasoning.InvalidEffort as exc:
+        return Check("model.reasoning_effort", "fail",
+                     f"{exc} It is not applied, so the model's own default runs.",
+                     fix=f"Set REASONING_EFFORT to one of {', '.join(reasoning.EFFORTS)}, or remove it.")
+    return Check("model.reasoning_effort", "ok", f"Reasoning effort: {level}")
+
+
 def _eval_checks(hub: Path) -> list[Check]:
     """The evals the hub requires in quality/manifest.yaml: one row each, ok,
     fail or pending (never run, or the case or the hub changed since).
@@ -1416,7 +1433,7 @@ def run(hub: Path, *, fetch_secrets: bool = True) -> list[Check]:
         email = _email(hub)
         if email is not None:
             checks.append(email)
-        for optional in (_legacy_management_flag(), _mcp_access_group()):
+        for optional in (_legacy_management_flag(), _mcp_access_group(), _reasoning_effort()):
             if optional:
                 checks.append(optional)
         try:
