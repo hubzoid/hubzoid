@@ -7,6 +7,7 @@ the 1.x line (`pip install "hubzoid<2"`). The sections for 1.x releases below
 describe those releases as they were.
 
 - [Rolling upgrades and older servers](#rolling-upgrades-and-older-servers)
+- [Upgrading to 2.2.8](#upgrading-to-228)
 - [Upgrading to 2.2.7](#upgrading-to-227)
 - [Upgrading to 2.2.6](#upgrading-to-226)
 - [Upgrading to 2.2.5](#upgrading-to-225)
@@ -54,6 +55,42 @@ deploy, so the edge restarts with no downtime
 The first deploy of this release is still stop-first: the running edge is
 older and holds the deployment alone, so a new edge beside it refuses to
 start, before it changes anything.
+
+## Upgrading to 2.2.8
+
+No database change: the schema stays at `op_0102`, as in 2.2.7. The first
+2.2.8 start adds only a one-row record next to each version table
+(`hz_alembic_operational_compat`, `hz_alembic_hub_compat`), which 2.2.7
+ignores, so a 2.2.7 server keeps working and can restart while others
+upgrade. To go back to 2.2.7, install it again and restart; no restore is
+needed.
+
+**Upgrade the agents first, the edge last.** This first deploy is still
+stop-first for the edge: the running 2.2.7 edge holds the deployment alone, so
+a 2.2.8 edge beside it refuses to start, before it changes anything. Stop the
+old edge, then start the new one. **The 2.2.7 edge can still be taken out of
+the load balancer while agents restart:** its `/readyz` repeats the first
+agent's answer, so an agent that is restarting can make it fail its health
+check, and a platform that replaces unhealthy tasks may restart it. That is
+fixed from 2.2.8 on (the edge's `/readyz` answers for the edge), so it can
+happen on this upgrade but not on the next one. To avoid it, upgrade in a
+quiet moment, or point the load balancer's health check at a path that
+doesn't ask an agent for the length of this deploy. From 2.2.8 on, the edge
+can restart with no downtime: see
+[Deploying the edge with no downtime](DEPLOYING.md#deploying-the-edge-with-no-downtime).
+A new edge beside a running one waits until every agent's `/healthz` says
+which hub and agent it serves, as configured, so keep upgrading agents before
+the edge there too.
+
+| What changes | What to do |
+|---|---|
+| **The edge's `/readyz` and `/healthz` are the edge's own.** They no longer ask an agent. | A monitor that read them as "some agent answers" should ask `/b/<agent>/readyz` or `/b/<agent>/healthz`. |
+| **The edge holds up to 1,000 connections to its agents** and answers 503 with `Retry-After` when none is free within 10 seconds. | Nothing. |
+| **A hub folder can't be named `edge`.** | Rename such a folder before upgrading; the start stops and says so. |
+| **`REASONING_EFFORT` is passed to Claude as its effort.** On Claude 4.6 models and later through Claude Code, a hub with it set now runs at that level instead of Claude Code's default, so cost and depth can change. `xhigh` and `max` are new. A level Hubzoid doesn't know is now an error. | Check `hubzoid doctor`. Remove or correct an unknown level. |
+| **The dashboard takes its colours from the Hubzoid app theme.** A `branding/theme.json` that overrides colours keeps its look. | Nothing. |
+| **Settings › Assistants** shows each agent's MCP address and how to connect assistants. | Nothing. Whether MCP is served is unchanged (`MCP_SERVER`, `MCP_PUBLIC_URL`). |
+| **`hubzoid upgrade` reads the hub's own `.env`** for its data folder and secret key, and stops if a stored secret can't be read. | Nothing. |
 
 ## Upgrading to 2.2.7
 
