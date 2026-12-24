@@ -2,6 +2,7 @@
 //   node --experimental-strip-types --no-warnings tests/app-runtime.test.mts
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { request } from "../src/app/lib/api.ts";
 import { ADAPTER_FIELDS, UNBOUND_FIELDS, deleteGate, forgetSentDrafts, laneFor, noAnswer, sendQueue, sendWithKey, settleWithin } from "../src/app/chat/runtime-rules.ts";
 import { LIVE_TIMING, LiveStream, type Clock, type StreamLike } from "../src/app/chat/live.ts";
 import { documentOf } from "../src/app/chat/doc-links.ts";
@@ -362,6 +363,33 @@ function harness(opts: { running?: boolean; changed?: boolean; reload?: () => Pr
   tries = 0;
   await assert.rejects(sendWithKey(async () => { tries += 1; throw lost; }, "k_3", [1, 1, 1], sleep));
   assert.equal(tries, 4);
+}
+
+// stop_ends_the_resends
+{
+  // Stop pressed while a send waits to go again: no new try starts.
+  const lost = Object.assign(new Error("network"), { status: 0, code: "network" });
+  let tries = 0;
+  let stopped = false;
+  const stopWhileWaiting = async () => { stopped = true; };
+  await assert.rejects(sendWithKey(async () => { tries += 1; throw lost; }, "k_4", [1, 1, 1], stopWhileWaiting,
+                                   () => stopped), /network/);
+  assert.equal(tries, 1);
+}
+
+// a_body_cut_after_the_answer_began_is_no_answer
+{
+  // The edge stops after the agent's headers arrived: the body read breaks.
+  // That is no answer, so a send with a key goes again.
+  const realFetch = globalThis.fetch;
+  const cut = new ReadableStream({ start(controller) { controller.error(new TypeError("network error")); } });
+  globalThis.fetch = (async () => new Response(cut, { status: 202 })) as typeof fetch;
+  try {
+    await assert.rejects(request("/api/conversations/c/queue", { method: "POST", body: {} }),
+                         (e: unknown) => noAnswer(e) && (e as { status: number }).status === 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 }
 
 console.log("app-runtime: ok");

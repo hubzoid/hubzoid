@@ -119,6 +119,11 @@ export class ConversationFeed {
   private sends = sendQueue();
   /** The queue request of the send under way, for a Stop pressed right after Send. */
   private posting: Promise<unknown> | null = null;
+  /** The send on its way: Stop sets `stopped`, so it is not sent again. */
+  private resend: { stopped: boolean } | null = null;
+  /** Stop gave up waiting for this send: when it is accepted after all, the
+   *  run it starts is stopped then. */
+  private stopOnAccept: { posting: Promise<unknown>; parkQueue: boolean } | null = null;
   private pageListeners: (() => void) | null = null;
 
   conversationId: string | null;
@@ -395,8 +400,11 @@ export class ConversationFeed {
       ...(this.model ? { model_selection: { mode: "model", model: this.model } } : {}),
     };
     // One key for this message, also when it is sent again after no answer.
-    const posting = sendWithKey((key) => post(url, body, { headers: { "Idempotency-Key": key } }), newKey());
+    const resend = { stopped: false };
+    const posting = sendWithKey((key) => post(url, body, { headers: { "Idempotency-Key": key } }), newKey(),
+                                undefined, undefined, () => resend.stopped);
     this.posting = posting;
+    this.resend = resend;
     try {
       await posting;
     } catch (error) {
@@ -404,10 +412,24 @@ export class ConversationFeed {
       this.emit();
       throw error;
     } finally {
-      if (this.posting === posting) this.posting = null;
+      if (this.posting === posting) {
+        this.posting = null;
+        this.resend = null;
+      }
     }
     forgetSentDraft(text, this.conversationId!);
     await this.load();
+    const late = this.stopOnAccept;
+    if (late && late.posting === posting) {
+      // Stop was pressed while this was still on its way, and stopped waiting
+      // for it: stop the run it started now.
+      this.stopOnAccept = null;
+      const run = this.activeRun;
+      if (run) {
+        await post(this.url(`/api/runs/${enc(run.id)}/cancel`), { park_queue: late.parkQueue });
+        await this.load();
+      }
+    }
   }
 
   async patchQueue(item: QueueItem, body: Record<string, unknown>) {
@@ -432,7 +454,14 @@ export class ConversationFeed {
       // Stop right after Send: the run isn't known yet. Wait for the send to be
       // accepted (not for the snapshot after it), load our own snapshot, then
       // stop the run it started.
-      if (this.posting) await settleWithin(this.posting, STOP_WAIT_MS);
+      const posting = this.posting;
+      if (posting) {
+        if (this.resend) this.resend.stopped = true;  // no new try after this
+        let settled = false;
+        const done = () => { settled = true; };
+        await settleWithin(posting.then(done, done), STOP_WAIT_MS);
+        if (!settled) this.stopOnAccept = { posting, parkQueue };
+      }
       await this.load();
       run = this.activeRun;
     }

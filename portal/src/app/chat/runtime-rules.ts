@@ -108,19 +108,22 @@ export function noAnswer(error: unknown): boolean {
 /** Sends with one Idempotency-Key, and sends again with the same key while
  *  there is no answer (an edge restarting, a dropped connection), about 10 s
  *  in all. The server keeps one copy whichever try arrived, so a message is
- *  never posted twice. Any answer, or an abort, ends it. */
+ *  never posted twice. Any answer, or an abort, ends it, and so does
+ *  `stopped()` turning true (Stop pressed): no new try starts after that. */
 export async function sendWithKey<T>(
   send: (key: string) => Promise<T>,
   key: string,
   waits: readonly number[] = RESEND_WAITS_MS,
   sleep: (ms: number) => Promise<unknown> = (n) => new Promise((r) => setTimeout(r, n)),
+  stopped: () => boolean = () => false,
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await send(key);
     } catch (error) {
-      if (attempt >= waits.length || !noAnswer(error)) throw error;
+      if (attempt >= waits.length || !noAnswer(error) || stopped()) throw error;
       await sleep(waits[attempt]);
+      if (stopped()) throw error;
     }
   }
 }
