@@ -25,21 +25,34 @@ All notable changes to Hubzoid. Versions follow the package version in
   process runs, and asks no agent, as its `/readyz` already does. Ask
   `/b/<agent>/healthz` for one agent.
 - **A message that got no answer is sent again with the same key.** When the
-  connection breaks or the front door has no agent to hand it to, the web app
-  tries again up to three times in about 10 seconds, with the same
-  `Idempotency-Key`, so the message is posted once.
+  connection breaks (also after the answer began), or the front door has no
+  agent to hand it to, the web app tries again up to three times in about 10
+  seconds, with the same `Idempotency-Key`, so the message is posted once. The
+  first message of a new conversation is covered too: the conversation is
+  created with the same id each try. Stop pressed meanwhile ends the tries, and
+  a run the message still started is stopped.
+- **A hub folder can't be named `edge`.** It is the edge's own name: the start
+  stops and says so.
 
 ### Fixed
 
 - **An agent that answers as another gets no requests.** The edge used to keep
   sending its requests while the health check said they would reach the wrong
   agent. It now answers "This agent is not available right now", and
-  `hubzoid status` shows the agent as `mismatch`.
+  `hubzoid status` shows the agent as `mismatch`, until it answers as itself
+  (a check it misses meanwhile doesn't make it reachable again).
 - **Files on a shared volume are written under names of their own.** Two
   containers with the same process id could write the same temporary file for
   `deployment.json`, the routing table, `listener.json` or a branding image.
   `bridge.key` is made only when the edge starts agents itself, and never
-  overwrites one another start made.
+  overwrites one another start made, including when an older start left it
+  empty. A branding image's type is written whole too: one left empty was
+  served with no type.
+- **Workflow alerts are recovered and sent by whoever owns them.** An edge
+  resets only its own agents' interrupted engine alerts, and an agent only its
+  own other alerts; the edge used to reset every agent's in the database.
+- **The edge's stop keeps to its time limit,** also when the workflow alert
+  monitor is slow to give its database locks back.
 - **An older server can restart during a rolling upgrade.** Each database
   upgrade records the oldest release that keeps working on it. An older server
   on such a release starts on the upgraded database and its `/readyz` answers

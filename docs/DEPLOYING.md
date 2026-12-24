@@ -746,7 +746,8 @@ On a fresh deployment, sign in as the configured owner. Add people and grant
 alone does not grant every agent or every tool.
 
 - Hub folder names and model ids must be unique. Collisions stop the start
-  with an explanation.
+  with an explanation. A hub folder can't be named `edge`, the edge's own
+  name.
 - Bridge ports are assigned from 8000 up, skipping ports another program
   uses. A `BRIDGE_PORT` in a hub's `.env` is still honoured. `--bridge-port`
   is for `hubzoid run` on a single hub folder only.
@@ -1108,16 +1109,17 @@ What the two edges share, and what they keep to themselves:
 
 | Part | With two edges |
 |---|---|
-| Starting | `hubzoid run` decides first, under `publish.lock` in the state folder (start-ups wait for each other, up to 2 minutes). Alone, it holds the deployment as before, then lets the next deploy's edge start beside it. Beside another edge, it changes nothing shared. |
-| Taking requests | The new edge's `/readyz` answers 503 until every agent has answered its health check as itself (its name and model). An agent that answers as another, from a wrong configuration, keeps it at 503, so the load balancer never sends it anyone and the deploy rolls back. If the old edge stops meanwhile, the new one takes requests at once. Once it takes requests, `/readyz` never looks at the agents again. |
+| Starting | `hubzoid run` decides first, under `publish.lock` in the state folder (start-ups wait for each other, up to 2 minutes). Alone, it holds the deployment as before, then lets the next deploy's edge start beside it. Beside another edge, it changes nothing shared; it records where it listens (`listener.json`, for the links the CLI prints) only once it takes requests. `hubzoid upgrade` waits for every edge, and for one that is starting. |
+| Taking requests | The new edge's `/readyz` answers 503 until it has read its routing table and every agent has answered its health check as itself (its name and model). Update the agents first: an agent whose health check doesn't say its model (an older release) keeps the new edge at 503. An agent that answers as another, from a wrong configuration, keeps it at 503, so the load balancer never sends it anyone and the deploy rolls back. If the old edge stops meanwhile, the new one takes requests at once. Once it takes requests, `/readyz` never looks at the agents again. |
 | An agent that answers as another | No request is sent to it, on any edge: people see "This agent is not available right now." `hubzoid status` shows it as `mismatch`. |
-| Routing table, control socket, unit logs | Each edge keeps its own, in its own temporary folder. `hubzoid status` inside a task reaches that task's edge. |
+| Routing table, control socket, unit logs | Each edge keeps its own, in its own temporary folder. `hubzoid status` inside a task reaches that task's edge, from the deployment folder too when the state is kept elsewhere with `--data-dir`. |
 | Workflow alerts | Every edge checks each agent's workflow engine, for its `/healthz/workflows`. One edge records and sends an agent's "workflows stopped" and "workflows are back" alerts: the one holding that agent's lock in the database. It gives the lock up when it stops, and the other edge takes over within about 15 seconds; if it was killed, when the database notices its connection is gone (about a minute). One alert is recorded per outage and destination. A webhook may be sent twice, with the same `Idempotency-Key`, if an edge stopped in the middle of sending it. |
-| Chat | Safe. A reply runs in the agent, not the edge, and is stored as it goes. When the old edge stops, a browser's live connection to it closes and reconnects to the new edge, which shows the reply so far and continues it. A message sent at that moment is sent again with the same key, so it is posted once. |
+| Chat | Safe. A reply runs in the agent, not the edge, and is stored as it goes. When the old edge stops, a browser's live connection to it closes and reconnects to the new edge, which shows the reply so far and continues it. A message sent at that moment is sent again with the same key, so it is posted once; so is the first message of a new conversation, with the conversation it creates. |
 | Database upgrades | The new edge upgrades the database while the old one serves. Releases from 2.0.9 only add, so the old edge keeps working. A release whose upgrade notes say older versions stop working needs the old edge stopped first. |
 
 A stopping edge lets requests in flight finish for up to 10 seconds, then
-closes the live connections that remain. Anything longer than the load
+closes the live connections that remain. A request still waiting for its
+agent then is answered 503, which the web app sends again to the other edge. Anything longer than the load
 balancer's drain plus those 10 seconds is cut: a large upload or download, a
 streamed `/v1/chat/completions` answer, a long MCP call. The edge's log then
 says `Cancel N running task(s), timeout graceful shutdown exceeded` once.
