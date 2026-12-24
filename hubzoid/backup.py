@@ -1046,8 +1046,21 @@ def _upgrade_and_count(engine, migrations, inspect, text) -> dict:
     out: dict = {"problems": []}
     try:
         migrations.upgrade(engine, "operational")
+        # A backup from a newer Hubzoid that says this one keeps working on it
+        # is used as it is, not upgraded: say which.
         out["upgraded"] = True
+        out["schema"] = migrations.state(engine, "operational")
+        if out["schema"] == "newer":
+            out["upgraded"] = False
+            out["revision"] = migrations.current(engine, "operational")
         names = set(inspect(engine).get_table_names())
+        if migrations.STORES["hub"] in names:
+            # A standalone hub keeps its own store in the same file: a bridge
+            # refuses the backup when either store is one it can't use.
+            out["hub_schema"] = migrations.state(engine, "hub")
+            if out["hub_schema"] == "incompatible":
+                out["problems"].append("the hub's own store was upgraded by a newer Hubzoid that this "
+                                       "version can't run with")
         with engine.connect() as c:
             out["rows"] = {t: c.execute(text(f"SELECT COUNT(*) FROM {t}")).scalar_one()
                            for t in ("hz_users", "hz_conversations", "hz_messages") if t in names}

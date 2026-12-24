@@ -53,6 +53,31 @@ def test_readyz_checks_the_database_and_schema(client, monkeypatch):
     assert client.get("/healthz").status_code == 200  # liveness does not depend on the database
 
 
+@pytest.mark.parametrize("state,ready", [("current", True), ("newer", True),
+                                         ("behind", False), ("incompatible", False)])
+def test_readyz_is_ready_on_a_newer_compatible_schema_only(client, monkeypatch, state, ready):
+    """An older bridge stays in rotation on a database a newer Hubzoid migrated
+    and says it keeps working with; a database that is behind is not ready."""
+    from hubzoid import migrations
+
+    monkeypatch.setattr(migrations, "state", lambda engine, store: state)
+    r = client.get("/readyz")
+    assert r.status_code == (200 if ready else 503)
+    assert r.json()["schema"] == ("ok" if state == "current" else state)
+    assert r.json()["status"] == ("ok" if ready else "not_ready")
+
+
+@pytest.mark.parametrize("operational,hub,shown,ready", [
+    ("current", "behind", "behind", False), ("newer", "incompatible", "incompatible", False),
+    ("behind", "newer", "behind", False), ("newer", "current", "newer", True)])
+def test_readyz_reports_the_worse_of_its_two_stores(client, monkeypatch, operational, hub, shown, ready):
+    from hubzoid import migrations
+
+    monkeypatch.setattr(migrations, "state", lambda engine, store: operational if store == "operational" else hub)
+    r = client.get("/readyz")
+    assert r.json()["schema"] == shown and r.status_code == (200 if ready else 503)
+
+
 def test_models_requires_auth(client):
     assert client.get("/v1/models").status_code == 401
 

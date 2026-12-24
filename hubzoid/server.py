@@ -72,8 +72,14 @@ def _readiness(hub_dir: Path) -> dict[str, str]:
         log.warning("readyz: the database does not answer", exc_info=True)
         return {"database": "unreachable", "schema": "unknown"}
     try:
-        current = _migrations.current(engine, "operational")
-        out["schema"] = "ok" if current == _migrations.head("operational") else "behind"
+        # Both stores this bridge upgraded at start: the shared operational one
+        # and the hub's own. "newer": a newer Hubzoid migrated it during a
+        # rolling upgrade and says this version keeps working on it, which is
+        # ready like "ok". The worse of the two is reported.
+        states = [_migrations.state(engine, "operational"),
+                  _migrations.state(_db.engine_for(hub_dir), "hub")]
+        worst = next((s for s in ("incompatible", "behind", "newer") if s in states), "current")
+        out["schema"] = "ok" if worst == "current" else worst
     except Exception:  # noqa: BLE001
         out["schema"] = "unknown"
     try:
@@ -417,11 +423,12 @@ def build_app() -> FastAPI:
     @app.get("/readyz")
     async def readyz() -> JSONResponse:
         """Readiness, for a load balancer's target group: the database answers
-        and its schema is current. /healthz stays the liveness check (a
-        container health check), so a database outage takes the service out
-        of rotation without the platform replacing healthy tasks."""
+        and its schema is one this version can use: current, or newer and
+        still compatible (a rolling upgrade). A schema that is behind or that a
+        newer Hubzoid made incompatible is not ready. /healthz stays the
+        liveness check (a container health check)."""
         checks = await asyncio.to_thread(_readiness, hub_dir)
-        ok = checks.get("database") == "ok" and checks.get("schema") == "ok"
+        ok = checks.get("database") == "ok" and checks.get("schema") in ("ok", "newer")
         return JSONResponse({"status": "ok" if ok else "not_ready", "hub": hub_dir.name, **checks},
                             status_code=200 if ok else 503)
 

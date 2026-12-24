@@ -621,25 +621,25 @@ def _schema(hub: Path) -> list[Check]:
         engine = create_engine(db.sqlalchemy_url(url))
         try:
             cur, head = migrations.current(engine, store), migrations.head(store)
+            state = migrations.state(engine, store)
         except Exception as exc:  # noqa: BLE001
             out.append(Check(check_id, "fail", f"Database unreachable: {type(exc).__name__}: {exc}"))
             continue
         finally:
             engine.dispose()
-        if cur == head:
+        if state == "current":
             out.append(Check(check_id, "ok", f"Schema at {head}"))
         elif cur is None:
             out.append(Check(check_id, "info", f"Unversioned; upgraded to {head} at next start"))
+        elif state == "newer":
+            out.append(Check(check_id, "ok", f"Schema at {cur}, newer than this Hubzoid ({head}). The newer "
+                                             "Hubzoid says this one keeps working on it: finish the upgrade"))
+        elif state == "incompatible":
+            out.append(Check(check_id, "fail", f"Schema at unknown revision {cur}: written by a newer "
+                                               "Hubzoid that this one can't run with. Upgrade Hubzoid or "
+                                               "restore a backup."))
         else:
-            try:
-                migrations._script(store)[1].get_revision(cur)
-                known = True
-            except Exception:  # noqa: BLE001
-                known = False
-            out.append(Check(check_id, "warn", f"Schema at {cur}; upgraded to {head} at next start")
-                       if known else
-                       Check(check_id, "fail", f"Schema at unknown revision {cur}: written by a newer "
-                                               "Hubzoid. Upgrade Hubzoid or restore a backup."))
+            out.append(Check(check_id, "warn", f"Schema at {cur}; upgraded to {head} at next start"))
     return out
 
 
