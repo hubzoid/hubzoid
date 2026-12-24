@@ -34,6 +34,14 @@ All notable changes to Hubzoid. Versions follow the package version in
 - **A hub folder can't be named `edge`.** It is the edge's own name: the start
   stops and says so.
 
+### Security
+
+- **pypdf 7.4.2.** 7.1.1 could use a lot of memory on a crafted PDF while
+  loading its character maps (CVE-2026-150312, GHSA-vxwm-8m4v-3m2w, fixed in
+  7.2.0). Hubzoid reads uploaded PDFs with it. 7.3.1 to 7.4.2 add more limits
+  for crafted PDFs (character maps, named destinations, outlines, articles and
+  the ASCII85 filter). Hubzoid only reads page text, which hasn't changed.
+
 ### Fixed
 
 - **An agent that answers as another gets no requests.** The edge used to keep
@@ -79,6 +87,17 @@ All notable changes to Hubzoid. Versions follow the package version in
   seconds is answered 503 with `Retry-After` instead of waiting. A health
   check through the edge says `busy` the same way, at once, instead of
   waiting for each agent in turn.
+- **`hubzoid upgrade` sees a running hub whose data folder is set only in its
+  `.env`.** With a `hubzoid.yaml` in the hub's own folder, it checked the lock
+  in the hub folder while the hub ran from `HUBZOID_DATA_DIR`. It now checks
+  where the hub runs, and also the hubs of a deployment that run on their own.
+- **`hubzoid upgrade` reads stored secrets with the hub's own deployment key.**
+  Connector secrets and typed keys were decrypted with this shell's settings,
+  so a `HUBZOID_SECRET_KEY` or `HUBZOID_DATA_DIR` set only in `.env` could
+  leave values out while the export was still marked done. The hub's `.env`
+  (and the deployment's) now decides the key, no new key file is made, and a
+  value the key can't read stops the upgrade before anything is written. The
+  message names it, never its value.
 
 ## [2.2.7]
 
