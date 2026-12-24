@@ -904,3 +904,23 @@ def test_the_edge_stop_keeps_to_its_deadline():
 
     took, closed = asyncio.run(run())
     assert took < 1.0 and closed == [True]
+
+
+def test_a_supervisor_and_its_lock_go_when_the_start_returns(tmp_path):
+    """The probe looks at whether the supervisor takes requests without
+    holding on to it: a cycle would keep the deployment's lock until the
+    garbage collector ran, and the next start in the same process would be
+    refused."""
+    import gc
+    import weakref
+
+    unit = _external("a")
+    gc.disable()
+    try:
+        sup = cli._supervisor([unit], tmp_path, table={"default": "http://a", "routes": []})
+        gone = weakref.ref(sup)
+        del sup
+        assert gone() is None
+        deploylock.exclusive(tmp_path, wait=0).close()          # the lock went with it
+    finally:
+        gc.enable()

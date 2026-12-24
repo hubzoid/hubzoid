@@ -2213,7 +2213,8 @@ def _gateway_web_app_serve(*, gp, procs, bridges, process_env, dep_secret, dep_v
     else:
         # Beside another edge, links the CLI prints keep pointing at it until
         # this one takes requests: an edge that never does leaves it alone.
-        sup.on_admitted = lambda: _record_listener(listening, [gw_data, *sup.pointers])
+        folders = [gw_data, *sup.pointers]
+        sup.on_admitted = lambda: _record_listener(listening, folders)
     from . import appmode
 
     mode = "sign-in on" if appmode.auth_enabled(gp.backends[0].hub_dir) else "local mode, sign-in off"
@@ -2257,8 +2258,13 @@ def _supervisor(units, state_dir: Path, *, table: dict, hold=None, local: Path |
     `deploylock.take` took (``hold``), else taken now, exclusive."""
     from . import supervisor as sup_lib
 
+    import weakref
+
+    held: list = []  # a weak reference to the supervisor: no cycle keeps it (and its lock) alive
+
     def probe(unit) -> bool | str:
-        if unit.kind == "external" and not sup.admitted:
+        sup = held[0]() if held else None
+        if unit.kind == "external" and sup is not None and not sup.admitted:
             # Beside another edge, an agent is taken only once it has said both
             # its name and its agent (`_wait_for` lets an older bridge that
             # doesn't say which agent it loads through).
@@ -2283,6 +2289,7 @@ def _supervisor(units, state_dir: Path, *, table: dict, hold=None, local: Path |
         if hold is not None:
             hold.close()
         raise typer.Exit(2) from None
+    held.append(weakref.ref(sup))
     if hold is not None:
         sup.adopt(hold)
         return sup
