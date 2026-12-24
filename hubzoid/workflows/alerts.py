@@ -62,8 +62,10 @@ def destinations(hub_dir, workflow=None, *, edge=False):
     return selected or []
 
 
-def record(hub_dir, hub, kind, source, payload):
-    """Persist one row per occurrence/destination, without sending anything."""
+def record(hub_dir, hub, kind, source, payload, *, conn=None):
+    """Persist one row per occurrence/destination, without sending anything.
+    With ``conn``, in the caller's transaction on it (the edge's monitor
+    writes an outage marker and its alerts together)."""
     from ..evals.calls import redact
     now = time.time()
     base = os.environ.get('HUBZOID_PUBLIC_URL', '').rstrip('/')
@@ -82,10 +84,16 @@ def record(hub_dir, hub, kind, source, payload):
                         "destination it can read. Set HUBZOID_ALERT_URL in the edge's environment or the "
                         "hub's .env (the edge never reads a hub's secret).", hub)
         return  # off: nothing configured, or turned off with an empty list
-    with events._engine(hub_dir).begin() as conn:
+    def insert(conn):
         for target in targets:
             aid = 'alert:' + hashlib.sha256(json.dumps([hub,kind,source,target],sort_keys=True).encode()).hexdigest()
             conn.execute(text("INSERT INTO hz_workflow_alerts (id,hub,kind,payload,destination,state,attempt,due,created) VALUES (:i,:h,:k,:p,:d,'pending',0,:n,:n) ON CONFLICT (id) DO NOTHING"), {'i':aid,'h':hub,'k':kind,'p':json.dumps(data),'d':json.dumps(target),'n':now})
+
+    if conn is not None:
+        insert(conn)
+        return
+    with events._engine(hub_dir).begin() as own:
+        insert(own)
 
 
 def _where(row):
@@ -198,17 +206,27 @@ def _handing_over(hub_dir, row):
         raise email_delivery._LostClaim(row['id'])
 
 
-def recover_deliveries(hub_dir):
+def recover_deliveries(hub_dir, *, hub=None, kinds=None, exclude=None):
     # A killed sender cannot retain its claim forever. The fixed receiver key
     # handles an ambiguous send before the process died (at-least-once). An
     # email handed to the mail service may already have gone, so that alert
     # ends failed and is not sent again; one interrupted before then is retried.
-    # One statement and one clock reading decide every row.
+    # One statement and one clock reading decide every row. ``hub``, ``kinds``
+    # and ``exclude`` keep a sender to its own alerts: several hubs, and the
+    # edge, can share one database.
+    where, params = "state='sending' AND due<=:n", {'n':time.time(), 'h':HANDED_OVER}
+    if hub is not None:
+        where, params['hub'] = where + " AND hub=:hub", hub
+    for op, names in (("IN", kinds), ("NOT IN", exclude)):
+        if names:
+            marks = ",".join(f":k{op[0]}{i}" for i in range(len(names)))
+            where += f" AND kind {op} ({marks})"
+            params.update({f"k{op[0]}{i}": k for i, k in enumerate(names)})
     with events._engine(hub_dir).begin() as conn:
         conn.execute(text("UPDATE hz_workflow_alerts SET "
             "state=CASE WHEN error=:h THEN 'failed' WHEN attempt>=5 THEN 'failed' ELSE 'pending' END,"
             "error=CASE WHEN error=:h THEN 'Delivery interrupted; the email may have been sent, so it is not sent again' "
-            "ELSE 'Delivery interrupted' END WHERE state='sending' AND due<=:n"), {'n':time.time(), 'h':HANDED_OVER})
+            "ELSE 'Delivery interrupted' END WHERE " + where), params)
 
 
 def _claim(hub_dir, aid, prior):
@@ -253,7 +271,7 @@ def register(DBOS,hub_dir):
 
 
 def dispatch(hub_dir,hub):
-    recover_deliveries(hub_dir)
+    recover_deliveries(hub_dir, hub=hub, exclude=ENGINE_KINDS)  # the edge recovers and sends those
     from dbos import DBOS
     from . import runtime
     with events._engine(hub_dir).connect() as conn:

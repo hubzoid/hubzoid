@@ -71,3 +71,14 @@ def test_a_broken_theme_or_an_escaping_file_never_breaks_the_brand(hub, tmp_path
     assert src["theme"] is None and "favicon" not in assets_by_key(src)
     messages = " ".join(r.getMessage() for r in caplog.records)
     assert "theme.json is not usable" in messages and "names files that aren't there: branding/favicon.png" in messages
+
+
+def test_an_empty_media_type_left_by_a_stop_is_written_again(hub):  # noqa: F811
+    svc = service(hub)
+    checked = branding_assets.check_svg(SVG, "branding/logo.svg")
+    stored = svc._store_asset(checked)
+    key = stored["digest"].split(":", 1)[1]
+    (svc.asset_dir / f"{key}.type").write_text("")      # a stop half-way, as an older version wrote it
+    svc._store_asset(checked)
+    assert svc.asset_bytes(stored["digest"]) == (checked.data, checked.media_type)
+    assert not [p.name for p in svc.asset_dir.iterdir() if p.name.endswith(".tmp")]

@@ -43,7 +43,17 @@ before any of them restarts on the old version.
 
 The edge's own `/readyz` no longer repeats one agent's answer. It says whether
 the edge is serving, so an agent that is down or not ready no longer takes the
-edge out of the load balancer. Ask `/b/<agent>/readyz` for one agent.
+edge out of the load balancer. Ask `/b/<agent>/readyz` for one agent. The
+edge's `/healthz` is now the edge process's own too: it answers while no
+agent does. A monitor that read it as "some agent answers" should ask
+`/b/<agent>/healthz`.
+
+From this release a new edge can start beside the running one during a
+deploy, so the edge restarts with no downtime
+([Deploying the edge with no downtime](DEPLOYING.md#deploying-the-edge-with-no-downtime)).
+The first deploy of this release is still stop-first: the running edge is
+older and holds the deployment alone, so a new edge beside it refuses to
+start, before it changes anything.
 
 ## Upgrading to 2.2.7
 

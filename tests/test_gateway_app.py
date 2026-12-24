@@ -119,7 +119,8 @@ def test_gateway_runs_bridges_and_an_edge_without_open_webui(tmp_path, monkeypat
     assert bridges[0]["env"]["HUBZOID_PUBLIC_URL"] == "https://hub.example.org/b/sales"
 
     edge_run = run.edge()
-    assert edge_run["cmd"][-4:] == ["--port", "3610", "--log-level", "info"]
+    assert edge_run["cmd"][-8:] == ["--port", "3610", "--log-level", "info",
+                                    "--workers", "1", "--timeout-graceful-shutdown", "10"]
     env = edge_run["env"]
     assert env["HUBZOID_UI"] == "hubzoid"
     assert env["HUBZOID_EDGE_DEFAULT"] == "http://127.0.0.1:3611"

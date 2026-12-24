@@ -17,6 +17,7 @@ Path defaults to `.` (the current directory) everywhere.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.resources as resources
 import json
 import logging
@@ -996,7 +997,7 @@ def run(
     probe = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host.strip("[]")
     probe = f"[{probe}]" if ":" in probe else probe
     edge = sup_lib.Unit(name="edge", kind="edge", specs=[edge_spec],
-                        health_url=f"http://{probe}:{ui_port}/readyz")  # the edge's own: it asks no hub
+                        health_url=f"http://{probe}:{ui_port}/healthz")  # the edge process: it asks no hub
     sup = _supervisor([unit, edge], state, table={
         "default": f"http://127.0.0.1:{br_port}", "default_fallbacks": [], "routes": routes})
     previous = _install_shutdown_handlers()
@@ -1492,12 +1493,7 @@ def _web_app_edge_spec(hub: Path, settings, *, host: str, ui_port: int, br_port:
     edge_env["HUBZOID_EDGE_WORKFLOW_HUBS"] = json.dumps([str(hub)])
     edge_env["HUBZOID_EDGE_ROUTES"] = json.dumps(edge_routes)
     edge_env["HUBZOID_EDGE_TABLE"] = str(Path(state) / "routes.json")
-    edge_cmd = [
-        sys.executable, "-m", "uvicorn",
-        "hubzoid.edge:_factory", "--factory",
-        "--host", host, "--port", str(ui_port),
-        "--log-level", settings.log_level,
-    ]
+    edge_cmd = _edge_cmd(host, ui_port, settings.log_level)
     return sup_lib.Spec(edge_cmd, edge_env, role="edge"), edge_routes
 
 
@@ -1701,7 +1697,8 @@ def _run_deployment(hubs: list[Path], *, port: int | None, host: str, public_url
         gw_data.mkdir(parents=True, exist_ok=True)
     shared_op_url = _op_override or f"sqlite:///{gw_data / 'hubzoid-operational.db'}"
 
-    _migrate_first(shared_op_url)
+    # The database is brought up to date in _gateway_web_app, once this edge
+    # knows it may run (another edge may hold the deployment).
     _gateway_web_app(
         gp=gp, hub_dirs=hub_dirs, deployment_env=deployment_env, process_env=process_env,
         dep_secret=dep_secret, dep_values=dep_values, conflicts=conflicts, host=host,
@@ -1971,7 +1968,6 @@ def _gateway_web_app(*, gp, hub_dirs, deployment_env, process_env, dep_secret, d
         prior = json.loads((gw_data / "deployment.json").read_text())
     except (OSError, ValueError):
         prior = {}
-    _gateway_upgrade_guard(gw_data, prior, shared_op_url, auth_on=auth_on)
 
     # The page chrome is organization-level: HUBZOID_GATEWAY_BRANDING (a hub
     # slug or a path), else <data-dir>/branding when populated, else the first
@@ -1981,8 +1977,7 @@ def _gateway_web_app(*, gp, hub_dirs, deployment_env, process_env, dep_secret, d
     owner = next((os.environ.get(k, "").strip() for k in
                   ("HUBZOID_ADMIN_EMAIL",)
                   if os.environ.get(k, "").strip()), None)
-    deployment.save(
-        gw_data / "deployment.json",
+    manifest = deployment.build(
         hubs=[dict(key=b.hub_dir.name.lower(), name=b.display_name or b.slug,
                    path=str(b.hub_dir), model_id=b.model_label, slug=b.slug,
                    dbos_url=deployment_env.get('HUBZOID_DBOS_DB') or
@@ -2002,20 +1997,38 @@ def _gateway_web_app(*, gp, hub_dirs, deployment_env, process_env, dep_secret, d
         ui_mode=appmode.UI_HUBZOID, auth=auth_on,
         allowed_origins=_deployment_origins(pub, [b.hub_dir for b in gp.backends]),
         name=name, branding_dir=str(brand_src / "branding"))
-    console.print(f"[cyan]→ web app[/cyan]  Hubzoid web app, sign-in {'on' if auth_on else 'off'}; "
-                  f"branding from {brand_src / 'branding'}")
 
-    # One deployment key for every process, next to the manifest (unless
-    # HUBZOID_SECRET_KEY provides it). Created now, before the bridges race to.
+    # Decide whether this edge may run before anything changes: the database,
+    # the manifest (live configuration for every bridge) and the keys.
+    hold = _deployment_hold(gp, gw_data, shared_op_url, manifest)
     try:
-        secretbox.keys(gp.backends[0].hub_dir)
-        where = "HUBZOID_SECRET_KEY" if (os.environ.get("HUBZOID_SECRET_KEY") or "").strip() \
-            else str(secretbox.key_path(gp.backends[0].hub_dir))
-        console.print(f"[cyan]→ key   [/cyan]  deployment key {secretbox.fingerprint(gp.backends[0].hub_dir)} "
-                      f"({where}); back it up with the data")
-    except secretbox.SecretKeyError as exc:
-        console.print(f"[red]{exc}[/red]")
-        raise typer.Exit(2)
+        _migrate_first(shared_op_url)
+        _gateway_upgrade_guard(gw_data, prior, shared_op_url, auth_on=auth_on)
+        if not hold.overlapping:
+            # Beside another edge the manifest is already this one (checked
+            # above): it is left as it is.
+            deployment.write(gw_data / "deployment.json", manifest)
+        console.print(f"[cyan]→ web app[/cyan]  Hubzoid web app, sign-in {'on' if auth_on else 'off'}; "
+                      f"branding from {brand_src / 'branding'}")
+
+        # One deployment key for every process, next to the manifest (unless
+        # HUBZOID_SECRET_KEY provides it). Created now, before the bridges race to.
+        try:
+            secretbox.keys(gp.backends[0].hub_dir)
+            where = "HUBZOID_SECRET_KEY" if (os.environ.get("HUBZOID_SECRET_KEY") or "").strip() \
+                else str(secretbox.key_path(gp.backends[0].hub_dir))
+            console.print(f"[cyan]→ key   [/cyan]  deployment key {secretbox.fingerprint(gp.backends[0].hub_dir)} "
+                          f"({where}); back it up with the data")
+        except secretbox.SecretKeyError as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(2)
+        if hold.may_overlap:
+            hold.share()  # the next deploy's edge may start beside this one
+    except BaseException:
+        hold.close()
+        raise
+    finally:
+        hold.release_publish()
 
     procs: list[subprocess.Popen] = []
     previous = _install_shutdown_handlers()
@@ -2025,7 +2038,7 @@ def _gateway_web_app(*, gp, hub_dirs, deployment_env, process_env, dep_secret, d
                                dep_secret=dep_secret, dep_values=dep_values, auth_on=auth_on,
                                host=host, ui_port=ui_port, pub=pub, gw_data=gw_data,
                                log_level=log_level, shared_op_url=shared_op_url,
-                               launch_bridges=launch_bridges)
+                               launch_bridges=launch_bridges, hold=hold)
     finally:
         try:
             _stop_groups(reversed(procs))
@@ -2033,9 +2046,57 @@ def _gateway_web_app(*, gp, hub_dirs, deployment_env, process_env, dep_secret, d
             _restore_shutdown_handlers(previous)
 
 
+def _deployment_hold(gp, gw_data: Path, shared_op_url: str, manifest: dict):
+    """How this edge holds the deployment (`deploylock`), decided before it
+    changes anything. Beside another edge it may only start when the deploy
+    leaves the deployment as it is."""
+    from . import deploylock, deployment
+
+    why_not = deploylock.overlap_allowed(all_external=all(b.external for b in gp.backends),
+                                         operational_url=shared_op_url)
+    try:
+        hold = deploylock.take(gw_data, may_overlap=why_not is None)
+    except deploylock.Refused as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        if why_not:
+            console.print(f"[dim]Two edges of a deployment can run at once only when every agent runs as "
+                          f"its own service, on PostgreSQL, with HUBZOID_SECRET_KEY set. Here {why_not}.[/dim]")
+        raise typer.Exit(2)
+    if hold.overlapping:
+        changed = deployment.changes(gw_data / "deployment.json", manifest)
+        if changed:
+            hold.close()
+            console.print(f"[red]This deploy changes the deployment ({escape('; '.join(changed))}), so it "
+                          "can't start beside the edge that runs now. Stop that edge first, then start "
+                          "this one.[/red]")
+            raise typer.Exit(2)
+        console.print("[cyan]→ edge  [/cyan]  another edge runs this deployment: this one takes requests "
+                      "once every agent has answered as itself")
+    return hold
+
+
+def _edge_cmd(host: str, port: int, log_level: str) -> list[str]:
+    """The edge's uvicorn. One worker, whatever WEB_CONCURRENCY says (the
+    routing table, alerts and readiness are per process), and on a stop up to
+    10 s for requests in flight before open streams are closed."""
+    return [
+        sys.executable, "-m", "uvicorn",
+        "hubzoid.edge:_factory", "--factory",
+        "--host", host, "--port", str(port),
+        "--log-level", log_level,
+        "--workers", "1", "--timeout-graceful-shutdown", str(EDGE_STOP_SECONDS),
+    ]
+
+
+#: How long a stopping edge lets requests in flight finish. Within the
+#: supervisor's 15 s before it kills the edge; the browser's event streams are
+#: closed at the end and reconnect to the other edge.
+EDGE_STOP_SECONDS = 10
+
+
 def _gateway_web_app_serve(*, gp, procs, bridges, process_env, dep_secret, dep_values, auth_on,
                            host, ui_port, pub, gw_data, log_level, shared_op_url,
-                           launch_bridges) -> None:
+                           launch_bridges, hold=None) -> None:
     """Start the bridges and the edge under the supervisor (their processes are
     recorded in `procs`, which the caller stops), then supervise them: a hub
     that exits is started again on its own, and nothing ends the deployment
@@ -2043,7 +2104,12 @@ def _gateway_web_app_serve(*, gp, procs, bridges, process_env, dep_secret, dep_v
     from . import appmode, config_secrets
     from . import supervisor as sup_lib
 
-    key = _deployment_bridge_key(gw_data)
+    # The deployment's bridge key is for bridges this process starts: none
+    # when every hub runs as its own service.
+    key = _deployment_bridge_key(gw_data) if any(not b.external for b in gp.backends) else ""
+    # Where another edge may share the state folder, this one keeps its own
+    # files on its own machine (routing table, control pointer, logs).
+    local = sup_lib.local_dir(gw_data) if hold is not None and hold.may_overlap else None
     units = []
     for b in gp.backends:
         if b.external:
@@ -2103,19 +2169,18 @@ def _gateway_web_app_serve(*, gp, procs, bridges, process_env, dep_secret, dep_v
     edge_env["HUBZOID_EDGE_PUBLIC_SCHEME"] = _public_scheme(edge_env, pub)
     edge_env["HUBZOID_EDGE_WORKFLOW_HUBS"] = json.dumps([str(b.hub_dir) for b in gp.backends])
     edge_env["HUBZOID_EDGE_ROUTES"] = json.dumps(gp.edge_routes())
-    edge_env["HUBZOID_EDGE_TABLE"] = str(gw_data / "routes.json")
+    edge_env["HUBZOID_EDGE_TABLE"] = str((local or gw_data) / "routes.json")
     edge_env["HUBZOID_DEPLOYMENT"] = str(gw_data / "deployment.json")
-    edge_cmd = [
-        sys.executable, "-m", "uvicorn",
-        "hubzoid.edge:_factory", "--factory",
-        "--host", host, "--port", str(ui_port),
-        "--log-level", log_level,
-    ]
+    edge_cmd = _edge_cmd(host, ui_port, log_level)
     probe_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    # Started on /healthz (the edge process answers): an edge beside another
+    # one is not ready until every agent has answered as itself, which its
+    # supervisor decides after starting it.
     edge = sup_lib.Unit(name="edge", kind="edge", specs=[sup_lib.Spec(edge_cmd, edge_env, role="edge")],
-                        health_url=f"http://{probe_host}:{ui_port}/readyz")  # the edge's own: it asks no hub
+                        health_url=f"http://{probe_host}:{ui_port}/healthz")
     sup = _supervisor(units + [edge], gw_data, table={
-        "default": bridges[0], "default_fallbacks": bridges[1:], "routes": gp.edge_routes()})
+        "default": bridges[0], "default_fallbacks": bridges[1:], "routes": gp.edge_routes()},
+        hold=hold, local=local)
     from . import deployfile
 
     owner = deployfile.owning(gp.backends[0].hub_dir) if gp.backends else None
@@ -2142,7 +2207,14 @@ def _gateway_web_app_serve(*, gp, procs, bridges, process_env, dep_secret, dep_v
     if not edge_ok:
         console.print(f"[red]→ web app[/red]  failed to start. Check logs. URL: {display_url}")
         raise typer.Exit(1)
-    _record_listener(_local_url(host, ui_port), [gw_data, *sup.pointers])
+    listening = _local_url(host, ui_port)
+    if sup.admitted:
+        _record_listener(listening, [gw_data, *sup.pointers])
+    else:
+        # Beside another edge, links the CLI prints keep pointing at it until
+        # this one takes requests: an edge that never does leaves it alone.
+        folders = [gw_data, *sup.pointers]
+        sup.on_admitted = lambda: _record_listener(listening, folders)
     from . import appmode
 
     mode = "sign-in on" if appmode.auth_enabled(gp.backends[0].hub_dir) else "local mode, sign-in off"
@@ -2159,21 +2231,44 @@ def _gateway_web_app_serve(*, gp, procs, bridges, process_env, dep_secret, dep_v
 
 def _record_listener(url: str, folders) -> None:
     """Remember the address this deployment's web app answers on, so links the
-    CLI prints later (sign-in links) point at it, not at the default port."""
+    CLI prints later (sign-in links) point at it, not at the default port.
+    Replaced whole, from a file of its own: two edges can write it at once."""
+    import tempfile
+
     data = json.dumps({"url": url}) + "\n"
     for folder in folders:
+        tmp = None
         try:
             Path(folder).mkdir(parents=True, exist_ok=True)
-            (Path(folder) / "listener.json").write_text(data)
+            fd, tmp = tempfile.mkstemp(prefix=".listener.json.", suffix=".tmp", dir=folder)
+            with os.fdopen(fd, "w") as fh:
+                fh.write(data)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, Path(folder) / "listener.json")
         except OSError:
-            pass
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
 
 
-def _supervisor(units, state_dir: Path, *, table: dict):
-    """The supervisor for these units, holding the deployment's lock."""
+def _supervisor(units, state_dir: Path, *, table: dict, hold=None, local: Path | None = None):
+    """The supervisor for these units, holding the deployment's lock: the one
+    `deploylock.take` took (``hold``), else taken now, exclusive."""
     from . import supervisor as sup_lib
 
+    import weakref
+
+    held: list = []  # a weak reference to the supervisor: no cycle keeps it (and its lock) alive
+
     def probe(unit) -> bool | str:
+        sup = held[0]() if held else None
+        if unit.kind == "external" and sup is not None and not sup.admitted:
+            # Beside another edge, an agent is taken only once it has said both
+            # its name and its agent (`_wait_for` lets an older bridge that
+            # doesn't say which agent it loads through).
+            return sup_lib._probe(unit, strict=True)
         if _wait_for(unit.health_url, timeout=2.0, **unit.identity):
             return True
         return sup_lib._probe(unit)   # still starting (False), or why it answers as another hub
@@ -2185,15 +2280,38 @@ def _supervisor(units, state_dir: Path, *, table: dict):
         concurrency = int(os.environ.get("HUBZOID_START_CONCURRENCY") or 3)
     except ValueError:
         concurrency = 3
-    sup = sup_lib.Supervisor(units, state_dir=state_dir, table=table, probe=probe, say=say,
-                             validate=_validate_hub_unit, start_concurrency=concurrency,
-                             ready_wait=_gateway_bridge_timeout())
+    try:
+        sup = sup_lib.Supervisor(units, state_dir=state_dir, table=table, probe=probe, say=say,
+                                 validate=_validate_hub_unit, start_concurrency=concurrency,
+                                 ready_wait=_gateway_bridge_timeout(), local=local)
+    except ValueError as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        if hold is not None:
+            hold.close()
+        raise typer.Exit(2) from None
+    held.append(weakref.ref(sup))
+    if hold is not None:
+        sup.adopt(hold)
+        return sup
     try:
         sup.lock()
     except RuntimeError as exc:
         console.print(f"[red]{escape(str(exc))}[/red]")
         raise typer.Exit(2)
     return sup
+
+
+@contextlib.contextmanager
+def _exclusive_file(path: Path):
+    """An exclusive lock on ``path`` while the block runs (none on Windows)."""
+    if os.name == "nt":
+        yield
+        return
+    import fcntl
+
+    with open(path, "a+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
 
 
 def _deployment_bridge_key(state_dir: Path) -> str:
@@ -2211,9 +2329,31 @@ def _deployment_bridge_key(state_dir: Path) -> str:
     value = "hzb_" + _secrets.token_urlsafe(32)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            fh.write(value + "\n")
+        # Made whole under a name of its own, then linked in place only if no
+        # other process made one first: then that one is the key.
+        import tempfile
+
+        fd, tmp = tempfile.mkstemp(prefix=".bridge.key.", dir=path.parent)  # 0600
+        try:
+            with os.fdopen(fd, "w") as fh:
+                fh.write(value + "\n")
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                existing = path.read_text().strip()
+                if existing:
+                    return existing
+                # An empty file left by an older start: replaced by one start
+                # only, so two starting at once agree on the key.
+                with _exclusive_file(path.parent / ".bridge.key.lock"):
+                    existing = path.read_text().strip()
+                    if existing:
+                        return existing
+                    os.replace(tmp, path)
+                    tmp = None
+        finally:
+            if tmp is not None:
+                os.unlink(tmp)
     except OSError:
         return ""
     return value
@@ -2296,7 +2436,7 @@ def _find_state_dir(data_dir: Path | None) -> Path:
         if (folder / "AGENTS.md").is_file():
             candidates.append(datadir.state(folder))
         for c in candidates:
-            if sup_lib.control_file(c).is_file():
+            if sup_lib.running_here(c):
                 return c
     raise_dir = here / ".hubzoid"
     return raise_dir

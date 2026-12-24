@@ -18,6 +18,7 @@ import type {
 import { t } from "../i18n/en";
 import { ApiError, errorFrom, get, hubUrl, enc, patch, post, isAbort, zoneHeader } from "../lib/api";
 import { describeError } from "../lib/errors";
+import { sendWithKey } from "./runtime-rules";
 import { formatBytes } from "../lib/format";
 import { hasAnswerText, markAnswered } from "../lib/star";
 import { IdMap, newConversationId, randomId } from "../lib/ids";
@@ -148,6 +149,7 @@ export class ChatSession {
   /** Files accepted by add() that the composer doesn't list yet. */
   private reservedAttachments = 0;
   private creating: Promise<string> | null = null;
+  private proposedId: string | null = null;
   private preloaded: (ExportedMessageRepository & { runningIds?: string[] }) | null;
 
   constructor(options: {
@@ -175,11 +177,16 @@ export class ChatSession {
   ensureConversation(): Promise<string> {
     if (this.conversationId) return Promise.resolve(this.conversationId);
     if (!this.creating) {
-      const proposed = newConversationId();
-      this.creating = post<{ conversation?: Conversation }>(hubUrl(this.apiBase, "/api/conversations"), {
-        agent: this.agent.id,
-        id: proposed,
-      })
+      // The id is proposed here and kept until the conversation exists: the
+      // server answers a second create with the same id with the first one,
+      // so a try that got no answer (an edge restarting) is sent again, and a
+      // later try never makes a second conversation.
+      const proposed = (this.proposedId ??= newConversationId());
+      this.creating = sendWithKey((key) => post<{ conversation?: Conversation }>(
+        hubUrl(this.apiBase, "/api/conversations"),
+        { agent: this.agent.id, id: proposed },
+        { headers: { "Idempotency-Key": key } },
+      ), randomId("k_", 24))
         .then((data) => {
           const conversation: Conversation = {
             id: proposed,
@@ -193,6 +200,7 @@ export class ChatSession {
             ...(data?.conversation ?? {}),
           };
           this.conversationId = conversation.id || proposed;
+          this.proposedId = null;
           this.events.onConversationCreated({ ...conversation, id: this.conversationId });
           return this.conversationId;
         })
