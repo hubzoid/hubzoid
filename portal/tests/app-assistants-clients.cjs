@@ -1,5 +1,5 @@
 // Real Claude Code and Codex against a running Hubzoid, driven only by what
-// Settings > Assistants shows: each command is read off the page and run as
+// Settings > MCP shows: each command is read off the page and run as
 // printed (in a throwaway HOME / CODEX_HOME), and the sign-in link the client
 // prints is opened and allowed in the browser, as a person would. Opt-in: it
 // needs the real CLIs and a hub run with sign-in off on this computer, and
@@ -48,7 +48,7 @@ function run(command, env, page, log) {
   try {
     const page = await (await browser.newContext()).newPage();
     const commands = async (tab) => {
-      await page.goto(`${BASE}/settings#/me/assistants`);
+      await page.goto(`${BASE}/settings#/me/mcp`);
       await page.getByLabel("MCP address").waitFor();
       await page.getByRole("tab", { name: tab, exact: true }).click();
       return page.getByTestId("assistant-command").locator("code").allInnerTexts();

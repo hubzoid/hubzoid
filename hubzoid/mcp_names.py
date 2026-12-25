@@ -1,5 +1,5 @@
 """The name an assistant gives an agent's MCP server: the one ``hubzoid run``
-prints in its ``claude mcp add`` line and Settings > Assistants shows. Kept
+prints in its ``claude mcp add`` line and Settings > MCP shows. Kept
 apart from the routes so ``hubzoid run`` loads nothing of the web stack."""
 from __future__ import annotations
 

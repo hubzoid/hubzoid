@@ -1,4 +1,4 @@
-// Settings > Assistants (pages/AssistantsPage.tsx): where it sits in the
+// Settings > MCP (pages/AssistantsPage.tsx): where it sits in the
 // Personal list, the agent's real MCP address from its own server, the copy
 // buttons, the steps for Claude Code, Codex and Claude (with keyboard tabs),
 // what an address on this computer says, MCP off for someone who uses the
@@ -54,7 +54,7 @@ const OFF_MANAGER = { enabled: false, name: "finance", manage: true };
       assert.deepEqual(result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`), [], `axe, ${what}`);
     };
 
-    // Someone who only uses agents: Assistants is in Personal, after Connected accounts.
+    // Someone who only uses agents: MCP is in Personal, after Connected accounts.
     await page.goto(`${base}/auth`);
     await page.getByLabel("Email", { exact: true }).fill("sam@example.com");
     await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
@@ -62,18 +62,18 @@ const OFF_MANAGER = { enabled: false, name: "finance", manage: true };
     await page.waitForURL(`${base}/`);
     await page.goto(`${base}/settings#/me/profile`);
     const nav = page.locator(".hz-set-nav");
-    await nav.getByRole("link", { name: "Assistants", exact: true }).waitFor();
+    await nav.getByRole("link", { name: "MCP", exact: true }).waitFor();
     const order = await nav.getByRole("link").allInnerTexts();
-    const at = order.findIndex((n) => n.trim() === "Assistants");
-    assert.equal(order[at - 1].trim(), "Connected accounts", "Assistants follows Connected accounts");
+    const at = order.findIndex((n) => n.trim() === "MCP");
+    assert.equal(order[at - 1].trim(), "Connected accounts", "MCP follows Connected accounts");
     await page.getByLabel("Search settings").fill("codex");
-    await nav.getByRole("link", { name: "Assistants", exact: true }).click();
+    await nav.getByRole("link", { name: "MCP", exact: true }).click();
     await page.getByLabel("Search settings").fill("");
-    await page.waitForURL(`${base}/settings#/me/assistants`);
+    await page.waitForURL(`${base}/settings#/me/mcp`);
 
     // The address the agent's own server gave, ready to copy.
     const panel = page.getByTestId("assistants-page");
-    await page.getByRole("heading", { name: "Assistants", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "MCP", exact: true }).waitFor();
     await panel.getByTestId("mcp-status").getByText("Ready to connect").waitFor();
     assert.equal(await page.getByLabel("MCP address").inputValue(), ON.url);
     assert.ok(asked.includes("demo-hub"), "asked the agent's own server, by its hub");

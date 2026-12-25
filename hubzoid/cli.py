@@ -1358,7 +1358,7 @@ def _mcp_defaults(env, origin: str) -> dict[str, str]:
 
 
 def _mcp_client_name(hub: Path) -> str:
-    # The same name Settings > Assistants shows for this agent.
+    # The same name Settings > MCP shows for this agent.
     from .mcp_names import server_name
 
     return server_name(hub)

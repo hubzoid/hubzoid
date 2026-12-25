@@ -15,7 +15,7 @@ keeps up to 1,000 connections to its agents instead of 100, and says busy
 instead of waiting ([#256](https://github.com/hubzoid/hubzoid/pull/256)). Its
 `/readyz` is its own, and an older server can restart on a database a newer
 one upgraded, for upgrades from this release on
-([#254](https://github.com/hubzoid/hubzoid/pull/254)). Settings › Assistants
+([#254](https://github.com/hubzoid/hubzoid/pull/254)). Settings › MCP
 shows each agent's MCP address and how to connect Claude Code, Codex and
 Claude ([#257](https://github.com/hubzoid/hubzoid/pull/257)). Reasoning effort
 gains `xhigh` and `max`, passed to Claude as its own effort
@@ -29,8 +29,8 @@ the schema stays at `op_0102`, as in 2.2.7. See
 
 ### Added
 
-- **Settings › Assistants: connect an agent over MCP.** Everyone who may use
-  an agent over MCP finds, under Settings › Personal › Assistants, the agent's
+- **Settings › MCP: connect an agent over MCP.** Everyone who may use
+  an agent over MCP finds, under Settings › Personal › MCP, the agent's
   real MCP address with a Copy button, and steps for Claude Code
   (`claude mcp add`, then `claude mcp login`), Codex (`codex mcp add --url`)
   and Claude (custom connector; shown only for a public HTTPS address), plus

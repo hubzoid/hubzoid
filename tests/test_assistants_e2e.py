@@ -1,4 +1,4 @@
-"""Settings > Assistants end to end: a real ``hubzoid run`` with sign-in on.
+"""Settings > MCP end to end: a real ``hubzoid run`` with sign-in on.
 
 The address the web app shows (GET /api/hubs/<key>/mcp, through the public
 edge) is the one an assistant connects to: this test signs in to it the way

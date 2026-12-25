@@ -85,7 +85,7 @@ the edge there too.
 | **A hub folder can't be named `edge`.** | Rename such a folder before upgrading; the start stops and says so. |
 | **`REASONING_EFFORT` is passed to Claude as its effort.** On Claude 4.6 models and later through Claude Code, a hub with it set now runs at that level instead of Claude Code's default, so cost and depth can change. `xhigh` and `max` are new. A level Hubzoid doesn't know is now an error. | Check `hubzoid doctor`. Remove or correct an unknown level. |
 | **The dashboard takes its colours from the Hubzoid app theme.** A `branding/theme.json` that overrides colours keeps its look. | Nothing. |
-| **Settings › Assistants** shows each agent's MCP address and how to connect assistants. | Nothing. Whether MCP is served is unchanged (`MCP_SERVER`, `MCP_PUBLIC_URL`). |
+| **Settings › MCP** shows each agent's MCP address and how to connect assistants. | Nothing. Whether MCP is served is unchanged (`MCP_SERVER`, `MCP_PUBLIC_URL`). |
 | **`hubzoid upgrade` reads the hub's own `.env`** for its data folder and secret key, and stops if a stored secret can't be read. | Nothing. |
 
 ## Upgrading to 2.2.7

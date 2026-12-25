@@ -1658,23 +1658,23 @@ journey("review", "Reading chats: an admin's reads stay in the owner's log, a re
   for (const s of [person, admin, reviewer]) await s.context.close();
 });
 
-journey("assistants", "Settings › Assistants: the real MCP address, an assistant signs in with it; MCP off says who can turn it on", async (ctx) => {
+journey("assistants", "Settings › MCP: the real MCP address, an assistant signs in with it; MCP off says who can turn it on", async (ctx) => {
   step("On an agent without MCP, someone who uses it sees no address and who can turn it on");
-  const sam = await ctx.signedIn(SAM, "/settings#/me/assistants");
+  const sam = await ctx.signedIn(SAM, "/settings#/me/mcp");
   ctx.setDiagnostic(sam.page);
-  await sam.page.getByRole("heading", { name: "Assistants", exact: true }).waitFor();
+  await sam.page.getByRole("heading", { name: "MCP", exact: true }).waitFor();
   await sam.page.getByTestId("mcp-off").getByText(`${AGENT_NAME} can't be used from an assistant yet`).waitFor();
   assert.equal(await sam.page.getByLabel("MCP address").count(), 0);
   await ctx.shot(sam.page, "45-assistants-off");
   await sam.context.close();
-  const ada = await ctx.signedIn(ADMIN, "/settings#/me/assistants");
+  const ada = await ctx.signedIn(ADMIN, "/settings#/me/mcp");
   await ada.page.getByTestId("mcp-off-manage").getByText("MCP_SERVER=true").waitFor();
   await ada.context.close();
 
   step("On the MCP hub, the page shows that hub's own address and the commands for it");
   const { page, context } = await ctx.open({ permissions: ["clipboard-read", "clipboard-write"] });
   ctx.setDiagnostic(page);
-  await page.goto(`${ctx.mcp.base}/settings#/me/assistants`);
+  await page.goto(`${ctx.mcp.base}/settings#/me/mcp`);
   await page.waitForURL(/\/auth/);
   await ctx.signIn(page, MCP_OWNER);
   const address = page.getByLabel("MCP address");
@@ -1739,7 +1739,7 @@ journey("assistants", "Settings › Assistants: the real MCP address, an assista
   }
 
   step("Manage opens the person's connections, where the assistant is listed");
-  await page.goto(`${ctx.mcp.base}/settings#/me/assistants`);
+  await page.goto(`${ctx.mcp.base}/settings#/me/mcp`);
   const manage = page.getByTestId("mcp-connections");
   assert.equal(await manage.getAttribute("href"), `${url}/oauth/connections`);
   await page.goto(`${url}/oauth/connections`);
