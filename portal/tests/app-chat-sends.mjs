@@ -23,6 +23,7 @@ try {
                         messages: [], view: { ...view }, cursor: 0 });
   const cancelled = [];
   let acceptQueue;
+  let sameBranchNext = false;
   globalThis.window = { location: { origin: "http://x" }, addEventListener() {}, removeEventListener() {} };
   globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {}, key: () => null, length: 0 };
   globalThis.EventSource = class { constructor() {} close() {} addEventListener() {} };
@@ -32,7 +33,8 @@ try {
     if (path.endsWith("/queue") && init.method === "POST") {
       await new Promise((r) => (acceptQueue = r));            // a slow send
       runs = [...runs, RUN("r_a", "b_a", "m_a2")];              // accepted: it starts a reply on b_a
-      return ok({ ok: true });
+      if (sameBranchNext) runs = [...runs.filter((r) => r.id !== "r_a"), RUN("r_next", "b_a", "m_a3")];
+      return ok({ dispatched: true, run_id: "r_a" });
     }
     if (path.match(/\/api\/runs\/([^/]+)\/cancel$/)) {
       cancelled.push(path.match(/\/api\/runs\/([^/]+)\/cancel$/)[1]);
@@ -56,6 +58,22 @@ try {
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(cancelled, ["r_a"], `Stop cancelled ${JSON.stringify(cancelled)}; only the sent message's reply (r_a) should stop`);
   console.log("ok: Stop after a slow send stops only that send's reply");
+
+  // Same branch: the sent message's reply ended and the next queued message
+  // started replying before the late answer came. Stop leaves that one alone.
+  runs = []; view = { branch_id: "b_a", view_head_id: "m_a", revision: 3 }; cancelled.length = 0; sameBranchNext = true;
+  const feed2 = new ConversationFeed("c1", "/b/sales", "u1", snap());
+  feed2.load = async function () { this.snapshot = { ...snap(), view: this.snapshot.view }; };
+  const sending2 = feed2.submit([{ type: "text", text: "hi" }], "hi");
+  await new Promise((r) => setTimeout(r, 20));
+  const stopping2 = feed2.cancel();
+  await new Promise((r) => setTimeout(r, 20));
+  acceptQueue();
+  await sending2.catch(() => {});
+  await stopping2;
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(cancelled, [], `Stop cancelled ${JSON.stringify(cancelled)}; the next message's reply must keep running`);
+  console.log("ok: a reply that started after the stopped send keeps running");
 
   // -- the first message's agent ------------------------------------------------
   const { ChatSession } = await vite.ssrLoadModule("/src/app/chat/session.ts");

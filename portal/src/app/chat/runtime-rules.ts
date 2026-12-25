@@ -138,3 +138,16 @@ export function runningOn<R extends { branch_id: string; status: string }>(
 ): R | null {
   return runs.find((r) => running.has(r.status) && r.branch_id === branchId) ?? null;
 }
+
+/** The run a queue request started, from its answer (`run_id` when it was
+ *  sent at once), while it still runs. A message that was queued instead
+ *  started nothing, and a run that has ended is not replaced by the next. */
+export function startedRun<R extends { id: string; status: string }>(
+  runs: readonly R[],
+  answer: unknown,
+  running: ReadonlySet<string>,
+): R | null {
+  const id = (answer as { run_id?: unknown } | null)?.run_id;
+  if (typeof id !== "string") return null;
+  return runs.find((r) => r.id === id && running.has(r.status)) ?? null;
+}
