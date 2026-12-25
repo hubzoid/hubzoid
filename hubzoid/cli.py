@@ -809,8 +809,11 @@ def run(
     public port stays on this machine. Turn sign-in on (`sign_in: true`, or
     HUBZOID_AUTH=true) before binding another interface.
     """
-    from . import deployfile
+    from . import deployfile, oslimits
 
+    # Before anything starts: the edge and every agent started from here
+    # inherit it (a chat holds sockets in both).
+    oslimits.raise_open_files()
     targets = [Path(h) for h in (hubs or [])]
     df = None
     if not targets or (len(targets) == 1 and deployfile.find(targets[0])

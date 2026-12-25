@@ -694,6 +694,40 @@ def test_a_hub_folder_named_edge_is_refused(tmp_path):
                            state_dir=tmp_path)
 
 
+def test_an_edge_waiting_for_admission_serves_no_request(tmp_path, monkeypatch):
+    """A request that reaches a waiting edge anyway (a load balancer failing
+    open, a direct call) is told to come back, never served; its own checks
+    and an agent's check still answer."""
+    seen = []
+
+    def upstream(request):
+        seen.append(request.url.path)
+        return httpx.Response(200, stream=httpx.ByteStream(b'{"ok": true}'),
+                              headers={"content-type": "application/json"})
+
+    routes = [{"prefix": "/b/a", "upstream": "http://a", "strip_prefix": "/b/a", "fallbacks": [], "hub": "a"}]
+    table = {"default": "http://a", "default_fallbacks": [], "routes": routes, "states": {}, "admitted": False}
+    path = tmp_path / "routes.json"
+    path.write_text(json.dumps(table))
+    real = httpx.AsyncClient
+    monkeypatch.setattr(edge.httpx, "AsyncClient", lambda **kw: real(**kw, transport=httpx.MockTransport(upstream)))
+    app = edge.build_edge_app(default_base="http://a", table_file=str(path))
+    with TestClient(app) as client:
+        for target in ("/b/a/api/foo", "/api/conversations", "/", "/webhooks/a/webhook"):
+            r = client.post(target) if target.startswith("/webhooks") else client.get(target)
+            assert r.status_code == 503 and r.headers["retry-after"], target
+        assert client.get("/b/a/readyz").status_code == 200        # an agent's check still asks it
+        assert seen == ["/readyz"]
+        table["admitted"] = True
+        path.write_text(json.dumps(table))
+        time.sleep(1.1)
+        assert client.get("/b/a/api/foo").status_code == 200
+    # Missing table: nothing is served either.
+    app = edge.build_edge_app(default_base="http://a", table_file=str(tmp_path / "absent.json"))
+    with TestClient(app) as client:
+        assert client.get("/b/a/api/foo").status_code == 503
+
+
 def test_an_edge_whose_routing_table_is_not_there_yet_is_not_ready(tmp_path):
     app = edge.build_edge_app(default_base="http://a", table_file=str(tmp_path / "routes.json"))
     with TestClient(app) as client:

@@ -132,10 +132,11 @@ _PATH_SAFE = "/:@!$&'()*+,;="
 # conversation keeps one (its event stream), so httpx's default of 100 let the
 # 101st open conversation hold every later request, with no limit on the wait.
 # A request that still finds no connection within EDGE_POOL_WAIT seconds is
-# answered 503 instead of waiting.
+# answered 503 instead of waiting. Short: the web app sends a chat message
+# again up to three times on that answer, and a stopping edge has 10 s in all.
 EDGE_MAX_CONNECTIONS = 1000
 EDGE_KEEPALIVE_CONNECTIONS = 100
-EDGE_POOL_WAIT = 10.0
+EDGE_POOL_WAIT = 3.0
 # What a stopping edge spends on its own cleanup (the alert monitor and its
 # locks, the connections to the bridges), after requests in flight.
 EDGE_CLEANUP_SECONDS = 3.0
@@ -623,6 +624,12 @@ def build_edge_app(
             states = getattr(request.app.state, 'workflow_health', {})
             healthy = bool(states) and all(states.values())
             return JSONResponse({'ok': healthy, 'checked': len(states)}, status_code=200 if healthy else 503)
+        if not table.admitted:
+            # Started beside another edge and not admitted yet: only its own
+            # checks answer. A request that reaches it anyway (a load balancer
+            # failing open, a direct call) is told to come back, as during a
+            # restart, rather than served by a deployment nobody has verified.
+            return _unavailable()
         if _has_dot_segment(path):
             return Response("Bad request", status_code=400)
         upstream, fwd_path = _forward_target(path, norm_routes, default_base)
@@ -805,9 +812,10 @@ def _factory() -> Starlette:
                                   ({"default", "default_fallbacks", "routes",
                                   "states"}), read again when it changes.
     """
-    from . import logs
+    from . import logs, oslimits
 
     logs.configure()
+    oslimits.raise_open_files()  # ~2 sockets per chat: 1,024 runs out at ~500 chats
     from . import supervisor as _supervisor
 
     _supervisor.watch_parent()
