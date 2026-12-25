@@ -160,16 +160,20 @@ class Alerts:
             key = self._key(engine)
             hub = Path(hub_dir).name
             had = hub in self._owned.get(key, ()) and key in self._conns
-            conn = self._claim(engine, key, hub)
-            if conn is None:
-                return None
             try:
+                conn = self._claim(engine, key, hub)
+                if conn is None:
+                    return None
                 if again is not None and not had:
                     healthy = again(hub_dir)
                 return transition(conn, hub_dir, healthy)
-            except sa_exc.DBAPIError:
-                # Its connection may be gone, and its locks with it: never
-                # write on it again. The next pass connects afresh.
+            except Exception:
+                # Any error on the lock connection, also one that leaves it
+                # open in an aborted transaction (a cancelled statement, a
+                # timeout): never use it again, or every hub on it stays
+                # owned by this edge and silent until a restart. Its locks
+                # end with it; the next pass connects afresh and takes them
+                # again, or another edge does.
                 self._drop(key)
                 raise
 

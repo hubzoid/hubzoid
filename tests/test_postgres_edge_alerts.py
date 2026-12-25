@@ -132,3 +132,62 @@ def test_a_marker_left_by_an_older_release_is_read_as_no_outage(pg_hub):
         assert _kinds(pg_hub) == ["engine_recovered", "engine_stale", "engine_stale"]
     finally:
         edge.release()
+
+
+def _poison(owner: monitor.Alerts) -> None:
+    """A database error that does not end the connection (a cancelled
+    statement, a timeout) leaves its transaction aborted on the server."""
+    conn = next(iter(owner._conns.values()))
+    with pytest.raises(sa_exc.DBAPIError):
+        conn.execute(text("SELECT 1/0"))
+    assert not conn.invalidated
+
+
+def test_a_database_error_on_the_lock_connection_does_not_stop_alerts(pg_hub):
+    """The lock connection hits an error that leaves it open. The edge must
+    not keep the hub (and stay silent) until a restart: it drops that
+    connection and, on its next pass, records again."""
+    edge = monitor.Alerts()
+    try:
+        assert edge.transition(pg_hub, True) is None          # owns the hub
+        _poison(edge)
+        try:
+            edge.transition(pg_hub, False)
+        except Exception:  # noqa: BLE001 - this pass may fail; the next must not
+            pass
+        assert edge.transition(pg_hub, False, again=lambda _: False) == "engine_stale"
+        assert edge.transition(pg_hub, True) == "engine_recovered"
+        assert _kinds(pg_hub) == ["engine_recovered", "engine_stale"]
+    finally:
+        edge.release()
+
+
+def test_an_error_while_taking_a_hub_does_not_keep_the_others_silent(pg_hub, monkeypatch):
+    """Taking a second hub fails with a database error on the shared lock
+    connection: the hub it already owned still gets its alerts."""
+    edge = monitor.Alerts()
+    try:
+        assert edge.transition(pg_hub, True) is None
+        real = monitor._lock_key
+        conn = next(iter(edge._conns.values()))
+
+        def failing(hub):
+            if hub == "other":
+                with pytest.raises(sa_exc.DBAPIError):
+                    conn.execute(text("SELECT 1/0"))
+                conn.execute(text("SELECT 1"))                 # raises: transaction aborted
+            return real(hub)
+
+        monkeypatch.setattr(monitor, "_lock_key", failing)
+        other = pg_hub.parent / "other"
+        other.mkdir()
+        with pytest.raises(Exception):
+            edge._claim(events._engine(pg_hub), edge._key(events._engine(pg_hub)), "other")
+        monkeypatch.setattr(monitor, "_lock_key", real)
+        try:
+            edge.transition(pg_hub, False)
+        except Exception:  # noqa: BLE001
+            pass
+        assert edge.transition(pg_hub, False, again=lambda _: False) == "engine_stale"
+    finally:
+        edge.release()
