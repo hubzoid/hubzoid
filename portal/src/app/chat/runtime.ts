@@ -19,7 +19,7 @@ import { ApiError, enc, get, hubUrl, patch, post, put } from "../lib/api";
 import { randomId } from "../lib/ids";
 import type { ServerMessage, ServerPart } from "../lib/types";
 import { fileRefOf, toRepository, type ConvertContext } from "./convert";
-import { deleteGate, forgetSentDrafts, laneFor, sendQueue, sendWithKey, settleWithin } from "./runtime-rules";
+import { deleteGate, forgetSentDrafts, laneFor, runningOn, sendQueue, sendWithKey, settleWithin } from "./runtime-rules";
 import { LiveStream, type StreamLike } from "./live";
 
 /** The ExternalStoreAdapter fields Hubzoid binds (checked against the pin). */
@@ -119,11 +119,13 @@ export class ConversationFeed {
   private sends = sendQueue();
   /** The queue request of the send under way, for a Stop pressed right after Send. */
   private posting: Promise<unknown> | null = null;
+  /** The branch that send goes to: Stop stops the reply on it, not on the branch on screen. */
+  private postingBranch: string | null = null;
   /** The send on its way: Stop sets `stopped`, so it is not sent again. */
   private resend: { stopped: boolean } | null = null;
   /** Stop gave up waiting for this send: when it is accepted after all, the
    *  run it starts is stopped then. */
-  private stopOnAccept: { posting: Promise<unknown>; parkQueue: boolean } | null = null;
+  private stopOnAccept: { posting: Promise<unknown>; parkQueue: boolean; branchId: string } | null = null;
   private pageListeners: (() => void) | null = null;
 
   conversationId: string | null;
@@ -404,6 +406,7 @@ export class ConversationFeed {
     const posting = sendWithKey((key) => post(url, body, { headers: { "Idempotency-Key": key } }), newKey(),
                                 undefined, undefined, () => resend.stopped);
     this.posting = posting;
+    this.postingBranch = branch.id;
     this.resend = resend;
     try {
       await posting;
@@ -414,6 +417,7 @@ export class ConversationFeed {
     } finally {
       if (this.posting === posting) {
         this.posting = null;
+        this.postingBranch = null;
         this.resend = null;
       }
     }
@@ -422,9 +426,10 @@ export class ConversationFeed {
     const late = this.stopOnAccept;
     if (late && late.posting === posting) {
       // Stop was pressed while this was still on its way, and stopped waiting
-      // for it: stop the run it started now.
+      // for it: stop the run it started now, on its own branch (another
+      // branch with a reply of its own may be on screen by now).
       this.stopOnAccept = null;
-      const run = this.activeRun;
+      const run = runningOn(this.snapshot?.runs ?? [], late.branchId, RUNNING);
       if (run) {
         await post(this.url(`/api/runs/${enc(run.id)}/cancel`), { park_queue: late.parkQueue });
         await this.load();
@@ -453,17 +458,19 @@ export class ConversationFeed {
     if (!run && (this.posting || this.pending)) {
       // Stop right after Send: the run isn't known yet. Wait for the send to be
       // accepted (not for the snapshot after it), load our own snapshot, then
-      // stop the run it started.
+      // stop the run it started, on the branch it went to: the person may
+      // switch to another branch, with a reply of its own, meanwhile.
       const posting = this.posting;
+      const branchId = this.postingBranch ?? this.viewedBranch?.id ?? null;
       if (posting) {
         if (this.resend) this.resend.stopped = true;  // no new try after this
         let settled = false;
         const done = () => { settled = true; };
         await settleWithin(posting.then(done, done), STOP_WAIT_MS);
-        if (!settled) this.stopOnAccept = { posting, parkQueue };
+        if (!settled && branchId) this.stopOnAccept = { posting, parkQueue, branchId };
       }
       await this.load();
-      run = this.activeRun;
+      run = branchId ? runningOn(this.snapshot?.runs ?? [], branchId, RUNNING) : this.activeRun;
     }
     if (!run) return;
     await post(this.url(`/api/runs/${enc(run.id)}/cancel`), { park_queue: parkQueue });

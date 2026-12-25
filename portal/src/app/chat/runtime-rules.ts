@@ -127,3 +127,14 @@ export async function sendWithKey<T>(
     }
   }
 }
+
+/** The reply running on one branch. A Stop pressed for a send stops the reply
+ *  that send started on its own branch, even when another branch, with a
+ *  reply of its own, is on screen by the time the send is accepted. */
+export function runningOn<R extends { branch_id: string; status: string }>(
+  runs: readonly R[],
+  branchId: string,
+  running: ReadonlySet<string>,
+): R | null {
+  return runs.find((r) => running.has(r.status) && r.branch_id === branchId) ?? null;
+}

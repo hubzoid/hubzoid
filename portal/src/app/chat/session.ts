@@ -173,6 +173,12 @@ export class ChatSession {
     return { conversationId: this.conversationId ?? "", apiBase: this.apiBase };
   }
 
+  /** A first message is creating the conversation (and may be sent again):
+   *  its agent can't change now. */
+  get creatingConversation(): boolean {
+    return this.creating !== null && !this.conversationId;
+  }
+
   /** The conversation to write to, created on first use. */
   ensureConversation(): Promise<string> {
     if (this.conversationId) return Promise.resolve(this.conversationId);
@@ -181,18 +187,22 @@ export class ChatSession {
       // server answers a second create with the same id with the first one,
       // so a try that got no answer (an edge restarting) is sent again, and a
       // later try never makes a second conversation.
+      // The agent and address are read once, for every try: picking another
+      // agent while a try waits to go again never moves this message there.
       const proposed = (this.proposedId ??= newConversationId());
+      const agent = { ...this.agent };
+      const url = hubUrl(this.apiBase, "/api/conversations");
       this.creating = sendWithKey((key) => post<{ conversation?: Conversation }>(
-        hubUrl(this.apiBase, "/api/conversations"),
-        { agent: this.agent.id, id: proposed },
+        url,
+        { agent: agent.id, id: proposed },
         { headers: { "Idempotency-Key": key } },
       ), randomId("k_", 24))
         .then((data) => {
           const conversation: Conversation = {
             id: proposed,
-            agent: this.agent.id,
-            hub: this.agent.hub,
-            api_base: this.agent.api_base,
+            agent: agent.id,
+            hub: agent.hub,
+            api_base: agent.api_base,
             title: null,
             archived: false,
             created_at: Date.now() / 1000,
