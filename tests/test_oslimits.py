@@ -1,5 +1,4 @@
 """The open-file limit is raised at start (2 sockets per chat through the edge)."""
-import resource
 import subprocess
 import sys
 
@@ -7,7 +6,7 @@ import pytest
 
 from hubzoid import oslimits
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no RLIMIT_NOFILE")
+resource = pytest.importorskip("resource", reason="no RLIMIT_NOFILE (Windows)")
 
 
 def _in_child(code: str, soft: int) -> str:
@@ -17,6 +16,7 @@ def _in_child(code: str, soft: int) -> str:
     return subprocess.run([sys.executable, "-c", pre + code], capture_output=True, text=True, check=True).stdout
 
 
+@pytest.mark.slow
 def test_a_low_soft_limit_is_raised_to_the_hard_limit_or_the_target():
     hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
     out = _in_child("from hubzoid import oslimits; print(oslimits.raise_open_files()); "
@@ -27,6 +27,7 @@ def test_a_low_soft_limit_is_raised_to_the_hard_limit_or_the_target():
     assert before_after.startswith("(256, ")
 
 
+@pytest.mark.slow
 def test_a_higher_limit_is_never_lowered():
     hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
     if hard != resource.RLIM_INFINITY and hard < 300:

@@ -958,3 +958,10 @@ def test_a_supervisor_and_its_lock_go_when_the_start_returns(tmp_path):
         deploylock.exclusive(tmp_path, wait=0).close()          # the lock went with it
     finally:
         gc.enable()
+
+
+@pytest.mark.parametrize("body", ["[]", "null", '"ok"', "3"])
+def test_a_health_answer_that_is_not_an_object_is_not_ready(monkeypatch, body):
+    unit = _external("a")
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: httpx.Response(200, content=body.encode()))
+    assert sup_lib._probe(unit, strict=True) is False

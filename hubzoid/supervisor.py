@@ -987,6 +987,10 @@ def _probe(unit: Unit, *, strict: bool = False) -> bool | str:
         body = r.json()
     except ValueError:
         return False
+    if not isinstance(body, dict):
+        # A 200 that isn't an agent's answer ([] , null, a string): not ready,
+        # checked again, never an exception that leaves the unit "starting".
+        return False
     expected = unit.identity.get("expected_model")
     if (body.get("hub") == unit.identity.get("expected_hub")
             and (expected in (None, body.get("model")) or (body.get("model") is None and not strict))):
