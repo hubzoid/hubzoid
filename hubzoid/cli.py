@@ -2696,11 +2696,22 @@ def upgrade_cmd(
 
     # The deployment's lock, and that of any hub run on its own (`hubzoid run
     # <hub>` locks the hub's state folder). Held until the upgrade ends.
+    from . import deployment as deployment_lib
+
     probes = [sup_lib.Supervisor([], state_dir=state)]
+    probed = {state.resolve()}
     for h in hub_dirs:
         own = datadir.state(h, envs[h])
-        if own.resolve() != state.resolve() and (own / "supervisor.lock").is_file():
+        if own.resolve() not in probed and (own / "supervisor.lock").is_file():
             probes.append(sup_lib.Supervisor([], state_dir=own))
+            probed.add(own.resolve())
+        # A hub registered in a gateway: its state folder holds only a pointer
+        # to the manifest, and the gateway's lock is in the manifest's folder,
+        # with the database the upgrade is about to change.
+        located = deployment_lib.manifest_path(h, envs[h])
+        if located is not None and located.resolve().parent not in probed:
+            probes.append(sup_lib.Supervisor([], state_dir=located.resolve().parent))
+            probed.add(located.resolve().parent)
     for probe in probes:
         try:
             probe.lock()

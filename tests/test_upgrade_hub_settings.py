@@ -114,6 +114,30 @@ def test_a_hub_of_a_deployment_run_on_its_own_stops_the_upgrade(tmp_path):
     assert "is running" in " ".join(result.output.split())
 
 
+def test_a_running_gateway_stops_the_upgrade_of_one_of_its_hubs(tmp_path):
+    """The hub's state folder holds only a pointer to the gateway's manifest;
+    the gateway's lock is in the manifest's folder, with the database."""
+    import json
+
+    hub = _hub(tmp_path, [f"HUBZOID_SECRET_KEY={Fernet.generate_key().decode()}"])
+    gateway = tmp_path / "gateway"
+    gateway.mkdir()
+    eng = _store(gateway / "operational.db")
+    (gateway / "deployment.json").write_text(json.dumps({
+        "version": 1, "operational_url": f"sqlite:///{gateway / 'operational.db'}",
+        "hubs": [{"key": "ops", "path": str(hub)}]}))
+    (hub / ".hubzoid").mkdir()
+    (hub / ".hubzoid" / "deployment.json").write_text(json.dumps({"manifest": str(gateway / "deployment.json")}))
+    held = _hold_lock(gateway)                      # the running gateway
+    try:
+        result = CliRunner().invoke(cli.app, ["upgrade", str(hub)])
+    finally:
+        held.close()
+    assert result.exit_code == 2, result.output
+    assert "is running" in " ".join(result.output.split())
+    assert migrations.current(eng, "operational") == "op_0071"     # untouched
+
+
 # -- secrets are read with the hub's own key ---------------------------------------------
 
 def test_connector_secrets_and_typed_keys_use_the_key_in_the_hubs_env(tmp_path):
