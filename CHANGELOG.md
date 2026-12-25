@@ -159,6 +159,11 @@ the schema stays at `op_0102`, as in 2.2.7. See
   where the hub runs, the hubs of a deployment that run on their own, and the
   gateway a hub is registered in (its lock is beside the gateway's manifest,
   not in the hub's folder).
+- **No false "workflows stopped" alert during an agent's deploy overlap.** The
+  new copy, waiting for the old one to hand over the workflow engine, wrote
+  "waiting" into the agent's shared workflow health, so the edge saw a working
+  engine as stopped and sent a stopped alert, then a recovered one. The
+  waiting copy now leaves that record to the owner.
 - **The edge raises its open-file limit at start.** Each chat through the edge
   holds two sockets, so with Linux's usual limit of 1,024 open files the edge
   dropped visitors and failed `/healthz` at about 500 chats. `hubzoid run` and
