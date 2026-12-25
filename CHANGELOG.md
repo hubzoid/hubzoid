@@ -149,14 +149,22 @@ the schema stays at `op_0102`, as in 2.2.7. See
   conversation keeps a connection from the edge to its agent for its live
   replies, and the edge allowed only 100, so the 101st held every later page,
   sign-in and message until one closed, with no limit on the wait. The edge
-  now keeps up to 1,000, and a request that still finds none free within 10
+  now keeps up to 1,000, and a request that still finds none free within 3
   seconds is answered 503 with `Retry-After` instead of waiting. A health
   check through the edge says `busy` the same way, at once, instead of
   waiting for each agent in turn.
 - **`hubzoid upgrade` sees a running hub whose data folder is set only in its
   `.env`.** With a `hubzoid.yaml` in the hub's own folder, it checked the lock
   in the hub folder while the hub ran from `HUBZOID_DATA_DIR`. It now checks
-  where the hub runs, and also the hubs of a deployment that run on their own.
+  where the hub runs, the hubs of a deployment that run on their own, and the
+  gateway a hub is registered in (its lock is beside the gateway's manifest,
+  not in the hub's folder).
+- **The edge raises its open-file limit at start.** Each chat through the edge
+  holds two sockets, so with Linux's usual limit of 1,024 open files the edge
+  dropped visitors and failed `/healthz` at about 500 chats. `hubzoid run` and
+  the edge now raise the soft limit to the hard limit (up to 65,536), which
+  agents started from `hubzoid run` inherit, and log a warning when it stays
+  below 4,096.
 - **`hubzoid upgrade` reads stored secrets with the hub's own deployment key.**
   Connector secrets and typed keys were decrypted with this shell's settings,
   so a `HUBZOID_SECRET_KEY` or `HUBZOID_DATA_DIR` set only in `.env` could

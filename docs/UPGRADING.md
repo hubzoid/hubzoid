@@ -61,7 +61,12 @@ start, before it changes anything.
 No database change: the schema stays at `op_0102`, as in 2.2.7, and 2.2.8
 writes nothing to a 2.2.7 database when it starts. A 2.2.7 server keeps
 working, and can restart, while others upgrade. To go back to 2.2.7, install
-it again and restart; no restore is needed.
+it again and restart; no restore is needed. Go back stop-first for the edge:
+stop every 2.2.8 edge before a 2.2.7 edge starts. A 2.2.7 edge doesn't know
+the lock a 2.2.8 edge shares with another, so started beside one it can write
+the deployment's settings before it notices. If your platform starts the new
+task before stopping the old one (for no downtime from 2.2.8 on), set it back
+to stop-first for the rollback.
 
 **Upgrade the agents first, the edge last.** This first deploy is still
 stop-first for the edge: the running 2.2.7 edge holds the deployment alone, so
@@ -81,7 +86,7 @@ the edge there too.
 | What changes | What to do |
 |---|---|
 | **The edge's `/readyz` and `/healthz` are the edge's own.** They no longer ask an agent. | A monitor that read them as "some agent answers" should ask `/b/<agent>/readyz` or `/b/<agent>/healthz`. |
-| **The edge holds up to 1,000 connections to its agents** and answers 503 with `Retry-After` when none is free within 10 seconds. | Nothing. |
+| **The edge holds up to 1,000 connections to its agents** and answers 503 with `Retry-After` when none is free within 3 seconds. | Nothing. |
 | **A hub folder can't be named `edge`.** | Rename such a folder before upgrading; the start stops and says so. |
 | **`REASONING_EFFORT` is passed to Claude as its effort.** On Claude 4.6 models and later through Claude Code, a hub with it set now runs at that level instead of Claude Code's default, so cost and depth can change. `xhigh` and `max` are new. A level Hubzoid doesn't know is now an error. | Check `hubzoid doctor`. Remove or correct an unknown level. |
 | **The dashboard takes its colours from the Hubzoid app theme.** A `branding/theme.json` that overrides colours keeps its look. | Nothing. |

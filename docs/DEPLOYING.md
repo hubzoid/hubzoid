@@ -1110,7 +1110,7 @@ What the two edges share, and what they keep to themselves:
 | Part | With two edges |
 |---|---|
 | Starting | `hubzoid run` decides first, under `publish.lock` in the state folder (start-ups wait for each other, up to 2 minutes). Alone, it holds the deployment as before, then lets the next deploy's edge start beside it. Beside another edge, it changes nothing shared; it records where it listens (`listener.json`, for the links the CLI prints) only once it takes requests. `hubzoid upgrade` waits for every edge, and for one that is starting. |
-| Taking requests | The new edge's `/readyz` answers 503 until it has read its routing table and every agent has answered its health check as itself (its name and model). Update the agents first: an agent whose health check doesn't say its model (an older release) keeps the new edge at 503. An agent that answers as another, from a wrong configuration, keeps it at 503, so the load balancer never sends it anyone and the deploy rolls back. If the old edge stops meanwhile, the new one takes requests at once. Once it takes requests, `/readyz` never looks at the agents again. |
+| Taking requests | The new edge's `/readyz` answers 503 until it has read its routing table and every agent has answered its health check as itself (its name and model). Update the agents first: an agent whose health check doesn't say its model (an older release) keeps the new edge at 503. An agent that answers as another, from a wrong configuration, keeps it at 503, so the load balancer never sends it anyone and the deploy rolls back. Until then it also answers every other request 503 with `Retry-After`, so a request that reaches it anyway (a load balancer failing open, a direct call) is never served by a deployment nobody has checked. If the old edge stops meanwhile, the new one takes requests at once: an agent that is down then answers "restarting", as with one edge, so stopping the old edge is also how to get a new edge in while an agent is down. Once it takes requests, `/readyz` never looks at the agents again. |
 | An agent that answers as another | No request is sent to it, on any edge: people see "This agent is not available right now." `hubzoid status` shows it as `mismatch`. |
 | Routing table, control socket, unit logs | Each edge keeps its own, in its own temporary folder. `hubzoid status` inside a task reaches that task's edge, from the deployment folder too when the state is kept elsewhere with `--data-dir`. |
 | Workflow alerts | Every edge checks each agent's workflow engine, for its `/healthz/workflows`. One edge records and sends an agent's "workflows stopped" and "workflows are back" alerts: the one holding that agent's lock in the database. It gives the lock up when it stops, and the other edge takes over within about 15 seconds; if it was killed, when the database notices its connection is gone (about a minute). One alert is recorded per outage and destination. A webhook may be sent twice, with the same `Idempotency-Key`, if an edge stopped in the middle of sending it. |
@@ -1121,7 +1121,10 @@ A stopping edge lets requests in flight finish for up to 10 seconds, then
 closes the live connections that remain. A request still waiting for its
 agent then is answered 503, which the web app sends again to the other edge. Anything longer than the load
 balancer's drain plus those 10 seconds is cut: a large upload or download, a
-streamed `/v1/chat/completions` answer, a long MCP call. The edge's log then
+streamed `/v1/chat/completions` answer, a long MCP call. A request cut this
+way may already have done its work in the agent, so its caller can't tell
+whether it did: only chat messages, sent with a key, are safe to send again.
+Other callers should treat such a request as unknown, not failed. The edge's log then
 says `Cancel N running task(s), timeout graceful shutdown exceeded` once.
 That is expected: N is mostly open conversations, which the browsers reopen
 on the new edge. Likewise, when an agent restarts, the edge logs one warning,
