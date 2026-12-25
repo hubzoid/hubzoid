@@ -1,4 +1,4 @@
-"""GET /api/hubs/<key>/mcp: the address Settings > MCP shows a person
+"""GET /api/hubs/<key>/mcp: the address Settings > MCP servers shows a person
 for connecting an assistant to an agent over MCP, or that MCP is off."""
 from __future__ import annotations
 

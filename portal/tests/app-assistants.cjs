@@ -1,4 +1,4 @@
-// Settings > MCP (pages/AssistantsPage.tsx): where it sits in the
+// Settings > MCP servers (pages/AssistantsPage.tsx): where it sits in the
 // Personal list, the agent's real MCP address from its own server, the copy
 // buttons, the steps for Claude Code, Codex and Claude (with keyboard tabs),
 // what an address on this computer says, MCP off for someone who uses the
@@ -62,18 +62,18 @@ const OFF_MANAGER = { enabled: false, name: "finance", manage: true };
     await page.waitForURL(`${base}/`);
     await page.goto(`${base}/settings#/me/profile`);
     const nav = page.locator(".hz-set-nav");
-    await nav.getByRole("link", { name: "MCP", exact: true }).waitFor();
+    await nav.getByRole("link", { name: "MCP servers", exact: true }).waitFor();
     const order = await nav.getByRole("link").allInnerTexts();
-    const at = order.findIndex((n) => n.trim() === "MCP");
+    const at = order.findIndex((n) => n.trim() === "MCP servers");
     assert.equal(order[at - 1].trim(), "Connected accounts", "MCP follows Connected accounts");
     await page.getByLabel("Search settings").fill("codex");
-    await nav.getByRole("link", { name: "MCP", exact: true }).click();
+    await nav.getByRole("link", { name: "MCP servers", exact: true }).click();
     await page.getByLabel("Search settings").fill("");
     await page.waitForURL(`${base}/settings#/me/mcp`);
 
     // The address the agent's own server gave, ready to copy.
     const panel = page.getByTestId("assistants-page");
-    await page.getByRole("heading", { name: "MCP", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "MCP servers", exact: true }).waitFor();
     await panel.getByTestId("mcp-status").getByText("Ready to connect").waitFor();
     assert.equal(await page.getByLabel("MCP address").inputValue(), ON.url);
     assert.ok(asked.includes("demo-hub"), "asked the agent's own server, by its hub");

@@ -2,7 +2,7 @@
 
     GET  /api/hubs/{hub_id}/mcp    this agent's MCP address for the caller, or that MCP is off
 
-Settings > MCP in the web app reads it for each agent the person may
+Settings > MCP servers in the web app reads it for each agent the person may
 use. It is hub-scoped, so in a gateway the edge sends it to that hub's own
 bridge: the one process that knows the hub's real ``MCP_SERVER`` and
 ``MCP_PUBLIC_URL`` (the gateway puts them in each bridge's environment, and

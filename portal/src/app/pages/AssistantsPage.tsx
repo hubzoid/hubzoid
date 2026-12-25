@@ -1,4 +1,4 @@
-// Settings > MCP: how a person uses an agent from Claude Code, Codex,
+// Settings > MCP servers: how a person uses an agent from Claude Code, Codex,
 // Claude or another MCP assistant. It shows the agent's real MCP address
 // (GET /api/hubs/<key>/mcp, answered by that agent's own server) with short
 // steps per assistant, or, when MCP is off, who can turn it on. Nothing here

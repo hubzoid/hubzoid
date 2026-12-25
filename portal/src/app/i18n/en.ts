@@ -484,7 +484,7 @@ export const en = {
     notifications: "Notifications",
     connections: "My connections",
     connectedAccounts: "Connected accounts",
-    assistants: "MCP",
+    assistants: "MCP servers",
     connectionsLede: "Outside accounts you signed in to for your agents. Only you can use them.",
     data: "Data & history",
     schedules: "Schedules",
@@ -1139,7 +1139,7 @@ export const en = {
     back: "Back to all changes",
   },
   assistants: {
-    title: "MCP",
+    title: "MCP servers",
     lede: "Use your agents in Claude Code, Codex, Claude or another assistant that supports MCP. You sign in with your account here, and the assistant gets only the tools and knowledge you're allowed to use.",
     agent: "Agent",
     ready: "Ready to connect",

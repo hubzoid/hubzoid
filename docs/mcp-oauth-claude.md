@@ -13,7 +13,7 @@ claude mcp add --transport http --scope user hubzoid https://your-domain.example
 ```
 
 Each person finds the agent's own address, and these steps, in the web app
-under **Settings › MCP**.
+under **Settings › MCP servers**.
 
 ## Reference
 

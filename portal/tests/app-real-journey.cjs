@@ -1658,11 +1658,11 @@ journey("review", "Reading chats: an admin's reads stay in the owner's log, a re
   for (const s of [person, admin, reviewer]) await s.context.close();
 });
 
-journey("assistants", "Settings › MCP: the real MCP address, an assistant signs in with it; MCP off says who can turn it on", async (ctx) => {
+journey("assistants", "Settings › MCP servers: the real MCP address, an assistant signs in with it; MCP off says who can turn it on", async (ctx) => {
   step("On an agent without MCP, someone who uses it sees no address and who can turn it on");
   const sam = await ctx.signedIn(SAM, "/settings#/me/mcp");
   ctx.setDiagnostic(sam.page);
-  await sam.page.getByRole("heading", { name: "MCP", exact: true }).waitFor();
+  await sam.page.getByRole("heading", { name: "MCP servers", exact: true }).waitFor();
   await sam.page.getByTestId("mcp-off").getByText(`${AGENT_NAME} can't be used from an assistant yet`).waitFor();
   assert.equal(await sam.page.getByLabel("MCP address").count(), 0);
   await ctx.shot(sam.page, "45-assistants-off");
