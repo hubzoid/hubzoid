@@ -11,10 +11,12 @@ hubzoid doctor .                       # check before you start
 hubzoid run --host 0.0.0.0 --port 3080 --no-open
 ```
 
-For accounts, owners and permissions, start with
-[ADMINISTRATION.md](ADMINISTRATION.md). Moving a 1.x deployment off Open WebUI
-is in [upgrading to 2.0](UPGRADING.md#upgrading-to-20-open-webui-removed).
-Test a copy of the deployment before a production upgrade.
+To restart or release a deployment that already runs, follow
+[Restarts and releases](restarting.md). For accounts, owners and permissions,
+start with [ADMINISTRATION.md](ADMINISTRATION.md). Moving a 1.x deployment off
+Open WebUI is in
+[upgrading to 2.0](UPGRADING.md#upgrading-to-20-open-webui-removed). Test a
+copy of the deployment before a production upgrade.
 
 ## Choose a path
 
@@ -474,8 +476,9 @@ hubzoid status              # every hub: ready, restarting, failed or stopped
 hubzoid logs <hub> -f       # one hub's output (also in journalctl -u hubzoid)
 ```
 
-`TimeoutStopSec=180` leaves running replies their two-minute grace period on
-a stop.
+`TimeoutStopSec=180` is more than a stop needs: stopping `hubzoid run` gives
+running replies up to 15 seconds. The two-minute grace period is for
+`hubzoid restart`, `reload` and `stop` of one hub.
 
 ### 5b. Running claude-local in production (subscription, no API key)
 
@@ -688,7 +691,9 @@ sudo systemctl restart hubzoid
 
 Expect 10 to 60 seconds of downtime while the hubs start (three at a time).
 After changing only one hub's files, `hubzoid reload <hub>` restarts that hub
-alone. See [UPGRADING.md](UPGRADING.md) for release notes.
+alone. See [UPGRADING.md](UPGRADING.md) for release notes, and
+[Restarts and releases](restarting.md) for every restart on one server, step
+by step.
 
 ### 9. Slack, WhatsApp, Telegram and webhooks (optional)
 
@@ -793,8 +798,8 @@ that every agent reads again when the file changes. Agents' own files
 effect with `hubzoid reload <hub>`. `hubzoid status` says when a hub needs
 one.
 
-SIGTERM or Ctrl-C stops every hub (each with its grace period), then the
-edge. If `hubzoid run` itself is killed, its children notice and stop, so no
+SIGTERM or Ctrl-C stops every hub (running work gets up to 15 seconds), then
+the edge. If `hubzoid run` itself is killed, its children notice and stop, so no
 process keeps a port. systemd (`KillMode=mixed` in the unit above) or the
 container platform restarts the deployment.
 
@@ -1003,55 +1008,74 @@ at start, so it needs write access. An edge that starts beside another one
 leaves them as they are. The edge reads each hub's `AGENTS.md`,
 `.env` flags, branding and webhook routes.
 
-### Restarting, in short
+### Restarts and releases
 
-Restart only what changed. What people see depends on how Hubzoid runs.
+The steps for each setup, and what people see during each, are on their own
+page: [Restarts and releases](restarting.md). In short:
 
-**One server, `hubzoid run` with a few agents.** The edge and every agent are
-processes of one `hubzoid run`. There is no second edge or second agent copy
-on this setup: each restart stops the old process, then starts the new one.
+- Restart only what changed. A change to one agent needs no edge restart, and
+  a change to the edge's own settings needs no agent restart.
+- For a new Hubzoid version, deploy the agents first, one service at a time,
+  each checked at its own `/readyz` before the next. Deploy the edge last.
+  Agents first is the safe order for a release: they run chat, workflows and
+  the database upgrade.
+- A change to what the edge routes (an agent's address, its model label, its
+  webhook or MCP lines, adding or removing an agent) needs the edge restarted
+  too, stop-first.
 
-| You change | Do | What people see |
+The next two sections are the detail behind those steps: what happens while
+[two copies of one agent](#deploying-an-agent) run, and while
+[two edges](#deploying-the-edge-with-no-downtime) run.
+
+### Deploying an agent
+
+Hubzoid runs one copy of each hub. A deploy replaces it in one of two ways:
+
+| | Stop first | Overlap |
 |---|---|---|
-| One agent's files or `.env` | `hubzoid reload <agent>` | That agent says "This agent is restarting" for its start (seconds to a minute); the others keep working. Replies it was writing get up to 120 s to finish first. |
-| Only the edge | `hubzoid restart edge` | The whole site is unreachable for a few seconds; agents keep running, and open chats reconnect. |
-| Hubzoid's version | Stop `hubzoid run`, upgrade, start it | A short outage for everyone (agents first, then the edge, are started for you). Let important workflow runs finish first: a new version cancels the runs older code left unfinished. |
+| What happens | The old task stops before the new one starts. | The new copy starts while the old one still runs. |
+| ECS settings for the hub's service | `minimumHealthyPercent` 0, `maximumPercent` 100 | `minimumHealthyPercent` 100, `maximumPercent` 200 |
+| What people see | "This agent is restarting" until the new copy is up. | Chat keeps working. Workflows and scheduled jobs pause for about 15 seconds. |
 
-**One edge and separate agents (each `hubzoid run <agent> --behind ...`, for
-example on ECS).** Each agent is its own service, and the edge only routes to
-them.
+Stop first is the simple deploy. An overlap needs the hub to run as its own
+service, and it is for a deploy only. Two copies are not a way to run a hub,
+and an overlap is not zero downtime.
 
-| You change | Do | What people see |
-|---|---|---|
-| One agent | Deploy only that agent's service. The edge needs no restart: it checks the agent every 5 seconds and routes to it again as soon as it answers. | That agent says "restarting" while it is replaced, or, with an overlap (see "Deploys"), chat keeps working and its workflows pause for about 15 seconds. The other agents are not touched. |
-| Only the edge | Deploy the edge with the overlap settings below. | Nothing: the new edge starts beside the old one, checks every agent, takes requests, and the old one finishes its requests and stops. Open chats reconnect on their own. |
-| Hubzoid's version | Agents first, one service at a time, each checked at its own `/readyz` before the next; then the edge. | Each agent as above; nothing for the edge. The first deploy of 2.2.8 is the exception: stop the 2.2.7 edge, then start the new one (a short outage). |
+#### Steps for an overlap
 
-Agents first is the safe order for a release: they run chat, workflows and the
-database upgrade. A change that touches only the edge (its own settings) needs
-no agent restart, and one that touches only an agent needs no edge restart.
-A change to what the edge routes (an agent's address, its model label, its
-webhook or MCP lines, adding or removing an agent) needs the edge restarted
-too, stop-first.
+1. Start the new copy. It upgrades the database if the release needs it.
+2. Wait until its `/readyz` answers 200. Ask the new copy at its own
+   address: through the edge, `/b/<hub>/readyz` can reach the old copy.
+3. Stop the old copy with the orchestrator's normal stop (SIGTERM), not a
+   kill. It gives up the workflow engine and closes its databases. What has
+   not ended after 8 seconds is killed.
+4. The new copy takes over workflows and scheduled jobs on its next try:
+   within about 15 seconds of a clean stop. If the old copy was killed on
+   PostgreSQL, its lease must run out first, so allow 2 minutes.
 
-With two edges for a moment, webhooks are not doubled: the load balancer gives
-each request to one edge, which forwards it once, and the agent stores each
-delivery once by its id. A request cut off on the old edge is answered 503, and
-the sender sends it again. Workflows, schedules and replies run in the agents,
-not the edges, so an edge switch neither moves nor repeats them. Alerts about
-an agent's workflows come from one edge at a time.
+#### What an overlap guarantees
 
-### Deploys
+Guaranteed: a workflow or scheduled job never runs in both copies, a channel
+reply and a learning publish are not done twice, and Dreaming runs once.
 
-Hubzoid runs one copy of each hub. The simple deploy stops the old task
-before it starts the new one (ECS: `minimumHealthyPercent` 0 and
-`maximumPercent` 100 for each hub service). People see "This agent is
-restarting" until the new copy is up.
+Not guaranteed:
 
-A hub that runs as its own service can instead overlap for a short time: the
-new copy starts while the old one still runs. This is for a deploy only. Two
-copies are not a way to run a hub, and an overlap is not zero downtime. While
-two copies of one hub run, each part behaves like this:
+- Workflows and scheduled jobs pause between step 3 and step 4.
+- Work the old copy had not finished when it stopped is handled as after a
+  crash:
+  - A workflow continues from its last saved step under the new copy when
+    the code is the same.
+  - A deploy that changes Hubzoid's version, or the workflow's own files,
+    cancels the runs the old code had not finished. They are never replayed
+    on different code, and a workflow webhook event is marked failed for
+    review instead. Let important runs and approvals finish before such a
+    deploy.
+  - A chat reply still being written is marked interrupted and is not run
+    again.
+  - A WhatsApp or Telegram message still being processed is lost.
+  - MCP sessions are opened again.
+
+#### What each part does with two copies
 
 | Part | With two copies of one hub |
 |---|---|
@@ -1064,47 +1088,22 @@ two copies of one hub run, each part behaves like this:
 | Dreaming | Safe. One copy starts the run and the other is told Dreaming is busy, so the model is paid for once. |
 | MCP sessions | A session lives in the copy that opened it. When the old copy stops, the assistant opens a new one. With `MCP_STATELESS=true` there is no session to lose, and no question through MCP. |
 | The edge | A separate question: see [the edge with no downtime](#deploying-the-edge-with-no-downtime). A hub started with `--behind` is outside the edge's supervisor: the edge routes to it and checks its health, but your orchestrator starts, stops and restarts it. |
-| Database upgrades | One copy upgrades at a time. The other waits for it. See the last paragraph for two versions on one database. |
+| Database upgrades | One copy upgrades at a time. The other waits for it. For two versions on one database, see [below](#two-versions-on-one-database). |
 
-To deploy a hub with an overlap (ECS: `minimumHealthyPercent` 100 and
-`maximumPercent` 200 for that hub's service):
+#### When not to overlap
 
-1. Start the new copy. It upgrades the database if the release needs it.
-2. Wait until its `/readyz` answers 200. Ask the new copy at its own
-   address: through the edge, `/b/<hub>/readyz` can reach the old copy.
-3. Stop the old copy with the orchestrator's normal stop (SIGTERM), not a
-   kill. It gives up the workflow engine and closes its databases. What has
-   not ended after 8 seconds is killed.
-4. The new copy takes over workflows and scheduled jobs on its next try:
-   within about 15 seconds of a clean stop. If the old copy was killed on
-   PostgreSQL, its lease must run out first, so allow 2 minutes.
-
-Guaranteed during an overlap: a workflow or scheduled job never runs in both
-copies, a channel reply and a learning publish are not done twice, and
-Dreaming runs once.
-
-Not guaranteed: workflows and scheduled jobs pause between step 3 and step 4.
-Work the old copy had not finished when it stopped is handled as after a
-crash. A workflow continues from its last saved step under the new copy when
-the code is the same. A deploy that changes Hubzoid's version, or the
-workflow's own files, cancels the runs the old code had not finished (they are
-never replayed on different code; a workflow webhook event is marked failed for
-review instead): let important runs and approvals finish before such a deploy.
-A chat reply still being written is marked interrupted and is not run again. A
-WhatsApp or Telegram message still being processed is lost. MCP sessions are
-opened again.
-
-Do not overlap:
+Stop the old copy first for:
 
 - The edge, except as described in
   [the edge with no downtime](#deploying-the-edge-with-no-downtime).
 - A release that removes or renames a table or column the old version still
-  uses: an upgrade that skips a release, or one from before 2.0.9. Stop the
-  old copy first.
+  uses: an upgrade that skips a release, or one from before 2.0.9.
 - A release whose upgrade notes say older versions stop working on its
   database. Stop every copy on the older version first, the edge and any
   AgentCore runtime included: such a copy refuses to start again, but one
   that is already running keeps running until it is stopped.
+
+#### Two versions on one database
 
 A new version upgrades the database when it starts, while the old version may
 still run. From 2.0.9, a release only adds tables and columns, and removes
@@ -1113,15 +1112,15 @@ working during the deploy. Read [UPGRADING.md](UPGRADING.md) for releases
 before that.
 
 An old copy that restarts during the deploy, or an old edge that the platform
-replaces, finds a database the new version has already upgraded. Each upgrade
-records which older versions keep working on it, and an old copy that is
-listed starts and reports ready (a bridge's own `/readyz` says
-`"schema": "newer"`). One that is not listed refuses to start, as when a
-release removes something the old version uses. This needs the old version to read the record too, so it
-protects upgrades that start from the first release after 2.2.7. A 2.2.7 or
-older copy still refuses to start once the new version has upgraded the
-database: finish the deploy on every service, edge included, before anything
-on the old version restarts. See
+replaces, finds a database the new version has already upgraded. What it does
+then depends on its version:
+
+| The old copy is on | On a database a newer version upgraded |
+|---|---|
+| 2.2.8 or later | Each upgrade records which older versions keep working on it. An old copy that is listed starts and reports ready (a bridge's own `/readyz` says `"schema": "newer"`). One that is not listed refuses to start, as when a release removes something the old version uses. |
+| 2.2.7 or older | It refuses to start, because it does not read that record. Finish the deploy on every service, edge included, before anything on the old version restarts. |
+
+See
 [Rolling upgrades and older servers](UPGRADING.md#rolling-upgrades-and-older-servers).
 
 ### Deploying the edge with no downtime
@@ -1129,7 +1128,11 @@ on the old version restarts. See
 The edge is the only public door, so stopping it before its replacement
 starts is an outage of a few minutes. A new edge can instead start beside the
 old one, take requests once it has checked every agent, and the old one then
-stops. This works when all of these hold:
+stops.
+
+#### When it works
+
+All of these must hold:
 
 - every agent runs as its own service (`HUBZOID_BRIDGE_UPSTREAM`), so the edge
   runs no agent itself;
@@ -1147,33 +1150,13 @@ anything: it has not upgraded the database or rewritten `deployment.json`, so
 the old edge carries on. It names what the deploy changes ("agents removed:
 sales").
 
-What the two edges share, and what they keep to themselves:
+The two edges must see the state folder through a file system that supports
+`flock` between machines. EFS does. If yours does not, each edge believes it
+is alone: keep stopping the old edge first.
 
-| Part | With two edges |
-|---|---|
-| Starting | `hubzoid run` decides first, under `publish.lock` in the state folder (start-ups wait for each other, up to 2 minutes). Alone, it holds the deployment as before, then lets the next deploy's edge start beside it. Beside another edge, it changes nothing shared; it records where it listens (`listener.json`, for the links the CLI prints) only once it takes requests. `hubzoid upgrade` waits for every edge, and for one that is starting. |
-| Taking requests | The new edge's `/readyz` answers 503 until it has read its routing table and every agent has answered its health check as itself (its name and model). An agent that is down or still starting keeps it at 503 too: see "One agent down" below. An agent that answers as another, from a wrong configuration, keeps it at 503, so the load balancer never sends it anyone and the deploy rolls back. Until then it also answers every other request 503 with `Retry-After`, except its own checks and `/b/<agent>/healthz` and `/readyz` (which ask that agent), so a request that reaches it anyway (a load balancer failing open, a direct call) is never served by a deployment nobody has checked. If the old edge stops meanwhile, the new one takes requests at once: an agent that is down then answers "restarting", as with one edge, so stopping the old edge is also how to get a new edge in while an agent is down. Once it takes requests, `/readyz` never looks at the agents again. |
-| An agent that answers as another | No request is sent to it, on any edge: people see "This agent is not available right now." `hubzoid status` shows it as `mismatch`. |
-| Routing table, control socket, unit logs | Each edge keeps its own, in its own temporary folder. `hubzoid status` inside a task reaches that task's edge, from the deployment folder too when the state is kept elsewhere with `--data-dir`. |
-| Workflow alerts | Every edge checks each agent's workflow engine, for its `/healthz/workflows`. One edge records and sends an agent's "workflows stopped" and "workflows are back" alerts: the one holding that agent's lock in the database. It gives the lock up when it stops, and the other edge takes over within about 15 seconds; if it was killed, when the database notices its connection is gone (about a minute). One alert is recorded per outage and destination. A webhook may be sent twice, with the same `Idempotency-Key`, if an edge stopped in the middle of sending it. |
-| Chat | Safe. A reply runs in the agent, not the edge, and is stored as it goes. When the old edge stops, a browser's live connection to it closes and reconnects to the new edge, which shows the reply so far and continues it. A message sent at that moment is sent again with the same key, so it is posted once; so is the first message of a new conversation, with the conversation it creates. |
-| Database upgrades | The new edge upgrades the database while the old one serves. Releases from 2.0.9 only add, so the old edge keeps working. A release whose upgrade notes say older versions stop working needs the old edge stopped first. |
+#### Settings for the edge's service
 
-A stopping edge lets requests in flight finish for up to 10 seconds, then
-closes the live connections that remain. A request still waiting for its
-agent then is answered 503, which the web app sends again to the other edge. Anything longer than the load
-balancer's drain plus those 10 seconds is cut: a large upload or download, a
-streamed `/v1/chat/completions` answer, a long MCP call. A request cut this
-way may already have done its work in the agent, so its caller can't tell
-whether it did: only chat messages, sent with a key, are safe to send again.
-Other callers should treat such a request as unknown, not failed. The edge's log then
-says `Cancel N running task(s), timeout graceful shutdown exceeded` once.
-That is expected: N is mostly open conversations, which the browsers reopen
-on the new edge. Likewise, when an agent restarts, the edge logs one warning,
-`edge: an agent closed a response before its end`, for each response that
-agent was sending at the time.
-
-To deploy the edge this way on ECS:
+On ECS:
 
 | Setting | Value |
 |---|---|
@@ -1188,19 +1171,91 @@ To deploy the edge this way on ECS:
 On Kubernetes the same holds: a rolling update with `maxUnavailable: 0`, a
 readiness probe on `/readyz`, and a `terminationGracePeriodSeconds` of 30.
 
-**One agent down during an edge deploy.** The new edge waits for every agent,
-so an agent that is down holds it at 503 while the old edge keeps serving
-everyone; on ECS the deploy then rolls back. Bring the agent back, or, to get
-the new edge in anyway (an urgent fix), stop the old edge: the new one takes
-requests at once, and the agent that is down answers "restarting" until it is
-back. The deploy then has the short outage of a stop-first deploy. Waiting for
-every agent is deliberate for now: the new edge can't tell an agent that is
-down everywhere from one it can't reach through its own mistaken settings,
-and taking over in that case would cut people off who are working today.
+#### How the new edge takes over
 
-The two edges must see the state folder through a file system that supports
-`flock` between machines. EFS does. If yours does not, each edge believes it
-is alone: keep stopping the old edge first.
+1. **It decides how to start.** `hubzoid run` decides first, under
+   `publish.lock` in the state folder. Start-ups wait for each other, up to
+   2 minutes. Alone, it holds the deployment as before, then lets the next
+   deploy's edge start beside it. Beside another edge, it changes nothing
+   shared.
+2. **It waits for every agent.** Its `/readyz` answers 503 until it has read
+   its routing table and every agent has answered its health check as itself
+   (its name and model). The old edge serves everyone meanwhile.
+   - An agent that is down or still starting keeps it at 503: see
+     [One agent down](#one-agent-down-during-an-edge-deploy).
+   - An agent that answers as another, from a wrong configuration, keeps it
+     at 503 too, so the load balancer never sends it anyone and the deploy
+     rolls back.
+   - It answers every other request 503 with `Retry-After`, except its own
+     checks and `/b/<agent>/healthz` and `/readyz` (which ask that agent). So
+     a request that reaches it anyway (a load balancer failing open, a
+     direct call) is never served by a deployment nobody has checked.
+3. **It takes requests.** `/readyz` answers 200, and it records where it
+   listens (`listener.json`, for the links the CLI prints). From then on
+   `/readyz` never looks at the agents again.
+4. **The old edge stops.** See
+   [When the old edge stops](#when-the-old-edge-stops).
+
+If the old edge stops while the new one still waits, the new one takes
+requests at once. An agent that is down then answers "restarting", as with
+one edge. So stopping the old edge is also how to get a new edge in while an
+agent is down.
+
+`hubzoid upgrade` waits for every edge, and for one that is starting.
+
+#### What two edges share
+
+| Part | With two edges |
+|---|---|
+| Webhooks | Not doubled. The load balancer gives each request to one edge, which forwards it once, and the agent stores each delivery once by its id. A request cut off on the old edge is answered 503, and the sender sends it again. |
+| Workflows, schedules and replies | They run in the agents, not the edges, so an edge switch neither moves nor repeats them. |
+| An agent that answers as another | No request is sent to it, on any edge: people see "This agent is not available right now." `hubzoid status` shows it as `mismatch`. |
+| Routing table, control socket, unit logs | Each edge keeps its own, in its own temporary folder. `hubzoid status` inside a task reaches that task's edge, from the deployment folder too when the state is kept elsewhere with `--data-dir`. |
+| Workflow alerts | Every edge checks each agent's workflow engine, for its `/healthz/workflows`. One edge records and sends an agent's "workflows stopped" and "workflows are back" alerts: the one holding that agent's lock in the database. It gives the lock up when it stops, and the other edge takes over within about 15 seconds; if it was killed, when the database notices its connection is gone (about a minute). One alert is recorded per outage and destination. A webhook may be sent twice, with the same `Idempotency-Key`, if an edge stopped in the middle of sending it. |
+| Chat | Safe. A reply runs in the agent, not the edge, and is stored as it goes. When the old edge stops, a browser's live connection to it closes and reconnects to the new edge, which shows the reply so far and continues it. A message sent at that moment is sent again with the same key, so it is posted once; so is the first message of a new conversation, with the conversation it creates. |
+| Database upgrades | The new edge upgrades the database while the old one serves. Releases from 2.0.9 only add, so the old edge keeps working. A release whose upgrade notes say older versions stop working needs the old edge stopped first. |
+
+#### When the old edge stops
+
+A stopping edge lets requests in flight finish for up to 10 seconds, then
+closes the live connections that remain.
+
+- A request still waiting for its agent then is answered 503, which the web
+  app sends again to the other edge.
+- Anything longer than the load balancer's drain plus those 10 seconds is
+  cut: a large upload or download, a streamed `/v1/chat/completions` answer,
+  a long MCP call.
+- A request cut this way may already have done its work in the agent, so its
+  caller can't tell whether it did. Only chat messages, sent with a key, are
+  safe to send again. Other callers should treat such a request as unknown,
+  not failed.
+
+Two log lines are expected:
+
+- The stopping edge's log says
+  `Cancel N running task(s), timeout graceful shutdown exceeded` once. N is
+  mostly open conversations, which the browsers reopen on the new edge.
+- When an agent restarts, the edge logs one warning,
+  `edge: an agent closed a response before its end`, for each response that
+  agent was sending at the time.
+
+#### One agent down during an edge deploy
+
+The new edge waits for every agent, so an agent that is down holds it at 503
+while the old edge keeps serving everyone. On ECS the deploy then rolls back.
+There are two ways on:
+
+- Bring the agent back. The waiting edge then takes requests. If the deploy
+  has already rolled back, deploy the edge again.
+- To get the new edge in anyway (an urgent fix), stop the old edge. The new
+  one takes requests at once, and the agent that is down answers "restarting"
+  until it is back. The deploy then has the short outage of a stop-first
+  deploy.
+
+Waiting for every agent is deliberate for now: the new edge can't tell an
+agent that is down everywhere from one it can't reach through its own
+mistaken settings, and taking over in that case would cut people off who are
+working today.
 
 ### What each process keeps in memory
 

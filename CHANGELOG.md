@@ -52,6 +52,11 @@ the schema stays at `op_0102`, as in 2.2.7. See
   an outage is reported once. A stopping edge lets requests in flight finish
   for up to 10 seconds. The first deploy of this release still stops the old
   edge first. See "Deploying the edge with no downtime" in `DEPLOYING.md`.
+- **Restarts and releases, step by step.** A new page,
+  [docs/restarting.md](docs/restarting.md), has numbered steps for one server
+  and for one edge with separate agents: changing one agent, restarting the
+  edge, installing a new version, what people see during each, and what to do
+  when an agent is down.
 
 ### Changed
 

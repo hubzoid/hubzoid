@@ -71,7 +71,8 @@ to stop-first for the rollback.
 **Upgrade the agents first, the edge last.** This first deploy is still
 stop-first for the edge: the running 2.2.7 edge holds the deployment alone, so
 a 2.2.8 edge beside it refuses to start, before it changes anything. Stop the
-old edge, then start the new one.
+old edge, then start the new one. The steps for one server, and for one edge
+with separate agents, are in [Restarts and releases](restarting.md).
 
 2.2.7 servers don't read the record a newer release leaves about which older
 versions keep working on its database, so that protection starts with
