@@ -18,6 +18,7 @@ import type {
 import { t } from "../i18n/en";
 import { ApiError, errorFrom, get, hubUrl, enc, patch, post, isAbort, zoneHeader } from "../lib/api";
 import { describeError } from "../lib/errors";
+import { sendWithKey } from "./runtime-rules";
 import { formatBytes } from "../lib/format";
 import { hasAnswerText, markAnswered } from "../lib/star";
 import { IdMap, newConversationId, randomId } from "../lib/ids";
@@ -148,6 +149,7 @@ export class ChatSession {
   /** Files accepted by add() that the composer doesn't list yet. */
   private reservedAttachments = 0;
   private creating: Promise<string> | null = null;
+  private proposedId: string | null = null;
   private preloaded: (ExportedMessageRepository & { runningIds?: string[] }) | null;
 
   constructor(options: {
@@ -171,21 +173,36 @@ export class ChatSession {
     return { conversationId: this.conversationId ?? "", apiBase: this.apiBase };
   }
 
+  /** A first message is creating the conversation (and may be sent again):
+   *  its agent can't change now. */
+  get creatingConversation(): boolean {
+    return this.creating !== null && !this.conversationId;
+  }
+
   /** The conversation to write to, created on first use. */
   ensureConversation(): Promise<string> {
     if (this.conversationId) return Promise.resolve(this.conversationId);
     if (!this.creating) {
-      const proposed = newConversationId();
-      this.creating = post<{ conversation?: Conversation }>(hubUrl(this.apiBase, "/api/conversations"), {
-        agent: this.agent.id,
-        id: proposed,
-      })
+      // The id is proposed here and kept until the conversation exists: the
+      // server answers a second create with the same id with the first one,
+      // so a try that got no answer (an edge restarting) is sent again, and a
+      // later try never makes a second conversation.
+      // The agent and address are read once, for every try: picking another
+      // agent while a try waits to go again never moves this message there.
+      const proposed = (this.proposedId ??= newConversationId());
+      const agent = { ...this.agent };
+      const url = hubUrl(this.apiBase, "/api/conversations");
+      this.creating = sendWithKey((key) => post<{ conversation?: Conversation }>(
+        url,
+        { agent: agent.id, id: proposed },
+        { headers: { "Idempotency-Key": key } },
+      ), randomId("k_", 24))
         .then((data) => {
           const conversation: Conversation = {
             id: proposed,
-            agent: this.agent.id,
-            hub: this.agent.hub,
-            api_base: this.agent.api_base,
+            agent: agent.id,
+            hub: agent.hub,
+            api_base: agent.api_base,
             title: null,
             archived: false,
             created_at: Date.now() / 1000,
@@ -193,6 +210,7 @@ export class ChatSession {
             ...(data?.conversation ?? {}),
           };
           this.conversationId = conversation.id || proposed;
+          this.proposedId = null;
           this.events.onConversationCreated({ ...conversation, id: this.conversationId });
           return this.conversationId;
         })

@@ -74,23 +74,93 @@ def _pointed(pointer: Path) -> str | None:
 
 
 def _write(path: Path, data: dict) -> None:
+    """Replace ``path`` whole. The temporary file has a name of its own: two
+    containers on one shared volume can have the same process id."""
+    import tempfile
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(f".{os.getpid()}.tmp")
-    temp.write_text(json.dumps(data, indent=2) + "\n")
-    temp.chmod(0o600)
-    temp.replace(path)
+    fd, temp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)  # 0600
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(json.dumps(data, indent=2) + "\n")
+        os.replace(temp, path)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
 
 
-def save(
-    path: Path, *, hubs: list[dict], operational_url: str, owui_db: str = "",
+#: Every key this version writes in a manifest. A manifest from a newer
+#: version can hold others: they are kept when this version writes it again.
+KNOWN_KEYS = ("version", "hubs", "operational_url", "owui_db", "owui_database_url",
+              "owui_database_schema", "owner", "public_url", "workflow_user", "ui_mode", "auth",
+              "allowed_origins", "name", "branding_dir", "deployment_secret")
+
+
+def save(path: Path, **fields) -> None:
+    """Write the manifest (`build`) and each hub's pointer to it. Keys this
+    version doesn't know, written by a newer one, are kept."""
+    write(path, build(**fields))
+
+
+def write(path: Path, data: dict) -> None:
+    """Write a manifest `build` made, and each hub's pointer to it."""
+    path = Path(path).resolve()
+    try:
+        prior = json.loads(path.read_text())
+    except (OSError, ValueError):
+        prior = {}
+    if isinstance(prior, dict):
+        data = {**{k: v for k, v in prior.items() if k not in KNOWN_KEYS}, **data}
+    _write(path, data)
+    for hub in data["hubs"]:
+        _write(datadir.state(Path(hub["path"])) / "deployment.json", {"manifest": str(path)})
+
+
+def changes(path: Path, data: dict) -> list[str]:
+    """How the manifest `build` made differs from the one at ``path``, in
+    plain words ([] when they are the same). Keys this version doesn't know
+    are not compared. A missing or unreadable manifest is a change."""
+    try:
+        prior = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return ["there is no deployment manifest yet"]
+    if not isinstance(prior, dict):
+        return ["the deployment manifest is not readable"]
+    out: list[str] = []
+    before = {str(h.get("key")): h for h in prior.get("hubs") or [] if isinstance(h, dict)}
+    after = {str(h.get("key")): h for h in data.get("hubs") or []}
+    added = [k for k in after if k not in before]
+    removed = [k for k in before if k not in after]
+    if added:
+        out.append("agents added: " + ", ".join(added))
+    if removed:
+        out.append("agents removed: " + ", ".join(removed))
+    for key in after:
+        if key in before and before[key] != after[key]:
+            what = sorted(f for f in set(before[key]) | set(after[key])
+                          if before[key].get(f) != after[key].get(f))
+            out.append(f"agent {key} changed ({', '.join(what)})")
+    if not added and not removed and list(before) != list(after):
+        out.append("the order of the agents changed")
+    for key in KNOWN_KEYS:
+        if key != "hubs" and prior.get(key) != data.get(key):
+            out.append(f"{key} changed")
+    return out
+
+
+def build(
+    *, hubs: list[dict], operational_url: str, owui_db: str = "",
     owui_database_url: str | None = None, owui_database_schema: str | None = None,
     deployment_secret: dict | None = None, owner: str | None = None,
     public_url: str | None = None, workflow_user: str | None = None,
     ui_mode: str | None = None, auth: bool | None = None,
     allowed_origins: list[str] | None = None, name: str | None = None,
     branding_dir: str | None = None,
-) -> None:
-    """Write the manifest and each hub's pointer to it.
+) -> dict:
+    """The manifest, without writing it.
 
     `owner` (the configured initial owner's email), `public_url` (the site
     root people open) and `workflow_user` (the gateway's HUBZOID_WORKFLOW_USER)
@@ -112,7 +182,6 @@ def save(
     `branding_dir` the folder its page chrome comes from (the web app serves
     it at /branding/*). Each is omitted when None."""
     _validate_hub_keys(hubs)
-    path = path.resolve()
     data = dict(
         version=1,
         hubs=hubs,
@@ -141,11 +210,7 @@ def save(
     if deployment_secret and deployment_secret.get("name"):
         data["deployment_secret"] = {"name": str(deployment_secret["name"]),
                                      "region": deployment_secret.get("region") or None}
-    _write(path, data)
-    for hub in hubs:
-        _write(
-            datadir.state(Path(hub["path"])) / "deployment.json", {"manifest": str(path)}
-        )
+    return data
 
 
 def deployment_secret(hub_dir: Path, env=None) -> dict | None:

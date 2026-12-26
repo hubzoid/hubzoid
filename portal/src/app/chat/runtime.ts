@@ -19,7 +19,7 @@ import { ApiError, enc, get, hubUrl, patch, post, put } from "../lib/api";
 import { randomId } from "../lib/ids";
 import type { ServerMessage, ServerPart } from "../lib/types";
 import { fileRefOf, toRepository, type ConvertContext } from "./convert";
-import { deleteGate, forgetSentDrafts, laneFor, sendQueue, settleWithin } from "./runtime-rules";
+import { deleteGate, forgetSentDrafts, laneFor, runningOn, sendQueue, sendWithKey, settleWithin, startedRun } from "./runtime-rules";
 import { LiveStream, type StreamLike } from "./live";
 
 /** The ExternalStoreAdapter fields Hubzoid binds (checked against the pin). */
@@ -119,6 +119,13 @@ export class ConversationFeed {
   private sends = sendQueue();
   /** The queue request of the send under way, for a Stop pressed right after Send. */
   private posting: Promise<unknown> | null = null;
+  /** The branch that send goes to: Stop stops the reply on it, not on the branch on screen. */
+  private postingBranch: string | null = null;
+  /** The send on its way: Stop sets `stopped`, so it is not sent again. */
+  private resend: { stopped: boolean } | null = null;
+  /** Stop gave up waiting for this send: when it is accepted after all, the
+   *  run it starts is stopped then. */
+  private stopOnAccept: { posting: Promise<unknown>; parkQueue: boolean; branchId: string } | null = null;
   private pageListeners: (() => void) | null = null;
 
   conversationId: string | null;
@@ -350,9 +357,10 @@ export class ConversationFeed {
 
   // -- operations --------------------------------------------------------------------
   async operation<T = Record<string, unknown>>(body: Record<string, unknown>): Promise<T> {
-    const out = await post<T>(this.url(`/api/conversations/${enc(this.conversationId!)}/operations`), { version: 1, ...body }, {
-      headers: { "Idempotency-Key": newKey() },
-    });
+    const url = this.url(`/api/conversations/${enc(this.conversationId!)}/operations`);
+    const out = await sendWithKey((key) => post<T>(url, { version: 1, ...body }, {
+      headers: { "Idempotency-Key": key },
+    }), newKey());
     this.refetchSoon();
     return out;
   }
@@ -363,9 +371,10 @@ export class ConversationFeed {
     const head = s.view.view_head_id;
     const own = s.branches.find((b) => b.writer_actor_id === this.me && b.head_id === head);
     if (own) return own;
-    const made = await post<{ branch: Branch }>(this.url(`/api/conversations/${enc(this.conversationId!)}/branches`), { from_message_id: head }, {
-      headers: { "Idempotency-Key": newKey() },
-    });
+    const url = this.url(`/api/conversations/${enc(this.conversationId!)}/branches`);
+    const made = await sendWithKey((key) => post<{ branch: Branch }>(url, { from_message_id: head }, {
+      headers: { "Idempotency-Key": key },
+    }), newKey());
     this.snapshot = { ...s, branches: [...s.branches, made.branch], view: { ...s.view, branch_id: made.branch.id } };
     return made.branch;
   }
@@ -386,25 +395,47 @@ export class ConversationFeed {
       this.pending = { text, parts, parentId: branch.head_id };
       this.emit();
     }
-    const posting = post(this.url(`/api/conversations/${enc(this.conversationId!)}/queue`), {
+    const url = this.url(`/api/conversations/${enc(this.conversationId!)}/queue`);
+    const body = {
       branch_id: branch.id, content: parts, lane,
       ...(this.webSearch ? { web_search: true } : {}),
       ...(this.model ? { model_selection: { mode: "model", model: this.model } } : {}),
-    }, {
-      headers: { "Idempotency-Key": newKey() },
-    });
+    };
+    // One key for this message, also when it is sent again after no answer.
+    const resend = { stopped: false };
+    const posting = sendWithKey((key) => post(url, body, { headers: { "Idempotency-Key": key } }), newKey(),
+                                undefined, undefined, () => resend.stopped);
     this.posting = posting;
+    this.postingBranch = branch.id;
+    this.resend = resend;
+    let answer: unknown;
     try {
-      await posting;
+      answer = await posting;
     } catch (error) {
       this.pending = null;
       this.emit();
       throw error;
     } finally {
-      if (this.posting === posting) this.posting = null;
+      if (this.posting === posting) {
+        this.posting = null;
+        this.postingBranch = null;
+        this.resend = null;
+      }
     }
     forgetSentDraft(text, this.conversationId!);
     await this.load();
+    const late = this.stopOnAccept;
+    if (late && late.posting === posting) {
+      // Stop was pressed while this was still on its way, and stopped waiting
+      // for it: stop the run it started now, and only that run (another
+      // branch, or a later message on its own, may be replying by now).
+      this.stopOnAccept = null;
+      const run = startedRun(this.snapshot?.runs ?? [], answer, RUNNING);
+      if (run) {
+        await post(this.url(`/api/runs/${enc(run.id)}/cancel`), { park_queue: late.parkQueue });
+        await this.load();
+      }
+    }
   }
 
   async patchQueue(item: QueueItem, body: Record<string, unknown>) {
@@ -428,10 +459,25 @@ export class ConversationFeed {
     if (!run && (this.posting || this.pending)) {
       // Stop right after Send: the run isn't known yet. Wait for the send to be
       // accepted (not for the snapshot after it), load our own snapshot, then
-      // stop the run it started.
-      if (this.posting) await settleWithin(this.posting, STOP_WAIT_MS);
-      await this.load();
-      run = this.activeRun;
+      // stop the run it started, on the branch it went to: the person may
+      // switch to another branch, with a reply of its own, meanwhile.
+      const posting = this.posting;
+      const branchId = this.postingBranch ?? this.viewedBranch?.id ?? null;
+      if (posting) {
+        if (this.resend) this.resend.stopped = true;  // no new try after this
+        let settled = false;
+        let answer: unknown;
+        const done = () => { settled = true; };
+        await settleWithin(posting.then((a) => { answer = a; done(); }, done), STOP_WAIT_MS);
+        if (!settled && branchId) this.stopOnAccept = { posting, parkQueue, branchId };
+        await this.load();
+        // The run this send started, by the id the server gave it: never a
+        // reply that started after it, on its branch or another.
+        run = settled ? startedRun(this.snapshot?.runs ?? [], answer, RUNNING) : null;
+      } else {
+        await this.load();
+        run = branchId ? runningOn(this.snapshot?.runs ?? [], branchId, RUNNING) : this.activeRun;
+      }
     }
     if (!run) return;
     await post(this.url(`/api/runs/${enc(run.id)}/cancel`), { park_queue: parkQueue });

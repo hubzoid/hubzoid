@@ -389,8 +389,10 @@ async def _start_engine(hub_dir, hub_name):
         n = await asyncio.to_thread(disp.prepare)
     except Exception as exc:  # the engine failed to start; chat still works
         if isinstance(exc, OwnerBusy):
-            gs.set_runtime_health(Path(hub_dir).name, enabled=True,
-                                  error='Waiting for the current workflow owner to release the hub')
+            # A second copy (an agent's deploy overlap) waits for the owner.
+            # Its waiting is not the hub's health: the record is shared, and
+            # the owner keeps it. Writing "waiting" there made the edge see
+            # the hub's workflows as stopped while the owner ran them.
             log.warning('workflows: %s; retrying without interrupting chat', exc)
             return None, True
         await asyncio.to_thread(runtime.shutdown)

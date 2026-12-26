@@ -26,6 +26,7 @@ import {
   Plug,
   Search,
   SlidersHorizontal,
+  SquareTerminal,
   ShieldCheck,
   Sparkles,
   Star,
@@ -59,6 +60,7 @@ const HubChangesPage = lazyChunk(() => import("./HubChangesPage"));
 const MemoryPage = lazyChunk(() => import("./MemoryPage"));
 const LearningsPage = lazyChunk(() => import("./LearningsPage"));
 const ConversationsPage = lazyChunk(() => import("./ConversationsPage"));
+const AssistantsPage = lazyChunk(() => import("./AssistantsPage"));
 
 type Key =
   | "profile"
@@ -66,6 +68,7 @@ type Key =
   | "appearance"
   | "notifications"
   | "connections"
+  | "assistants"
   | "sources"
   | "data"
   | "memory"
@@ -97,6 +100,7 @@ const ITEMS: Item[] = [
   { key: "notifications", label: S.notifications, icon: <Bell size={16} aria-hidden />, hash: "/me/notifications", local: true, keywords: "alerts sound desktop" },
   { key: "data", label: S.data, icon: <Database size={16} aria-hidden />, hash: "/me/data", local: true, keywords: "import export archive delete" },
   { key: "connections", label: S.connectedAccounts, icon: <Plug size={16} aria-hidden />, hash: "/me/connections", local: true, keywords: "accounts github google sign in connections" },
+  { key: "assistants", label: S.assistants, icon: <SquareTerminal size={16} aria-hidden />, hash: "/me/mcp", local: true, keywords: "mcp claude code codex cursor chatgpt connector assistant address" },
   { key: "sources", label: S.sources, icon: <BookOpen size={16} aria-hidden />, hash: "/me/sources", local: true, keywords: "collections documents knowledge files web pages citations" },
   { key: "memory", label: t.memory.title, icon: <Brain size={16} aria-hidden />, hash: "/me/memory", local: true, keywords: "remember notes personal forget" },
   { key: "learnings", label: t.learning.title, icon: <GraduationCap size={16} aria-hidden />, hash: "/me/learnings", local: true, keywords: "learnings review suggest approve dreaming corrections switches publish history team knowledge" },
@@ -133,6 +137,7 @@ const GROUPS: Group[] = [
       { key: "data", label: S.data },
     ] },
   { id: "connections", label: S.connectedAccounts, icon: <Plug size={16} aria-hidden />, members: ["connections"] },
+  { id: "assistants", label: S.assistants, icon: <SquareTerminal size={16} aria-hidden />, members: ["assistants"] },
   { id: "sources", label: S.sources, icon: <BookOpen size={16} aria-hidden />, members: ["sources"] },
   { id: "memory", label: t.memory.title, icon: <Brain size={16} aria-hidden />, members: ["memory"] },
   { id: "learnings", label: t.learning.title, icon: <GraduationCap size={16} aria-hidden />, members: ["learnings"] },
@@ -516,6 +521,15 @@ function SectionBody({ item }: { item: Item }) {
         </>
       );
     }
+    case "assistants":
+      return (
+        <>
+          <Heading title={t.assistants.title} lede={t.assistants.lede} />
+          <Suspense fallback={<PageSpinner />}>
+            <AssistantsPage />
+          </Suspense>
+        </>
+      );
     case "sources":
       return (
         <Suspense fallback={<PageSpinner />}>
