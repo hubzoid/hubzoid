@@ -855,8 +855,8 @@ def run_once(hub_dir, prompt: str, *, subject: str | None = None, **_kw) -> str:
     def _run() -> str:
         if ident is not None:
             with identity_scope(ident):
-                return asyncio.run(_bounded())
-        return asyncio.run(_bounded())
+                return run_settled(_bounded())
+        return run_settled(_bounded())
 
     status = "error"
     try:
@@ -874,18 +874,75 @@ def run_once(hub_dir, prompt: str, *, subject: str | None = None, **_kw) -> str:
         )
 
 
+def plain_reason(exc: BaseException) -> str:
+    """A failed model call as one safe line for a person: the CLI's own words
+    for a Claude Code or Codex error ("Invalid API key"), else the error's
+    type and message. Secrets are scrubbed either way."""
+    from .codex_check import CodexUnusable
+    from .factory_claude import ClaudeRunError
+    from .redaction import scrub_error, scrub_text
+
+    if isinstance(exc, (ClaudeRunError, CodexUnusable, AgentRunError)):
+        text = scrub_text(str(exc)).strip().rstrip(".")
+        return text[:2000] or scrub_error(exc)
+    if isinstance(exc, TimeoutError) and not str(exc):
+        return "no answer in time"
+    return scrub_error(exc)
+
+
+def run_settled(coro):
+    """``asyncio.run(coro)``, but async generators the run left to the garbage
+    collector finish closing before the loop does. claude-agent-sdk's
+    ``query()`` leaves its inner generator that way, and that generator's close
+    stops the Claude Code process. Left to ``asyncio.run``'s shutdown, the
+    close is cancelled and Python 3.12 prints "coroutine ignored GeneratorExit"
+    and "Event loop is closed" (2.2.8). Other tasks are cancelled as before."""
+    import asyncio
+
+    async def main():
+        try:
+            return await coro
+        finally:
+            await _settle()
+
+    return asyncio.run(main())
+
+
+def _closing_generators() -> list:
+    """The loop's tasks that close an async generator (``aclose()`` from the
+    loop's finaliser hook), not yet done."""
+    import asyncio
+
+    return [t for t in asyncio.all_tasks()
+            if not t.done() and type(t.get_coro()).__name__ == "async_generator_athrow"]
+
+
+async def _settle(timeout: float = 5.0) -> None:
+    import asyncio
+    import gc
+
+    deadline = asyncio.get_running_loop().time() + timeout
+    for _ in range(5):
+        gc.collect()                       # a generator held only by a reference cycle
+        for _ in range(3):
+            await asyncio.sleep(0)         # the finaliser hook schedules its close tasks
+        pending = _closing_generators()
+        left = deadline - asyncio.get_running_loop().time()
+        if not pending or left <= 0:
+            return
+        await asyncio.wait(pending, timeout=left)
+
+
 def reply_check(hub_dir, *, timeout: float = 60, model: str | None = None) -> tuple[bool, str]:
     """One tiny real call: does the hub's model (or ``model``) answer? (True, "")
     on a non-empty reply, else (False, a short scrubbed reason)."""
-    from .redaction import scrub_error
-
     spec = {"prompt": "Reply with the single word: ready", "timeout": timeout}
     if model:
         spec["model"] = model
     try:
         out = complete_once(hub_dir, spec, surface="diagnostics", kind="check")
     except Exception as exc:  # noqa: BLE001
-        return False, scrub_error(exc)
+        return False, plain_reason(exc)
     if str((out or {}).get("text") or "").strip():
         return True, ""
     return False, "The model returned an empty reply."
@@ -957,11 +1014,11 @@ def complete_once(hub_dir, spec: dict, *, subject: str | None = None,
                 if rt.last_error:
                     raise AgentRunError(str(rt.last_error)) from rt.last_error
                 return answer, measured
-            text, usage = asyncio.run(bounded(codex_complete()))
+            text, usage = run_settled(bounded(codex_complete()))
         elif eff.engine == "claude":
             from .factory_claude import claude_complete
 
-            text, usage = asyncio.run(bounded(claude_complete(prompt, system=system, model_setting=model_id,
+            text, usage = run_settled(bounded(claude_complete(prompt, system=system, model_setting=model_id,
                                                               hub_dir=hub_dir, output_schema=schema,
                                                               effort=effort)))
             if native and usage.get("structured") != "native":
@@ -983,7 +1040,7 @@ def complete_once(hub_dir, spec: dict, *, subject: str | None = None,
                                              "json_schema": {"name": "result", "schema": schema}}
             elif want_json:
                 kwargs["response_format"] = {"type": "json_object"}
-            resp = asyncio.run(bounded(litellm.acompletion(**kwargs)))
+            resp = run_settled(bounded(litellm.acompletion(**kwargs)))
             text = resp.choices[0].message.content or ""
             u = getattr(resp, "usage", None)
             try:
@@ -1099,9 +1156,9 @@ def run_station(hub_dir, station: dict, message: str, *, subject: str | None = N
         ident = Identity.make(subject, surface="workflow") if subject else None
         if ident is not None:
             with identity_scope(ident):
-                text, structured_out, usage = asyncio.run(bounded())
+                text, structured_out, usage = run_settled(bounded())
         else:
-            text, structured_out, usage = asyncio.run(bounded())
+            text, structured_out, usage = run_settled(bounded())
         output = structured_out
         if output is None and schema is not None:
             try:
