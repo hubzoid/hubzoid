@@ -50,7 +50,7 @@ def fake_claude_status(monkeypatch, out, rc=0):
 
 
 def fake_codex_status(monkeypatch, rc=0, version=None):
-    version = version or next(iter(factory_codex.REVIEWED_CODEX_VERSIONS))
+    version = version or factory_codex.TESTED_CODEX_VERSIONS[0]
     monkeypatch.setattr(factory_codex.shutil, "which", lambda name: "/bin/codex" if name == "codex" else None)
 
     def run(cmd, **kw):
@@ -195,12 +195,54 @@ def test_a_codex_keychain_login_names_the_fix(monkeypatch):
     assert lg.problem == "not_file_backed" and CODEX_FIX in lg.fix
 
 
-def test_codex_not_signed_in_or_not_reviewed(tmp_path, monkeypatch):
+def test_codex_not_signed_in_or_too_old(tmp_path, monkeypatch):
     write_codex_auth(tmp_path)
     fake_codex_status(monkeypatch, rc=1)
     assert factory_codex.codex_login().signed_in is False
     fake_codex_status(monkeypatch, version="0.0.1")
+    lg = factory_codex.codex_login()
+    assert (lg.signed_in, lg.problem, lg.version) == (True, "codex_too_old", "0.0.1")
+    assert "0.147.0 or newer" in logins.problem(lg) and "@openai/codex@latest" in lg.fix
+    fake_codex_status(monkeypatch, version="not a version")
     assert factory_codex.codex_login() is None
+
+
+def test_any_newer_codex_is_a_usable_login_once_it_passes_the_check(tmp_path, monkeypatch):
+    write_codex_auth(tmp_path, plan="pro")
+    for version in ("0.180.0", "0.181.0-alpha.33", "1.4.2"):
+        fake_codex_status(monkeypatch, version=version)
+        lg = factory_codex.codex_login()
+        assert (lg.signed_in, lg.problem, lg.version, lg.plan) == (True, None, version, "pro")
+
+
+def test_a_codex_hubzoid_refuses_names_the_reason_and_a_tested_version(tmp_path, monkeypatch):
+    from hubzoid import codex_check
+
+    write_codex_auth(tmp_path)
+    fake_codex_status(monkeypatch, version="0.190.0")
+    checked = []
+
+    def refuse(binary, version, **kw):
+        checked.append(version)
+        raise codex_check.CodexRefused(codex_check._refused_text(version, ["web_search"]),
+                                       binary=binary, version=version, fix=kw.get("fix", ""))
+
+    monkeypatch.setattr(codex_check, "require", refuse)
+    lg = factory_codex.codex_login()
+    assert checked == ["0.190.0"]
+    assert (lg.signed_in, lg.problem) == (True, "codex_refused")
+    assert "Codex 0.190.0 offers the model tools of its own (web_search)" in logins.problem(lg)
+    assert lg.fix == f"npm install -g @openai/codex@{factory_codex.TESTED_CODEX_VERSIONS[-1]}"
+    assert logins.choose([lg]) is None                       # never chosen by init
+
+
+def test_the_check_runs_only_for_a_signed_in_codex(tmp_path, monkeypatch):
+    from hubzoid import codex_check
+
+    write_codex_auth(tmp_path)
+    fake_codex_status(monkeypatch, rc=1, version="0.190.0")
+    monkeypatch.setattr(codex_check, "require", lambda *a, **k: (_ for _ in ()).throw(AssertionError("ran")))
+    assert factory_codex.codex_login().signed_in is False
 
 
 @pytest.mark.parametrize("plan,expected", [("max", 2), ("pro", 1), ("enterprise", 2), ("free", 0), (None, 0)])
