@@ -266,10 +266,10 @@ def check_model_auth(hub: Path, found: list | None = None) -> Result:
                       "Run `claude auth login`, or set CLAUDE_CODE_OAUTH_TOKEN in the hub's .env.",
                       "model_signin")
     if low.startswith("codex-local"):
-        # The same checks the runtime makes: a reviewed Codex version and a
-        # file-backed login, not merely some `codex` on PATH (HUB-140 F4).
+        # The same checks the runtime makes: a Codex that passed Hubzoid's
+        # check and a file-backed login, not merely some `codex` on PATH (HUB-140 F4).
         from .. import logins
-        from ..factory_codex import REVIEWED_CODEX_VERSIONS, codex_login
+        from ..factory_codex import MIN_CODEX_VERSION, codex_login, install_fix
 
         login = login_of("codex-local", codex_login)
         if login and login.signed_in and not login.problem:
@@ -277,9 +277,12 @@ def check_model_auth(hub: Path, found: list | None = None) -> Result:
         if login and login.problem:
             return Result("fail", logins.problem(login), {"runtime": "codex-local"}, f"Run `{login.fix}`.",
                           "model_signin")
-        return Result("fail", "Codex isn't ready: it needs a reviewed Codex CLI version and a file-backed login.",
-                      {"runtime": "codex-local"},
-                      f"Install Codex CLI {' or '.join(REVIEWED_CODEX_VERSIONS)} (or set HUBZOID_CODEX_BIN to one), "
+        if login and not login.signed_in:
+            return Result("fail", f"Codex {login.version} is installed but not signed in.", {"runtime": "codex-local"},
+                          "Run `codex -c 'cli_auth_credentials_store=\"file\"' login` as the hub's service user.",
+                          "model_signin")
+        return Result("fail", "Codex isn't ready: Codex CLI is not installed.", {"runtime": "codex-local"},
+                      f"Install Codex CLI {MIN_CODEX_VERSION} or newer (`{install_fix()}`, or set HUBZOID_CODEX_BIN), "
                       "then run `codex -c 'cli_auth_credentials_store=\"file\"' login`.", "model_signin")
     provider = low.split("/", 1)[0]
     names = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "openrouter": "OPENROUTER_API_KEY",
