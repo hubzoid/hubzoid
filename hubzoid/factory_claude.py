@@ -223,11 +223,18 @@ def _run_error(result, assistant_error: str | None, assistant_text: str) -> Clau
     text = (str(getattr(result, "result", None) or "").strip()
             or (str(errors[0]).strip() if errors else "") or assistant_text.strip())
     status = getattr(result, "api_error_status", None)
+    status = status if isinstance(status, int) else None
     if not text:
-        text = f"Claude Code ended the run with {getattr(result, 'subtype', None) or 'an error'}"
-    kind = _ASSISTANT_ERROR_KINDS.get(assistant_error or "") or agent_errors.classify(text, status=status)
-    return ClaudeRunError(text[:500], kind if kind in agent_errors.PLAIN else "other",
-                          status if isinstance(status, int) else None)
+        subtype = getattr(result, "subtype", None)
+        text = ("Claude Code ended the run with an error" if subtype in (None, "", "success")
+                else f"Claude Code ended the run with {subtype}")
+    # A known HTTP status says most (529 is "overloaded" even when the
+    # assistant message says server_error); then the assistant's own class;
+    # then the words.
+    kind = agent_errors.classify("", status=status) if status is not None else agent_errors.OTHER
+    if kind not in agent_errors.PLAIN:
+        kind = _ASSISTANT_ERROR_KINDS.get(assistant_error or "") or agent_errors.classify(text, status=status)
+    return ClaudeRunError(text[:500], kind if kind in agent_errors.PLAIN else "other", status)
 
 
 class PrivateMcpConfig:
@@ -1947,25 +1954,31 @@ async def claude_complete(prompt: str, *, system: str | None = None,
     options = _budget_caps(options)
     messages = _query_with_failover(prompt=prompt, options=options, hub_dir=hub_dir)
     from contextlib import aclosing
-    async with aclosing(messages):
-        async for message in messages:
-            if isinstance(message, AssistantMessage):
-                texts = [b.text for b in message.content if isinstance(b, TextBlock)]
-                if getattr(message, "error", None):
-                    # A failed call's text is the CLI's error, not an answer.
-                    assistant_error, assistant_text = message.error, " ".join(texts)
-                    continue
-                answered_by = getattr(message, "model", None) or answered_by
-                parts += texts
-            elif isinstance(message, ResultMessage):
-                final = getattr(message, "result", None)
-                structured_out = getattr(message, "structured_output", None)
-                full = claude_usage(message, answered_by, model_setting)
-                usage = {k: full[k] for k in ("input_tokens", "output_tokens", "cost_usd", "model",
-                                               "cache_read_tokens", "cache_write_tokens")}
-                if getattr(message, "is_error", False):
-                    failed = _run_error(message, assistant_error, assistant_text)
-                    break   # closes the CLI now, inside the loop; raised below
+    try:
+        async with aclosing(messages):
+            async for message in messages:
+                if isinstance(message, AssistantMessage):
+                    texts = [b.text for b in message.content if isinstance(b, TextBlock)]
+                    if getattr(message, "error", None):
+                        # A failed call's text is the CLI's error, not an answer.
+                        assistant_error, assistant_text = message.error, " ".join(texts)
+                        continue
+                    answered_by = getattr(message, "model", None) or answered_by
+                    parts += texts
+                elif isinstance(message, ResultMessage):
+                    final = getattr(message, "result", None)
+                    structured_out = getattr(message, "structured_output", None)
+                    full = claude_usage(message, answered_by, model_setting)
+                    usage = {k: full[k] for k in ("input_tokens", "output_tokens", "cost_usd", "model",
+                                                   "cache_read_tokens", "cache_write_tokens")}
+                    if getattr(message, "is_error", False):
+                        # Read on to the end, so the SDK closes the CLI itself;
+                        # closing early leaves its inner generator to the loop.
+                        failed = _run_error(message, assistant_error, assistant_text)
+    except Exception:
+        if failed is None:
+            raise
+        # The SDK's own error for that result: ours has the CLI's words.
     if failed is not None:
         raise failed
     if output_schema is not None and structured_out is not None:
@@ -2014,25 +2027,28 @@ async def claude_station(message: str, *, instructions: str, registry: dict, sch
     assistant_error, assistant_text = None, ""
     messages = _query_with_failover(prompt=message, options=options, hub_dir=hub_dir)
     from contextlib import aclosing
-    async with aclosing(messages):
-        async for item in messages:
-            if isinstance(item, AssistantMessage):
-                texts = [b.text for b in item.content if isinstance(b, TextBlock)]
-                if getattr(item, "error", None):
-                    assistant_error, assistant_text = item.error, " ".join(texts)
-                    continue
-                answered_by = getattr(item, "model", None) or answered_by
-                parts += texts
-            elif isinstance(item, ResultMessage):
-                final = getattr(item, "result", None)
-                structured = getattr(item, "structured_output", None)
-                full = claude_usage(item, answered_by, model_setting)
-                usage = {k: full[k] for k in ("input_tokens", "output_tokens", "cost_usd", "model",
-                                               "cache_read_tokens", "cache_write_tokens")}
-                usage["turns"] = full["num_turns"]
-                if getattr(item, "is_error", False):
-                    failed = _run_error(item, assistant_error, assistant_text)
-                    break
+    try:
+        async with aclosing(messages):
+            async for item in messages:
+                if isinstance(item, AssistantMessage):
+                    texts = [b.text for b in item.content if isinstance(b, TextBlock)]
+                    if getattr(item, "error", None):
+                        assistant_error, assistant_text = item.error, " ".join(texts)
+                        continue
+                    answered_by = getattr(item, "model", None) or answered_by
+                    parts += texts
+                elif isinstance(item, ResultMessage):
+                    final = getattr(item, "result", None)
+                    structured = getattr(item, "structured_output", None)
+                    full = claude_usage(item, answered_by, model_setting)
+                    usage = {k: full[k] for k in ("input_tokens", "output_tokens", "cost_usd", "model",
+                                                   "cache_read_tokens", "cache_write_tokens")}
+                    usage["turns"] = full["num_turns"]
+                    if getattr(item, "is_error", False):
+                        failed = _run_error(item, assistant_error, assistant_text)   # read on to the end
+    except Exception:
+        if failed is None:
+            raise
     if failed is not None:
         raise failed
     return (final or "".join(parts) or ""), structured, usage

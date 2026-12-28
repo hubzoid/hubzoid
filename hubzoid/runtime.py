@@ -855,8 +855,8 @@ def run_once(hub_dir, prompt: str, *, subject: str | None = None, **_kw) -> str:
     def _run() -> str:
         if ident is not None:
             with identity_scope(ident):
-                return run_settled(_bounded())
-        return run_settled(_bounded())
+                return asyncio.run(_bounded())
+        return asyncio.run(_bounded())
 
     status = "error"
     try:
@@ -891,12 +891,14 @@ def plain_reason(exc: BaseException) -> str:
 
 
 def run_settled(coro):
-    """``asyncio.run(coro)``, but async generators the run left to the garbage
-    collector finish closing before the loop does. claude-agent-sdk's
-    ``query()`` leaves its inner generator that way, and that generator's close
-    stops the Claude Code process. Left to ``asyncio.run``'s shutdown, the
-    close is cancelled and Python 3.12 prints "coroutine ignored GeneratorExit"
-    and "Event loop is closed" (2.2.8). Other tasks are cancelled as before."""
+    """``asyncio.run(coro)`` for a claude-local call: an async generator the
+    call left to the garbage collector finishes closing before the loop does.
+    claude-agent-sdk's ``query()`` reads an inner generator it never closes, so
+    a call cut short (a timeout, a cancelled run) leaves that generator, whose
+    close stops the Claude Code process, to the loop's finaliser. Left to
+    ``asyncio.run``'s shutdown, the close is cancelled and Python 3.12 prints
+    "coroutine ignored GeneratorExit" and "Event loop is closed". Only those
+    closing tasks are waited for; any other task is cancelled as before."""
     import asyncio
 
     async def main():
@@ -917,13 +919,13 @@ def _closing_generators() -> list:
             if not t.done() and type(t.get_coro()).__name__ == "async_generator_athrow"]
 
 
-async def _settle(timeout: float = 5.0) -> None:
+async def _settle(timeout: float = 8.0) -> None:
+    """Up to ``timeout`` seconds, more than the SDK's own 5 s wait for the CLI
+    to stop, so its escalation is not cut short."""
     import asyncio
-    import gc
 
     deadline = asyncio.get_running_loop().time() + timeout
     for _ in range(5):
-        gc.collect()                       # a generator held only by a reference cycle
         for _ in range(3):
             await asyncio.sleep(0)         # the finaliser hook schedules its close tasks
         pending = _closing_generators()
@@ -933,14 +935,17 @@ async def _settle(timeout: float = 5.0) -> None:
         await asyncio.wait(pending, timeout=left)
 
 
-def reply_check(hub_dir, *, timeout: float = 60, model: str | None = None) -> tuple[bool, str]:
+def reply_check(hub_dir, *, timeout: float = 60, model: str | None = None,
+                record: bool = True) -> tuple[bool, str]:
     """One tiny real call: does the hub's model (or ``model``) answer? (True, "")
-    on a non-empty reply, else (False, a short scrubbed reason)."""
+    on a non-empty reply, else (False, a short scrubbed reason). ``record=False``
+    (doctor): no budget hold and no usage row, so the hub's database is not
+    opened, created or upgraded."""
     spec = {"prompt": "Reply with the single word: ready", "timeout": timeout}
     if model:
         spec["model"] = model
     try:
-        out = complete_once(hub_dir, spec, surface="diagnostics", kind="check")
+        out = complete_once(hub_dir, spec, surface="diagnostics", kind="check", record=record)
     except Exception as exc:  # noqa: BLE001
         return False, plain_reason(exc)
     if str((out or {}).get("text") or "").strip():
@@ -950,7 +955,7 @@ def reply_check(hub_dir, *, timeout: float = 60, model: str | None = None) -> tu
 
 def complete_once(hub_dir, spec: dict, *, subject: str | None = None,
                   surface: str = "workflow", kind: str = "llm",
-                  chat_id: str | None = None) -> dict:
+                  chat_id: str | None = None, record: bool = True) -> dict:
     """One tool-free model call: the seam behind a workflow's `hub.call_llm`.
 
     `spec` is plain data (so a DBOS step can checkpoint it): prompt, system,
@@ -961,7 +966,8 @@ def complete_once(hub_dir, spec: dict, *, subject: str | None = None,
     single turn with no tools. Both get the same instruction and the same
     tolerant parsing. Returns {"text", "json", "model"} and records a usage row
     (`surface`, `kind` and `chat_id` label it: the web app's conversation
-    titles are `web` / `background`).
+    titles are `web` / `background`). ``record=False`` skips the budget hold
+    and the usage row, for doctor, which must not open the hub's database.
 
     With ``response_format: "json"`` and a ``schema``, the runtime's native
     structured output is used where it exists (Claude ``output_format``, an
@@ -995,7 +1001,8 @@ def complete_once(hub_dir, spec: dict, *, subject: str | None = None,
     usage: dict = {}
     status = "error"
     from . import budgets
-    admission = budgets.call(hub_dir, model=model_id)
+    from contextlib import nullcontext
+    admission = budgets.call(hub_dir, model=model_id) if record else nullcontext()
     admission.__enter__()          # refused here: nothing ran, nothing recorded
     try:
         from . import testing_runtime
@@ -1014,7 +1021,7 @@ def complete_once(hub_dir, spec: dict, *, subject: str | None = None,
                 if rt.last_error:
                     raise AgentRunError(str(rt.last_error)) from rt.last_error
                 return answer, measured
-            text, usage = run_settled(bounded(codex_complete()))
+            text, usage = asyncio.run(bounded(codex_complete()))
         elif eff.engine == "claude":
             from .factory_claude import claude_complete
 
@@ -1040,7 +1047,7 @@ def complete_once(hub_dir, spec: dict, *, subject: str | None = None,
                                              "json_schema": {"name": "result", "schema": schema}}
             elif want_json:
                 kwargs["response_format"] = {"type": "json_object"}
-            resp = run_settled(bounded(litellm.acompletion(**kwargs)))
+            resp = asyncio.run(bounded(litellm.acompletion(**kwargs)))
             text = resp.choices[0].message.content or ""
             u = getattr(resp, "usage", None)
             try:
@@ -1059,15 +1066,16 @@ def complete_once(hub_dir, spec: dict, *, subject: str | None = None,
         status = "ok"
         return result
     finally:
-        usage_lib.record(
-            hub_dir, hub=hub_dir.name, surface=surface, kind=kind, subject=subject,
-            chat_id=chat_id,
-            model=usage.get("model") or model_id, input_tokens=usage.get("input_tokens"),
-            output_tokens=usage.get("output_tokens"), cost_usd=usage.get("cost_usd"),
-            **usage_lib.usage_details(usage),
-            status=status, duration_ms=int((time.monotonic() - started) * 1000),
-            reservation=budgets.current_id(),
-        )
+        if record:
+            usage_lib.record(
+                hub_dir, hub=hub_dir.name, surface=surface, kind=kind, subject=subject,
+                chat_id=chat_id,
+                model=usage.get("model") or model_id, input_tokens=usage.get("input_tokens"),
+                output_tokens=usage.get("output_tokens"), cost_usd=usage.get("cost_usd"),
+                **usage_lib.usage_details(usage),
+                status=status, duration_ms=int((time.monotonic() - started) * 1000),
+                reservation=budgets.current_id(),
+            )
         admission.__exit__(None, None, None)
 
 
@@ -1154,11 +1162,12 @@ def run_station(hub_dir, station: dict, message: str, *, subject: str | None = N
     admission.__enter__()          # refused here: nothing ran, nothing recorded
     try:
         ident = Identity.make(subject, surface="workflow") if subject else None
+        run = run_settled if engine in ("claude-local", "bedrock") else asyncio.run
         if ident is not None:
             with identity_scope(ident):
-                text, structured_out, usage = run_settled(bounded())
+                text, structured_out, usage = run(bounded())
         else:
-            text, structured_out, usage = run_settled(bounded())
+            text, structured_out, usage = run(bounded())
         output = structured_out
         if output is None and schema is not None:
             try:

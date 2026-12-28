@@ -111,6 +111,52 @@ def test_a_failed_run_says_what_the_cli_said(result, errors, assistant, status, 
     assert error.error_kind == (None if kind == "other" else kind)
 
 
+@pytest.mark.parametrize("status, assistant, kind", [
+    (529, "server_error", "overloaded"),       # the HTTP status says more than the class
+    (401, None, "auth"),
+    (None, "server_error", "other"),
+])
+def test_a_known_http_status_decides_the_kind(status, assistant, kind):
+    message = _result(is_error=True, subtype="success", result="API Error")
+    message.api_error_status = status
+    assert factory_claude._run_error(message, assistant, "").kind == kind
+
+
+def test_a_failed_run_with_no_words_says_it_failed_not_success():
+    message = _result(is_error=True, subtype="success", result=None)
+    assert str(factory_claude._run_error(message, None, "")) == "Claude Code ended the run with an error"
+
+
+@pytest.mark.parametrize("call", ["complete", "station"])
+def test_the_reply_is_read_to_the_end_after_an_error(monkeypatch, call):
+    """The SDK closes the CLI itself at the end of the reply, then raises its
+    own error for the result: the CLI's words are what is raised."""
+    read = []
+
+    async def fake(*, prompt, options, hub_dir=None):
+        for m in _rejected_key():
+            yield m
+        read.append("end")
+        raise Exception("Claude Code returned an error result: " + SAID)
+
+    monkeypatch.setattr(factory_claude, "_query_with_failover", fake)
+    coro = (factory_claude.claude_complete("hi") if call == "complete" else
+            factory_claude.claude_station("hi", instructions="x", registry={}, schema=None))
+    with pytest.raises(factory_claude.ClaudeRunError) as caught:
+        asyncio.run(coro)
+    assert str(caught.value) == SAID and read == ["end"]
+
+
+def test_an_error_from_the_reply_without_a_failed_result_is_raised_as_it_is(monkeypatch):
+    async def fake(*, prompt, options, hub_dir=None):
+        raise ConnectionError("CLI went away")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(factory_claude, "_query_with_failover", fake)
+    with pytest.raises(ConnectionError, match="went away"):
+        asyncio.run(factory_claude.claude_complete("hi"))
+
+
 def test_the_reason_a_person_reads_keeps_the_clis_words_and_no_secret():
     from hubzoid import runtime
 
@@ -142,16 +188,19 @@ def _sdk_shaped_call(closed):
         async with aclosing(query()) as messages:
             async for _ in messages:
                 break
+        await asyncio.sleep(0)               # the close task starts, then the call ends
         return "done"
 
     return call()
 
 
 def test_a_run_finishes_closing_what_the_sdk_left_before_the_loop_ends():
-    """Python 3.12's asyncio.run cancels that close (CI runs 3.12)."""
+    """asyncio.run cancels that close (and Python 3.12 prints tracebacks)."""
     from hubzoid import runtime
 
     closed = []
+    asyncio.run(_sdk_shaped_call(closed))
+    assert closed == []                      # what run_settled is for
     assert runtime.run_settled(_sdk_shaped_call(closed)) == "done"
     assert closed == ["process"]
 
