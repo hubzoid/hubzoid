@@ -151,5 +151,5 @@ that call.
 
 - Write steps that need approval as `hub.operation.run` calls in the workflow,
   which wait for the requester.
-- `codex-local` requires the Codex CLI version the SDK pins
-  (`SUPPORTED_CODEX_VERSION`).
+- `codex-local` needs Codex CLI 0.147.0 or newer, checked by Hubzoid before
+  first use (see [providers](providers.md#local-codex)).

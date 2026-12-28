@@ -20,7 +20,7 @@ STABLE_IDS = {
     "secrets.names", "auth.google_merge",
     "ui.mode", "ui.openwebui_extra", "ui.openwebui_data", "exposure.local_mode", "deployment.key",
     "tools.legacy_management_flag", "access.who", "mcp.access_group", "tools.schemas", "files.s3", "learning.store",
-    "connectors.files", "agents.mode", "telemetry.usage",
+    "connectors.files", "agents.mode", "telemetry.usage", "model.answers",
 }
 
 
@@ -116,6 +116,152 @@ def test_model_credentials_ask_the_logins_not_folders(hub, monkeypatch, tmp_path
     check = _by_id(doc._hub_checks(hub))["runtime.codex_login"]
     assert check.status == "fail" and "not in a file the runtime can use" in check.summary
     assert "codex login --file" in check.summary
+
+
+def test_doctor_asks_the_model_once_its_key_is_there(hub, monkeypatch):
+    """A key that is set but refused passes model.credentials and fails
+    model.answers, in the provider's own words, with the fix."""
+    from hubzoid import runtime
+
+    asked = []
+
+    def reply(hub_dir, **kw):
+        asked.append(kw.get("timeout"))
+        return answer
+
+    monkeypatch.setattr(runtime, "reply_check", reply)
+    answer = (False, "Invalid API key · Fix external API key")
+    c = _by_id(doc.run(hub, model_call=True))
+    assert c["model.credentials"].status == "ok"
+    check = c["model.answers"]
+    assert check.status == "fail" and "did not answer a test question: Invalid API key" in check.summary
+    assert "openrouter/anthropic/claude-haiku-4.5" in check.summary and ".env" in check.fix
+    assert asked == [doc.ANSWER_SECONDS]
+
+    answer = (True, "")
+    assert _by_id(doc.run(hub, model_call=True))["model.answers"].status == "ok"
+    assert "model.answers" not in _by_id(doc.run(hub))           # only when asked for
+    monkeypatch.delenv("OPENROUTER_API_KEY")                       # no key: nothing to ask with
+    asked.clear()
+    assert "model.answers" not in _by_id(doc.run(hub, model_call=True)) and asked == []
+
+
+@pytest.mark.real_logins          # the real reply_check, not conftest's stand-in
+def test_the_test_question_never_creates_or_upgrades_the_hubs_database(hub, monkeypatch):
+    """Doctor stays read-only: the test question holds no budget and writes no
+    usage row, the two steps of a model call that open the hub's database."""
+    from hubzoid import budgets, runtime, usage
+
+    monkeypatch.setenv("MODEL", "hubzoid-test/doctor")
+    monkeypatch.setenv("HUBZOID_TEST_RUNTIME", "1")
+    opened, asked = [], []
+    real = runtime.complete_once
+    monkeypatch.setattr(runtime, "complete_once", lambda *a, **k: asked.append(k.get("record")) or real(*a, **k))
+    monkeypatch.setattr(budgets, "call", lambda *a, **k: opened.append("budget") or pytest.fail("budget"))
+    monkeypatch.setattr(usage, "record", lambda *a, **k: opened.append("usage"))
+    check = doc._model_answers(hub)
+    assert check.status == "ok" and asked == [False] and opened == []
+
+
+@pytest.mark.real_logins
+def test_one_codex_login_answers_every_row_of_a_run(hub, monkeypatch):
+    from hubzoid import factory_codex
+    from hubzoid.logins import Login
+
+    monkeypatch.setenv("MODEL", "codex-local")
+    asked = []
+    monkeypatch.setattr(factory_codex, "codex_login", lambda: asked.append(1) or Login(
+        "codex-local", False, version="0.190.0", problem="login_unknown", fix="hubzoid doctor",
+        detail="Codex 0.190.0 gave no clear answer to `codex login status`."))
+    checks = _by_id(doc.run(hub))
+    assert len(asked) == 1
+    rows = [c for c in checks.values() if c.id in ("runtime.codex_login", "model.credentials")]
+    assert rows and all(c.status == "warn" for c in rows)        # as the admin report: not known to be broken
+
+
+@pytest.mark.parametrize("case, says", [
+    ("remote", "AgentCore runner"),
+    ("backup", "backup Claude sign-ins"),
+])
+def test_the_test_question_is_skipped_where_it_would_test_the_wrong_thing(hub, monkeypatch, case, says):
+    from hubzoid import runtime
+
+    monkeypatch.setattr(runtime, "reply_check", lambda hub_dir, **kw: pytest.fail("asked"))
+    if case == "remote":
+        monkeypatch.setattr(runtime, "remote_enabled", lambda hub_dir: True)
+    else:
+        monkeypatch.setenv("MODEL", "claude-local")
+        monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN_SECONDARY", "x")  # gitleaks:allow
+    check = doc._model_answers(hub)
+    assert check.status == "info" and says in check.summary
+
+
+def test_json_stays_clean_when_the_test_call_prints(hub, monkeypatch):
+    """LiteLLM can print a provider's error on stdout; `--json` still parses."""
+    from hubzoid import runtime
+
+    def noisy(hub_dir, **kw):
+        print("Give Feedback / Get Help: https://github.com/BerriAI/litellm/issues/new")
+        return False, "refused"
+
+    monkeypatch.setattr(runtime, "reply_check", noisy)
+    r = CliRunner().invoke(cli.app, ["doctor", str(hub), "--json", "--model-call"])
+    checks = {c["id"]: c for c in json.loads(r.stdout)["checks"]}
+    assert checks["model.answers"]["status"] == "fail"
+
+
+@pytest.mark.parametrize("method, fix", [("subscription", "claude auth login"), ("api_key", "ANTHROPIC_API_KEY")])
+def test_a_claude_that_does_not_answer_names_its_login_or_key(hub, monkeypatch, method, fix):
+    from hubzoid import factory_claude, runtime
+    from hubzoid.logins import Login
+
+    monkeypatch.setenv("MODEL", "claude-local")
+    monkeypatch.setattr(factory_claude, "claude_login", lambda: Login("claude-local", True, method))
+    monkeypatch.setattr(runtime, "reply_check", lambda hub_dir, **kw: (False, "OAuth token has expired"))
+    check = doc._model_answers(hub)
+    assert check.status == "fail" and "OAuth token has expired" in check.summary and fix in check.fix
+
+
+def test_the_doctor_command_asks_the_model_unless_told_not_to(hub, monkeypatch):
+    """A person running doctor gets the test question; a script or monitor
+    (--json) asks it only with --model-call, so polling costs nothing."""
+    from hubzoid import runtime
+
+    calls = []
+    monkeypatch.setattr(runtime, "reply_check", lambda hub_dir, **kw: calls.append(1) or (False, "refused"))
+    r = CliRunner().invoke(cli.app, ["doctor", str(hub)])
+    assert r.exit_code == 1 and "did not answer a test question: refused" in r.output and calls == [1]
+    r = CliRunner().invoke(cli.app, ["doctor", str(hub), "--no-model-call"])
+    assert "model.answers" not in r.output and calls == [1]
+    r = CliRunner().invoke(cli.app, ["doctor", str(hub), "--json"])
+    assert "model.answers" not in r.output and calls == [1]
+    r = CliRunner().invoke(cli.app, ["doctor", str(hub), "--json", "--model-call"])
+    checks = {c["id"]: c for c in json.loads(r.output)["checks"]}
+    assert checks["model.answers"]["status"] == "fail" and calls == [1, 1]
+
+
+def test_a_codex_hubzoid_refuses_or_could_not_check_names_why(hub, monkeypatch):
+    from hubzoid import factory_codex, runtime
+    from hubzoid.codex_check import _refused_text, _unchecked_text
+    from hubzoid.logins import Login
+
+    class CodexRuntime:
+        name = "codex-local"
+
+    monkeypatch.setattr(runtime, "build", lambda hub_dir: CodexRuntime())
+    fix = "npm install -g @openai/codex@0.180.0"
+    refused = _refused_text("0.190.0", ["web_search"]) + f" Install a version Hubzoid has tested ({fix})."
+    monkeypatch.setattr(factory_codex, "codex_login", lambda: Login(
+        "codex-local", True, version="0.190.0", problem="codex_refused", fix=fix, detail=refused))
+    check = _by_id(doc._hub_checks(hub))["runtime.codex_login"]
+    assert check.status == "fail" and "offers the model tools of its own (web_search)" in check.summary
+    assert check.summary.count(fix) == 1
+
+    unchecked = _unchecked_text("0.190.0", "the check did not finish in time")
+    monkeypatch.setattr(factory_codex, "codex_login", lambda: Login(
+        "codex-local", True, version="0.190.0", problem="codex_unchecked", fix="hubzoid doctor", detail=unchecked))
+    check = _by_id(doc._hub_checks(hub))["runtime.codex_login"]
+    assert check.status == "warn" and "couldn't check Codex 0.190.0" in check.summary
 
 
 def test_schema_backup_and_schedule_checks(hub, tmp_path):
@@ -390,4 +536,5 @@ def test_model_checks_for_local_and_unknown_providers(hub, monkeypatch, capsys):
     assert check.status == "fail" and "provider-prefixed" in check.fix
     assert capsys.readouterr().out == ""              # LiteLLM's banner never reaches `--json` stdout
     monkeypatch.setenv("MODEL", "codex-local")
-    assert doc._model(hub).status == "ok"             # its login is runtime.codex_login's check
+    # The Codex login, the same row as runtime.codex_login, never a LiteLLM key.
+    assert doc._model(hub) == doc._codex_model("codex-local")

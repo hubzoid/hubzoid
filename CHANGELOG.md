@@ -5,6 +5,61 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+A newer Codex or Claude Code just works. Hubzoid accepts any Codex CLI from
+0.147.0 on once its own check of that version passes, instead of two fixed
+versions, so a signed-in Codex is no longer reported as missing. A failed
+Claude call says what the CLI said ("Invalid API key"), `hubzoid init` asks
+again after it was stopped at the key question, and `hubzoid doctor` asks the
+model a test question, so a key that is set but refused fails there. No
+database change.
+
+### Changed
+
+- **Codex: any version from 0.147.0 on, checked before first use.** Before it
+  uses a Codex version for the first time, Hubzoid runs one turn of it against
+  a stand-in model on the machine (no account, no usage): the model must be
+  offered only Hubzoid's tool, and in code mode the sandbox must reach nothing
+  else (no `process`, `require`, `fetch`, module imports or other tools). A
+  pass is kept in `~/.hubzoid/codex-checks/` until Codex or Hubzoid changes,
+  and takes a few seconds the first time. A version that offers the model
+  tools of its own, such as web search, is refused with the tools it offered
+  and a tested version to install; a check that can't run is tried again a few
+  minutes later. Every real turn is watched too: a Codex that runs a tool of
+  its own has that turn stopped and the version refused, in every Hubzoid
+  process on the machine; something Hubzoid doesn't know yet stops the turn
+  only. Every request also
+  turns off the features 0.180.0 added that reach outside the hub. Tested with 0.147.0, 0.163.0 and 0.180.0; CI runs the
+  oldest and the newest, and a nightly run checks the latest release.
+- **`hubzoid doctor` asks the model one test question** (`model.answers`) once
+  its sign-in or key is there: a key that is set but refused, or an expired
+  login, fails with the provider's own words and the fix. It is a real call of
+  a few tokens, with no budget hold and no usage row, so doctor still doesn't
+  open the hub's database. `--no-model-call` skips it, and `--json` (scripts,
+  monitors) asks it only with `--model-call`.
+- **`hubzoid run` stops when the hub's Codex can't be used** (not installed,
+  signed out, too old or refused), with the reason and the fix, as it does for
+  a missing Claude Code. Usage data counts it as `codex_not_ready`.
+
+### Fixed
+
+- **A failed Claude call says why.** `check-model`, `init`, doctor and
+  stations showed "claude run ended with success" for a refused key, and on
+  Python 3.12 two tracebacks after it. They now show the CLI's words, such as
+  "Invalid API key · Fix external API key", and close Claude Code before the
+  loop ends.
+- **`hubzoid init` asks again after Ctrl-C.** Stopping at the API key question
+  left a hub with no `.env`, and running the same command again saved
+  `MODEL=claude-local` without asking. The model is now chosen before anything
+  is written, so a stopped init leaves nothing behind ("Nothing was saved"),
+  and a hub folder an earlier init left without a `.env` is asked again.
+- **`hubzoid init` keeps keys out of git.** In a cloned hub whose
+  `.gitignore` doesn't list `.env`, init adds it before writing `.env`, and
+  says so. Where git tracks `.env`, doesn't answer, or can't be made to leave
+  it out, neither a pasted key nor the random `/v1` API key is written, and
+  init says why. It no longer writes through a link (`.env`, or a starter
+  file even with `--force`), or over a `.env` created while it was asking,
+  and `--force` replaces `.env` with a private file.
+
 ## [2.2.8]
 
 The edge can be restarted with no downtime, keeps working with many chats

@@ -7,6 +7,7 @@ the 1.x line (`pip install "hubzoid<2"`). The sections for 1.x releases below
 describe those releases as they were.
 
 - [Rolling upgrades and older servers](#rolling-upgrades-and-older-servers)
+- [Upgrading to 2.2.9](#upgrading-to-229)
 - [Upgrading to 2.2.8](#upgrading-to-228)
 - [Upgrading to 2.2.7](#upgrading-to-227)
 - [Upgrading to 2.2.6](#upgrading-to-226)
@@ -55,6 +56,17 @@ deploy, so the edge restarts with no downtime
 The first deploy of this release is still stop-first: the running edge is
 older and holds the deployment alone, so a new edge beside it refuses to
 start, before it changes anything.
+
+## Upgrading to 2.2.9
+
+No database change: the schema stays at `op_0102`, as in 2.2.8. Servers on
+2.2.8 and 2.2.9 work side by side, and going back needs no restore.
+
+| What changes | What to do |
+|---|---|
+| **`codex-local` accepts any Codex CLI from 0.147.0 on**, after Hubzoid's own check of that version (a few seconds, once per version, no model usage). A version that offers the model tools of its own is refused with a tested version to install. | Nothing. The service account needs a writable home to keep the pass in `~/.hubzoid/codex-checks/`; without one, each process checks again. |
+| **`hubzoid run` stops when a codex-local hub's Codex can't be used** (exit 3 from its start-up check), with the reason and the fix. | Fix what it names, or `hubzoid run --no-check` to skip the check. |
+| **`hubzoid doctor` asks the model one test question** (`model.answers`), a real call of a few tokens. `--json` doesn't, unless `--model-call`. | A script that runs doctor without `--json` and must not call the model adds `--no-model-call`. |
 
 ## Upgrading to 2.2.8
 

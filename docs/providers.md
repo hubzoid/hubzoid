@@ -36,7 +36,7 @@ usage left.
 ## Local Codex
 
 ```bash
-npm install -g @openai/codex@0.163.0      # or 0.147.0
+npm install -g @openai/codex@latest      # 0.147.0 or newer
 codex -c 'cli_auth_credentials_store="file"' login
 hubzoid init my-hub --model codex-local
 ```
@@ -56,21 +56,44 @@ Requirements:
 - macOS or Linux, and a file-backed login in `$CODEX_HOME/auth.json`. Log in as
   the account that runs Hubzoid. Logins kept only in the OS keychain are not
   supported.
-- Codex CLI 0.147.0 or 0.163.0. These are the versions whose app-server
-  protocol has been reviewed. Other versions fail closed and name the versions
-  to install.
-- `hubzoid doctor` checks the CLI version and login. It makes no paid model
-  call, so account availability, model access and usage limits still apply.
+- Codex CLI 0.147.0 or newer. A version Hubzoid hasn't used before is checked
+  first (see below), which takes a few seconds once per version. Hubzoid's own
+  tests run against 0.147.0, 0.163.0 and 0.180.0, and every night against the
+  latest release.
+- `hubzoid doctor` checks the CLI version and login, then asks the model one
+  test question (a few tokens of your usage; `--no-model-call` skips it, and
+  `--json` asks it only with `--model-call`). The test question holds no
+  budget and is not recorded as usage.
+
+Before it uses a Codex version for the first time, Hubzoid runs one turn of it
+against a stand-in model on your machine: no account, no usage. The turn must
+offer the model only Hubzoid's tool, and in code mode the sandbox must reach
+nothing else. A version that passes is remembered (in
+`~/.hubzoid/codex-checks/`) until Codex or Hubzoid changes. A version that
+offers the model tools of its own, such as web search, is refused with the
+tools it offered and a tested version to install, and stays refused until
+Codex or Hubzoid changes. If the check can't run, Hubzoid says so and tries
+again a few minutes later.
+
+The check sees what one turn offers. A Codex could still add a tool of its own
+only in some turns, so Hubzoid also watches every real turn: if Codex runs a
+tool of its own (a command, a file change, a web search, an MCP tool), Hubzoid
+stops that turn, says which tool it was, and refuses that version from then
+on, in every Hubzoid process on the machine, as if the check had found it.
+Something in a turn that Hubzoid doesn't know yet stops that turn only. The
+watch sees what Codex runs, not what it offers the model: a tool offered but
+never used goes unseen until it is used.
 
 What Hubzoid isolates:
 
 - Each request has an ephemeral thread, its own configuration directory and the
   hub's guarded tools. Personal MCP servers, skills, hooks and settings are not
   inherited.
-- Native shell, filesystem, browser and web search tools are off. For 0.163.0
-  Hubzoid also turns off, on every request, the features the review found could
-  reach outside the hub (plugins, browser and computer use, worktrees,
-  background terminals, MCP apps and similar).
+- Native shell, filesystem, browser and web search tools are off. Hubzoid
+  also turns off, on every request, the features reviews found could reach
+  outside the hub (plugins, browser and computer use, worktrees, background
+  terminals, MCP apps and similar). A feature a newer Codex adds is caught by
+  the check above if it gives the model a tool.
 - Models that need code mode use an isolated V8 dispatcher with no module
   imports or native I/O. Nested tool calls still pass Hubzoid's access checks.
 - The infrastructure login does not give end users administrator permissions.
@@ -86,7 +109,8 @@ What works and the limits:
 - Tokens are reported. Cost is an estimate only when a model price is known,
   and is not a bill for subscription usage.
 - The base Docker image does not install or sign in to Codex. To use Codex in
-  containers, add the pinned CLI and a service account login in a custom image.
+  containers, add the CLI (pin a version) and a service account login in a
+  custom image.
   Installing it with npm includes everything. If you copy the `codex` binary
   from a Codex release instead, put `codex-code-mode-host` from the same
   release next to it: Codex runs it for tool calls, and Hubzoid refuses to

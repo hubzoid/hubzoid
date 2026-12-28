@@ -97,6 +97,9 @@ def test_nightly_runs_on_a_schedule_with_no_secrets():
     assert set(config["on"]) == {"schedule", "workflow_dispatch"}
     assert config["permissions"] == {"contents": "read"}
     assert "secrets." not in text
+    # The newest Codex release is checked every day, not only the tested ones.
+    latest = "\n".join(s.get("run", "") for s in config["jobs"]["codex-latest"]["steps"])
+    assert "@openai/codex@latest" in latest and "codex_binary()" in latest and "-k test_real_codex" in latest
 
 
 def test_windows_runs_on_main_and_release_candidates_not_every_pull_request():
@@ -163,7 +166,14 @@ def test_release_validation_runs_the_suite_and_a_core_only_install():
     # Prerequisites must persist into the broad suite, not just one focused step.
     assert 'echo "$(pg_config --bindir)" >> "$GITHUB_PATH"' in install
     assert "apt-get install -y ripgrep" in install
-    assert "codex_binary()" in install and "-k real_codex_has_only_hub_tools" in install
+    # The oldest accepted and the newest tested Codex pass Hubzoid's check and the real tests.
+    assert "codex_binary()" in install and "-k test_real_codex" in install
+    from hubzoid.factory_codex import MIN_CODEX_VERSION, TESTED_CODEX_VERSIONS
+    assert f"for version in {MIN_CODEX_VERSION} {TESTED_CODEX_VERSIONS[-1]}; do" in install
+    for real in ("test_codex_runtime.py::test_real_codex_has_only_hub_tools",
+                 "test_codex_check.py::test_real_codex_passes_hubzoids_check",
+                 "test_codex_check.py::test_real_codex_offering_web_search_is_refused"):
+        assert f"--deselect=tests/{real}" in suite
     assert "command -v gitleaks" not in install and "test_gitzoid" not in install  # GitZoid's tests live in gitzoid-hub
     clean = next(s["run"] for s in jobs["package"]["steps"]
                  if s.get("name") == "Clean install of the wheel works and serves the Console")

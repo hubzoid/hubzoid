@@ -68,12 +68,18 @@ jobs:
         run: pip install -e '.[dev,postgres,saml]'
       - name: PostgreSQL server tools are present (its acceptance tests skip without them)
         run: command -v initdb && command -v pg_ctl
+      # The oldest Codex Hubzoid accepts and the newest it was tested with
+      # (factory_codex.TESTED_CODEX_VERSIONS); nightly runs the latest release.
+      # Each must pass Hubzoid's own check (codex_binary) and the real tests.
       - name: Real Codex tool isolation (local fake model, no provider credentials)
         if: matrix.group == 1
         run: |
-          npm install -g --ignore-scripts @openai/codex@0.147.0
-          python -c "from hubzoid.factory_codex import codex_binary; codex_binary()"
-          pytest -q -ra -m "" tests/test_codex_runtime.py -k real_codex_has_only_hub_tools
+          for version in 0.147.0 0.180.0; do
+            npm install --prefix "$RUNNER_TEMP/codex-$version" --ignore-scripts "@openai/codex@$version"
+            export HUBZOID_CODEX_BIN="$RUNNER_TEMP/codex-$version/node_modules/.bin/codex"
+            python -c "from hubzoid.factory_codex import codex_binary; codex_binary()"
+            pytest -q -ra -m "" tests/test_codex_runtime.py tests/test_codex_check.py -k test_real_codex
+          done
       - name: Live web app (sign-in, stream, restart; no model)
         if: matrix.group == 2
         timeout-minutes: 4
@@ -93,6 +99,8 @@ jobs:
           --ignore=tests/test_gateway_app_live.py
           --ignore=tests/test_workflow_concurrency.py
           --deselect=tests/test_codex_runtime.py::test_real_codex_has_only_hub_tools
+          --deselect=tests/test_codex_check.py::test_real_codex_passes_hubzoids_check
+          --deselect=tests/test_codex_check.py::test_real_codex_offering_web_search_is_refused
 
   console:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-candidate')

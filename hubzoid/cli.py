@@ -33,6 +33,7 @@ from pathlib import Path
 
 from . import datadir
 
+import click
 import typer
 from typer.core import TyperGroup
 from rich.console import Console
@@ -153,7 +154,8 @@ def _available_local_models() -> list[str]:
 
     found = logins.detect()
     for lg in found:
-        if lg.signed_in and lg.problem:
+        if lg.problem and (lg.signed_in or lg.problem == "login_unknown"):
+            # A sign-in that couldn't be confirmed is said too, before a key is asked for.
             console.print(f"[yellow]{escape(_login_problem(lg))}[/yellow]")
     best = logins.choose(found)
     usable = [lg for lg in found if lg.signed_in and not lg.problem]
@@ -162,10 +164,90 @@ def _available_local_models() -> list[str]:
 
 
 def _login_problem(login) -> str:
-    """The same words Diagnostics uses: what is wrong, then the one fix."""
+    """The same words Diagnostics uses: what is wrong, then the one fix (once)."""
     from . import logins
 
-    return f"{logins.problem(login) or 'This login cannot be used.'} Run `{login.fix}`."
+    text = logins.problem(login) or "This login cannot be used."
+    return text if not login.fix or login.fix in text else f"{text} Run `{login.fix}`."
+
+
+def _ignores_env(text: str) -> bool:
+    """Outside git: whether these .gitignore lines leave the hub's .env out.
+    As git reads them, the last rule that matches wins, so `!.env` or `!.*`
+    after `.env` keeps it in. Rules for folders or deeper paths don't match."""
+    import fnmatch
+
+    ignored = False
+    for line in text.splitlines():
+        rule = line.rstrip()
+        if not rule or rule.startswith("#"):
+            continue
+        keep = rule.startswith("!")
+        rule = rule[1:] if keep else rule
+        rule = rule.removeprefix("**/").removeprefix("/")
+        if not rule or rule.endswith("/") or "/" in rule:
+            continue
+        if fnmatch.fnmatchcase(".env", rule):
+            ignored = not keep
+    return ignored
+
+
+def _git(hub_dir: Path, *args: str) -> int | None:
+    """A git command's exit code in the hub folder; None without git."""
+    try:
+        return subprocess.run(["git", "-C", str(hub_dir), *args], capture_output=True, timeout=5).returncode
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _in_git(hub_dir: Path) -> bool | None:
+    """Whether the hub folder is in a git work tree: None when git didn't
+    answer though a `.git` above it (or GIT_DIR) says it may be."""
+    if _git(hub_dir, "rev-parse", "--is-inside-work-tree") == 0:
+        return True
+    here = hub_dir.resolve()
+    if os.environ.get("GIT_DIR") or any((d / ".git").exists() for d in (here, *here.parents)):
+        return None
+    return False
+
+
+def _keep_out_of_git(hub_dir: Path) -> tuple[bool, str]:
+    """Before a pasted key is saved in the hub's .env: (True, note) when git
+    leaves .env out, adding `.env` to the hub's .gitignore first if needed (the
+    note then says so); (False, why) when that can't be made sure, and the key
+    must not be saved: git tracks .env, the .gitignore is a link or can't be
+    written, or git still doesn't ignore .env after it."""
+    in_git = _in_git(hub_dir)
+    gitignore = hub_dir / ".gitignore"
+    if in_git is None:
+        return False, "git didn't answer whether it tracks .env in this folder"
+    if in_git:
+        tracked = _git(hub_dir, "ls-files", "--error-unmatch", "--", ".env")
+        if tracked == 0:
+            return False, "git tracks .env in this folder, so the key would be committed"
+        if tracked != 1:
+            return False, "git didn't answer whether it tracks .env in this folder"
+        if _git(hub_dir, "check-ignore", "-q", "--", ".env") == 0:
+            return True, ""
+    else:
+        try:
+            existing = gitignore.read_bytes() if gitignore.is_file() else b""
+        except OSError:
+            existing = b""
+        if _ignores_env(existing.decode("utf-8", "replace")):
+            return True, ""
+    if gitignore.is_symlink():
+        return False, f"{gitignore} is a link, so init doesn't change it"
+    try:
+        fd = os.open(gitignore, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        with os.fdopen(fd, "ab") as fh:
+            ends = fh.seek(0, os.SEEK_END) == 0 or gitignore.read_bytes().endswith(b"\n")
+            fh.write((b"" if ends else b"\n") + b"# The hub's keys, written by hubzoid init\n.env\n")
+    except OSError as exc:
+        return False, f"init couldn't add .env to {gitignore} ({exc.strerror or exc})"
+    if in_git and _git(hub_dir, "check-ignore", "-q", "--", ".env") != 0:
+        return False, f"git still doesn't leave .env out after adding it to {gitignore}"
+    return True, f"Added .env to {gitignore}, so git leaves the key out."
 
 
 _LOCAL_NAMES = {"claude-local": "Claude Code", "codex-local": "Codex"}
@@ -293,12 +375,49 @@ def _stop_without_claude_code(hub_dir: Path) -> None:
         raise typer.Exit(2)
 
 
+def _codex_problem(hub_dir: Path) -> str | None:
+    """Why a codex-local hub can't answer, or None: Codex is not installed, not
+    signed in, or a version Hubzoid won't use (too old, or it offers the model
+    tools of its own, or a part it needs is missing). A Codex Hubzoid could
+    not check yet, or whose login probe gave no answer, is left to the test
+    question, as a Claude login probe that timed out is; so is a hub whose
+    turns run on an AgentCore runner. Its titles and workflow model calls
+    still run here, so the test question still asks this machine's model,
+    and only warns."""
+    try:
+        model = _hub_model(hub_dir)
+    except Exception:  # noqa: BLE001 - doctor reports an unreadable hub
+        return None
+    if not model.lower().startswith("codex-local"):
+        return None
+    from . import factory_codex, runtime
+
+    try:
+        if runtime.remote_enabled(hub_dir):
+            return None      # turns run on the AgentCore runner, not with this machine's Codex
+    except Exception:  # noqa: BLE001 - doctor reports unreadable settings
+        return None
+    login = factory_codex.codex_login()
+    if login is None:
+        return (f"This hub uses Codex (MODEL={model}), and Codex CLI is not installed. Install it "
+                f"(`{factory_codex.install_fix()}`), then run `{factory_codex.LOGIN_FIX}`.")
+    if login.problem in ("codex_unchecked", "login_unknown"):
+        return None          # no answer is no proof: the test question decides
+    if login.problem:
+        return _login_problem(login)
+    if not login.signed_in:
+        return (f"This hub uses Codex (MODEL={model}), and Codex {login.version} is not signed in. "
+                f"Run `{factory_codex.LOGIN_FIX}` in your own terminal.")
+    return None
+
+
 BRIDGE_SHUTDOWN_SECONDS = 5
 CHECK_PROMPT = "Reply with the single word: ready"
 CHECK_SECONDS = 45
 # `check-model` exit codes: 0 answered, 1 did not answer (run carries on), 2
-# Claude Code is missing or signed out (run stops).
+# Claude Code is missing or signed out (run stops), 3 the same for Codex.
 CHECK_STOP = 2
+CHECK_STOP_CODEX = 3
 
 
 def _start_model_check(hub: Path, env: dict[str, str]):
@@ -317,13 +436,16 @@ def _finish_model_check(proc) -> bool:
     or signed out, and `run` stops."""
     if proc is None:
         return True
+    from .codex_check import MAX_SECONDS as codex_check_seconds
+
     try:
-        out, err = proc.communicate(timeout=CHECK_SECONDS + 30)
+        # A Codex hub may first run Hubzoid's check of a new Codex version.
+        out, err = proc.communicate(timeout=CHECK_SECONDS + 30 + codex_check_seconds)
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.communicate()
-        console.print("[yellow]The model did not answer the test question in time. "
-                      "Check it with `hubzoid doctor`.[/yellow]")
+        console.print("[yellow]The start-up check did not finish in time (the model's test question, or "
+                      "Hubzoid's check of a new Codex). Check it with `hubzoid doctor`.[/yellow]")
         return True
     if err and err.strip():
         # Warnings and log-mode usage events stay on stderr, never in place
@@ -336,6 +458,9 @@ def _finish_model_check(proc) -> bool:
     elif proc.returncode == CHECK_STOP:
         console.print(f"[red]Claude Code isn't ready.[/red] {escape(text)}")
         return False
+    elif proc.returncode == CHECK_STOP_CODEX:
+        console.print(f"[red]Codex isn't ready.[/red] {escape(text)}")
+        return False
     else:
         console.print(f"[yellow]{escape(text)}[/yellow]")
     return True
@@ -344,12 +469,12 @@ def _finish_model_check(proc) -> bool:
 @app.command("check-model", hidden=True)
 def check_model(hub: Path = typer.Argument(..., help="Hub folder.")) -> None:
     """`run`'s start-up check: stop (exit 2) when the hub's Claude Code is
-    missing or signed out, else ask its model one test question and print the
-    reply (exit 0), or why it did not answer (exit 1). A login probe that
+    missing or signed out, or (exit 3) its Codex is missing, signed out or a
+    version Hubzoid won't use, else ask its model one test question and print
+    the reply (exit 0), or why it did not answer (exit 1). A login probe that
     timed out or gave no readable answer is not "signed out": the test
     question decides then."""
     from . import factory_claude, logins, runtime
-    from .redaction import scrub_error
 
     hub = hub.resolve()
     problem = _claude_code_problem(hub)
@@ -357,6 +482,11 @@ def check_model(hub: Path = typer.Argument(..., help="Hub folder.")) -> None:
         _TELEMETRY_EXTRA["error_type"] = "claude_code_missing"
         typer.echo(problem)
         raise typer.Exit(CHECK_STOP)
+    problem = _codex_problem(hub)
+    if problem:
+        _TELEMETRY_EXTRA["error_type"] = "codex_not_ready"
+        typer.echo(problem)
+        raise typer.Exit(CHECK_STOP_CODEX)
     try:
         model = _hub_model(hub)
         out = runtime.complete_once(hub, {"prompt": CHECK_PROMPT, "timeout": CHECK_SECONDS},
@@ -364,7 +494,7 @@ def check_model(hub: Path = typer.Argument(..., help="Hub folder.")) -> None:
         reply = " ".join(str((out or {}).get("text") or "").split())
     except Exception as exc:  # noqa: BLE001 - said in one line, never a traceback
         _TELEMETRY_EXTRA["error_type"] = "model_no_answer"
-        typer.echo(f"The hub's model did not answer a test question: {scrub_error(exc)}. "
+        typer.echo(f"The hub's model did not answer a test question: {runtime.plain_reason(exc)}. "
                    "Check it with `hubzoid doctor`.")
         raise typer.Exit(1)
     if not reply:
@@ -534,7 +664,7 @@ def _prompt_for_key() -> tuple[str, str, str, str] | None:
     Returns (provider name, .env setting, key, model), or None to skip. Called
     only in an interactive session; the key is never echoed or logged."""
     console.print(
-        "\nNo signed-in Claude Code or Codex CLI was found, so this hub needs a model.\n"
+        "\nNo signed-in Claude Code or Codex that Hubzoid can use was found, so this hub needs a model.\n"
         "Paste an OpenRouter, Anthropic or OpenAI API key to save it in the hub's .env\n"
         "(readable only by you), or press Enter to skip and set one later."
     )
@@ -570,13 +700,31 @@ def _interactive() -> bool:
     return sys.stdin.isatty()
 
 
-def _write_private(path: Path, text: str) -> None:
-    """Write a file only its owner can read, from the first byte (it holds keys)."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    # UTF-8 everywhere: settings read it so, and Windows would use its code page.
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text)
-    path.chmod(0o600)  # an existing file keeps its mode through O_TRUNC
+def _write_private(path: Path, text: str, *, exclusive: bool = False) -> None:
+    """Write a file only its owner can read, from the first byte (it holds keys).
+    ``exclusive``: only as a new file (FileExistsError if anything, even a
+    dangling link, is there by now). Otherwise a private file beside it takes
+    its place, so an old file's mode, links and hard links never carry over."""
+    if exclusive:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        # UTF-8 everywhere: settings read it so, and Windows would use its code page.
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        return
+    import shutil
+    import tempfile
+
+    # A private folder beside it holds a file of the same name, so the hub's
+    # `.env` rule in .gitignore also covers it while it's written, and if it's left behind.
+    folder = Path(tempfile.mkdtemp(prefix=".hubzoid-write-", dir=path.parent))   # 0700
+    tmp = folder / path.name
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 @app.command()
@@ -636,7 +784,29 @@ def init(
     # about to create does not itself disqualify the parent.
     parent_is_fresh = (not is_in_place) and _parent_looks_fresh(parent, ignore=hub_dir.name)
 
-    fresh_hub = not (hub_dir / "AGENTS.md").exists()
+    env_dst = hub_dir / ".env"
+    writes_env = force or not env_dst.exists()
+    # Choose the model before writing anything, so Ctrl-C at a question leaves
+    # no half-made hub behind, and offer the choice whenever a new .env is
+    # written for a person at a terminal (also into a folder an interrupted
+    # init left without one).
+    selected_model = model if writes_env else None
+    saved_key = None
+    if writes_env and not model and not env_dst.exists() and _interactive():
+        try:
+            # A signed-in Claude Code or Codex CLI, else offer to save a hosted provider key.
+            selected_model = _choose_initial_model()
+            if selected_model is None:
+                saved_key = _prompt_for_key()
+                if saved_key:
+                    selected_model = saved_key[3]
+        except (typer.Abort, click.exceptions.Abort, KeyboardInterrupt, EOFError):
+            console.print("\nStopped. Nothing was saved; run the same command to start again.")
+            raise typer.Exit(130) from None
+    if env_dst.is_symlink():
+        console.print(f"[red]{escape(str(env_dst))} is a link.[/red] Init writes the hub's keys only into a "
+                      "file of its own: remove the link, then run the same command again.")
+        raise typer.Exit(2)
     hub_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. The starter's files, then every folder (an empty one keeps a .gitkeep
@@ -645,7 +815,8 @@ def init(
     skipped: list[Path] = []
     for rel, content in _starter_files(hub_dir.name).items():
         dst = hub_dir / rel
-        if dst.exists() and not force:
+        # Never through a link, even with --force: it may point outside the hub.
+        if dst.is_symlink() or (dst.exists() and not force):
             skipped.append(dst)
             continue
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -659,28 +830,26 @@ def init(
 
     # 2. Write .env from a Python constant (not part of the template tree
     # because .env is gitignored). Same skip rules as template files.
-    env_dst = hub_dir / ".env"
-    selected_model = None
-    saved_key = None
-    if env_dst.exists() and not force:
+    if not writes_env:
         skipped.append(env_dst)
     else:
         import secrets as _secrets
 
-        selected_model = model
-        if not model and fresh_hub and _interactive():
-            # A person at a terminal: use a signed-in Claude Code or Codex CLI,
-            # else offer to save a hosted provider key.
-            selected_model = _choose_initial_model()
-            if selected_model is None:
-                saved_key = _prompt_for_key()
-                if saved_key:
-                    selected_model = saved_key[3]
         # Not a terminal (scripts, CI, image builds): never prompt. The .env keeps
         # MODEL=claude-local and the commented provider stanzas below it, as
         # before; choose another model with --model or by editing the .env.
-        _TELEMETRY_EXTRA.update(model_kind=_model_kind(selected_model), key_saved=bool(saved_key),
-                                interactive=_interactive())
+        # Keys go in only where git leaves .env out (a cloned hub may track it
+        # or not ignore it): a pasted one, and the random /v1 API key.
+        safe, note = _keep_out_of_git(hub_dir)
+        if not safe:
+            if saved_key:
+                console.print(f"[yellow]The {saved_key[0]} key was not saved: {escape(note)}. Add it to "
+                              f"{escape(str(env_dst))} yourself once git leaves .env out.[/yellow]")
+                saved_key, selected_model = None, None
+            console.print(f"[yellow]{escape(str(env_dst))} gets no random /v1 API key either, so the /v1 "
+                          "API takes the public key 'dev' until you set BRIDGE_API_KEYS there.[/yellow]")
+        elif note:
+            console.print(escape(note))
         starter = _STARTER_ENV
         if selected_model:
             if any(c in selected_model for c in "\n\r#"):
@@ -689,13 +858,25 @@ def init(
             if saved_key:
                 model_line += f"\n{saved_key[1]}={saved_key[2]}"
             starter = starter.replace(_STARTER_MODEL_LINE, model_line)
-        _write_private(env_dst, starter.replace(
-            _STARTER_BRIDGE_KEY_LINE,
-            f"BRIDGE_API_KEYS={_secrets.token_urlsafe(24)}  # random per hub; comma-separated keys for the /v1 API",
-        ))
-        written.append(env_dst)
-        if saved_key:
-            console.print(f"Saved the {saved_key[0]} key in {env_dst} (MODEL={selected_model}).")
+        try:
+            # Only as a new file unless --force: a .env made while init waited is kept.
+            if safe:
+                starter = starter.replace(
+                    _STARTER_BRIDGE_KEY_LINE,
+                    f"BRIDGE_API_KEYS={_secrets.token_urlsafe(24)}  # random per hub; comma-separated keys for the /v1 API")
+            _write_private(env_dst, starter, exclusive=not force)
+        except FileExistsError:
+            skipped.append(env_dst)
+            if saved_key:
+                console.print(f"[yellow]{escape(str(env_dst))} was created while init waited, so it was kept "
+                              f"and the {saved_key[0]} key was not saved. Add it there yourself.[/yellow]")
+            saved_key, selected_model = None, None
+        else:
+            written.append(env_dst)
+            if saved_key:
+                console.print(f"Saved the {saved_key[0]} key in {env_dst} (MODEL={selected_model}).")
+        _TELEMETRY_EXTRA.update(model_kind=_model_kind(selected_model), key_saved=bool(saved_key),
+                                interactive=_interactive())
 
     # 3. If the parent looks fresh and we are scaffolding a sub-folder, drop
     # the agents-repo wrapper files. Never overwrite existing ones, with or
@@ -3028,12 +3209,18 @@ def doctor(
     skip_secret_fetch: bool = typer.Option(
         False, "--skip-secret-fetch",
         help="Do not call AWS Secrets Manager. Named secrets are listed but not read."),
+    model_call: bool | None = typer.Option(
+        None, "--model-call/--no-model-call",
+        help="Ask the hub's model one test question (model.answers), a real call of a few tokens. "
+             "On by default, off with --json."),
 ) -> None:
     """Check a hub and its deployment: files, configuration layers and secrets,
     agent build, schedules, schema, auth, exposure, model credentials, backups
-    and scheduled work. Read only. Each failed check names its fix. Exits 1
-    when any check fails or a required eval is pending, and 2 when the folder
-    is not a hub (it names the hubs it finds below it)."""
+    and scheduled work. Changes nothing. The model is asked one test question,
+    a real call of a few tokens, unless `--no-model-call` or `--json` (scripts
+    and monitors; `--model-call` asks there too). Each failed check names its
+    fix. Exits 1 when any check fails or a required eval is pending, and 2 when
+    the folder is not a hub (it names the hubs it finds below it)."""
     import json as _json
     from dataclasses import asdict
 
@@ -3051,7 +3238,8 @@ def doctor(
             console.print(f"[red]✗[/red] {escape(check.summary)} [dim]({check.id})[/dim]")
             console.print(f"    Fix: {escape(check.fix or '')}", soft_wrap=True)
         raise typer.Exit(2)
-    checks = doctor_lib.run(hub, fetch_secrets=not skip_secret_fetch)
+    checks = doctor_lib.run(hub, fetch_secrets=not skip_secret_fetch,
+                            model_call=(not as_json) if model_call is None else model_call)
     result = doctor_lib.report(hub, checks)
     if as_json:
         print(_json.dumps(result, indent=2, default=str))

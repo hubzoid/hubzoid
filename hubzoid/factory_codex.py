@@ -1,8 +1,9 @@
 """Codex app-server adapter. Only Hubzoid executes tools; no native environment.
 
-The experimental protocol is deliberately version-pinned: an unreviewed CLI must
-not silently re-enable native tools. Every request uses an ephemeral thread and
-an isolated configuration directory, with only the operator's login copied in.
+Any Codex CLI from MIN_CODEX_VERSION on is accepted once Hubzoid has checked it
+(`hubzoid.codex_check`): a new version must not silently give the model native
+tools. Every request uses an ephemeral thread and an isolated configuration
+directory, with only the operator's login copied in.
 """
 from __future__ import annotations
 
@@ -22,7 +23,11 @@ import tempfile
 from . import __version__, _request_ctx, agent_errors, run_events, tool_events
 
 log = logging.getLogger(__name__)
-SUPPORTED_CODEX_VERSION = "0.147.0"      # the first reviewed version (kept for callers)
+MIN_CODEX_VERSION = "0.147.0"            # the oldest app-server protocol Hubzoid speaks
+SUPPORTED_CODEX_VERSION = MIN_CODEX_VERSION   # kept for callers
+# Versions run against the real isolation test (CI, nightly runs the latest).
+# Only for install suggestions: every version is checked before use.
+TESTED_CODEX_VERSIONS = ("0.147.0", "0.163.0", "0.180.0")
 _usage_rollup: ContextVar[list | None] = ContextVar("codex_usage_rollup", default=None)
 # What `_exchange` yields: typed run events when `_stream` asks for them (every
 # turn does), the 1.0.x text otherwise (a direct caller, such as a protocol
@@ -31,7 +36,12 @@ _typed_exchange: ContextVar[bool] = ContextVar("codex_typed_exchange", default=F
 # What the Codex model is told when a Hubzoid tool raises (the chat shows
 # run_events.TOOL_FAILED instead).
 _TOOL_FAILED = "Tool failed. Check the hub server logs."
-# In addition to environments=[], turn off every optional native tool source.
+# In addition to environments=[], turn off every optional native tool source,
+# and features that reach outside the hub. One list for every version: Codex
+# ignores a name it does not know. Names were added as versions were reviewed:
+# 0.163.0 (23 Oct 2026, HUB-140) from "sleep_tool", 0.180.0 (28 Dec 2026) from
+# "statsig_gates". Whatever a newer Codex turns on by default, the model must
+# still be offered only the hub's tools: `codex_check` proves that before use.
 _DISABLED_FEATURES = (
     "shell_tool", "unified_exec", "apply_patch_freeform", "view_image", "apps",
     "connectors", "plugins", "plugin_hooks", "hooks", "codex_hooks", "browser_use",
@@ -43,23 +53,57 @@ _DISABLED_FEATURES = (
     "skill_mcp_dependency_install", "workspace_dependencies", "remote_control",
     "external_migration", "external_agent_memory_import", "request_permissions_tool",
     "default_mode_request_user_input", "realtime_conversation",
+    "sleep_tool", "browser_annotation_api", "browser_use_full_cdp_access",
+    "in_app_local_automation", "remote_plugin", "plugin_sharing", "worktrees",
+    "shell_snapshot", "unified_exec_tty", "write_stdin_approval", "guardian_approval",
+    "auth_elicitation", "tool_call_mcp_elicitation", "mentions_v2", "agent_message_board",
+    "artifact", "enable_mcp_apps", "incremental_tools", "codex_apps_mcp_2026_07_28",
+    "daemon_auto_start",
+    "statsig_gates", "daemon_updates", "mcp_connection_sharing",
 )
-# Each Codex CLI version Hubzoid accepts was reviewed for tool isolation: the
-# real-binary test (tests/test_codex_runtime.py, test_real_codex_has_only_hub_tools)
-# checks the model sees only the hub's tools. A newer version is refused until
-# it is added here with the native features it turns on by default.
-REVIEWED_CODEX_VERSIONS: dict[str, tuple[str, ...]] = {
-    "0.147.0": (),
-    # 0.163.0 (reviewed 23 Oct 2026, HUB-140): new default-on features that could
-    # give the model tools or reach outside the hub.
-    "0.163.0": ("sleep_tool", "browser_annotation_api", "browser_use_full_cdp_access",
-                "in_app_local_automation", "remote_plugin", "plugin_sharing", "worktrees",
-                "shell_snapshot", "unified_exec_tty", "write_stdin_approval", "guardian_approval",
-                "auth_elicitation", "tool_call_mcp_elicitation", "mentions_v2", "agent_message_board",
-                "artifact", "enable_mcp_apps", "incremental_tools", "codex_apps_mcp_2026_07_28",
-                "daemon_auto_start"),
-}
 _CODEX_BIN_ENV = "HUBZOID_CODEX_BIN"
+# What a hub turn may contain (app-server ThreadItem types): the person's
+# message, the model's answer, reasoning and plan, a compaction, and calls of
+# the hub's own tools. Code mode's MCP-resource helpers (server "codex") are
+# allowed too: Codex's configuration here has no MCP servers, so they read
+# nothing, and the check proves they list nothing.
+_HUB_ITEMS = frozenset({"userMessage", "agentMessage", "reasoning", "plan", "contextCompaction",
+                        "dynamicToolCall"})
+_MCP_HELPERS = ("list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource")
+# Items that are Codex running something itself: the turn stops and that Codex
+# is refused from then on. Any other item Hubzoid doesn't know stops the turn
+# only, since it may be new information rather than a tool.
+_NATIVE_ITEMS = frozenset({"commandExecution", "fileChange", "webSearch", "imageView", "imageGeneration",
+                           "collabAgentToolCall", "mcpToolCall"})
+
+
+def own_item(item) -> str | None:
+    """The type of a turn item Codex runs itself or Hubzoid doesn't know (see
+    ``_HUB_ITEMS``), else None."""
+    if not isinstance(item, dict):
+        return None
+    kind = str(item.get("type") or "")
+    if not kind or kind in _HUB_ITEMS:
+        return None
+    if kind == "mcpToolCall" and item.get("server") == "codex" and item.get("tool") in _MCP_HELPERS:
+        return None
+    return f"{kind}:{item.get('tool')}" if kind == "mcpToolCall" and item.get("tool") else kind
+
+
+def _guard(item, running) -> None:
+    """Stop the turn on an item Codex runs itself. For a real turn
+    (``running``: its binary and version) a native tool refuses that Codex at
+    once, before anything else is yielded, so closing the stream can't lose it."""
+    kind = own_item(item)
+    if kind is None:
+        return
+    from .codex_check import CodexOwnTool, refuse
+
+    native = str(item.get("type")) in _NATIVE_ITEMS
+    exc = CodexOwnTool(kind, native=native)
+    if native and running is not None:
+        exc.refusal = refuse(*running, [kind], fix=install_fix(), wait=False)
+    raise exc
 
 
 # A failed turn's structured error class (`turn.error.codexErrorInfo`) that the
@@ -98,29 +142,77 @@ def codex_binary() -> str:
     return _codex()[0]
 
 
-def disabled_features(version: str) -> tuple[str, ...]:
-    return _DISABLED_FEATURES + REVIEWED_CODEX_VERSIONS.get(version, ())
+def disabled_features(version: str | None = None) -> tuple[str, ...]:
+    """The Codex features every turn turns off (the same for every version)."""
+    return _DISABLED_FEATURES
 
 
-def _codex() -> tuple[str, str]:
-    """(path, version) of the Codex CLI to run: HUBZOID_CODEX_BIN, else `codex`
-    on PATH. Only a reviewed version is accepted."""
+def version_tuple(version: str) -> tuple[int, ...] | None:
+    """(major, minor, patch) of a Codex version, a pre-release by its numbers
+    ("0.181.0-alpha.3" is 0.181.0), or None when it is not a version."""
+    head = (version or "").strip().split("-", 1)[0].split("+", 1)[0]
+    parts = head.split(".")
+    if len(parts) < 2 or not all(p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
+def install_fix() -> str:
+    """One command that installs a Codex Hubzoid has run its tests against."""
+    return f"npm install -g @openai/codex@{_newest_tested()}"
+
+
+def _private_copy() -> str:
+    return (f"Or keep your own Codex and point Hubzoid at a private copy: npm install --prefix ~/.hubzoid/codex "
+            f"@openai/codex@{_newest_tested()}, then set {_CODEX_BIN_ENV}=~/.hubzoid/codex/node_modules/.bin/codex.")
+
+
+def _codex_found() -> tuple[str, str]:
+    """(path, version) of the Codex CLI to run, HUBZOID_CODEX_BIN, else `codex`
+    on PATH, without Hubzoid's check. Raises RuntimeError when there is none,
+    and `codex_check.CodexTooOld` below MIN_CODEX_VERSION."""
+    from .codex_check import CodexTooOld
+
+    from .codex_check import CodexUnchecked
+
     configured = (os.environ.get(_CODEX_BIN_ENV) or "").strip()
+    if configured:   # "~/..." or a relative path, as typed: Codex starts in another folder
+        configured = os.path.abspath(os.path.expanduser(configured))
     binary = configured or shutil.which("codex")
     if not binary or (configured and not Path(configured).is_file()):
         where = f"{_CODEX_BIN_ENV}={configured} is not a file" if configured else "Codex CLI is not installed"
-        raise RuntimeError(f"{where}. Install @openai/codex@{_newest_reviewed()}, then run codex login.")
-    result = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=10)
+        raise RuntimeError(f"{where}. Install it ({install_fix()}), then run codex login.")
+    try:
+        result = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        raise CodexUnchecked(f"{binary} did not report its version within 10 seconds, so Hubzoid couldn't check "
+                             "it. It tries again next time.", binary=binary, fix="hubzoid doctor") from None
     version = result.stdout.strip().removeprefix("codex-cli ").strip()
-    if result.returncode or version not in REVIEWED_CODEX_VERSIONS:
-        reviewed = ", ".join(REVIEWED_CODEX_VERSIONS)
-        raise RuntimeError(
-            f"codex-local supports Codex CLI {reviewed} (found {version or 'an unknown version'}). "
-            f"Install one of them, or keep your own Codex and point Hubzoid at a private copy: "
-            f"npm install --prefix ~/.hubzoid/codex @openai/codex@{_newest_reviewed()}, then set "
-            f"{_CODEX_BIN_ENV}=~/.hubzoid/codex/node_modules/.bin/codex. Other versions wait for a "
-            f"tool-isolation review.")
+    parsed = version_tuple(version)
+    if result.returncode or parsed is None:
+        raise RuntimeError(f"{binary} did not report a Codex version ({version or 'no output'}). "
+                           f"Install Codex ({install_fix()}).")
+    if parsed < version_tuple(MIN_CODEX_VERSION):
+        raise CodexTooOld(f"Codex {version} is too old for codex-local, which needs {MIN_CODEX_VERSION} or newer.",
+                          binary=binary, version=version, fix="npm install -g @openai/codex@latest")
+    return binary, version
+
+
+def _codex(found: tuple[str, str] | None = None) -> tuple[str, str]:
+    """(path, version) of the Codex CLI to run: HUBZOID_CODEX_BIN, else `codex`
+    on PATH. Any version from MIN_CODEX_VERSION on, once it passed Hubzoid's
+    check that the model is offered only the hub's tools (`codex_check`; the
+    first call for a new Codex takes a few seconds, later ones none)."""
+    from . import codex_check
+
+    binary, version = found or _codex_found()   # `found`: already probed, not asked again
     _check_code_mode_host(binary)
+    try:
+        codex_check.require(binary, version, fix=install_fix())
+    except codex_check.CodexRefused as exc:
+        raise codex_check.CodexRefused(f"{exc} Install a version Hubzoid has tested ({install_fix()}). "
+                                       f"{_private_copy()}", binary=binary, version=version,
+                                       fix=install_fix()) from None
     return binary, version
 
 
@@ -130,30 +222,49 @@ _CODE_MODE_HOST = "codex-code-mode-host"
 def _check_code_mode_host(binary: str) -> None:
     """Hubzoid turns on Codex's code mode host, a separate binary Codex runs
     from beside its own. Without it every tool call fails inside Codex, before
-    any Hubzoid tool runs. The npm package ships it (the `codex` on PATH is then
-    a launcher script), so only a native binary installed on its own is checked."""
+    any Hubzoid tool runs. For npm's launcher script, the host must sit beside
+    the native binary its package holds; for a native binary, beside it."""
+    from .codex_check import CodexIncomplete, _is_script, components
+
     path = Path(binary)
     real = path.resolve()
     try:
-        with open(real, "rb") as fh:
-            head = fh.read(2)
+        with open(real, "rb"):
+            pass
     except OSError:
         return
-    if head == b"#!" or real.suffix in (".js", ".cmd", ".ps1"):
-        return
+    if _is_script(real):
+        # npm's launcher: the native files it starts, where its package keeps
+        # them. An unknown layout (none found) is left to the launcher.
+        found = components(binary)[1:]
+        natives = [f for f in found if not f.name.startswith(_CODE_MODE_HOST)]
+        hosts = {f.parent for f in found if f.name.startswith(_CODE_MODE_HOST)
+                 and (os.name == "nt" or os.access(f, os.X_OK))}
+        # A usable host in the same folder as a native Codex: one for another
+        # platform, or one that can't run, doesn't count.
+        if not natives or any(f.parent in hosts for f in natives):
+            return
+        raise CodexIncomplete(
+            f"{_CODE_MODE_HOST} is missing beside {natives[0]}. Codex runs it for tool calls, so without it "
+            "every tool call fails. Install Codex again with npm, which includes it.", binary=binary,
+            fix=install_fix())
     name = _CODE_MODE_HOST + (".exe" if real.suffix.lower() == ".exe" else "")
     for folder in dict.fromkeys((real.parent, path.parent)):
         host = folder / name
         if host.is_file() and (os.name == "nt" or os.access(host, os.X_OK)):
             return
-    raise RuntimeError(
+    raise CodexIncomplete(
         f"{name} is missing next to {real}. Codex runs it for tool calls, so without it every "
         f"tool call fails. Install it from the same Codex release ({_CODE_MODE_HOST}-<target>.tar.gz) "
-        f"into {real.parent}, or install Codex with npm, which includes it.")
+        f"into {real.parent}, or install Codex with npm, which includes it.", binary=binary,
+        fix=install_fix())
 
 
-def _newest_reviewed() -> str:
-    return max(REVIEWED_CODEX_VERSIONS, key=lambda v: tuple(int(p) for p in v.split(".")))
+def _newest_tested() -> str:
+    return max(TESTED_CODEX_VERSIONS, key=version_tuple)
+
+
+_newest_reviewed = _newest_tested   # kept for callers
 
 
 def _auth_file() -> Path:
@@ -171,6 +282,24 @@ def codex_available() -> bool:
         return False
 
 
+def _signed_in(binary: str) -> bool | None:
+    """Whether `codex login status` says signed in. False only when it says
+    "Not logged in"; None when it gave no clear answer (timed out, could not
+    start, or failed for another reason), which is not a sign-out."""
+    if not binary:
+        return False
+    try:
+        result = subprocess.run([binary, "login", "status"], capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode == 0:
+        return True
+    said = (result.stdout or b"") + b"\n" + (result.stderr or b"")
+    if isinstance(said, bytes):
+        said = said.decode("utf-8", "replace")
+    return False if "not logged in" in said.lower() else None
+
+
 LOGIN_FIX = "codex -c 'cli_auth_credentials_store=\"file\"' login"
 
 
@@ -186,19 +315,35 @@ def _plan_from_login_file(data: dict) -> str | None:
 
 
 def codex_login():
-    """The Codex login (`logins.Login`), or None without a reviewed Codex CLI."""
+    """The Codex login (`logins.Login`), or None without a Codex CLI. A Codex
+    that is signed in but can't be used (too old, or refused or not yet
+    checked by `codex_check`) is a login with that ``problem``, its reason in
+    ``detail`` and one ``fix``. Hubzoid's check runs only for a signed-in Codex."""
+    from . import codex_check
     from .logins import Login, tier
 
     try:
-        binary, version = _codex()
+        binary, version = _codex_found()
+    except codex_check.CodexUnusable as exc:
+        return Login("codex-local", bool(_signed_in(exc.binary)), version=exc.version or None,
+                     problem=f"codex_{exc.kind}", fix=exc.fix, detail=str(exc))
     except (OSError, subprocess.SubprocessError, RuntimeError):
         return None
-    try:
-        signed_in = subprocess.run([binary, "login", "status"], capture_output=True, timeout=10).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        signed_in = False
+    signed_in = _signed_in(binary)
+    if signed_in is None:
+        return Login("codex-local", False, version=version, problem="login_unknown", fix="hubzoid doctor",
+                     detail=f"Codex {version} gave no clear answer to `codex login status`, so whether it "
+                            "is signed in isn't known. Hubzoid asks again next time.")
     if not signed_in:
         return Login("codex-local", False, version=version)
+    try:
+        _codex((binary, version))
+    except codex_check.CodexUnusable as exc:
+        return Login("codex-local", True, version=version, problem=f"codex_{exc.kind}", fix=exc.fix,
+                     detail=str(exc))
+    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+        return Login("codex-local", True, version=version, problem="codex_unchecked", fix="hubzoid doctor",
+                     detail=str(exc))
     try:
         data = json.loads(_auth_file().read_text())
     except (OSError, ValueError):
@@ -243,6 +388,9 @@ class CodexRuntime:
         self._servers = mcp_servers or []
         self._stack = None
         self._processes = set()
+        # (binary, version, login file, extra -c arguments): set only by
+        # codex_check for its test turn against a stand-in model.
+        self._launch = None
         # A bridge runtime serves concurrent users; error state must be task-local.
         self._error = ContextVar(f"codex_error_{id(self)}", default=None)
 
@@ -383,8 +531,12 @@ class CodexRuntime:
         rollup_token = _usage_rollup.set(records)
         typed_token = _typed_exchange.set(True)
         try:
-            binary, version = await asyncio.to_thread(_codex)
-            auth = _auth_file()
+            launch = self._launch
+            if launch is not None:   # codex_check's test turn: its binary, login file and stand-in model
+                binary, version, auth, extra_args = launch
+            else:
+                binary, version = await asyncio.to_thread(_codex)
+                auth, extra_args = _auth_file(), ()
             if not auth.is_file():
                 raise RuntimeError("Codex file-backed login is required. Run codex -c 'cli_auth_credentials_store=\"file\"' login as the Hubzoid service user.")
             with tempfile.TemporaryDirectory(prefix="hubzoid-codex-") as tmp:
@@ -412,6 +564,7 @@ class CodexRuntime:
                 args = [binary, "app-server", "--listen", "stdio://"]
                 for key, value in _flatten(config):
                     args += ["-c", f"{key}={json.dumps(value)}"]
+                args += list(extra_args)
                 proc = await asyncio.create_subprocess_exec(
                     *args, cwd=tmp, env=env, stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
@@ -420,7 +573,8 @@ class CodexRuntime:
                 try:
                     from .workflows.deadlines import remaining
                     async with asyncio.timeout(remaining(self.turn_timeout)):
-                        async for part in self._exchange(proc, prompt, tmp, usage, **turn_tools):
+                        running = (binary, version) if launch is None else None   # not the check's own turn
+                        async for part in self._exchange(proc, prompt, tmp, usage, running=running, **turn_tools):
                             shown.append(run_events.text_of(part))
                             yield part
                 finally:
@@ -430,6 +584,8 @@ class CodexRuntime:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            # A real turn's native tool: the refusal made when it was seen, in the words people see.
+            exc = getattr(exc, "refusal", None) or exc
             self._error.set(exc)
             failed = True
             log.warning("Codex request failed (%s)", type(exc).__name__)
@@ -457,7 +613,7 @@ class CodexRuntime:
         if footer:
             yield run_events.Notice(kind="artifacts", text=footer, legacy=footer)
 
-    async def _exchange(self, proc, prompt, cwd, usage, registry=None):
+    async def _exchange(self, proc, prompt, cwd, usage, registry=None, running=None):
         registry = self.registry if registry is None else registry
         typed = _typed_exchange.get()
 
@@ -540,6 +696,8 @@ class CodexRuntime:
                     raise RuntimeError("Codex could not start the turn. Check login, model availability and usage limits.")
                 if p.get("threadId", thread) != thread:
                     raise RuntimeError("Codex returned an unexpected thread identity.")
+                if method in ("item/started", "item/completed"):
+                    _guard(p.get("item"), running)
                 if method == "item/tool/call":
                     calls += 1
                     from . import budgets
@@ -634,6 +792,11 @@ class CodexRuntime:
                             usage[ours] = total[theirs]
                 elif method == "turn/completed":
                     turn = p.get("turn") or {}
+                    # An item sent only here counts too. Native tools first, so an
+                    # unknown item before one can't hide it.
+                    items = [i for i in turn.get("items") or [] if isinstance(i, dict)]
+                    for item in sorted(items, key=lambda i: str(i.get("type")) not in _NATIVE_ITEMS):
+                        _guard(item, running)
                     if think is not None:
                         closing = think.close()
                         if closing:

@@ -296,7 +296,7 @@ def test_doctor_text_report_shows_a_value_that_looks_like_markup(tmp_path, monke
 
     (tmp_path / "AGENTS.md").write_text("---\nname: hub\n---\nbody")
     monkeypatch.setenv("REASONING_EFFORT", "[/red]")
-    monkeypatch.setattr(doctor, "run", lambda hub, fetch_secrets=True: [doctor._reasoning_effort()])
+    monkeypatch.setattr(doctor, "run", lambda hub, fetch_secrets=True, **kw: [doctor._reasoning_effort()])
     r = CliRunner().invoke(cli.app, ["doctor", str(tmp_path)])
     assert r.exit_code == 1, r.output
     assert "REASONING_EFFORT='[/red]' is not a reasoning effort" in r.output

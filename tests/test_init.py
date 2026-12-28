@@ -352,6 +352,268 @@ def test_non_interactive_init_neither_probes_nor_prompts(tmp_path, monkeypatch):
     assert "hubzoid init` in a terminal" in _env(tmp_path / "hub")
 
 
+@pytest.mark.parametrize("stop", ["abort", "interrupt", "eof"])
+def test_stopping_at_the_key_question_saves_nothing_and_the_next_run_asks_again(tmp_path, monkeypatch, stop):
+    """Ctrl-C (or Ctrl-D) at the question leaves no half-made hub, so running
+    the same command again asks again instead of keeping MODEL=claude-local."""
+    import click
+    import hubzoid.cli as cli
+
+    _interactive(monkeypatch)
+    error = {"abort": click.exceptions.Abort(), "interrupt": KeyboardInterrupt(), "eof": EOFError()}[stop]
+
+    def interrupted(text, **kw):
+        raise error
+
+    monkeypatch.setattr(cli.typer, "prompt", interrupted)
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 130, res.output
+    assert "Nothing was saved" in res.output and "Traceback" not in res.output
+    assert list(tmp_path.iterdir()) == []
+
+    asked = _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert asked and "\nOPENROUTER_API_KEY=sk-or-v1-" in _env(tmp_path / "hub")
+
+
+def test_ctrl_d_at_the_real_key_prompt_saves_nothing(tmp_path, monkeypatch):
+    """The real prompt, not a stand-in: typer's prompt ends in click's Abort
+    when the input ends, as it does on Ctrl-C or Ctrl-D in a terminal."""
+    import hubzoid.cli as cli
+
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    monkeypatch.setattr(cli, "_available_local_models", lambda: [])
+    monkeypatch.chdir(tmp_path)
+    res = runner.invoke(app, ["init", "hub"], input="")
+    assert res.exit_code == 130, res.output
+    assert "Nothing was saved" in res.output and "Traceback" not in res.output
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_pasted_key_in_a_cloned_hub_is_kept_out_of_git(tmp_path, monkeypatch):
+    """A hub cloned without .env, whose .gitignore doesn't list it: init adds
+    .env there before saving the key, and keeps every other line."""
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    (hub / ".gitignore").write_text("node_modules/\n")
+    _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert (hub / ".gitignore").read_text().splitlines()[0] == "node_modules/"
+    assert ".env" in (hub / ".gitignore").read_text().splitlines()
+    assert "so git leaves the key out" in " ".join(res.output.split())
+
+
+def test_a_git_repo_that_already_ignores_env_is_left_alone(tmp_path, monkeypatch):
+    import subprocess
+
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    (hub / ".gitignore").write_text("node_modules/\n")          # the hub's own doesn't list it
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text(".env\n")              # the repo's, above the hub, does
+    _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert "git leaves the key out" not in res.output
+    assert (hub / ".gitignore").read_text() == "node_modules/\n"
+
+
+def _git_repo(path):
+    import subprocess
+
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    subprocess.run(["git", "-C", str(path), "config", "user.email", "t@example.org"], check=True)
+    subprocess.run(["git", "-C", str(path), "config", "user.name", "t"], check=True)
+
+
+def test_a_key_is_never_saved_into_a_env_git_tracks(tmp_path, monkeypatch):
+    """A repo that committed .env, deleted here: adding it to .gitignore
+    wouldn't untrack it, so the key isn't saved at all."""
+    import subprocess
+
+    _git_repo(tmp_path)
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    (hub / ".env").write_text("MODEL=claude-local\n")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "hub/.env", "hub/AGENTS.md"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-qm", "hub", "--no-gpg-sign"], check=True)
+    (hub / ".env").unlink()
+    _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    out = " ".join(res.output.split())
+    assert "key was not saved: git tracks .env" in out
+    assert "sk-or-v1-" not in _env(hub) and "\nMODEL=claude-local" in _env(hub)
+    # The random /v1 API key stays out too, and init says what that means.
+    assert "\nBRIDGE_API_KEYS=" not in _env(hub) and "public key 'dev'" in out
+
+
+def test_a_folder_git_does_not_answer_for_gets_no_key(tmp_path, monkeypatch):
+    """A `.git` git can't read (here a broken gitfile; elsewhere a repo of
+    another user, or a timeout) is not taken as "not in git"."""
+    (tmp_path / ".git").write_text("gitdir: /nowhere\n")
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    (hub / ".gitignore").write_text(".env\n")
+    _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert "git didn't answer whether it tracks .env" in " ".join(res.output.split())
+    assert "sk-or-v1-" not in _env(hub)
+
+
+def test_a_cloned_hub_in_git_gets_env_ignored_before_the_key_is_saved(tmp_path, monkeypatch):
+    import subprocess
+
+    _git_repo(tmp_path)
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    (hub / ".gitignore").write_bytes(b"node_modules/")              # no newline at the end
+    _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert (hub / ".gitignore").read_bytes().startswith(b"node_modules/\n# The hub's keys")
+    assert subprocess.run(["git", "-C", str(hub), "check-ignore", "-q", ".env"]).returncode == 0
+    assert "OPENROUTER_API_KEY=sk-or-v1-" in _env(hub)
+
+
+def test_a_linked_gitignore_is_left_alone_and_the_key_not_saved(tmp_path, monkeypatch):
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    other = tmp_path / "other.txt"
+    other.write_text("keep me\n")
+    (hub / ".gitignore").symlink_to(other)
+    _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert other.read_text() == "keep me\n" and "sk-or-v1-" not in _env(hub)
+    assert "is a link" in " ".join(res.output.split())
+
+
+@pytest.mark.parametrize("text, ignored", [
+    (".env\n", True), ("!.env\n*.env\n", True), (".*\n", True), ("**/.env\n", True), ("/.env\n", True),
+    (".env\n!.env\n", False), (".env\n!.*\n", False), ("node_modules/\n", False),
+    (".env/\n", False), ("config/.env\n", False), ("# .env\n", False),
+])
+def test_outside_git_the_last_rule_that_matches_env_wins(text, ignored):
+    import hubzoid.cli as cli
+
+    assert cli._ignores_env(text) is ignored
+
+
+def test_force_never_writes_a_starter_file_through_a_link(tmp_path):
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    other = tmp_path / "other.txt"
+    other.write_text("keep me\n")
+    (hub / ".gitignore").symlink_to(other)
+    (hub / "README.md").symlink_to(tmp_path / "missing.md")       # a dangling link isn't followed either
+    res = _run_init(tmp_path, "hub", "--force")
+    assert res.exit_code == 0, res.output
+    assert other.read_text() == "keep me\n" and not (tmp_path / "missing.md").exists()
+
+
+def test_force_replaces_env_with_a_private_file(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    env = hub / ".env"
+    env.write_text("MODEL=openai/gpt-4o-mini\n")
+    env.chmod(0o644)
+    linked = tmp_path / "hardlink"
+    os.link(env, linked)
+    res = _run_init(tmp_path, "hub", "--force")
+    assert res.exit_code == 0, res.output
+    assert stat.S_IMODE(env.stat().st_mode) == 0o600
+    assert linked.read_text() == "MODEL=openai/gpt-4o-mini\n"        # the other name isn't rewritten
+    assert not list(hub.glob(".hubzoid-write-*")) and not list(hub.glob("..env*"))
+
+
+def test_force_writes_env_where_the_hubs_env_rule_covers_it(tmp_path, monkeypatch):
+    """While it's written (or if it's left behind), the new .env sits in a
+    private folder under the same name, so `.env` in .gitignore covers it."""
+    import os
+    import stat
+
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / ".env").write_text("MODEL=openai/gpt-4o-mini\n")
+    seen = []
+    real = os.replace
+
+    def replace(src, dst, *a, **k):
+        src = Path(src)
+        seen.append((src.name, src.parent.name, stat.S_IMODE(src.parent.stat().st_mode)))
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(os, "replace", replace)
+    res = _run_init(tmp_path, "hub", "--force")
+    assert res.exit_code == 0, res.output
+    name, folder, mode = next(entry for entry in seen if entry[0] == ".env")
+    assert folder.startswith(".hubzoid-write-") and mode == 0o700
+
+
+def test_init_never_writes_through_a_linked_env(tmp_path, monkeypatch):
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    target = tmp_path / "elsewhere"
+    (hub / ".env").symlink_to(target)
+    _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 2 and "is a link" in res.output, res.output
+    assert not target.exists()
+
+
+def test_a_env_made_while_init_asked_is_kept_and_the_key_not_saved(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+
+    hub = tmp_path / "hub"
+    _interactive(monkeypatch)
+
+    def prompt(text, **kw):
+        hub.mkdir(exist_ok=True)
+        (hub / ".env").write_text("MODEL=openai/gpt-4o-mini\n")   # another init, or the person
+        return "sk-or-v1-" + "a" * 40
+
+    monkeypatch.setattr(cli.typer, "prompt", prompt)
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert _env(hub) == "MODEL=openai/gpt-4o-mini\n"
+    assert "was created while init waited" in " ".join(res.output.split())
+
+
+def test_a_hub_folder_an_earlier_init_left_without_env_asks_for_the_model(tmp_path, monkeypatch):
+    """A 2.2.8 init stopped at the question had already written the hub's
+    files: the next run still asks, since it writes the hub's first .env."""
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    asked = _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert asked and "\nMODEL=openrouter/anthropic/claude-haiku-4.5\n" in _env(hub)
+
+
+def test_an_existing_env_is_kept_and_nothing_is_asked(tmp_path, monkeypatch):
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / ".env").write_text("MODEL=openai/gpt-4o-mini\n")
+    asked = _interactive(monkeypatch)
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert asked == [] and _env(hub) == "MODEL=openai/gpt-4o-mini\n"
+
+
 def test_starter_env_describes_the_web_app():
     from hubzoid.cli import _STARTER_ENV
 
@@ -679,6 +941,86 @@ def test_check_model_says_why_the_model_did_not_answer(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "complete_once", boom)
     res = runner.invoke(app, ["check-model", str(_claude_hub(tmp_path, "MODEL=openai/gpt-4o-mini\n"))])
     assert res.exit_code == 1 and "did not answer a test question" in res.output and "Traceback" not in res.output
+
+
+def _codex_login(problem=None, signed_in=True, version="0.190.0"):
+    from hubzoid.codex_check import _refused_text, _unchecked_text
+    from hubzoid.logins import Login
+
+    fix = {"codex_refused": "npm install -g @openai/codex@0.180.0", "codex_unchecked": "hubzoid doctor",
+           "codex_too_old": "npm install -g @openai/codex@latest"}.get(problem)
+    detail = {"codex_refused": _refused_text(version, ["web_search"]) + f" Install a version Hubzoid has tested ({fix}).",
+              "codex_unchecked": _unchecked_text(version, "the check did not finish in time"),
+              "codex_too_old": f"Codex {version} is too old for codex-local, which needs 0.147.0 or newer."}.get(problem)
+    return Login("codex-local", signed_in, version=version, problem=problem, fix=fix, detail=detail)
+
+
+@pytest.mark.real_logins
+@pytest.mark.parametrize("login, says", [
+    (None, "Codex CLI is not installed"),
+    ("codex_refused", "offers the model tools of its own (web_search)"),
+    ("codex_too_old", "too old for codex-local, which needs 0.147.0 or newer. Run `npm install -g @openai/codex@latest`"),
+    ("not signed in", "Codex 0.190.0 is not signed in"),
+])
+def test_check_model_stops_when_codex_is_not_ready(tmp_path, monkeypatch, login, says):
+    """`run` stops with the reason and its fix, before any test question."""
+    import hubzoid.cli as cli
+    from hubzoid import factory_codex, runtime
+
+    login = (None if login is None else _codex_login(signed_in=False) if login == "not signed in"
+             else _codex_login(login))
+    monkeypatch.setattr(cli, "_claude_code_problem", lambda hub, **kw: None)
+    monkeypatch.setattr(factory_codex, "codex_login", lambda: login)
+    monkeypatch.setattr(runtime, "complete_once", lambda *a, **k: pytest.fail("no test question"))
+    monkeypatch.setattr(cli, "_TELEMETRY_EXTRA", {})
+    res = runner.invoke(app, ["check-model", str(_claude_hub(tmp_path, "MODEL=codex-local\n"))])
+    out = " ".join(res.output.split())
+    assert res.exit_code == cli.CHECK_STOP_CODEX == 3 and says in out, out
+    assert out.count("npm install -g") <= 1                  # the fix is named once
+    assert cli._TELEMETRY_EXTRA.get("error_type") == "codex_not_ready"
+
+
+@pytest.mark.real_logins
+def test_a_codex_hubzoid_could_not_check_yet_is_left_to_the_test_question(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+    from hubzoid import factory_codex, runtime
+
+    monkeypatch.setattr(cli, "_claude_code_problem", lambda hub, **kw: None)
+    monkeypatch.setattr(factory_codex, "codex_login", lambda: _codex_login("codex_unchecked"))
+    monkeypatch.setattr(runtime, "complete_once", lambda hub, spec, **kw: {"text": "ready"})
+    res = runner.invoke(app, ["check-model", str(_claude_hub(tmp_path, "MODEL=codex-local\n"))])
+    assert res.exit_code == 0 and "answered a test question: ready" in res.output
+
+
+@pytest.mark.real_logins
+@pytest.mark.parametrize("case", ["login_unknown", "remote"])
+def test_check_model_leaves_an_unknown_codex_login_or_a_remote_runner_to_the_test_question(
+        tmp_path, monkeypatch, case):
+    """No answer from `codex login status` is no proof of a sign-out, and a hub
+    whose turns run on an AgentCore runner doesn't use this machine's Codex."""
+    import hubzoid.cli as cli
+    from hubzoid import factory_codex, runtime
+    from hubzoid.logins import Login
+
+    monkeypatch.setattr(cli, "_claude_code_problem", lambda hub, **kw: None)
+    if case == "remote":
+        monkeypatch.setattr(runtime, "remote_enabled", lambda hub: True)
+        monkeypatch.setattr(factory_codex, "codex_login", lambda: pytest.fail("checked the local Codex"))
+    else:
+        monkeypatch.setattr(factory_codex, "codex_login", lambda: Login(
+            "codex-local", False, version="0.180.0", problem="login_unknown", fix=factory_codex.LOGIN_FIX,
+            detail="Codex 0.180.0 did not answer `codex login status` within 10 seconds."))
+    assert cli._codex_problem(_claude_hub(tmp_path, "MODEL=codex-local\n")) is None
+
+
+def test_run_stops_when_its_check_says_codex_is_not_ready(capsys):
+    import types
+
+    import hubzoid.cli as cli
+
+    proc = types.SimpleNamespace(returncode=3, communicate=lambda timeout=None: ("Codex 0.190.0 offers ...\n", ""))
+    assert cli._finish_model_check(proc) is False
+    assert "Codex isn't ready." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("args", [["test"], ["eval", "run"], ["eval", "run", "--json"],

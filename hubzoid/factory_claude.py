@@ -195,6 +195,63 @@ def claude_options(**kwargs):
     return ClaudeAgentOptions(**kwargs, strict_mcp_config=True)
 
 
+class ClaudeRunError(RuntimeError):
+    """A one-shot claude-local call that the CLI ended with an error, in the
+    CLI's own words ("Invalid API key", "OAuth token has expired", ...).
+    ``kind`` is its `agent_errors` class (auth, usage_limit, overloaded, other)
+    and ``api_error_status`` the provider's HTTP status when the CLI gave one."""
+
+    def __init__(self, text: str, kind: str = "other", api_error_status: int | None = None):
+        super().__init__(text)
+        self.kind = kind
+        self.error_kind = kind if kind != "other" else None
+        self.api_error_status = api_error_status
+
+
+# AssistantMessage.error (claude-agent-sdk) as an agent_errors class.
+_ASSISTANT_ERROR_KINDS = {"authentication_failed": "auth",
+                          "rate_limit": "usage_limit", "server_error": "other"}
+
+
+def _after_failed_result(failed, exc: Exception) -> None:
+    """An exception from the reply after (or without) a failed result. With no
+    failed result it is raised as it is. After one, the SDK's own error for
+    that result (ProcessError, ResultError) gives way to ours, which has the
+    CLI's words; anything else is raised as ours, with it as the cause."""
+    if failed is None:
+        raise exc
+    from claude_agent_sdk import ProcessError
+
+    if isinstance(exc, ProcessError):
+        return
+    log.warning("Claude Code failed again while ending a failed run (%s)", type(exc).__name__)
+    raise failed from exc
+
+
+def _run_error(result, assistant_error: str | None, assistant_text: str) -> ClaudeRunError:
+    """The error for a ResultMessage with ``is_error``: the CLI's own words (its
+    result, else its first error, else the text of the failed assistant
+    message), never the bare subtype ("success" for a rejected key)."""
+    from . import agent_errors
+
+    errors = getattr(result, "errors", None) or []
+    text = (str(getattr(result, "result", None) or "").strip()
+            or (str(errors[0]).strip() if errors else "") or assistant_text.strip())
+    status = getattr(result, "api_error_status", None)
+    status = status if isinstance(status, int) else None
+    if not text:
+        subtype = getattr(result, "subtype", None)
+        text = ("Claude Code ended the run with an error" if subtype in (None, "", "success")
+                else f"Claude Code ended the run with {subtype}")
+    # A known HTTP status says most (529 is "overloaded" even when the
+    # assistant message says server_error); then the assistant's own class;
+    # then the words.
+    kind = agent_errors.classify("", status=status) if status is not None else agent_errors.OTHER
+    if kind not in agent_errors.PLAIN:
+        kind = _ASSISTANT_ERROR_KINDS.get(assistant_error or "") or agent_errors.classify(text, status=status)
+    return ClaudeRunError(text[:500], kind if kind in agent_errors.PLAIN else "other", status)
+
+
 class PrivateMcpConfig:
     """Keep secret-bearing MCP configuration off the `claude` command line.
 
@@ -1907,24 +1964,36 @@ async def claude_complete(prompt: str, *, system: str | None = None,
     final: str | None = None
     usage: dict = {}
     answered_by: str | None = None
+    failed: ClaudeRunError | None = None
+    assistant_error, assistant_text = None, ""
     options = _budget_caps(options)
     messages = _query_with_failover(prompt=prompt, options=options, hub_dir=hub_dir)
     from contextlib import aclosing
-    async with aclosing(messages):
-        async for message in messages:
-            if isinstance(message, AssistantMessage):
-                answered_by = getattr(message, "model", None) or answered_by
-                parts += [b.text for b in message.content if isinstance(b, TextBlock)]
-            elif isinstance(message, ResultMessage):
-                final = getattr(message, "result", None)
-                structured_out = getattr(message, "structured_output", None)
-                full = claude_usage(message, answered_by, model_setting)
-                usage = {k: full[k] for k in ("input_tokens", "output_tokens", "cost_usd", "model",
-                                               "cache_read_tokens", "cache_write_tokens")}
-                if getattr(message, "is_error", False):
-                    raise RuntimeError(
-                        f"claude run ended with {getattr(message, 'subtype', 'error')}"
-                    )
+    try:
+        async with aclosing(messages):
+            async for message in messages:
+                if isinstance(message, AssistantMessage):
+                    texts = [b.text for b in message.content if isinstance(b, TextBlock)]
+                    if getattr(message, "error", None):
+                        # A failed call's text is the CLI's error, not an answer.
+                        assistant_error, assistant_text = message.error, " ".join(texts)
+                        continue
+                    answered_by = getattr(message, "model", None) or answered_by
+                    parts += texts
+                elif isinstance(message, ResultMessage):
+                    final = getattr(message, "result", None)
+                    structured_out = getattr(message, "structured_output", None)
+                    full = claude_usage(message, answered_by, model_setting)
+                    usage = {k: full[k] for k in ("input_tokens", "output_tokens", "cost_usd", "model",
+                                                   "cache_read_tokens", "cache_write_tokens")}
+                    if getattr(message, "is_error", False):
+                        # Read on to the end, so the SDK closes the CLI itself;
+                        # closing early leaves its inner generator to the loop.
+                        failed = _run_error(message, assistant_error, assistant_text)
+    except Exception as exc:
+        _after_failed_result(failed, exc)
+    if failed is not None:
+        raise failed
     if output_schema is not None and structured_out is not None:
         import json as _json
 
@@ -1967,20 +2036,31 @@ async def claude_station(message: str, *, instructions: str, registry: dict, sch
     final: str | None = None
     usage: dict = {}
     answered_by: str | None = None
+    failed: ClaudeRunError | None = None
+    assistant_error, assistant_text = None, ""
     messages = _query_with_failover(prompt=message, options=options, hub_dir=hub_dir)
     from contextlib import aclosing
-    async with aclosing(messages):
-        async for item in messages:
-            if isinstance(item, AssistantMessage):
-                answered_by = getattr(item, "model", None) or answered_by
-                parts += [b.text for b in item.content if isinstance(b, TextBlock)]
-            elif isinstance(item, ResultMessage):
-                final = getattr(item, "result", None)
-                structured = getattr(item, "structured_output", None)
-                full = claude_usage(item, answered_by, model_setting)
-                usage = {k: full[k] for k in ("input_tokens", "output_tokens", "cost_usd", "model",
-                                               "cache_read_tokens", "cache_write_tokens")}
-                usage["turns"] = full["num_turns"]
-                if getattr(item, "is_error", False):
-                    raise RuntimeError(f"claude station run ended with {getattr(item, 'subtype', 'error')}")
+    try:
+        async with aclosing(messages):
+            async for item in messages:
+                if isinstance(item, AssistantMessage):
+                    texts = [b.text for b in item.content if isinstance(b, TextBlock)]
+                    if getattr(item, "error", None):
+                        assistant_error, assistant_text = item.error, " ".join(texts)
+                        continue
+                    answered_by = getattr(item, "model", None) or answered_by
+                    parts += texts
+                elif isinstance(item, ResultMessage):
+                    final = getattr(item, "result", None)
+                    structured = getattr(item, "structured_output", None)
+                    full = claude_usage(item, answered_by, model_setting)
+                    usage = {k: full[k] for k in ("input_tokens", "output_tokens", "cost_usd", "model",
+                                                   "cache_read_tokens", "cache_write_tokens")}
+                    usage["turns"] = full["num_turns"]
+                    if getattr(item, "is_error", False):
+                        failed = _run_error(item, assistant_error, assistant_text)   # read on to the end
+    except Exception as exc:
+        _after_failed_result(failed, exc)
+    if failed is not None:
+        raise failed
     return (final or "".join(parts) or ""), structured, usage

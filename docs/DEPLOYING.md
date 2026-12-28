@@ -303,12 +303,17 @@ means people connect their tools again. Keep it stable.
 `hubzoid doctor <hub>` checks a hub and its deployment without changing
 anything: files, configuration layers and secrets, the agent build,
 schedules, database schema, bridge keys, chat sign-in, the public bind, model
-credentials, backup age and scheduled work. It exits 1 when any check fails.
+credentials, backup age and scheduled work. Once the model's sign-in or key is
+there, it asks the model one test question (`model.answers`), so a key that is
+set but refused fails. That is a real call of a few tokens, made only for the
+readable report unless you ask. It exits 1 when any check fails.
 
 ```bash
-hubzoid doctor ./alpha                      # readable
-hubzoid doctor ./alpha --json               # for scripts and monitoring
-hubzoid doctor ./alpha --skip-secret-fetch  # never call AWS
+hubzoid doctor ./alpha                      # readable, with the test question
+hubzoid doctor ./alpha --no-model-call      # readable, no test question
+hubzoid doctor ./alpha --json               # for scripts and monitoring, no test question
+hubzoid doctor ./alpha --json --model-call  # with the test question
+hubzoid doctor ./alpha --skip-secret-fetch  # read no secret from AWS Secrets Manager
 ```
 
 Each check has a stable id, such as `auth.bridge_keys`, `db.operational`,
@@ -322,6 +327,7 @@ Each check has a stable id, such as `auth.bridge_keys`, `db.operational`,
 | `secrets.names` | A secret name set where it is ignored. |
 | `auth.google_merge` | `GOOGLE_CLIENT_ID` set without `OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true`, which Google sign-in onto an existing password account needs. |
 | `db.network_fs` | Fails when a SQLite database is on a network filesystem (NFS, EFS, SMB and similar). |
+| `model.answers` | The hub's model answers the test question `hubzoid run` asks as it starts. A refused key or expired login fails here in the provider's or CLI's own words. No budget hold or usage row. Skipped when `model.credentials` already fails, without a test question, with `HUBZOID_RUNNER=agentcore` (the runner checks its own sign-in) and with backup Claude sign-ins set. |
 
 ### Health checks
 
@@ -1288,20 +1294,24 @@ verified on the provider's live service.
 
 ## Local Codex runtime
 
-`MODEL=codex-local` works with the reviewed Codex CLI versions 0.147.0 and
-0.163.0. Another version is refused with the versions to install. Set
-`HUBZOID_CODEX_BIN` to use a Codex binary that is not first on `PATH`.
+`MODEL=codex-local` works with Codex CLI 0.147.0 or newer. Hubzoid checks a
+version it hasn't used before, once, against a stand-in model, and refuses one
+that offers the model tools of its own (see
+[providers](providers.md#local-codex)). Set `HUBZOID_CODEX_BIN` to use a Codex
+binary that is not first on `PATH`.
 
 - Follow the [provider setup](providers.md#local-codex) for file-backed login
   as the service account, model pinning and isolation details.
 - The standard Docker image does not include Codex. Use a custom image with
-  the pinned CLI and persistent private credential storage for the service
+  a pinned CLI and persistent private credential storage for the service
   account. Do not mount an operator's entire home.
 - Hubzoid uses temporary per-request configuration and saves refreshed login
   tokens back to the configured credential store. It must be writable by the
   service account and kept out of hub data, backups shared with users, and
   source control.
-- CLI or model upgrades require repeating the real-CLI tool isolation tests.
+- A new Codex version is checked when it is first used. The service account
+  needs a writable home to remember the pass (`~/.hubzoid/codex-checks/`);
+  without one, each process checks again.
 
 ## Troubleshooting
 

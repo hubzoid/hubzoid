@@ -19,9 +19,10 @@ class Login:
     plan: str | None = None      # as the CLI reports it: "team", "max", "pro", "plus", ...
     tier: int = 0                # 2 top, 1 standard, 0 unknown or API key
     version: str | None = None
-    problem: str | None = None   # "not_file_backed" | None
+    problem: str | None = None   # "not_file_backed" | "login_unknown" | "codex_<kind>" (codex_check) | None
     fix: str | None = None       # one command that fixes `problem`
     api_key_in_env: bool = False  # ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN is set in the environment
+    detail: str | None = None    # the sentence for `problem` when it carries its own reason
 
 
 # Plan names as the CLIs report them: Claude Code 2.1.301 `subscriptionType`
@@ -116,5 +117,7 @@ def describe(login: Login) -> str:
 
 def problem(login: Login) -> str | None:
     """One plain sentence for the login's ``problem``, or None."""
+    if login.problem and login.detail:
+        return login.detail
     text = _PROBLEMS.get(login.problem or "")
     return text.format(name=_NAMES.get(login.runtime, login.runtime)) if text else None
