@@ -377,6 +377,80 @@ def test_stopping_at_the_key_question_saves_nothing_and_the_next_run_asks_again(
     assert asked and "\nOPENROUTER_API_KEY=sk-or-v1-" in _env(tmp_path / "hub")
 
 
+def test_ctrl_d_at_the_real_key_prompt_saves_nothing(tmp_path, monkeypatch):
+    """The real prompt, not a stand-in: typer's prompt ends in click's Abort
+    when the input ends, as it does on Ctrl-C or Ctrl-D in a terminal."""
+    import hubzoid.cli as cli
+
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    monkeypatch.setattr(cli, "_available_local_models", lambda: [])
+    monkeypatch.chdir(tmp_path)
+    res = runner.invoke(app, ["init", "hub"], input="")
+    assert res.exit_code == 130, res.output
+    assert "Nothing was saved" in res.output and "Traceback" not in res.output
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_pasted_key_in_a_cloned_hub_is_kept_out_of_git(tmp_path, monkeypatch):
+    """A hub cloned without .env, whose .gitignore doesn't list it: init adds
+    .env there before saving the key, and keeps every other line."""
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    (hub / ".gitignore").write_text("node_modules/\n")
+    _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert (hub / ".gitignore").read_text().splitlines()[0] == "node_modules/"
+    assert ".env" in (hub / ".gitignore").read_text().splitlines()
+    assert "so git leaves the key out" in " ".join(res.output.split())
+
+
+def test_a_git_repo_that_already_ignores_env_is_left_alone(tmp_path, monkeypatch):
+    import subprocess
+
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    (hub / ".gitignore").write_text("node_modules/\n")          # the hub's own doesn't list it
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text(".env\n")              # the repo's, above the hub, does
+    _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert "git leaves the key out" not in res.output
+    assert (hub / ".gitignore").read_text() == "node_modules/\n"
+
+
+def test_init_never_writes_through_a_linked_env(tmp_path, monkeypatch):
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    target = tmp_path / "elsewhere"
+    (hub / ".env").symlink_to(target)
+    _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 2 and "is a link" in res.output, res.output
+    assert not target.exists()
+
+
+def test_a_env_made_while_init_asked_is_kept_and_the_key_not_saved(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+
+    hub = tmp_path / "hub"
+    _interactive(monkeypatch)
+
+    def prompt(text, **kw):
+        hub.mkdir(exist_ok=True)
+        (hub / ".env").write_text("MODEL=openai/gpt-4o-mini\n")   # another init, or the person
+        return "sk-or-v1-" + "a" * 40
+
+    monkeypatch.setattr(cli.typer, "prompt", prompt)
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert _env(hub) == "MODEL=openai/gpt-4o-mini\n"
+    assert "was created while init waited" in " ".join(res.output.split())
+
+
 def test_a_hub_folder_an_earlier_init_left_without_env_asks_for_the_model(tmp_path, monkeypatch):
     """A 2.2.8 init stopped at the question had already written the hub's
     files: the next run still asks, since it writes the hub's first .env."""
@@ -775,6 +849,27 @@ def test_a_codex_hubzoid_could_not_check_yet_is_left_to_the_test_question(tmp_pa
     monkeypatch.setattr(runtime, "complete_once", lambda hub, spec, **kw: {"text": "ready"})
     res = runner.invoke(app, ["check-model", str(_claude_hub(tmp_path, "MODEL=codex-local\n"))])
     assert res.exit_code == 0 and "answered a test question: ready" in res.output
+
+
+@pytest.mark.real_logins
+@pytest.mark.parametrize("case", ["login_unknown", "remote"])
+def test_check_model_leaves_an_unknown_codex_login_or_a_remote_runner_to_the_test_question(
+        tmp_path, monkeypatch, case):
+    """No answer from `codex login status` is no proof of a sign-out, and a hub
+    whose turns run on an AgentCore runner doesn't use this machine's Codex."""
+    import hubzoid.cli as cli
+    from hubzoid import factory_codex, runtime
+    from hubzoid.logins import Login
+
+    monkeypatch.setattr(cli, "_claude_code_problem", lambda hub, **kw: None)
+    if case == "remote":
+        monkeypatch.setattr(runtime, "remote_enabled", lambda hub: True)
+        monkeypatch.setattr(factory_codex, "codex_login", lambda: pytest.fail("checked the local Codex"))
+    else:
+        monkeypatch.setattr(factory_codex, "codex_login", lambda: Login(
+            "codex-local", False, version="0.180.0", problem="login_unknown", fix=factory_codex.LOGIN_FIX,
+            detail="Codex 0.180.0 did not answer `codex login status` within 10 seconds."))
+    assert cli._codex_problem(_claude_hub(tmp_path, "MODEL=codex-local\n")) is None
 
 
 def test_run_stops_when_its_check_says_codex_is_not_ready(capsys):

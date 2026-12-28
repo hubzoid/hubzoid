@@ -163,10 +163,41 @@ def _available_local_models() -> list[str]:
 
 
 def _login_problem(login) -> str:
-    """The same words Diagnostics uses: what is wrong, then the one fix."""
+    """The same words Diagnostics uses: what is wrong, then the one fix (once)."""
     from . import logins
 
-    return f"{logins.problem(login) or 'This login cannot be used.'} Run `{login.fix}`."
+    text = logins.problem(login) or "This login cannot be used."
+    return text if not login.fix or login.fix in text else f"{text} Run `{login.fix}`."
+
+
+def _keep_out_of_git(hub_dir: Path) -> Path | None:
+    """Before a pasted key is saved in the hub's .env: make sure git ignores
+    .env there (a cloned hub can have a .gitignore without it). Adds `.env`
+    to the hub's .gitignore when it isn't ignored, keeping every other line,
+    and returns that file; None when nothing had to change."""
+    ignored = None
+    try:
+        inside = subprocess.run(["git", "-C", str(hub_dir), "rev-parse", "--is-inside-work-tree"],
+                                capture_output=True, text=True, timeout=5)
+        if inside.returncode == 0 and inside.stdout.strip() == "true":
+            check = subprocess.run(["git", "-C", str(hub_dir), "check-ignore", "-q", ".env"],
+                                   capture_output=True, timeout=5)
+            ignored = {0: True, 1: False}.get(check.returncode)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    gitignore = hub_dir / ".gitignore"
+    try:
+        lines = gitignore.read_text(encoding="utf-8").splitlines() if gitignore.is_file() else []
+    except (OSError, UnicodeDecodeError):
+        lines = []
+    if ignored is None:      # not a git work tree, or no git: read the hub's own .gitignore
+        ignored = any(line.strip() in (".env", "/.env", "*.env", ".env*") for line in lines)
+    if ignored:
+        return None
+    text = "\n".join(lines)
+    with open(gitignore, "w", encoding="utf-8") as fh:
+        fh.write((text + "\n" if text else "") + "# The hub's keys, written by hubzoid init\n.env\n")
+    return gitignore
 
 
 _LOCAL_NAMES = {"claude-local": "Claude Code", "codex-local": "Codex"}
@@ -297,25 +328,31 @@ def _stop_without_claude_code(hub_dir: Path) -> None:
 def _codex_problem(hub_dir: Path) -> str | None:
     """Why a codex-local hub can't answer, or None: Codex is not installed, not
     signed in, or a version Hubzoid won't use (too old, or it offers the model
-    tools of its own). A Codex Hubzoid could not check yet is left to the
-    test question, as a Claude login probe that timed out is."""
+    tools of its own, or a part it needs is missing). A Codex Hubzoid could
+    not check yet, or whose login probe gave no answer, is left to the test
+    question, as a Claude login probe that timed out is; so is a hub whose
+    turns run on an AgentCore runner."""
     try:
         model = _hub_model(hub_dir)
     except Exception:  # noqa: BLE001 - doctor reports an unreadable hub
         return None
     if not model.lower().startswith("codex-local"):
         return None
-    from . import factory_codex, logins
+    from . import factory_codex, runtime
 
+    try:
+        if runtime.remote_enabled(hub_dir):
+            return None      # turns run on the AgentCore runner, not with this machine's Codex
+    except Exception:  # noqa: BLE001 - doctor reports unreadable settings
+        return None
     login = factory_codex.codex_login()
     if login is None:
         return (f"This hub uses Codex (MODEL={model}), and Codex CLI is not installed. Install it "
                 f"(`{factory_codex.install_fix()}`), then run `{factory_codex.LOGIN_FIX}`.")
-    if login.problem == "codex_unchecked":
-        return None
+    if login.problem in ("codex_unchecked", "login_unknown"):
+        return None          # no answer is no proof: the test question decides
     if login.problem:
-        text = logins.problem(login) or "This Codex login cannot be used."
-        return text if not login.fix or login.fix in text else f"{text} Run `{login.fix}`."
+        return _login_problem(login)
     if not login.signed_in:
         return (f"This hub uses Codex (MODEL={model}), and Codex {login.version} is not signed in. "
                 f"Run `{factory_codex.LOGIN_FIX}` in your own terminal.")
@@ -347,13 +384,16 @@ def _finish_model_check(proc) -> bool:
     or signed out, and `run` stops."""
     if proc is None:
         return True
+    from .codex_check import MAX_SECONDS as codex_check_seconds
+
     try:
-        out, err = proc.communicate(timeout=CHECK_SECONDS + 30)
+        # A Codex hub may first run Hubzoid's check of a new Codex version.
+        out, err = proc.communicate(timeout=CHECK_SECONDS + 30 + codex_check_seconds)
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.communicate()
-        console.print("[yellow]The model did not answer the test question in time. "
-                      "Check it with `hubzoid doctor`.[/yellow]")
+        console.print("[yellow]The start-up check did not finish in time (the model's test question, or "
+                      "Hubzoid's check of a new Codex). Check it with `hubzoid doctor`.[/yellow]")
         return True
     if err and err.strip():
         # Warnings and log-mode usage events stay on stderr, never in place
@@ -608,9 +648,12 @@ def _interactive() -> bool:
     return sys.stdin.isatty()
 
 
-def _write_private(path: Path, text: str) -> None:
-    """Write a file only its owner can read, from the first byte (it holds keys)."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+def _write_private(path: Path, text: str, *, exclusive: bool = False) -> None:
+    """Write a file only its owner can read, from the first byte (it holds keys).
+    ``exclusive``: only as a new file (FileExistsError if anything, even a
+    dangling link, is there by now). A link is never followed."""
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_EXCL if exclusive else os.O_TRUNC) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
     # UTF-8 everywhere: settings read it so, and Windows would use its code page.
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
@@ -690,9 +733,13 @@ def init(
                 saved_key = _prompt_for_key()
                 if saved_key:
                     selected_model = saved_key[3]
-        except (click.exceptions.Abort, KeyboardInterrupt, EOFError):
+        except (typer.Abort, click.exceptions.Abort, KeyboardInterrupt, EOFError):
             console.print("\nStopped. Nothing was saved; run the same command to start again.")
             raise typer.Exit(130) from None
+    if env_dst.is_symlink():
+        console.print(f"[red]{escape(str(env_dst))} is a link.[/red] Init writes the hub's keys only into a "
+                      "file of its own: remove the link, then run the same command again.")
+        raise typer.Exit(2)
     hub_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. The starter's files, then every folder (an empty one keeps a .gitkeep
@@ -733,13 +780,31 @@ def init(
             if saved_key:
                 model_line += f"\n{saved_key[1]}={saved_key[2]}"
             starter = starter.replace(_STARTER_MODEL_LINE, model_line)
-        _write_private(env_dst, starter.replace(
-            _STARTER_BRIDGE_KEY_LINE,
-            f"BRIDGE_API_KEYS={_secrets.token_urlsafe(24)}  # random per hub; comma-separated keys for the /v1 API",
-        ))
-        written.append(env_dst)
         if saved_key:
-            console.print(f"Saved the {saved_key[0]} key in {env_dst} (MODEL={selected_model}).")
+            try:
+                protected = _keep_out_of_git(hub_dir)
+            except OSError as exc:
+                console.print(f"[yellow]Could not add .env to {escape(str(hub_dir / '.gitignore'))} "
+                              f"({exc.strerror or exc}). Keep .env out of git yourself.[/yellow]")
+            else:
+                if protected:
+                    console.print(f"Added .env to {protected}, so git leaves the key out.")
+        try:
+            # Only as a new file unless --force: a .env made while init waited is kept.
+            _write_private(env_dst, starter.replace(
+                _STARTER_BRIDGE_KEY_LINE,
+                f"BRIDGE_API_KEYS={_secrets.token_urlsafe(24)}  # random per hub; comma-separated keys for the /v1 API",
+            ), exclusive=not force)
+        except FileExistsError:
+            skipped.append(env_dst)
+            if saved_key:
+                console.print(f"[yellow]{escape(str(env_dst))} was created while init waited, so it was kept "
+                              f"and the {saved_key[0]} key was not saved. Add it there yourself.[/yellow]")
+            saved_key, selected_model = None, None
+        else:
+            written.append(env_dst)
+            if saved_key:
+                console.print(f"Saved the {saved_key[0]} key in {env_dst} (MODEL={selected_model}).")
 
     # 3. If the parent looks fresh and we are scaffolding a sub-folder, drop
     # the agents-repo wrapper files. Never overwrite existing ones, with or
