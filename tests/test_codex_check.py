@@ -289,6 +289,66 @@ def test_a_running_process_sees_a_refusal_another_wrote(fake_check):
     assert codex_check.status(binary, "0.180.0") == "refused" and runs == ["0.180.0"]
 
 
+def test_a_pass_is_never_paired_with_the_stamp_of_a_refusal_written_meanwhile(fake_check, monkeypatch):
+    """Another process replaces the pass with a refusal right after this one
+    read it: the stamp kept is the pass file's, so the next call sees the
+    refusal instead of trusting the pass for good."""
+    binary, runs, _ = fake_check
+    key = codex_check._key(binary, "0.180.0")
+    codex_check._write(key, binary, "0.180.0")
+    real_loads = codex_check.json.loads
+
+    def loads(text, *a, **k):
+        data = real_loads(text, *a, **k)
+        if data.get("outcome") == "passed" and not runs:
+            runs.append("replaced")
+            codex_check._write(key, binary, "0.180.0", outcome="refused", message="Codex 0.180.0 ran webSearch")
+        return data
+
+    monkeypatch.setattr(codex_check.json, "loads", loads)
+    assert codex_check.status(binary, "0.180.0") == "passed"      # it read the pass
+    with pytest.raises(codex_check.CodexRefused, match="webSearch"):
+        codex_check.require(binary, "0.180.0")
+
+
+def test_a_refusal_still_being_written_outweighs_the_pass_on_disk(fake_check):
+    import threading
+
+    binary, runs, _ = fake_check
+    codex_check.require(binary, "0.180.0")
+    key = codex_check._key(binary, "0.180.0")
+    with codex_check._cache_lock(key):                 # the refusal's file write has to wait
+        codex_check.refuse(binary, "0.180.0", ["webSearch"], wait=False)
+        assert codex_check._read(key)["outcome"] == "passed"
+        assert codex_check.status(binary, "0.180.0") == "refused"
+        with pytest.raises(codex_check.CodexRefused, match="webSearch"):
+            codex_check.require(binary, "0.180.0")
+    writer = next(t for t in threading.enumerate() if t.name == "hubzoid-codex-refuse")
+    assert not writer.daemon                           # a process ending now still writes it
+    writer.join(timeout=10)
+    assert codex_check._read(key)["outcome"] == "refused" and runs == ["0.180.0"]
+
+
+def test_a_check_that_passes_after_a_real_turn_refused_records_no_pass(fake_check, monkeypatch):
+    import threading
+
+    binary, runs, _ = fake_check
+
+    def run(b, version, fix):                          # a real turn refuses it while the check runs
+        runs.append(version)
+        codex_check.refuse(b, version, ["commandExecution"], wait=False)
+        codex_check._remember(codex_check._key(b, version),
+                              codex_check.CodexUnchecked("late", binary=b, version=version))
+
+    monkeypatch.setattr(codex_check, "_run_in_thread", run)
+    with pytest.raises(codex_check.CodexRefused, match="commandExecution"):
+        codex_check.require(binary, "0.180.0")
+    for t in threading.enumerate():
+        if t.name == "hubzoid-codex-refuse":
+            t.join(timeout=10)
+    assert codex_check._read(codex_check._key(binary, "0.180.0"))["outcome"] == "refused"
+
+
 def test_a_check_another_process_could_not_run_is_not_run_again_at_once(fake_check, monkeypatch):
     binary, runs, _ = fake_check
     clock = [1000.0]
@@ -378,6 +438,7 @@ def _npm_codex(root: Path) -> tuple[Path, Path]:
     for name in ("bin/codex", "bin/codex-code-mode-host", "path/rg"):
         (native / name).parent.mkdir(parents=True, exist_ok=True)
         (native / name).write_bytes(b"\x7fELF")
+        (native / name).chmod(0o755)
     (root / "node_modules" / ".bin").mkdir()
     link = root / "node_modules" / ".bin" / "codex"
     link.symlink_to("../@openai/codex/bin/codex.js")
@@ -408,6 +469,20 @@ def test_npms_launcher_without_its_code_mode_host_is_incomplete(tmp_path):
     link, native = _npm_codex(tmp_path)
     factory_codex._check_code_mode_host(str(link))
     (native.parent / "codex-code-mode-host").unlink()
+    with pytest.raises(codex_check.CodexIncomplete, match="codex-code-mode-host is missing"):
+        factory_codex._check_code_mode_host(str(link))
+
+
+@pytest.mark.parametrize("where", ["another platform", "not runnable"])
+def test_npms_host_must_sit_beside_the_native_codex_and_run(tmp_path, where):
+    link, native = _npm_codex(tmp_path)
+    host = native.parent / "codex-code-mode-host"
+    if where == "another platform":
+        other = tmp_path / "node_modules" / "@openai" / "codex-linux-x64" / "vendor" / "aarch64-unknown-linux-musl" / "bin"
+        other.mkdir(parents=True)
+        host.rename(other / host.name)
+    else:
+        host.chmod(0o644)
     with pytest.raises(codex_check.CodexIncomplete, match="codex-code-mode-host is missing"):
         factory_codex._check_code_mode_host(str(link))
 

@@ -157,6 +157,8 @@ def _raise(kind: str, message: str, binary: str, version: str, fix: str):
 
 def _remember(key: tuple, exc: CodexUnusable, when: float | None = None) -> None:
     with _state:
+        if exc.kind != "refused" and _refused_here(key) is not None:
+            return                               # a refusal is never replaced by a lesser failure
         _failed[key] = (_clock() if when is None else when, exc.kind, str(exc), exc.binary, exc.version, exc.fix)
         if exc.kind == "refused":
             _passed.pop(key, None)
@@ -198,11 +200,23 @@ def require(binary: str, version: str, *, fix: str = "") -> None:
                     _write(key, binary, version, outcome=exc.kind, message=str(exc), fix=exc.fix)
                 log.warning("Codex %s at %s is not used: %s", version, binary, exc)
                 raise
-            _write(key, binary, version)        # published before the lock is released
+            if _refused_here(key) is None:      # a real turn may have refused it meanwhile
+                _write(key, binary, version)    # published before the lock is released
             with _state:
-                _passed[key] = _stamp(key)
-                _failed.pop(key, None)
+                refused = _refused_here(key)
+                if refused is None:
+                    _passed[key] = _stamp(key)
+                    _failed.pop(key, None)
+            if refused is not None:
+                _raise(*refused[1:])
         log.info("Codex %s at %s passed Hubzoid's tool check", version, binary)
+
+
+def _refused_here(key: tuple) -> tuple | None:
+    """The refusal this process saw for this key, if any. Nothing on disk
+    outweighs it: its own file write may still be on the way."""
+    failed = _failed.get(key)
+    return failed if failed and failed[1] == "refused" else None
 
 
 def _still_passed(key: tuple) -> bool:
@@ -212,32 +226,42 @@ def _still_passed(key: tuple) -> bool:
         if key not in _passed:
             return False
         known = _passed[key]
-    now = _stamp(key)
-    if now == known:
+    if _stamp(key) == known:
         return True
-    data = _read(key)
-    if data is None or data.get("outcome") != "refused":
-        with _state:
-            if key in _passed:
-                _passed[key] = now
-        return True                              # only a refusal outweighs a pass this process saw
+    data, now = _read_stamped(key)
     with _state:
-        _passed.pop(key, None)
-    return False
+        if key not in _passed:                   # refused meanwhile, in this process
+            return False
+        if data is not None and data.get("outcome") == "refused":
+            _passed.pop(key, None)
+            return False
+        if data is not None:
+            _passed[key] = now                   # the stamp of the very file just read
+        # Only a refusal outweighs a pass this process saw. An unreadable or
+        # missing file leaves the old stamp, so the next call looks again.
+        return True
 
 
 def _settled(key: tuple) -> bool:
     """True for a pass on disk (kept in memory too); raises for a refusal on
     disk, or a check that could not run less than RETRY_SECONDS ago. False
     when there is no verdict to go by."""
-    data = _read(key)
+    with _state:
+        refused = _refused_here(key)
+    if refused is not None:
+        _raise(*refused[1:])
+    data, stamp = _read_stamped(key)
     if data is None:
         return False
     outcome = data.get("outcome")
     if outcome == "passed":
         with _state:
-            _passed[key] = _stamp(key)
-            _failed.pop(key, None)
+            refused = _refused_here(key)
+            if refused is None:
+                _passed[key] = stamp             # read from the same open file: never a later refusal's
+                _failed.pop(key, None)
+        if refused is not None:
+            _raise(*refused[1:])
         return True
     binary, version = str(data.get("binary") or ""), str(data.get("version") or "")
     message, fix = str(data.get("message") or ""), str(data.get("fix") or "")
@@ -257,8 +281,9 @@ def refuse(binary: str, version: str, found: list[str], *, fix: str = "", wait: 
     """Refuse this Codex from now on: a real turn saw it start ``found``, tools
     of its own. In memory at once; on disk under the same lock a check
     publishes under, so a check finishing meanwhile can't overwrite it. With
-    ``wait=False`` (from an event loop) the disk write runs in a thread.
-    Returns the refusal to raise or show."""
+    ``wait=False`` (from an event loop) the disk write runs in a thread that
+    the interpreter waits for at exit, so a short-lived process still leaves
+    it behind. Returns the refusal to raise or show."""
     key = _key(binary, version)
     exc = CodexRefused(_ran_text(version, found), binary=binary, version=version, fix=fix)
     _remember(key, exc)
@@ -274,7 +299,7 @@ def refuse(binary: str, version: str, found: list[str], *, fix: str = "", wait: 
     if wait:
         publish()
     else:
-        threading.Thread(target=publish, name="hubzoid-codex-refuse", daemon=True).start()
+        threading.Thread(target=publish, name="hubzoid-codex-refuse", daemon=False).start()
     return exc
 
 
@@ -371,13 +396,24 @@ def _stamp(key: tuple) -> tuple | None:
 
 
 def _read(key: tuple) -> dict | None:
+    return _read_stamped(key)[0]
+
+
+def _read_stamped(key: tuple) -> tuple[dict | None, tuple | None]:
+    """The verdict on disk and the stamp of that same file (one open file, so
+    a replacement between the two can't pair one file's stamp with another's
+    verdict)."""
     try:
-        data = json.loads(_cache_file(key).read_text(encoding="utf-8"))
+        with open(_cache_file(key), "rb") as fh:
+            st = os.fstat(fh.fileno())
+            data = json.loads(fh.read().decode("utf-8"))
     except (OSError, ValueError):
-        return None
+        return None, None
     if not isinstance(data, dict) or data.get("key") != list(key):
-        return None
-    return data if data.get("outcome") in ("passed", "refused", "unchecked") else None
+        return None, None
+    if data.get("outcome") not in ("passed", "refused", "unchecked"):
+        return None, None
+    return data, (st.st_mtime_ns, st.st_size, st.st_ino)
 
 
 def _write(key: tuple, binary: str, version: str, *, outcome: str = "passed", message: str = "",
