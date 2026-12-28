@@ -62,7 +62,8 @@ Requirements:
   latest release.
 - `hubzoid doctor` checks the CLI version and login, then asks the model one
   test question (a few tokens of your usage; `--no-model-call` skips it, and
-  `--json` asks it only with `--model-call`).
+  `--json` asks it only with `--model-call`). The test question holds no
+  budget and is not recorded as usage.
 
 Before it uses a Codex version for the first time, Hubzoid runs one turn of it
 against a stand-in model on your machine: no account, no usage. The turn must
@@ -70,8 +71,14 @@ offer the model only Hubzoid's tool, and in code mode the sandbox must reach
 nothing else. A version that passes is remembered (in
 `~/.hubzoid/codex-checks/`) until Codex or Hubzoid changes. A version that
 offers the model tools of its own, such as web search, is refused with the
-tools it offered and a tested version to install. If the check can't run,
-Hubzoid says so and tries again a few minutes later.
+tools it offered and a tested version to install, and stays refused until
+Codex or Hubzoid changes. If the check can't run, Hubzoid says so and tries
+again a few minutes later.
+
+The check sees what one turn offers. A Codex could still add a tool of its own
+only in some turns, so Hubzoid also watches every real turn: if Codex runs
+anything but Hubzoid's tools, Hubzoid stops that turn, says which tool it was,
+and refuses that version from then on, as if the check had found it.
 
 What Hubzoid isolates:
 

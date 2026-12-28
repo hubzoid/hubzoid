@@ -24,14 +24,16 @@ database change.
   and takes a few seconds the first time. A version that offers the model
   tools of its own, such as web search, is refused with the tools it offered
   and a tested version to install; a check that can't run is tried again a few
-  minutes later. Every request also turns off the features 0.180.0 added that
-  reach outside the hub. Tested with 0.147.0, 0.163.0 and 0.180.0; CI runs the
+  minutes later. Every real turn is watched too: a Codex that runs a tool of
+  its own has that turn stopped and the version refused. Every request also
+  turns off the features 0.180.0 added that reach outside the hub. Tested with 0.147.0, 0.163.0 and 0.180.0; CI runs the
   oldest and the newest, and a nightly run checks the latest release.
 - **`hubzoid doctor` asks the model one test question** (`model.answers`) once
   its sign-in or key is there: a key that is set but refused, or an expired
   login, fails with the provider's own words and the fix. It is a real call of
-  a few tokens. `--no-model-call` skips it, and `--json` (scripts, monitors)
-  asks it only with `--model-call`.
+  a few tokens, with no budget hold and no usage row, so doctor still doesn't
+  open the hub's database. `--no-model-call` skips it, and `--json` (scripts,
+  monitors) asks it only with `--model-call`.
 - **`hubzoid run` stops when the hub's Codex can't be used** (not installed,
   signed out, too old or refused), with the reason and the fix, as it does for
   a missing Claude Code. Usage data counts it as `codex_not_ready`.
@@ -48,6 +50,10 @@ database change.
   `MODEL=claude-local` without asking. The model is now chosen before anything
   is written, so a stopped init leaves nothing behind ("Nothing was saved"),
   and a hub folder an earlier init left without a `.env` is asked again.
+- **`hubzoid init` keeps a pasted key out of git.** In a cloned hub whose
+  `.gitignore` doesn't list `.env`, init adds it before saving the key, and
+  says so. It no longer writes through a `.env` that is a link, or over a
+  `.env` created while it was asking.
 
 ## [2.2.8]
 

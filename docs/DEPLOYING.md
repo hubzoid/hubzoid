@@ -327,7 +327,7 @@ Each check has a stable id, such as `auth.bridge_keys`, `db.operational`,
 | `secrets.names` | A secret name set where it is ignored. |
 | `auth.google_merge` | `GOOGLE_CLIENT_ID` set without `OAUTH_MERGE_ACCOUNTS_BY_EMAIL=true`, which Google sign-in onto an existing password account needs. |
 | `db.network_fs` | Fails when a SQLite database is on a network filesystem (NFS, EFS, SMB and similar). |
-| `model.answers` | The hub's model answers the test question `hubzoid run` asks as it starts. A refused key or expired login fails here in the provider's or CLI's own words. Skipped when `model.credentials` already fails, and without a test question. |
+| `model.answers` | The hub's model answers the test question `hubzoid run` asks as it starts. A refused key or expired login fails here in the provider's or CLI's own words. No budget hold or usage row. Skipped when `model.credentials` already fails, without a test question, with `HUBZOID_RUNNER=agentcore` (the runner checks its own sign-in) and with backup Claude sign-ins set. |
 
 ### Health checks
 
