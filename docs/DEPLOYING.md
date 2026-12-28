@@ -313,7 +313,7 @@ hubzoid doctor ./alpha                      # readable, with the test question
 hubzoid doctor ./alpha --no-model-call      # readable, no test question
 hubzoid doctor ./alpha --json               # for scripts and monitoring, no test question
 hubzoid doctor ./alpha --json --model-call  # with the test question
-hubzoid doctor ./alpha --skip-secret-fetch  # never call AWS
+hubzoid doctor ./alpha --skip-secret-fetch  # read no secret from AWS Secrets Manager
 ```
 
 Each check has a stable id, such as `auth.bridge_keys`, `db.operational`,

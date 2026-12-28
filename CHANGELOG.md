@@ -25,7 +25,9 @@ database change.
   tools of its own, such as web search, is refused with the tools it offered
   and a tested version to install; a check that can't run is tried again a few
   minutes later. Every real turn is watched too: a Codex that runs a tool of
-  its own has that turn stopped and the version refused. Every request also
+  its own has that turn stopped and the version refused, in every Hubzoid
+  process on the machine; something Hubzoid doesn't know yet stops the turn
+  only. Every request also
   turns off the features 0.180.0 added that reach outside the hub. Tested with 0.147.0, 0.163.0 and 0.180.0; CI runs the
   oldest and the newest, and a nightly run checks the latest release.
 - **`hubzoid doctor` asks the model one test question** (`model.answers`) once
@@ -52,8 +54,10 @@ database change.
   and a hub folder an earlier init left without a `.env` is asked again.
 - **`hubzoid init` keeps a pasted key out of git.** In a cloned hub whose
   `.gitignore` doesn't list `.env`, init adds it before saving the key, and
-  says so. It no longer writes through a `.env` that is a link, or over a
-  `.env` created while it was asking.
+  says so. Where git tracks `.env`, or init can't make git leave it out, the
+  key isn't saved and init says why. It no longer writes through a `.env`
+  that is a link, or over a `.env` created while it was asking, and
+  `--force` replaces `.env` with a private file.
 
 ## [2.2.8]
 

@@ -422,6 +422,89 @@ def test_a_git_repo_that_already_ignores_env_is_left_alone(tmp_path, monkeypatch
     assert (hub / ".gitignore").read_text() == "node_modules/\n"
 
 
+def _git_repo(path):
+    import subprocess
+
+    subprocess.run(["git", "init", "-q", str(path)], check=True)
+    subprocess.run(["git", "-C", str(path), "config", "user.email", "t@example.org"], check=True)
+    subprocess.run(["git", "-C", str(path), "config", "user.name", "t"], check=True)
+
+
+def test_a_key_is_never_saved_into_a_env_git_tracks(tmp_path, monkeypatch):
+    """A repo that committed .env, deleted here: adding it to .gitignore
+    wouldn't untrack it, so the key isn't saved at all."""
+    import subprocess
+
+    _git_repo(tmp_path)
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    (hub / ".env").write_text("MODEL=claude-local\n")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "hub/.env", "hub/AGENTS.md"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "commit", "-qm", "hub", "--no-gpg-sign"], check=True)
+    (hub / ".env").unlink()
+    _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    out = " ".join(res.output.split())
+    assert "key was not saved: git tracks .env" in out
+    assert "sk-or-v1-" not in _env(hub) and "\nMODEL=claude-local" in _env(hub)
+
+
+def test_a_cloned_hub_in_git_gets_env_ignored_before_the_key_is_saved(tmp_path, monkeypatch):
+    import subprocess
+
+    _git_repo(tmp_path)
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    (hub / ".gitignore").write_bytes(b"node_modules/")              # no newline at the end
+    _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert (hub / ".gitignore").read_bytes().startswith(b"node_modules/\n# The hub's keys")
+    assert subprocess.run(["git", "-C", str(hub), "check-ignore", "-q", ".env"]).returncode == 0
+    assert "OPENROUTER_API_KEY=sk-or-v1-" in _env(hub)
+
+
+def test_a_linked_gitignore_is_left_alone_and_the_key_not_saved(tmp_path, monkeypatch):
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    other = tmp_path / "other.txt"
+    other.write_text("keep me\n")
+    (hub / ".gitignore").symlink_to(other)
+    _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert other.read_text() == "keep me\n" and "sk-or-v1-" not in _env(hub)
+    assert "is a link" in " ".join(res.output.split())
+
+
+def test_outside_git_the_last_rule_for_env_wins():
+    import hubzoid.cli as cli
+
+    assert cli._ignores_env(".env\n") and cli._ignores_env("!.env\n*.env\n")
+    assert not cli._ignores_env(".env\n!.env\n") and not cli._ignores_env("node_modules/\n")
+
+
+def test_force_replaces_env_with_a_private_file(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    env = hub / ".env"
+    env.write_text("MODEL=openai/gpt-4o-mini\n")
+    env.chmod(0o644)
+    linked = tmp_path / "hardlink"
+    os.link(env, linked)
+    res = _run_init(tmp_path, "hub", "--force")
+    assert res.exit_code == 0, res.output
+    assert stat.S_IMODE(env.stat().st_mode) == 0o600
+    assert linked.read_text() == "MODEL=openai/gpt-4o-mini\n"        # the other name isn't rewritten
+
+
 def test_init_never_writes_through_a_linked_env(tmp_path, monkeypatch):
     hub = tmp_path / "hub"
     hub.mkdir()

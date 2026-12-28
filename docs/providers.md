@@ -76,9 +76,13 @@ Codex or Hubzoid changes. If the check can't run, Hubzoid says so and tries
 again a few minutes later.
 
 The check sees what one turn offers. A Codex could still add a tool of its own
-only in some turns, so Hubzoid also watches every real turn: if Codex runs
-anything but Hubzoid's tools, Hubzoid stops that turn, says which tool it was,
-and refuses that version from then on, as if the check had found it.
+only in some turns, so Hubzoid also watches every real turn: if Codex runs a
+tool of its own (a command, a file change, a web search, an MCP tool), Hubzoid
+stops that turn, says which tool it was, and refuses that version from then
+on, in every Hubzoid process on the machine, as if the check had found it.
+Something in a turn that Hubzoid doesn't know yet stops that turn only. The
+watch sees what Codex runs, not what it offers the model: a tool offered but
+never used goes unseen until it is used.
 
 What Hubzoid isolates:
 

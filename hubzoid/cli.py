@@ -154,7 +154,8 @@ def _available_local_models() -> list[str]:
 
     found = logins.detect()
     for lg in found:
-        if lg.signed_in and lg.problem:
+        if lg.problem and (lg.signed_in or lg.problem == "login_unknown"):
+            # A sign-in that couldn't be confirmed is said too, before a key is asked for.
             console.print(f"[yellow]{escape(_login_problem(lg))}[/yellow]")
     best = logins.choose(found)
     usable = [lg for lg in found if lg.signed_in and not lg.problem]
@@ -170,34 +171,62 @@ def _login_problem(login) -> str:
     return text if not login.fix or login.fix in text else f"{text} Run `{login.fix}`."
 
 
-def _keep_out_of_git(hub_dir: Path) -> Path | None:
-    """Before a pasted key is saved in the hub's .env: make sure git ignores
-    .env there (a cloned hub can have a .gitignore without it). Adds `.env`
-    to the hub's .gitignore when it isn't ignored, keeping every other line,
-    and returns that file; None when nothing had to change."""
-    ignored = None
+_ENV_RULES = (".env", "/.env", "*.env", ".env*")
+
+
+def _ignores_env(text: str) -> bool:
+    """Outside git: whether these .gitignore lines leave .env out (the last
+    rule that names it wins, so `!.env` after `.env` keeps it in)."""
+    ignored = False
+    for line in text.splitlines():
+        rule = line.strip()
+        if rule in _ENV_RULES:
+            ignored = True
+        elif rule.startswith("!") and rule[1:].strip() in _ENV_RULES:
+            ignored = False
+    return ignored
+
+
+def _git(hub_dir: Path, *args: str) -> int | None:
+    """A git command's exit code in the hub folder; None without git."""
     try:
-        inside = subprocess.run(["git", "-C", str(hub_dir), "rev-parse", "--is-inside-work-tree"],
-                                capture_output=True, text=True, timeout=5)
-        if inside.returncode == 0 and inside.stdout.strip() == "true":
-            check = subprocess.run(["git", "-C", str(hub_dir), "check-ignore", "-q", ".env"],
-                                   capture_output=True, timeout=5)
-            ignored = {0: True, 1: False}.get(check.returncode)
+        return subprocess.run(["git", "-C", str(hub_dir), *args], capture_output=True, timeout=5).returncode
     except (OSError, subprocess.SubprocessError):
-        pass
-    gitignore = hub_dir / ".gitignore"
-    try:
-        lines = gitignore.read_text(encoding="utf-8").splitlines() if gitignore.is_file() else []
-    except (OSError, UnicodeDecodeError):
-        lines = []
-    if ignored is None:      # not a git work tree, or no git: read the hub's own .gitignore
-        ignored = any(line.strip() in (".env", "/.env", "*.env", ".env*") for line in lines)
-    if ignored:
         return None
-    text = "\n".join(lines)
-    with open(gitignore, "w", encoding="utf-8") as fh:
-        fh.write((text + "\n" if text else "") + "# The hub's keys, written by hubzoid init\n.env\n")
-    return gitignore
+
+
+def _keep_out_of_git(hub_dir: Path) -> tuple[bool, str]:
+    """Before a pasted key is saved in the hub's .env: (True, note) when git
+    leaves .env out, adding `.env` to the hub's .gitignore first if needed (the
+    note then says so); (False, why) when that can't be made sure, and the key
+    must not be saved: git tracks .env, the .gitignore is a link or can't be
+    written, or git still doesn't ignore .env after it."""
+    in_git = _git(hub_dir, "rev-parse", "--is-inside-work-tree") == 0
+    gitignore = hub_dir / ".gitignore"
+    if in_git:
+        if _git(hub_dir, "ls-files", "--error-unmatch", "--", ".env") == 0:
+            return False, "git tracks .env in this folder, so the key would be committed"
+        if _git(hub_dir, "check-ignore", "-q", "--", ".env") == 0:
+            return True, ""
+    else:
+        try:
+            existing = gitignore.read_bytes() if gitignore.is_file() else b""
+        except OSError:
+            existing = b""
+        if _ignores_env(existing.decode("utf-8", "replace")):
+            return True, ""
+    if gitignore.is_symlink():
+        return False, f"{gitignore} is a link, so init doesn't change it"
+    try:
+        fd = os.open(gitignore, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        with os.fdopen(fd, "ab") as fh:
+            ends = fh.seek(0, os.SEEK_END) == 0 or gitignore.read_bytes().endswith(b"\n")
+            fh.write((b"" if ends else b"\n") + b"# The hub's keys, written by hubzoid init\n.env\n")
+    except OSError as exc:
+        return False, f"init couldn't add .env to {gitignore} ({exc.strerror or exc})"
+    if in_git and _git(hub_dir, "check-ignore", "-q", "--", ".env") != 0:
+        return False, f"git still doesn't leave .env out after adding it to {gitignore}"
+    return True, f"Added .env to {gitignore}, so git leaves the key out."
 
 
 _LOCAL_NAMES = {"claude-local": "Claude Code", "codex-local": "Codex"}
@@ -331,7 +360,9 @@ def _codex_problem(hub_dir: Path) -> str | None:
     tools of its own, or a part it needs is missing). A Codex Hubzoid could
     not check yet, or whose login probe gave no answer, is left to the test
     question, as a Claude login probe that timed out is; so is a hub whose
-    turns run on an AgentCore runner."""
+    turns run on an AgentCore runner. Its titles and workflow model calls
+    still run here, so the test question still asks this machine's model,
+    and only warns."""
     try:
         model = _hub_model(hub_dir)
     except Exception:  # noqa: BLE001 - doctor reports an unreadable hub
@@ -651,13 +682,23 @@ def _interactive() -> bool:
 def _write_private(path: Path, text: str, *, exclusive: bool = False) -> None:
     """Write a file only its owner can read, from the first byte (it holds keys).
     ``exclusive``: only as a new file (FileExistsError if anything, even a
-    dangling link, is there by now). A link is never followed."""
-    flags = os.O_WRONLY | os.O_CREAT | (os.O_EXCL if exclusive else os.O_TRUNC) | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags, 0o600)
-    # UTF-8 everywhere: settings read it so, and Windows would use its code page.
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text)
-    path.chmod(0o600)  # an existing file keeps its mode through O_TRUNC
+    dangling link, is there by now). Otherwise a private file beside it takes
+    its place, so an old file's mode, links and hard links never carry over."""
+    if exclusive:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        # UTF-8 everywhere: settings read it so, and Windows would use its code page.
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        return
+    import tempfile
+
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)   # 0600 from the start
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
 @app.command()
@@ -770,8 +811,15 @@ def init(
         # Not a terminal (scripts, CI, image builds): never prompt. The .env keeps
         # MODEL=claude-local and the commented provider stanzas below it, as
         # before; choose another model with --model or by editing the .env.
-        _TELEMETRY_EXTRA.update(model_kind=_model_kind(selected_model), key_saved=bool(saved_key),
-                                interactive=_interactive())
+        if saved_key:
+            # Saved only where git leaves .env out (a cloned hub may track it or not ignore it).
+            safe, note = _keep_out_of_git(hub_dir)
+            if not safe:
+                console.print(f"[yellow]The {saved_key[0]} key was not saved: {escape(note)}. Add it to "
+                              f"{escape(str(env_dst))} yourself once git leaves .env out.[/yellow]")
+                saved_key, selected_model = None, None
+            elif note:
+                console.print(escape(note))
         starter = _STARTER_ENV
         if selected_model:
             if any(c in selected_model for c in "\n\r#"):
@@ -780,15 +828,6 @@ def init(
             if saved_key:
                 model_line += f"\n{saved_key[1]}={saved_key[2]}"
             starter = starter.replace(_STARTER_MODEL_LINE, model_line)
-        if saved_key:
-            try:
-                protected = _keep_out_of_git(hub_dir)
-            except OSError as exc:
-                console.print(f"[yellow]Could not add .env to {escape(str(hub_dir / '.gitignore'))} "
-                              f"({exc.strerror or exc}). Keep .env out of git yourself.[/yellow]")
-            else:
-                if protected:
-                    console.print(f"Added .env to {protected}, so git leaves the key out.")
         try:
             # Only as a new file unless --force: a .env made while init waited is kept.
             _write_private(env_dst, starter.replace(
@@ -805,6 +844,8 @@ def init(
             written.append(env_dst)
             if saved_key:
                 console.print(f"Saved the {saved_key[0]} key in {env_dst} (MODEL={selected_model}).")
+        _TELEMETRY_EXTRA.update(model_kind=_model_kind(selected_model), key_saved=bool(saved_key),
+                                interactive=_interactive())
 
     # 3. If the parent looks fresh and we are scaffolding a sub-folder, drop
     # the agents-repo wrapper files. Never overwrite existing ones, with or
