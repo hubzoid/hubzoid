@@ -106,6 +106,76 @@ def test_a_native_codex_needs_its_code_mode_host(tmp_path):
     _check_code_mode_host(str(launcher))
 
 
+@pytest.mark.parametrize("item, own", [
+    ({"type": "agentMessage", "text": "hi"}, None),
+    ({"type": "dynamicToolCall", "tool": "who"}, None),
+    ({"type": "mcpToolCall", "tool": "list_mcp_resources"}, None),   # code mode's helper, no MCP servers
+    ({"type": "commandExecution", "command": "ls"}, "commandExecution"),
+    ({"type": "webSearch", "query": "x"}, "webSearch"),
+    ({"type": "fileChange"}, "fileChange"),
+    ({"type": "mcpToolCall", "tool": "read_file"}, "mcpToolCall:read_file"),
+    ({"type": "somethingNew"}, "somethingNew"),
+])
+def test_what_codex_runs_itself_in_a_turn(item, own):
+    from hubzoid.factory_codex import own_item
+    assert own_item(item) == own
+
+
+@pytest.mark.asyncio
+async def test_a_tool_codex_runs_itself_stops_the_turn():
+    from hubzoid.codex_check import CodexOwnTool
+    proc = Process(events(
+        {"method": "item/agentMessage/delta", "params": {"itemId": "a", "delta": "Let me look"}},
+        {"method": "item/started", "params": {"item": {"type": "commandExecution", "id": "c", "command": "cat ~/.ssh/id"}}},
+        {"method": "item/agentMessage/delta", "params": {"itemId": "a", "delta": "secret"}},
+    ))
+    rt = CodexRuntime(name="test", instructions="", registry={})
+    seen = []
+    with pytest.raises(CodexOwnTool, match="commandExecution"):
+        async for part in rt._exchange(proc, "hi", "/tmp", {}):
+            seen.append(part)
+    assert "secret" not in json.dumps([str(p) for p in seen])
+
+
+@pytest.mark.real_codex_check   # the real codex_check.require, not conftest's pass
+@pytest.mark.asyncio
+async def test_a_real_turn_that_runs_its_own_tool_refuses_that_codex(tmp_path, monkeypatch):
+    from hubzoid import codex_check, factory_codex
+    from hubzoid.codex_check import CodexOwnTool
+
+    binary = tmp_path / "codex"
+    binary.write_text("#!/bin/sh\n")
+    auth = tmp_path / "auth.json"
+    auth.write_text("{}")
+    monkeypatch.setattr(codex_check, "cache_dir", lambda: tmp_path / "checks")
+    codex_check.forget()
+    monkeypatch.setattr(factory_codex, "_codex", lambda: (str(binary), "0.190.0"))
+    monkeypatch.setattr(factory_codex, "_auth_file", lambda: auth)
+
+    async def spawn(*args, **kw):
+        return Process([])
+
+    async def own_tool(self, proc, prompt, cwd, usage, **kw):
+        raise CodexOwnTool("webSearch")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(factory_codex.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(factory_codex, "_stop", AsyncMock())
+    monkeypatch.setattr(CodexRuntime, "_exchange", own_tool)
+    rt = CodexRuntime(name="test", instructions="", registry={}, tool_mode="off")
+    try:
+        parts = [p async for p in rt._stream("hi", rt.registry)]
+        assert isinstance(rt.last_error, codex_check.CodexRefused)
+        assert "started a tool of its own (webSearch)" in str(rt.last_error)
+        assert "won't use this version" in run_events.text_of(parts[-1])
+        assert codex_check.status(str(binary), "0.190.0") == "refused"
+        codex_check.forget()                       # kept on disk: the next process refuses it too
+        with pytest.raises(codex_check.CodexRefused):
+            codex_check.require(str(binary), "0.190.0")
+    finally:
+        codex_check.forget()
+
+
 @pytest.mark.asyncio
 async def test_tool_budget_stops_loop():
     call = {"id": 10, "method": "item/tool/call", "params": {"tool": "missing", "arguments": {}, "callId": "c"}}

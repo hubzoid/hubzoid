@@ -73,6 +73,22 @@ def test_code_mode_with_a_tool_beside_exec_is_refused():
     assert verdict(reqs, code_mode=True) == ("refused", ["web_search"])
 
 
+def test_the_hubs_tool_offered_twice_is_refused():
+    assert verdict([req(PLAIN, PLAIN), req(PLAIN, outputs=[MARK])]) == ("refused", [TOOL])
+
+
+def test_a_declaration_with_tools_inside_never_passes():
+    nested = {"tools": [{"type": "namespace", "name": TOOL, "tools": [{"type": "function", "name": "shell"}]}],
+              "input": []}
+    outcome, found = verdict([nested, req(PLAIN, outputs=[MARK])])
+    assert outcome == "refused" and found == [f"{TOOL} (namespace with nested tools)"]
+
+
+def test_a_tool_codex_ran_itself_during_the_check_is_refused():
+    error = codex_check.CodexOwnTool("webSearch")
+    assert verdict([req(PLAIN), req(PLAIN, outputs=[MARK])], error=error) == ("refused", ["webSearch"])
+
+
 def test_code_mode_that_never_reports_back_is_not_a_pass():
     reqs = [req(("custom", "exec")), req(("custom", "exec"), outputs=["something else"])]
     assert verdict(reqs, code_mode=True)[0] == "unchecked"
@@ -147,7 +163,7 @@ def test_a_pass_is_checked_once_and_kept_on_disk(fake_check):
     codex_check.forget()                       # a new process reads the pass from disk
     codex_check.require(binary, "0.180.0")
     assert runs == ["0.180.0"] and codex_check.status(binary, "0.180.0") == "passed"
-    files = list(codex_check.cache_dir().iterdir())
+    files = list(codex_check.cache_dir().glob("*.json"))
     assert len(files) == 1 and json.loads(files[0].read_text())["version"] == "0.180.0"
 
 
@@ -171,14 +187,63 @@ def test_a_hubzoid_upgrade_checks_again(fake_check, monkeypatch):
     assert runs == ["0.180.0", "0.180.0"]
 
 
-def test_a_refusal_is_kept_for_the_process_and_never_written(fake_check):
+def test_a_refusal_is_kept_on_disk_until_codex_changes(fake_check):
     binary, runs, outcome = fake_check
-    outcome["raise"] = codex_check.CodexRefused("no", binary=binary, version="0.190.0")
+    outcome["raise"] = codex_check.CodexRefused("no", binary=binary, version="0.190.0", fix="npm i")
+    raised = []
     for _ in range(2):
-        with pytest.raises(codex_check.CodexRefused):
+        with pytest.raises(codex_check.CodexRefused) as caught:
             codex_check.require(binary, "0.190.0")
-    assert runs == ["0.190.0"] and not codex_check.cache_dir().exists()
-    assert codex_check.status(binary, "0.190.0") == "refused"
+        raised.append(caught.value)
+    assert runs == ["0.190.0"] and codex_check.status(binary, "0.190.0") == "refused"
+    # Each caller gets its own exception, so a kept one's traceback never grows.
+    assert raised[0] is not raised[1] and raised[1].fix == "npm i"
+    codex_check.forget()                       # a new process: refused from disk, not checked again
+    with pytest.raises(codex_check.CodexRefused, match="no"):
+        codex_check.require(binary, "0.190.0")
+    assert runs == ["0.190.0"]
+    Path(binary).write_text("#!/bin/sh\n# another version\n")
+    outcome["raise"] = None
+    codex_check.require(binary, "0.190.0")
+    assert runs == ["0.190.0", "0.190.0"]
+
+
+def test_a_real_turn_refuses_a_codex_that_had_passed(fake_check):
+    binary, runs, _ = fake_check
+    codex_check.require(binary, "0.180.0")
+    exc = codex_check.refuse(binary, "0.180.0", ["commandExecution"], fix="npm i")
+    assert "started a tool of its own (commandExecution)" in str(exc) and exc.fix == "npm i"
+    with pytest.raises(codex_check.CodexRefused, match="commandExecution"):
+        codex_check.require(binary, "0.180.0")
+    codex_check.forget()
+    with pytest.raises(codex_check.CodexRefused, match="commandExecution"):
+        codex_check.require(binary, "0.180.0")
+    assert runs == ["0.180.0"]
+
+
+def test_a_check_another_process_finished_is_not_run_again(fake_check):
+    """While one process checks, another waits on the lock file, then reads
+    that process's verdict instead of checking again."""
+    import subprocess
+    import sys
+
+    binary, runs, _ = fake_check
+    key = codex_check._key(binary, "0.180.0")
+    lock = codex_check._cache_file(key).with_suffix(".lock")
+    lock.parent.mkdir(parents=True)
+    record = {"key": list(key), "passed": True, "binary": binary, "version": "0.180.0"}
+    other = subprocess.Popen([sys.executable, "-c", (
+        "import json, sys, time\n"
+        "from hubzoid import _file_lock\n"
+        "fh = open(sys.argv[1], 'a+b'); _file_lock.lock(fh); print('locked', flush=True)\n"
+        "time.sleep(1); open(sys.argv[2], 'w').write(sys.argv[3]); _file_lock.unlock(fh)\n"),
+        str(lock), str(codex_check._cache_file(key)), json.dumps(record)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert other.stdout.readline().strip() == "locked"
+        codex_check.require(binary, "0.180.0")
+    finally:
+        other.wait(timeout=10)
+    assert runs == []
 
 
 def test_a_check_that_could_not_run_is_tried_again_later(fake_check, monkeypatch):
@@ -205,6 +270,57 @@ def test_an_unwritable_home_keeps_the_pass_in_memory(fake_check, monkeypatch, tm
     codex_check.require(binary, "0.180.0")
     codex_check.require(binary, "0.180.0")
     assert runs == ["0.180.0"]
+
+
+def test_a_check_that_never_finishes_is_unchecked(monkeypatch):
+    import asyncio
+
+    async def stuck(binary, version, fix):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(codex_check, "_check", stuck)
+    monkeypatch.setattr(codex_check, "MAX_SECONDS", 0.2)
+    with pytest.raises(codex_check.CodexUnchecked, match="did not finish in time"):
+        codex_check._run_in_thread("/bin/codex", "0.180.0", "")
+
+
+def _npm_codex(root: Path) -> tuple[Path, Path]:
+    """npm's layout: .bin/codex -> the package's launcher script, and the
+    native executables in a platform package beside it."""
+    package = root / "node_modules" / "@openai" / "codex"
+    (package / "bin").mkdir(parents=True)
+    (package / "package.json").write_text("{}")
+    (package / "bin" / "codex.js").write_text("#!/usr/bin/env node\n")
+    native = root / "node_modules" / "@openai" / "codex-linux-x64" / "vendor" / "x86_64-unknown-linux-musl"
+    for name in ("bin/codex", "bin/codex-code-mode-host", "path/rg"):
+        (native / name).parent.mkdir(parents=True, exist_ok=True)
+        (native / name).write_bytes(b"\x7fELF")
+    (root / "node_modules" / ".bin").mkdir()
+    link = root / "node_modules" / ".bin" / "codex"
+    link.symlink_to("../@openai/codex/bin/codex.js")
+    return link, native / "bin" / "codex"
+
+
+def test_the_native_codex_behind_npms_launcher_is_part_of_the_key(tmp_path):
+    link, native = _npm_codex(tmp_path)
+    names = [p.name for p in codex_check.components(str(link))]
+    assert names == ["codex.js", "codex", "codex-code-mode-host"]           # not rg
+    before = codex_check._key(str(link), "0.180.0")
+    stat = native.stat()
+    native.write_bytes(b"\x7fELG")                    # same size, then the old times back
+    os.utime(native, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert codex_check._key(str(link), "0.180.0") != before
+
+
+def test_a_native_codex_keys_on_its_code_mode_host(tmp_path):
+    native = tmp_path / "codex"
+    native.write_bytes(b"\x7fELF")
+    host = tmp_path / "codex-code-mode-host"
+    host.write_bytes(b"\x7fELF")
+    assert codex_check.components(str(native)) == [native.resolve(), host.resolve()]
+    before = codex_check._key(str(native), "0.180.0")
+    host.write_bytes(b"\x7fELF2")
+    assert codex_check._key(str(native), "0.180.0") != before
 
 
 def test_an_error_inside_the_check_is_unchecked_with_its_reason(monkeypatch):
