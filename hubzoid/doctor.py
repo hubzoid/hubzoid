@@ -139,15 +139,13 @@ def _hub_checks(hub: Path) -> list[Check]:
         out.append(Check("runtime.build", "ok", f"Agent builds: {rt.name!r} via {type(rt).__name__}"))
         if type(rt).__name__ == "CodexRuntime":
             from . import logins
-            from .factory_codex import REVIEWED_CODEX_VERSIONS, codex_login
+            from .factory_codex import codex_login
 
             login = codex_login()
             if login and login.signed_in and not login.problem:
                 out.append(Check("runtime.codex_login", "ok", f"Codex CLI login available: {logins.describe(login)}"))
-            elif login and login.problem:
-                out.append(Check("runtime.codex_login", "fail", f"{logins.problem(login)} Run `{login.fix}`"))
             else:
-                out.append(Check("runtime.codex_login", "fail", f"Install Codex CLI {' or '.join(REVIEWED_CODEX_VERSIONS)} (or set HUBZOID_CODEX_BIN to one) and complete file-backed codex login as the service user"))
+                out.append(Check("runtime.codex_login", _codex_status(login), _codex_problem(login)))
     except Exception as exc:  # noqa: BLE001
         out.append(Check("runtime.build", "fail", f"Agent does not build: {type(exc).__name__}: {exc}"))
     out.extend(_subagent_checks(hub))
@@ -925,20 +923,72 @@ def _model(hub: Path, model: str | None = None) -> Check:
                  "or change MODEL there. Then run doctor again. docs/providers.md lists each provider.")
 
 
+ANSWER_SECONDS = 45   # as `hubzoid run`'s start-up check
+
+
+def _model_answers(hub: Path) -> Check:
+    """``model.answers``: the hub's model answers the one-word test question
+    `hubzoid run` asks as it starts. A real call (a few tokens): a key or
+    login that is there but refused fails here, in the CLI's own words."""
+    from . import runtime as runtime_lib, settings as settingslib
+
+    model = runtime_lib._resolve_model_id(hub, settingslib.load(hub))
+    ok, reason = runtime_lib.reply_check(hub, timeout=ANSWER_SECONDS)
+    if ok:
+        return Check("model.answers", "ok", f"{model} answered a test question")
+    low = model.lower()
+    if low.startswith("claude-local"):
+        from . import factory_claude
+
+        login = factory_claude.claude_login()
+        if login and login.signed_in and login.method == "subscription":
+            fix = "Sign in again with `claude auth login` in your own terminal, then run doctor again."
+        else:
+            keys = " or ".join(factory_claude.api_key_vars()) or "ANTHROPIC_API_KEY"
+            fix = (f"Check {keys} (set it in {_shown(hub / '.env')} yourself, never in a chat), "
+                   "or sign in with `claude auth login`. Then run doctor again.")
+    elif low.startswith("codex-local"):
+        from .factory_codex import LOGIN_FIX
+
+        fix = f"Sign in again with `{LOGIN_FIX}` as the service user, then run doctor again."
+    else:
+        fix = (f"Check the provider's key and MODEL in {_shown(hub / '.env')} (set them yourself, never in a "
+               "chat), then run doctor again. docs/providers.md lists each provider.")
+    return Check("model.answers", "fail", f"{model} did not answer a test question: {reason}", None, fix)
+
+
+def _codex_status(login) -> str:
+    """A Codex Hubzoid could not check yet is a warning (the check runs again
+    in a few minutes); every other Codex problem fails."""
+    return "warn" if login and login.problem == "codex_unchecked" else "fail"
+
+
+def _codex_problem(login) -> str:
+    """Why a Codex login can't be used, with its fix, in one line."""
+    from . import logins
+    from .factory_codex import LOGIN_FIX, MIN_CODEX_VERSION, install_fix
+
+    if login and login.problem == "codex_unchecked":
+        return f"{logins.problem(login) or 'Hubzoid could not check this Codex yet.'} Run doctor again then"
+    if login and login.problem:
+        text = (logins.problem(login) or "This Codex login cannot be used.").rstrip(".")
+        return text if not login.fix or login.fix in text else f"{text}. Run `{login.fix}`"
+    if login and not login.signed_in:
+        return (f"Codex {login.version} is installed but not signed in. Run `{LOGIN_FIX}` as the service user")
+    return (f"Install Codex CLI {MIN_CODEX_VERSION} or newer (`{install_fix()}`, or set HUBZOID_CODEX_BIN) "
+            "and complete file-backed codex login as the service user")
+
+
 def _codex_model(model: str) -> Check:
     """``model.credentials`` for a ``codex-local`` model: the same login checks
     as ``runtime.codex_login``, not a LiteLLM key."""
     from . import logins
-    from .factory_codex import REVIEWED_CODEX_VERSIONS, codex_login
+    from .factory_codex import codex_login
 
     login = codex_login()
     if login and login.signed_in and not login.problem:
         return Check("model.credentials", "ok", f"{model}: signed in ({logins.describe(login)})")
-    if login and login.problem:
-        return Check("model.credentials", "fail", f"{model}: {logins.problem(login)} Run `{login.fix}`")
-    return Check("model.credentials", "fail",
-                 f"{model}: install Codex CLI {' or '.join(REVIEWED_CODEX_VERSIONS)} (or set "
-                 "HUBZOID_CODEX_BIN to one) and complete file-backed codex login as the service user")
+    return Check("model.credentials", _codex_status(login), f"{model}: {_codex_problem(login)}")
 
 
 def _guardrail_model(hub: Path) -> Check | None:
@@ -1396,9 +1446,11 @@ def _hub_setup_checks(hub: Path) -> list[Check]:
     return out
 
 
-def run(hub: Path, *, fetch_secrets: bool = True) -> list[Check]:
+def run(hub: Path, *, fetch_secrets: bool = True, model_call: bool = False) -> list[Check]:
     """All checks. `fetch_secrets=False` never calls AWS: named secrets are
-    listed, not read, and the hub loads from its files alone."""
+    listed, not read, and the hub loads from its files alone. `model_call`
+    asks the hub's model one test question once its sign-in or key is there
+    (`model.answers`): a key that is set but refused fails there."""
     from . import config_secrets
     from . import settings as settingslib
 
@@ -1440,6 +1492,14 @@ def run(hub: Path, *, fetch_secrets: bool = True) -> list[Check]:
             checks.append(_model(hub))
         except Exception as exc:  # noqa: BLE001
             checks.append(Check("model.credentials", "warn", f"Could not check the model: {exc}"))
+        if model_call:
+            blocked = {"runtime.build", "runtime.codex_login", "model.credentials"}
+            if not any(c.id in blocked and c.status in ("fail", "warn") for c in checks):
+                try:
+                    checks.append(_model_answers(hub))
+                except Exception as exc:  # noqa: BLE001 - one broken check never hides the rest
+                    checks.append(Check("model.answers", "warn",
+                                        f"Could not ask the model a test question ({type(exc).__name__})"))
         try:
             guard = _guardrail_model(hub)
             if guard:
