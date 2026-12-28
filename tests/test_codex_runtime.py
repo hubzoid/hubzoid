@@ -225,6 +225,24 @@ async def test_a_tool_carried_only_in_the_finished_turn_still_stops_it():
 
 @pytest.mark.real_codex_check
 @pytest.mark.asyncio
+async def test_an_unknown_item_first_in_a_finished_turn_cannot_hide_a_native_tool(checks_dir):
+    from hubzoid import codex_check
+    from hubzoid.codex_check import CodexOwnTool
+    proc = Process([
+        {"id": 1, "result": {}},
+        {"id": 2, "result": {"thread": {"id": "thread"}, "model": "example-model"}},
+        {"method": "turn/completed", "params": {"threadId": "thread", "turn": {
+            "status": "completed", "items": [{"type": "hookPrompt", "id": "h"},
+                                             {"type": "webSearch", "id": "w", "query": "x"}]}}},
+    ])
+    rt = CodexRuntime(name="test", instructions="", registry={})
+    with pytest.raises(CodexOwnTool, match="webSearch") as caught:
+        _ = [x async for x in rt._exchange(proc, "hi", "/tmp", {}, running=(checks_dir, "0.190.0"))]
+    assert caught.value.native and codex_check.status(checks_dir, "0.190.0") == "refused"
+
+
+@pytest.mark.real_codex_check
+@pytest.mark.asyncio
 async def test_an_item_hubzoid_does_not_know_stops_the_turn_but_refuses_nothing(checks_dir):
     from hubzoid import codex_check
     from hubzoid.codex_check import CodexOwnTool

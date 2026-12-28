@@ -238,7 +238,11 @@ def _check_code_mode_host(binary: str) -> None:
         # them. An unknown layout (none found) is left to the launcher.
         found = components(binary)[1:]
         natives = [f for f in found if not f.name.startswith(_CODE_MODE_HOST)]
-        if not natives or any(f.name.startswith(_CODE_MODE_HOST) for f in found):
+        hosts = {f.parent for f in found if f.name.startswith(_CODE_MODE_HOST)
+                 and (os.name == "nt" or os.access(f, os.X_OK))}
+        # A usable host in the same folder as a native Codex: one for another
+        # platform, or one that can't run, doesn't count.
+        if not natives or any(f.parent in hosts for f in natives):
             return
         raise CodexIncomplete(
             f"{_CODE_MODE_HOST} is missing beside {natives[0]}. Codex runs it for tool calls, so without it "
@@ -788,7 +792,10 @@ class CodexRuntime:
                             usage[ours] = total[theirs]
                 elif method == "turn/completed":
                     turn = p.get("turn") or {}
-                    for item in turn.get("items") or []:   # an item sent only here counts too
+                    # An item sent only here counts too. Native tools first, so an
+                    # unknown item before one can't hide it.
+                    items = [i for i in turn.get("items") or [] if isinstance(i, dict)]
+                    for item in sorted(items, key=lambda i: str(i.get("type")) not in _NATIVE_ITEMS):
                         _guard(item, running)
                     if think is not None:
                         closing = think.close()
