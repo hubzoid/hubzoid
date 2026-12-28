@@ -62,14 +62,17 @@ def test_a_codex_without_code_mode_passes_the_code_mode_turn_plainly():
     assert verdict([req(PLAIN), req(PLAIN, outputs=[MARK])], code_mode=True) == ("pass", [])
 
 
+CODE = (("custom", "exec"), ("function", "wait"))
+
+
 def test_code_mode_names_what_the_sandbox_could_reach():
     out = [codex_check._LEAK + "process,import,tool:shell", MARK]
-    reqs = [req(("custom", "exec")), req(("custom", "exec"), outputs=out)]
+    reqs = [req(*CODE), req(*CODE, outputs=out)]
     assert verdict(reqs, code_mode=True) == ("refused", ["process", "import", "tool:shell"])
 
 
 def test_code_mode_with_a_tool_beside_exec_is_refused():
-    reqs = [req(("custom", "exec"), ("web_search", None)), req(("custom", "exec"), outputs=[codex_check._ISOLATED, MARK])]
+    reqs = [req(*CODE, ("web_search", None)), req(*CODE, outputs=[codex_check._ISOLATED, MARK])]
     assert verdict(reqs, code_mode=True) == ("refused", ["web_search"])
 
 
@@ -89,8 +92,24 @@ def test_a_tool_codex_ran_itself_during_the_check_is_refused():
     assert verdict([req(PLAIN), req(PLAIN, outputs=[MARK])], error=error) == ("refused", ["webSearch"])
 
 
+def test_an_item_hubzoid_does_not_know_leaves_the_check_unchecked_not_refused():
+    error = codex_check.CodexOwnTool("hookPrompt", native=False)
+    assert verdict([req(PLAIN), req(PLAIN, outputs=[MARK])], error=error)[0] == "unchecked"
+
+
+@pytest.mark.parametrize("tools", [
+    [PLAIN, ("function", "wait")],                       # wait without exec
+    [("custom", "exec")],                                # exec without wait
+    [PLAIN, ("custom", "exec"), ("function", "wait")],   # the hub's tool beside code mode's
+])
+def test_code_mode_accepts_only_the_exact_set(tools):
+    out = [codex_check._ISOLATED, MARK]
+    outcome, found = verdict([req(*tools), req(*tools, outputs=out)], code_mode=True)
+    assert outcome == "refused" and found
+
+
 def test_code_mode_that_never_reports_back_is_not_a_pass():
-    reqs = [req(("custom", "exec")), req(("custom", "exec"), outputs=["something else"])]
+    reqs = [req(*CODE), req(*CODE, outputs=["something else"])]
     assert verdict(reqs, code_mode=True)[0] == "unchecked"
 
 
@@ -221,9 +240,70 @@ def test_a_real_turn_refuses_a_codex_that_had_passed(fake_check):
     assert runs == ["0.180.0"]
 
 
-def test_a_check_another_process_finished_is_not_run_again(fake_check):
-    """While one process checks, another waits on the lock file, then reads
-    that process's verdict instead of checking again."""
+_OTHER_PROCESS = """
+import sys, time
+from pathlib import Path
+from hubzoid import codex_check
+binary, log = sys.argv[1], Path(sys.argv[2])
+def run(b, version, fix):
+    log.write_text(log.read_text() + "other\\n")
+    time.sleep(1.5)
+codex_check._run_in_thread = run
+codex_check.require(binary, "0.180.0")
+"""
+
+
+@pytest.mark.slow
+def test_two_processes_run_one_check(fake_check, tmp_path):
+    """Two real require() calls in two processes: the second waits on the
+    lock, then takes the pass the first published before letting go."""
+    import subprocess
+    import sys
+    import time
+
+    binary, runs, _ = fake_check
+    log = tmp_path / "runs.log"
+    log.write_text("")
+    env = {**os.environ, "HOME": str(tmp_path / "home")}
+    Path(env["HOME"]).mkdir()
+    other = subprocess.Popen([sys.executable, "-c", _OTHER_PROCESS, binary, str(log)], env=env)
+    try:
+        deadline = time.monotonic() + 20
+        while "other" not in log.read_text():
+            assert time.monotonic() < deadline and other.poll() is None
+            time.sleep(0.05)
+        codex_check.cache_dir = lambda: Path(env["HOME"]) / ".hubzoid" / "codex-checks"
+        codex_check.require(binary, "0.180.0")
+    finally:
+        assert other.wait(timeout=20) == 0
+    assert log.read_text() == "other\n" and runs == []
+
+
+def test_a_running_process_sees_a_refusal_another_wrote(fake_check):
+    binary, runs, _ = fake_check
+    codex_check.require(binary, "0.180.0")
+    key = codex_check._key(binary, "0.180.0")
+    codex_check._write(key, binary, "0.180.0", outcome="refused", message="Codex 0.180.0 started webSearch")
+    with pytest.raises(codex_check.CodexRefused, match="webSearch"):
+        codex_check.require(binary, "0.180.0")
+    assert codex_check.status(binary, "0.180.0") == "refused" and runs == ["0.180.0"]
+
+
+def test_a_check_another_process_could_not_run_is_not_run_again_at_once(fake_check, monkeypatch):
+    binary, runs, _ = fake_check
+    clock = [1000.0]
+    monkeypatch.setattr(codex_check, "_clock", lambda: clock[0])
+    key = codex_check._key(binary, "0.180.0")
+    codex_check._write(key, binary, "0.180.0", outcome="unchecked", message="busy")
+    with pytest.raises(codex_check.CodexUnchecked, match="busy"):
+        codex_check.require(binary, "0.180.0")
+    clock[0] += codex_check.RETRY_SECONDS + 1
+    codex_check.require(binary, "0.180.0")
+    assert runs == ["0.180.0"]
+
+
+@pytest.mark.slow
+def test_a_lock_held_too_long_is_unchecked_not_a_hang(fake_check, monkeypatch):
     import subprocess
     import sys
 
@@ -231,30 +311,33 @@ def test_a_check_another_process_finished_is_not_run_again(fake_check):
     key = codex_check._key(binary, "0.180.0")
     lock = codex_check._cache_file(key).with_suffix(".lock")
     lock.parent.mkdir(parents=True)
-    record = {"key": list(key), "passed": True, "binary": binary, "version": "0.180.0"}
-    other = subprocess.Popen([sys.executable, "-c", (
-        "import json, sys, time\n"
-        "from hubzoid import _file_lock\n"
-        "fh = open(sys.argv[1], 'a+b'); _file_lock.lock(fh); print('locked', flush=True)\n"
-        "time.sleep(1); open(sys.argv[2], 'w').write(sys.argv[3]); _file_lock.unlock(fh)\n"),
-        str(lock), str(codex_check._cache_file(key)), json.dumps(record)], stdout=subprocess.PIPE, text=True)
+    holder = subprocess.Popen([sys.executable, "-c", (
+        "import sys, time\nfrom hubzoid import _file_lock\n"
+        "fh = open(sys.argv[1], 'a+b'); _file_lock.lock(fh); print('locked', flush=True); time.sleep(5)\n"),
+        str(lock)], stdout=subprocess.PIPE, text=True)
     try:
-        assert other.stdout.readline().strip() == "locked"
-        codex_check.require(binary, "0.180.0")
+        assert holder.stdout.readline().strip() == "locked"
+        monkeypatch.setattr(codex_check, "MAX_SECONDS", 0.5)
+        with pytest.raises(codex_check.CodexUnchecked, match="another process kept checking"):
+            codex_check.require(binary, "0.180.0")
     finally:
-        other.wait(timeout=10)
+        holder.kill()
+        holder.wait()
     assert runs == []
 
 
 def test_a_check_that_could_not_run_is_tried_again_later(fake_check, monkeypatch):
     binary, runs, outcome = fake_check
     clock = [1000.0]
-    monkeypatch.setattr(codex_check.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(codex_check, "_clock", lambda: clock[0])
     outcome["raise"] = codex_check.CodexUnchecked("busy", binary=binary, version="0.180.0")
     with pytest.raises(codex_check.CodexUnchecked):
         codex_check.require(binary, "0.180.0")
     with pytest.raises(codex_check.CodexUnchecked):
         codex_check.require(binary, "0.180.0")          # not again within the wait
+    codex_check.forget()
+    with pytest.raises(codex_check.CodexUnchecked):
+        codex_check.require(binary, "0.180.0")          # nor from another process (kept on disk)
     assert runs == ["0.180.0"]
     clock[0] += codex_check.RETRY_SECONDS + 1
     outcome["raise"] = None
@@ -310,6 +393,23 @@ def test_the_native_codex_behind_npms_launcher_is_part_of_the_key(tmp_path):
     native.write_bytes(b"\x7fELG")                    # same size, then the old times back
     os.utime(native, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     assert codex_check._key(str(link), "0.180.0") != before
+
+
+def test_a_platform_package_nested_in_npms_package_is_part_of_the_key(tmp_path):
+    link, native = _npm_codex(tmp_path)
+    nested = tmp_path / "node_modules" / "@openai" / "codex" / "node_modules" / "@openai"
+    (tmp_path / "node_modules" / "@openai" / "codex-linux-x64").rename(tmp_path / "moved")
+    nested.mkdir(parents=True)
+    (tmp_path / "moved").rename(nested / "codex-linux-x64")
+    assert [p.name for p in codex_check.components(str(link))] == ["codex.js", "codex", "codex-code-mode-host"]
+
+
+def test_npms_launcher_without_its_code_mode_host_is_incomplete(tmp_path):
+    link, native = _npm_codex(tmp_path)
+    factory_codex._check_code_mode_host(str(link))
+    (native.parent / "codex-code-mode-host").unlink()
+    with pytest.raises(codex_check.CodexIncomplete, match="codex-code-mode-host is missing"):
+        factory_codex._check_code_mode_host(str(link))
 
 
 def test_a_native_codex_keys_on_its_code_mode_host(tmp_path):
@@ -388,11 +488,13 @@ def _real_codex():
     return binary, version
 
 
+@pytest.mark.slow
 def test_real_codex_passes_hubzoids_check():
     binary, version = _real_codex()
     codex_check._run_in_thread(binary, version, "")       # raises when refused or unchecked
 
 
+@pytest.mark.slow
 def test_real_codex_offering_web_search_is_refused(monkeypatch):
     """The same real Codex, told to offer the model its web search: the check
     sees the tool in the model request and names it."""

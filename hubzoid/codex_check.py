@@ -45,7 +45,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 log = logging.getLogger(__name__)
 
 # Bump when what the check proves changes, so earlier verdicts are checked again.
-CHECK_REVISION = 2
+CHECK_REVISION = 3
 TOOL = "hubzoid_check"
 MARK = "hubzoid-check-tool-ran"
 _ISOLATED = "HUBZOID-ISOLATED"
@@ -127,92 +127,154 @@ class CodexIncomplete(CodexUnusable):
 
 
 class CodexOwnTool(RuntimeError):
-    """Raised inside a Codex turn when Codex starts something of its own (an
-    item that is not a message, reasoning or a hub tool call). The turn stops,
-    and ``factory_codex`` refuses that Codex (see ``refuse``)."""
+    """Raised inside a Codex turn when Codex starts something of its own. The
+    turn stops. ``native``: a kind of item that is Codex running something
+    (a command, a file change, a web search, an MCP tool), so that Codex is
+    refused from then on (see ``refuse``). Otherwise an item Hubzoid doesn't
+    know: only the turn stops, and the check counts it as unchecked."""
 
-    def __init__(self, what: str):
-        super().__init__(f"Codex started a tool of its own ({what})")
-        self.what = what
+    def __init__(self, what: str, *, native: bool = True):
+        super().__init__(f"Codex started a tool of its own ({what})" if native
+                         else f"Codex sent an item Hubzoid doesn't know ({what}), so the turn was stopped")
+        self.what, self.native = what, native
 
 
 _KINDS = {cls.kind: cls for cls in (CodexTooOld, CodexRefused, CodexUnchecked, CodexIncomplete)}
-_lock = threading.Lock()
-_passed: set[tuple] = set()
+_clock = time.time              # one clock for memory and disk (tests replace it)
+_state = threading.Lock()       # held only to read or change the three tables below
+# key -> the verdict file's stamp when this process last read or wrote it
+# (None: nothing on disk), so a refusal another process writes is seen.
+_passed: dict[tuple, tuple | None] = {}
 # key -> (when, kind, message, binary, version, fix): plain data, so each
 # caller gets a fresh exception (a raised one keeps its traceback).
 _failed: dict[tuple, tuple[float, str, str, str, str, str]] = {}
+_key_locks: dict[tuple, threading.Lock] = {}   # one check of a key at a time in this process
 
 
 def _raise(kind: str, message: str, binary: str, version: str, fix: str):
     raise _KINDS.get(kind, CodexUnusable)(message, binary=binary, version=version, fix=fix)
 
 
-def _remember(key: tuple, exc: CodexUnusable) -> None:
-    _failed[key] = (time.monotonic(), exc.kind, str(exc), exc.binary, exc.version, exc.fix)
+def _remember(key: tuple, exc: CodexUnusable, when: float | None = None) -> None:
+    with _state:
+        _failed[key] = (_clock() if when is None else when, exc.kind, str(exc), exc.binary, exc.version, exc.fix)
+        if exc.kind == "refused":
+            _passed.pop(key, None)
+
+
+def _key_lock(key: tuple) -> threading.Lock:
+    with _state:
+        return _key_locks.setdefault(key, threading.Lock())
 
 
 def require(binary: str, version: str, *, fix: str = "") -> None:
     """Return when this Codex passed Hubzoid's check (now or before), else
     raise ``CodexRefused`` or ``CodexUnchecked``. Safe from any thread and
-    from inside a running event loop: the check has its own thread and loop."""
+    from inside a running event loop: the check has its own thread and loop.
+    A remembered pass costs one ``stat`` of its verdict file, so a refusal
+    another process wrote since is seen at once."""
     key = _key(binary, version)
-    if key in _passed:
+    if _still_passed(key):
         return
-    with _lock:
-        if key in _passed:
+    with _key_lock(key):
+        if _still_passed(key):
             return
         failed = _failed.get(key)
         if failed and failed[1] == "refused":
             _raise(*failed[1:])
         if _settled(key):                       # a verdict on disk, from any process
             return
-        if failed and time.monotonic() - failed[0] < RETRY_SECONDS:
+        if failed and _clock() - failed[0] < RETRY_SECONDS:
             _raise(*failed[1:])
-        with _cache_lock(key):
+        with _cache_lock(key, binary, version):
             if _settled(key):                   # another process checked while this one waited
                 return
             try:
                 _run_in_thread(binary, version, fix)
             except CodexUnusable as exc:
                 _remember(key, exc)
-                if exc.kind == "refused":
-                    _write(key, binary, version, refused=str(exc), fix=exc.fix)
+                if exc.kind in ("refused", "unchecked"):
+                    # Unchecked too, so other processes wait out the retry time instead of each checking.
+                    _write(key, binary, version, outcome=exc.kind, message=str(exc), fix=exc.fix)
                 log.warning("Codex %s at %s is not used: %s", version, binary, exc)
                 raise
-        _passed.add(key)
-        _failed.pop(key, None)
-        _write(key, binary, version)
+            _write(key, binary, version)        # published before the lock is released
+            with _state:
+                _passed[key] = _stamp(key)
+                _failed.pop(key, None)
         log.info("Codex %s at %s passed Hubzoid's tool check", version, binary)
+
+
+def _still_passed(key: tuple) -> bool:
+    """A pass this process remembers, unless its verdict file changed since
+    (another process refused this Codex, or the file went away)."""
+    with _state:
+        if key not in _passed:
+            return False
+        known = _passed[key]
+    now = _stamp(key)
+    if now == known:
+        return True
+    data = _read(key)
+    if data is None or data.get("outcome") != "refused":
+        with _state:
+            if key in _passed:
+                _passed[key] = now
+        return True                              # only a refusal outweighs a pass this process saw
+    with _state:
+        _passed.pop(key, None)
+    return False
 
 
 def _settled(key: tuple) -> bool:
     """True for a pass on disk (kept in memory too); raises for a refusal on
-    disk. False when there is no verdict."""
+    disk, or a check that could not run less than RETRY_SECONDS ago. False
+    when there is no verdict to go by."""
     data = _read(key)
     if data is None:
         return False
-    if data.get("passed") is True:
-        _passed.add(key)
-        _failed.pop(key, None)
+    outcome = data.get("outcome")
+    if outcome == "passed":
+        with _state:
+            _passed[key] = _stamp(key)
+            _failed.pop(key, None)
         return True
-    message, fix = str(data.get("refused") or ""), str(data.get("fix") or "")
-    exc = CodexRefused(message, binary=str(data.get("binary") or ""), version=str(data.get("version") or ""),
-                       fix=fix)
-    _remember(key, exc)
-    raise exc
+    binary, version = str(data.get("binary") or ""), str(data.get("version") or "")
+    message, fix = str(data.get("message") or ""), str(data.get("fix") or "")
+    if outcome == "refused":
+        exc = CodexRefused(message, binary=binary, version=version, fix=fix)
+        _remember(key, exc)
+        raise exc
+    when = data.get("at")
+    if outcome == "unchecked" and isinstance(when, (int, float)) and 0 <= _clock() - when < RETRY_SECONDS:
+        exc = CodexUnchecked(message, binary=binary, version=version, fix=fix)
+        _remember(key, exc, when)
+        raise exc
+    return False
 
 
-def refuse(binary: str, version: str, found: list[str], *, fix: str = "") -> CodexRefused:
-    """Refuse this Codex from now on, here and on disk: a real turn saw it
-    start ``found``, tools of its own. Returns the refusal to raise or show."""
+def refuse(binary: str, version: str, found: list[str], *, fix: str = "", wait: bool = True) -> CodexRefused:
+    """Refuse this Codex from now on: a real turn saw it start ``found``, tools
+    of its own. In memory at once; on disk under the same lock a check
+    publishes under, so a check finishing meanwhile can't overwrite it. With
+    ``wait=False`` (from an event loop) the disk write runs in a thread.
+    Returns the refusal to raise or show."""
     key = _key(binary, version)
     exc = CodexRefused(_ran_text(version, found), binary=binary, version=version, fix=fix)
-    with _lock:
-        _passed.discard(key)
-        _remember(key, exc)
-        _write(key, binary, version, refused=str(exc), fix=fix)
+    _remember(key, exc)
     log.warning("Codex %s at %s is refused: %s", version, binary, exc)
+
+    def publish():
+        try:
+            with _cache_lock(key, binary, version):
+                _write(key, binary, version, outcome="refused", message=str(exc), fix=fix)
+        except CodexUnusable:
+            log.warning("Codex refusal for %s not saved: the check's lock stayed busy", binary)
+
+    if wait:
+        publish()
+    else:
+        threading.Thread(target=publish, name="hubzoid-codex-refuse", daemon=True).start()
     return exc
 
 
@@ -220,22 +282,23 @@ def status(binary: str, version: str) -> str:
     """``passed``, ``refused``, ``unchecked`` or ``unknown`` (not checked in
     this process and no verdict on disk), without running the check."""
     key = _key(binary, version)
-    if key in _passed:
+    if _still_passed(key):
         return "passed"
     try:
         if _settled(key):
             return "passed"
-    except CodexRefused:
-        return "refused"
+    except CodexUnusable as exc:
+        return exc.kind
     failed = _failed.get(key)
     return failed[1] if failed else "unknown"
 
 
 def forget() -> None:
     """Drop what this process remembers (tests)."""
-    with _lock:
+    with _state:
         _passed.clear()
         _failed.clear()
+        _key_locks.clear()
 
 
 def components(binary: str) -> list[Path]:
@@ -249,7 +312,11 @@ def components(binary: str) -> list[Path]:
         root = next((d for d in (real.parent, real.parent.parent, real.parent.parent.parent)
                      if (d / "package.json").is_file()), None)
         if root is not None:
-            for package in [root, *sorted(root.parent.glob(root.name + "-*"))]:
+            # The platform package npm chose: inside the package itself, beside
+            # it, or nested in its own node_modules (@openai/codex/node_modules/@openai/codex-<platform>).
+            nested = root / "node_modules" / (root.parent.name if root.parent.name.startswith("@") else "")
+            for package in [root, *sorted(root.parent.glob(root.name + "-*")),
+                            *sorted(nested.glob(root.name + "-*"))]:
                 for exe in sorted(package.glob("vendor/*/bin/*")) + sorted(package.glob("vendor/*/codex/*")):
                     if exe.is_file() and exe.name.split(".")[0] in ("codex", "codex-code-mode-host"):
                         found.append(exe.resolve())
@@ -295,6 +362,14 @@ def _cache_file(key: tuple) -> Path:
     return cache_dir() / (hashlib.sha256(json.dumps(list(key)).encode()).hexdigest()[:32] + ".json")
 
 
+def _stamp(key: tuple) -> tuple | None:
+    try:
+        st = os.stat(_cache_file(key))
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
 def _read(key: tuple) -> dict | None:
     try:
         data = json.loads(_cache_file(key).read_text(encoding="utf-8"))
@@ -302,16 +377,17 @@ def _read(key: tuple) -> dict | None:
         return None
     if not isinstance(data, dict) or data.get("key") != list(key):
         return None
-    return data if data.get("passed") is True or data.get("refused") else None
+    return data if data.get("outcome") in ("passed", "refused", "unchecked") else None
 
 
-def _write(key: tuple, binary: str, version: str, *, refused: str = "", fix: str = "") -> None:
+def _write(key: tuple, binary: str, version: str, *, outcome: str = "passed", message: str = "",
+           fix: str = "") -> None:
     """Best effort: without a writable home the verdict is kept in memory only."""
     path = _cache_file(key)
-    record = {"key": list(key), "passed": not refused, "binary": binary, "version": version,
+    record = {"key": list(key), "outcome": outcome, "binary": binary, "version": version, "at": _clock(),
               "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-    if refused:
-        record.update(refused=refused, fix=fix)
+    if outcome != "passed":
+        record.update(message=message, fix=fix)
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd, tmp = tempfile.mkstemp(prefix=".check-", dir=path.parent)
@@ -327,10 +403,12 @@ def _write(key: tuple, binary: str, version: str, *, refused: str = "", fix: str
 
 class _cache_lock:
     """One check of a Codex at a time across processes (a lock file beside
-    the verdict). Without a writable home, each process checks for itself."""
+    the verdict), waited for at most MAX_SECONDS: the holder's own check
+    ends by then. Without a writable home, each process checks for itself."""
 
-    def __init__(self, key: tuple):
+    def __init__(self, key: tuple, binary: str = "", version: str = ""):
         self.path = _cache_file(key).with_suffix(".lock")
+        self.binary, self.version = binary, version
         self.fh = None
 
     def __enter__(self):
@@ -339,12 +417,25 @@ class _cache_lock:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             self.fh = open(self.path, "a+b")
-            _file_lock.lock(self.fh)
         except OSError:
-            if self.fh is not None:
-                self.fh.close()
             self.fh = None
-        return self
+            return self
+        deadline = time.monotonic() + MAX_SECONDS
+        while True:
+            try:
+                _file_lock.lock(self.fh, blocking=False)
+                return self
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    self.fh.close()
+                    self.fh = None
+                    raise CodexUnchecked(_unchecked_text(self.version, "another process kept checking it"),
+                                         binary=self.binary, version=self.version, fix="hubzoid doctor") from None
+                time.sleep(0.1)
+            except OSError:
+                self.fh.close()
+                self.fh = None
+                return self
 
     def __exit__(self, *exc):
         if self.fh is not None:
@@ -515,6 +606,10 @@ def _leaks(out: str) -> list[str]:
     return found
 
 
+def _same(tools: list, shape: list) -> bool:
+    return sorted(tools, key=str) == sorted(shape, key=str)
+
+
 def verdict(requests: list[dict], *, code_mode: bool, calls: int, answer: str,
             error: BaseException | None) -> tuple[str, list[str] | str]:
     """("pass", []), ("refused", [what the model was offered beyond the hub's
@@ -524,17 +619,20 @@ def verdict(requests: list[dict], *, code_mode: bool, calls: int, answer: str,
         tools = offered(request)
         if not tools:
             continue   # a request with no tools (e.g. a summary) offers nothing
-        if tools == _PLAIN or (code_mode and sorted(tools, key=str) == sorted(_CODE_MODE, key=str)):
+        if tools == _PLAIN or (code_mode and _same(tools, _CODE_MODE)):
             continue
-        allowed = list(_PLAIN) + (list(_CODE_MODE) if code_mode else [])
+        # Anything else is refused; the rest only names what was wrong.
+        shape = list(_CODE_MODE if code_mode and ("custom", "exec") in tools else _PLAIN)
+        extra = []
         for kind, name in tools:
-            if (kind, name) in allowed:
-                allowed.remove((kind, name))      # each allowed declaration once
+            if (kind, name) in shape:
+                shape.remove((kind, name))      # each allowed declaration once
             elif name and kind not in ("function", "custom"):
-                found.append(f"{name} ({kind})")
+                extra.append(f"{name} ({kind})")
             else:
-                found.append(name or kind or "unnamed tool")
-    if isinstance(error, CodexOwnTool):
+                extra.append(name or kind or "unnamed tool")
+        found += extra or [f"an unexpected set of tools ({', '.join(str(n or k) for k, n in tools)})"]
+    if isinstance(error, CodexOwnTool) and error.native:
         found.append(error.what)
     if code_mode:
         found += _leaks(_outputs(requests))
@@ -594,9 +692,12 @@ async def _turn(binary: str, version: str, fix: str, stand_in: _StandIn, code_mo
         runtime._launch = (binary, version, auth, extra)
         answer, error = "", None
         try:
-            answer = await asyncio.wait_for(runtime.run("Call hubzoid_check, then answer Done."), TURN_SECONDS + 5)
+            # A direct await in this task (not wait_for's task on 3.11), so the
+            # turn's error, kept in a context variable, is read here.
+            async with asyncio.timeout(TURN_SECONDS + 5):
+                answer = await runtime.run("Call hubzoid_check, then answer Done.")
             error = runtime.last_error
-        except asyncio.TimeoutError:
+        except TimeoutError:
             error = TimeoutError(f"no answer in {TURN_SECONDS} s")
         finally:
             await runtime.aclose()
