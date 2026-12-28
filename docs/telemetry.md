@@ -137,7 +137,9 @@ One per `hubzoid` command you run. Long-running commands (`hubzoid run`,
 `gateway`, `service`, `runner`, the Slack and inbound listeners) are counted by
 the hub itself instead. The test question `hubzoid run` asks its model as it
 starts is counted as `check-model`: a failed one sends `error_type`
-`claude_code_missing` (Claude Code missing or signed out) or `model_no_answer`.
+`claude_code_missing` (Claude Code missing or signed out), `codex_not_ready`
+(Codex missing, signed out, or a version Hubzoid won't use) or
+`model_no_answer`.
 
 | Field | Values |
 |---|---|
