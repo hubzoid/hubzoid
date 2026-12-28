@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import time
 from contextlib import nullcontext
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -139,9 +140,8 @@ def _hub_checks(hub: Path) -> list[Check]:
         out.append(Check("runtime.build", "ok", f"Agent builds: {rt.name!r} via {type(rt).__name__}"))
         if type(rt).__name__ == "CodexRuntime":
             from . import logins
-            from .factory_codex import codex_login
 
-            login = codex_login()
+            login = _codex_login()
             if login and login.signed_in and not login.problem:
                 out.append(Check("runtime.codex_login", "ok", f"Codex CLI login available: {logins.describe(login)}"))
             else:
@@ -978,10 +978,29 @@ def _model_answers(hub: Path) -> Check:
     return Check("model.answers", "fail", f"{model} did not answer a test question: {reason}", None, fix)
 
 
+_UNSURE = ("codex_unchecked", "login_unknown")
+
+
 def _codex_status(login) -> str:
-    """A Codex Hubzoid could not check yet is a warning (the check runs again
-    in a few minutes); every other Codex problem fails."""
-    return "warn" if login and login.problem == "codex_unchecked" else "fail"
+    """A Codex Hubzoid could not check yet, or whose login status gave no
+    clear answer, is a warning (asked again next time), as in the admin
+    report; every other Codex problem fails."""
+    return "warn" if login and login.problem in _UNSURE else "fail"
+
+
+def _codex_login():
+    """One Codex login for every row of a doctor run, so they agree."""
+    from .factory_codex import codex_login
+
+    seen = _codex_seen.get()
+    if seen is None:                # outside run(): ask each time
+        return codex_login()
+    if "login" not in seen:
+        seen["login"] = codex_login()
+    return seen["login"]
+
+
+_codex_seen: ContextVar[dict | None] = ContextVar("hubzoid_doctor_codex_login", default=None)
 
 
 def _codex_problem(login) -> str:
@@ -989,7 +1008,7 @@ def _codex_problem(login) -> str:
     from . import logins
     from .factory_codex import LOGIN_FIX, MIN_CODEX_VERSION, install_fix
 
-    if login and login.problem == "codex_unchecked":
+    if login and login.problem in _UNSURE:
         return f"{logins.problem(login) or 'Hubzoid could not check this Codex yet.'} Run doctor again then"
     if login and login.problem:
         text = (logins.problem(login) or "This Codex login cannot be used.").rstrip(".")
@@ -1004,9 +1023,8 @@ def _codex_model(model: str) -> Check:
     """``model.credentials`` for a ``codex-local`` model: the same login checks
     as ``runtime.codex_login``, not a LiteLLM key."""
     from . import logins
-    from .factory_codex import codex_login
 
-    login = codex_login()
+    login = _codex_login()
     if login and login.signed_in and not login.problem:
         return Check("model.credentials", "ok", f"{model}: signed in ({logins.describe(login)})")
     return Check("model.credentials", _codex_status(login), f"{model}: {_codex_problem(login)}")
@@ -1472,10 +1490,18 @@ def run(hub: Path, *, fetch_secrets: bool = True, model_call: bool = False) -> l
     listed, not read, and the hub loads from its files alone. `model_call`
     asks the hub's model one test question once its sign-in or key is there
     (`model.answers`): a key that is set but refused fails there."""
+    hub = Path(hub).resolve()
+    seen = _codex_seen.set({})              # one Codex login per run, read when first needed
+    try:
+        return _run(hub, fetch_secrets=fetch_secrets, model_call=model_call)
+    finally:
+        _codex_seen.reset(seen)
+
+
+def _run(hub: Path, *, fetch_secrets: bool, model_call: bool) -> list[Check]:
     from . import config_secrets
     from . import settings as settingslib
 
-    hub = Path(hub).resolve()
     base_env = config_secrets._start_env()  # before the hub's layers load below
     config, deployment_values, unreadable = _config_checks(hub, fetch_secrets=fetch_secrets)
     # Past an unreadable secret, check the rest from the files alone.

@@ -146,18 +146,37 @@ def test_doctor_asks_the_model_once_its_key_is_there(hub, monkeypatch):
     assert "model.answers" not in _by_id(doc.run(hub, model_call=True)) and asked == []
 
 
+@pytest.mark.real_logins          # the real reply_check, not conftest's stand-in
 def test_the_test_question_never_creates_or_upgrades_the_hubs_database(hub, monkeypatch):
     """Doctor stays read-only: the test question holds no budget and writes no
     usage row, the two steps of a model call that open the hub's database."""
-    from hubzoid import budgets, usage
+    from hubzoid import budgets, runtime, usage
 
     monkeypatch.setenv("MODEL", "hubzoid-test/doctor")
     monkeypatch.setenv("HUBZOID_TEST_RUNTIME", "1")
-    opened = []
+    opened, asked = [], []
+    real = runtime.complete_once
+    monkeypatch.setattr(runtime, "complete_once", lambda *a, **k: asked.append(k.get("record")) or real(*a, **k))
     monkeypatch.setattr(budgets, "call", lambda *a, **k: opened.append("budget") or pytest.fail("budget"))
     monkeypatch.setattr(usage, "record", lambda *a, **k: opened.append("usage"))
     check = doc._model_answers(hub)
-    assert check.status == "ok" and opened == []
+    assert check.status == "ok" and asked == [False] and opened == []
+
+
+@pytest.mark.real_logins
+def test_one_codex_login_answers_every_row_of_a_run(hub, monkeypatch):
+    from hubzoid import factory_codex
+    from hubzoid.logins import Login
+
+    monkeypatch.setenv("MODEL", "codex-local")
+    asked = []
+    monkeypatch.setattr(factory_codex, "codex_login", lambda: asked.append(1) or Login(
+        "codex-local", False, version="0.190.0", problem="login_unknown", fix="hubzoid doctor",
+        detail="Codex 0.190.0 gave no clear answer to `codex login status`."))
+    checks = _by_id(doc.run(hub))
+    assert len(asked) == 1
+    rows = [c for c in checks.values() if c.id in ("runtime.codex_login", "model.credentials")]
+    assert rows and all(c.status == "warn" for c in rows)        # as the admin report: not known to be broken
 
 
 @pytest.mark.parametrize("case, says", [
