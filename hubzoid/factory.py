@@ -209,8 +209,11 @@ def build_agent(hub_dir: Path, *, extra_tools: dict[str, FunctionTool] | None = 
         from agents import ModelSettings
         from openai.types.shared import Reasoning
 
+        # model_construct: the pinned openai types stop at xhigh, and the level
+        # goes on to LiteLLM as `reasoning_effort` (the provider has the final
+        # say on which levels a model takes).
         extra["model_settings"] = ModelSettings(
-            reasoning=Reasoning(effort=settings.reasoning_effort)
+            reasoning=Reasoning.model_construct(effort=settings.reasoning_effort)
         )
 
     main = Agent(

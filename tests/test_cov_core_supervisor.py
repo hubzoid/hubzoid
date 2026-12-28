@@ -21,7 +21,8 @@ def test_external_service_refuses_local_control_and_recovers_health(tmp_path):
     unit.state = "ready"
     for _ in range(sv.EXTERNAL_MISSES):
         sup._check_external(unit)
-    assert unit.state == "restarting" and unit.error == "wrong hub"
+    # Answering as another hub: no requests go there until it answers as itself.
+    assert unit.state == "mismatch" and unit.error == "wrong hub"
     assert unit.delay == sv.EXTERNAL_PROBE_SECONDS
     for operation in (sup.start, sup.stop, sup.restart):
         result = operation(unit)

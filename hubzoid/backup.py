@@ -144,41 +144,45 @@ def _under(path: Path, roots: list[Root]) -> bool:
 # as in the shell, and the hub's own setting wins, as when it runs.
 _WHERE_KEYS = ("DATABASE_URL", "HUBZOID_OPERATIONAL_DB", "HUBZOID_DBOS_DB", "HUBZOID_DATA_DIR",
                "HUBZOID_DEPLOYMENT")
+# And which deployment key reads what it stored (`hubzoid upgrade` decrypts).
+KEY_KEYS = ("HUBZOID_SECRET_KEY", "HUBZOID_REQUIRE_SECRET_KEY")
 
 
-def hub_env(hub_dir: Path) -> dict[str, str]:
-    """The environment a hub runs with, as far as where its data lives. In the
-    hub's own running process, that environment as it was loaded. Elsewhere
-    (a shell that never loaded the hub's .env, or another hub of a gateway),
-    the environment from before any hub's settings, with this hub's files and
-    secrets over it, as `apply_layers` would; a key set empty there is unset.
-    Raises BackupError when a named secret can't be read."""
+def hub_env(hub_dir: Path, *, keys: tuple[str, ...] = _WHERE_KEYS,
+            base: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment a hub runs with, as far as where its data lives (and
+    any other `keys`). In the hub's own running process, that environment as
+    it was loaded. Elsewhere (a shell that never loaded the hub's .env, or
+    another hub of a gateway), the environment from before any hub's settings
+    (`base`, by default this process's), with this hub's files and secrets
+    over it, as `apply_layers` would; a key set empty there is unset. Raises
+    BackupError when a named secret can't be read."""
     from . import config_secrets
 
     hub_dir = Path(hub_dir)
     if str(hub_dir.resolve()) in config_secrets._loads:
         return dict(os.environ)          # this process runs that hub: what it runs with
-    env = dict(os.environ)
-    base = config_secrets._base_env or {}
+    env = dict(os.environ if base is None else base)
+    before = config_secrets._base_env or {}
     for load in config_secrets._loads.values():
         # What another hub's settings put here (a gateway's first bridge takes
         # its backups) is not this hub's: back to the environment before them.
         for values in load.values.values():
-            for key in _WHERE_KEYS:
+            for key in keys:
                 if key in values and env.get(key) == values[key]:
-                    if base.get(key) is None:
+                    if before.get(key) is None:
                         env.pop(key, None)
                     else:
-                        env[key] = base[key]
+                        env[key] = before[key]
     try:
         layers = config_secrets._layers(hub_dir, env, fetch_secrets=True, strict=True, restricted=False)
     except config_secrets.SecretFetchError as exc:
         raise BackupError(f"Could not read {hub_dir.name}'s settings to find its database: {exc}") from None
     for _layer, _source, values in layers:
-        for key in _WHERE_KEYS:
+        for key in keys:
             if key in values:
                 env[key] = (values[key] or "").strip()
-    return {k: v for k, v in env.items() if not (k in _WHERE_KEYS and not v)}
+    return {k: v for k, v in env.items() if not (k in keys and not v)}
 
 
 def plan(hub_dir: Path, *, include_secrets: bool = False) -> Plan:
@@ -1046,8 +1050,21 @@ def _upgrade_and_count(engine, migrations, inspect, text) -> dict:
     out: dict = {"problems": []}
     try:
         migrations.upgrade(engine, "operational")
+        # A backup from a newer Hubzoid that says this one keeps working on it
+        # is used as it is, not upgraded: say which.
         out["upgraded"] = True
+        out["schema"] = migrations.state(engine, "operational")
+        if out["schema"] == "newer":
+            out["upgraded"] = False
+            out["revision"] = migrations.current(engine, "operational")
         names = set(inspect(engine).get_table_names())
+        if migrations.STORES["hub"] in names:
+            # A standalone hub keeps its own store in the same file: a bridge
+            # refuses the backup when either store is one it can't use.
+            out["hub_schema"] = migrations.state(engine, "hub")
+            if out["hub_schema"] == "incompatible":
+                out["problems"].append("the hub's own store was upgraded by a newer Hubzoid that this "
+                                       "version can't run with")
         with engine.connect() as c:
             out["rows"] = {t: c.execute(text(f"SELECT COUNT(*) FROM {t}")).scalar_one()
                            for t in ("hz_users", "hz_conversations", "hz_messages") if t in names}

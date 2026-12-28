@@ -192,6 +192,7 @@ DOCTOR_CHECKS = frozenset({
     "db.network_fs", "db.operational", "db.read", "deployment.key", "deps.sqlite", "deps.versions", "email.delivery",
     "evals.quality", "exposure.bind", "exposure.local_mode", "files.s3", "get_started", "guardrails.model",
     "hub.agents_md", "hub.dir", "hub.env", "identity.resolver", "learning.store", "mcp.access_group", "model.credentials",
+    "model.reasoning_effort",
     "runner.config", "runner.timeouts", "runtime.build", "runtime.codex_login", "schedule.tasks",
     "scheduler.health", "secrets.blank", "secrets.deployment", "secrets.hub", "secrets.missing",
     "secrets.names", "secrets.overrides", "secrets.restricted", "secrets.store", "settings.files",

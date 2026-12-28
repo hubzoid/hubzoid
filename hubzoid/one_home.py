@@ -72,11 +72,21 @@ def _append_env(path: Path, values: dict[str, str]) -> list[str]:
     return sorted(new)
 
 
+class UpgradeError(RuntimeError):
+    """The upgrade cannot go on without losing something; nothing was changed."""
+
+
 class Upgrade:
     def __init__(self, root: Path, state: Path, hub_dirs: list[Path], engine, *, dry_run: bool = False,
-                 say: Callable[[str], None] = print):
+                 say: Callable[[str], None] = print, env: dict[str, str] | None = None):
+        """`env` is the environment the hubs run with (their .env over this
+        shell's): stored secrets are decrypted with its deployment key, never
+        with whatever this shell happens to set, and no key file is made."""
         self.root, self.state, self.hubs = Path(root), Path(state), [Path(h) for h in hub_dirs]
         self.engine, self.dry_run, self.say = engine, dry_run, say
+        self.env = dict(os.environ if env is None else env)
+        self.connectors: list[dict] = []
+        self.typed: list[tuple[Path, dict[str, str]]] = []
         self.done: list[str] = []
         self.doc: dict = {}
         self.doc_changed = False
@@ -166,15 +176,45 @@ class Upgrade:
                 target.write_bytes(source.read_bytes())
 
     # -- connectors and keys ---------------------------------------------------------
-    def _connectors(self) -> None:
+    def _read_secrets(self) -> None:
+        """Decrypt every connector secret and typed key before anything is
+        written. One the deployment key can't read stops the upgrade here:
+        marking the export done would let the cleanup drop it for good."""
+        from .assertions import hub_key
         from .connectors import registry
+        from .secretstore import store
 
+        unreadable: list[str] = []
         try:
-            stored = registry.stored_definitions(self.hubs[0], eng=self.engine)
+            self.connectors = registry.stored_definitions(self.hubs[0], eng=self.engine, env=self.env)
         except Exception:  # noqa: BLE001 - no registry table yet
-            return
+            self.connectors = []
+        for c in self.connectors:
+            unreadable += [f"connector {c['id']} {field}" for field in c.get("unreadable", [])]
+        targets = [("deployment", "", self.root / ".env")] + [("hub", hub_key(h), h / ".env") for h in self.hubs]
+        for scope, target, env_path in targets:
+            try:
+                items = store.values(self.hubs[0], scope=scope, target=target, eng=self.engine, env=self.env)
+            except Exception:  # noqa: BLE001 - no store table
+                continue
+            unreadable += [f"typed key {i.meta.name} ({scope}{' ' + target if target else ''})"
+                           for i in items if i.value is None]
+            values = {i.meta.name: i.value for i in items if i.value}
+            if values:
+                self.typed.append((env_path, values))
+        if unreadable:
+            from . import secretbox
+
+            where = ("HUBZOID_SECRET_KEY" if (self.env.get("HUBZOID_SECRET_KEY") or "").strip()
+                     else str(secretbox.key_path(self.hubs[0], self.env)))
+            raise UpgradeError(
+                f"The deployment key ({where}) can't decrypt {len(unreadable)} stored secret(s): "
+                f"{', '.join(unreadable)}. Set HUBZOID_SECRET_KEY, or HUBZOID_DATA_DIR, as the hub runs with "
+                "(in its .env or this shell) and run hubzoid upgrade again. Nothing was changed.")
+
+    def _connectors(self) -> None:
         env_values: dict[str, str] = {}
-        for c in stored:
+        for c in self.connectors:
             path = self.root / "connectors" / f"{c['id']}.yaml"
             if path.exists():
                 continue
@@ -209,20 +249,10 @@ class Upgrade:
                 _append_env(self.root / ".env", env_values)
 
     def _typed_keys(self) -> None:
-        from .assertions import hub_key
-        from .secretstore import store
-
-        targets = [("deployment", "", self.root / ".env")] + [("hub", hub_key(h), h / ".env") for h in self.hubs]
-        for scope, target, env_path in targets:
-            try:
-                items = store.values(self.hubs[0], scope=scope, target=target, eng=self.engine)
-            except Exception:  # noqa: BLE001 - no store table
-                continue
-            values = {i.meta.name: i.value for i in items if i.value}
-            if values:
-                self.note(f"move {len(values)} typed key(s) to {env_path}: {', '.join(sorted(values))}")
-                if not self.dry_run:
-                    _append_env(env_path, values)
+        for env_path, values in self.typed:
+            self.note(f"move {len(values)} typed key(s) to {env_path}: {', '.join(sorted(values))}")
+            if not self.dry_run:
+                _append_env(env_path, values)
 
     # -- channels ----------------------------------------------------------------------
     def _channel_files(self) -> None:
@@ -272,6 +302,7 @@ class Upgrade:
         from . import migrations
 
         tables = set(inspect(self.engine).get_table_names())
+        self._read_secrets()
         self._deployment_file()
         with self.engine.connect() as conn:
             self._section(conn, tables, "brand", "branding.yaml",

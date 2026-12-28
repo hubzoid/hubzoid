@@ -5,6 +5,184 @@ All notable changes to Hubzoid. Versions follow the package version in
 
 ## [Unreleased]
 
+## [2.2.8]
+
+The edge can be restarted with no downtime, keeps working with many chats
+open, and stays in the load balancer while agents restart. A new edge starts
+beside the running one during a deploy and takes over once every agent answers
+as itself ([#258](https://github.com/hubzoid/hubzoid/pull/258)). The edge
+keeps up to 1,000 connections to its agents instead of 100, and says busy
+instead of waiting ([#256](https://github.com/hubzoid/hubzoid/pull/256)). Its
+`/readyz` is its own, and an older server can restart on a database a newer
+one upgraded, for upgrades from this release on
+([#254](https://github.com/hubzoid/hubzoid/pull/254)). Settings › MCP servers
+shows each agent's MCP address and how to connect Claude Code, Codex and
+Claude ([#257](https://github.com/hubzoid/hubzoid/pull/257)). Reasoning effort
+gains `xhigh` and `max`, passed to Claude as its own effort
+([#253](https://github.com/hubzoid/hubzoid/pull/253)). The dashboard takes its
+colours from the Hubzoid app theme
+([#251](https://github.com/hubzoid/hubzoid/pull/251)). pypdf is 7.4.2, and
+`hubzoid upgrade` uses the hub's own settings
+([#252](https://github.com/hubzoid/hubzoid/pull/252)). No database change:
+the schema stays at `op_0102`, as in 2.2.7. See
+[Upgrading to 2.2.8](docs/UPGRADING.md#upgrading-to-228) for the deploy order.
+
+### Added
+
+- **Settings › MCP servers: connect an agent over MCP.** Everyone who may use
+  an agent over MCP finds, under Settings › Personal › MCP servers, the agent's
+  real MCP address with a Copy button, and steps for Claude Code
+  (`claude mcp add`, then `claude mcp login`), Codex (`codex mcp add --url`)
+  and Claude (custom connector; shown only for a public HTTPS address), plus
+  what any other assistant needs. **Connected assistants › Manage** opens the
+  page that lists and revokes connections. When MCP is off, people who use the
+  agent are told an administrator can turn it on, and people who manage it see
+  the `.env` lines. `GET /api/hubs/<key>/mcp` answers only people OAuth
+  consent would let in (404 otherwise), and is left out of the published
+  OpenAPI contract. `hubzoid run` prints the same server name the page shows.
+
+- **The edge restarts with no downtime.** A new edge can start beside the
+  running one during a deploy, take requests once every agent has answered as
+  itself, and the old one then stops. It works when every agent runs as its
+  own service, on PostgreSQL, with `HUBZOID_SECRET_KEY` set, and the deploy
+  leaves the agents and settings as they are; otherwise the new edge refuses
+  to start, before it upgrades the database or rewrites `deployment.json`.
+  Each edge keeps its routing table, control socket and logs to itself, and
+  one edge at a time records and sends an agent's workflow engine alerts, so
+  an outage is reported once. A stopping edge lets requests in flight finish
+  for up to 10 seconds. The first deploy of this release still stops the old
+  edge first. See "Deploying the edge with no downtime" in `DEPLOYING.md`.
+- **Restarts and releases, step by step.** A new page,
+  [docs/restarting.md](docs/restarting.md), has numbered steps for one server
+  and for one edge with separate agents: changing one agent, restarting the
+  edge, installing a new version, what people see during each, and what to do
+  when an agent is down.
+
+### Changed
+
+- **The dashboard takes its colours from the Hubzoid app theme.** The
+  built-in palette is now Hubzoid Studio's exported app theme
+  (`hubzoid/chat/hubzoid-theme.json`) instead of colours written out in
+  `theme.py`: in light, a lighter muted grey (#6B6B70), warmer hover rows,
+  12 px cards and information in the accent colour; dark and black barely
+  move. The portal, first paint (now including black), built-in cards, the
+  connect pages and the offline page read the same palette. **A deployment
+  whose `branding/theme.json` overrides colours keeps its look:** each mode it
+  overrides is still filled from the palette its colours were checked
+  against. Cached card hashes change once.
+- **The edge's `/healthz` is the edge's own.** It answers while the edge
+  process runs, and asks no agent, as its `/readyz` already does. Ask
+  `/b/<agent>/healthz` for one agent.
+- **A message that got no answer is sent again with the same key.** When the
+  connection breaks (also after the answer began), or the front door has no
+  agent to hand it to, the web app tries again up to three times in about 10
+  seconds, with the same `Idempotency-Key`, so the message is posted once. The
+  first message of a new conversation is covered too: the conversation is
+  created with the same id each try. Stop pressed meanwhile ends the tries, and
+  a run the message still started is stopped.
+- **A hub folder can't be named `edge`.** It is the edge's own name: the start
+  stops and says so.
+
+- **Two more reasoning levels, and Claude takes the level as its own effort.**
+  `REASONING_EFFORT` and `hub.call_llm(..., effort=)` accept `xhigh` and `max`
+  as well as `low`, `medium` and `high`. On Claude the level is now passed as
+  Claude's effort setting, on claude-local and Bedrock. Before, it was only a
+  thinking budget, which Claude Code reads as plain "thinking on" on newer
+  models, so `low`, `medium` and `high` all ran at Claude Code's own default
+  effort there. Claude Code moves a level a model doesn't offer to the nearest
+  one below it (`xhigh` to `high` before Opus 4.7), and a hub's level now wins
+  over a `CLAUDE_CODE_EFFORT_LEVEL` the server inherits. Older models that
+  think only with a budget keep the same budgets, and use high's for `xhigh`
+  and `max`. Codex, OpenAI/Azure and other LiteLLM models get the level as
+  before, and refuse one the model lacks: `xhigh` on
+  `anthropic/claude-sonnet-4-6` through LiteLLM, `max` on some OpenAI models.
+  **Upgrading:** on Claude 4.6 models and later (Opus and Sonnet) through
+  Claude Code, a hub with `REASONING_EFFORT` set now runs at that level instead
+  of Claude Code's default, so cost and depth can change: `low` and `medium`
+  usually spend less, and `high` can spend more or less depending on the
+  model's default.
+- **A level hubzoid doesn't know is no longer ignored quietly.** The server
+  logs it as an error, `hubzoid doctor` fails on it with the levels to use,
+  and `hub.call_llm` raises a `ValueError` that lists them.
+
+### Security
+
+- **pypdf 7.4.2.** 7.1.1 could use a lot of memory on a crafted PDF while
+  loading its character maps (CVE-2026-150312, GHSA-vxwm-8m4v-3m2w, fixed in
+  7.2.0). Hubzoid reads uploaded PDFs with it. 7.3.1 to 7.4.2 add more limits
+  for crafted PDFs (character maps, named destinations, outlines, articles and
+  the ASCII85 filter). Hubzoid only reads page text, which hasn't changed.
+
+### Fixed
+
+- **An agent that answers as another gets no requests.** The edge used to keep
+  sending its requests while the health check said they would reach the wrong
+  agent. It now answers "This agent is not available right now", and
+  `hubzoid status` shows the agent as `mismatch`, until it answers as itself
+  (a check it misses meanwhile doesn't make it reachable again).
+- **Files on a shared volume are written under names of their own.** Two
+  containers with the same process id could write the same temporary file for
+  `deployment.json`, the routing table, `listener.json` or a branding image.
+  `bridge.key` is made only when the edge starts agents itself, and never
+  overwrites one another start made, including when an older start left it
+  empty. A branding image's type is written whole too: one left empty was
+  served with no type.
+- **Workflow alerts are recovered and sent by whoever owns them.** An edge
+  resets only its own agents' interrupted engine alerts, and an agent only its
+  own other alerts; the edge used to reset every agent's in the database.
+- **The edge's stop keeps to its time limit,** also when the workflow alert
+  monitor is slow to give its database locks back.
+- **An older server can restart during a rolling upgrade.** Each database
+  upgrade records the oldest release that keeps working on it. An older server
+  on such a release starts on the upgraded database and its `/readyz` answers
+  200 (`"schema": "newer"`) instead of 503, so it stays in rotation. A release
+  that removes something older code uses excludes it, and a database that is
+  behind is still not ready. This protects upgrades from this release on:
+  servers on 2.2.7 or older still refuse to start on a database a later release
+  has upgraded.
+- **The edge's `/readyz` answers for the edge.** It used to repeat the first
+  agent's answer, so one agent that was not ready took the only edge out of the
+  load balancer, and the platform replaced it. `hubzoid run` now waits for it
+  when it starts the edge, so an edge whose agents all run elsewhere starts
+  while they are down.
+- **`/b/<agent>/readyz` and `/b/<agent>/healthz` ask that agent.** They asked
+  the first agent instead. An agent the deployment doesn't serve answers 404,
+  and a stopped one 503.
+- **A bridge's `/readyz` checks the hub's own database too,** not only the
+  shared one.
+- **More than 100 open conversations no longer stall the edge.** Each open
+  conversation keeps a connection from the edge to its agent for its live
+  replies, and the edge allowed only 100, so the 101st held every later page,
+  sign-in and message until one closed, with no limit on the wait. The edge
+  now keeps up to 1,000, and a request that still finds none free within 3
+  seconds is answered 503 with `Retry-After` instead of waiting. A health
+  check through the edge says `busy` the same way, at once, instead of
+  waiting for each agent in turn.
+- **`hubzoid upgrade` sees a running hub whose data folder is set only in its
+  `.env`.** With a `hubzoid.yaml` in the hub's own folder, it checked the lock
+  in the hub folder while the hub ran from `HUBZOID_DATA_DIR`. It now checks
+  where the hub runs, the hubs of a deployment that run on their own, and the
+  gateway a hub is registered in (its lock is beside the gateway's manifest,
+  not in the hub's folder).
+- **No false "workflows stopped" alert during an agent's deploy overlap.** The
+  new copy, waiting for the old one to hand over the workflow engine, wrote
+  "waiting" into the agent's shared workflow health, so the edge saw a working
+  engine as stopped and sent a stopped alert, then a recovered one. The
+  waiting copy now leaves that record to the owner.
+- **The edge raises its open-file limit at start.** Each chat through the edge
+  holds two sockets, so with Linux's usual limit of 1,024 open files the edge
+  dropped visitors and failed `/healthz` at about 500 chats. `hubzoid run` and
+  the edge now raise the soft limit to the hard limit (up to 65,536), which
+  agents started from `hubzoid run` inherit, and log a warning when it stays
+  below 4,096.
+- **`hubzoid upgrade` reads stored secrets with the hub's own deployment key.**
+  Connector secrets and typed keys were decrypted with this shell's settings,
+  so a `HUBZOID_SECRET_KEY` or `HUBZOID_DATA_DIR` set only in `.env` could
+  leave values out while the export was still marked done. The hub's `.env`
+  (and the deployment's) now decides the key, no new key file is made, and a
+  value the key can't read stops the upgrade before anything is written. The
+  message names it, never its value.
+
 ## [2.2.7]
 
 A Learnings page you can read at a glance, and sign-in that is easier to run.

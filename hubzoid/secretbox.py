@@ -41,7 +41,7 @@ def key_path(hub_dir: Path, env=None) -> Path:
     """Where the key file lives when ``HUBZOID_SECRET_KEY`` is not set."""
     env = os.environ if env is None else env
     manifest = env.get("HUBZOID_DEPLOYMENT")
-    pointer = datadir.state(hub_dir) / "deployment.json"
+    pointer = datadir.state(hub_dir, env) / "deployment.json"
     if not manifest and pointer.exists():
         try:
             manifest = json.loads(pointer.read_text()).get("manifest")
@@ -49,7 +49,7 @@ def key_path(hub_dir: Path, env=None) -> Path:
             manifest = None
     if manifest:
         return Path(manifest).parent / "secret.key"
-    return datadir.state(hub_dir) / "secret.key"
+    return datadir.state(hub_dir, env) / "secret.key"
 
 
 def _parse(raw: str) -> list[bytes]:
@@ -65,8 +65,9 @@ def _parse(raw: str) -> list[bytes]:
     return keys
 
 
-def keys(hub_dir: Path, env=None) -> list[bytes]:
-    """The deployment's keys, primary first. Creates the key file if needed."""
+def keys(hub_dir: Path, env=None, *, create: bool = True) -> list[bytes]:
+    """The deployment's keys, primary first. Creates the key file if needed,
+    unless `create` is false: then a missing key file is a SecretKeyError."""
     env = os.environ if env is None else env
     raw = (env.get("HUBZOID_SECRET_KEY") or "").strip()
     if raw:
@@ -87,6 +88,8 @@ def keys(hub_dir: Path, env=None) -> list[bytes]:
         cached = _cache.get(cache_key)
         if cached:
             return cached
+        if not path.exists() and not create:
+            raise SecretKeyError(f"No deployment key: HUBZOID_SECRET_KEY is not set and there is no {path}.")
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             # Write to a private temp file, then link it into place: a second
@@ -111,8 +114,8 @@ def keys(hub_dir: Path, env=None) -> list[bytes]:
         return parsed
 
 
-def _fernet(hub_dir: Path, env=None) -> MultiFernet:
-    return MultiFernet([Fernet(k) for k in keys(hub_dir, env)])
+def _fernet(hub_dir: Path, env=None, *, create: bool = True) -> MultiFernet:
+    return MultiFernet([Fernet(k) for k in keys(hub_dir, env, create=create)])
 
 
 def encrypt(hub_dir: Path, data: str | bytes, env=None) -> str:
@@ -120,9 +123,11 @@ def encrypt(hub_dir: Path, data: str | bytes, env=None) -> str:
     return _fernet(hub_dir, env).encrypt(raw).decode()
 
 
-def decrypt(hub_dir: Path, token: str, env=None) -> bytes:
+def decrypt(hub_dir: Path, token: str, env=None, *, create: bool = True) -> bytes:
+    """With `create` false, a missing key file is a SecretKeyError rather than
+    a new key (which could not read the value anyway)."""
     try:
-        return _fernet(hub_dir, env).decrypt(token.encode())
+        return _fernet(hub_dir, env, create=create).decrypt(token.encode())
     except InvalidToken as exc:
         raise SecretKeyError(
             "A stored secret cannot be decrypted with the deployment key. "
@@ -130,8 +135,8 @@ def decrypt(hub_dir: Path, token: str, env=None) -> bytes:
         ) from exc
 
 
-def decrypt_text(hub_dir: Path, token: str, env=None) -> str:
-    return decrypt(hub_dir, token, env).decode()
+def decrypt_text(hub_dir: Path, token: str, env=None, *, create: bool = True) -> str:
+    return decrypt(hub_dir, token, env, create=create).decode()
 
 
 def encrypt_json(hub_dir: Path, value, env=None) -> str:

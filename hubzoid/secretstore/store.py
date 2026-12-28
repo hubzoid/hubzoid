@@ -269,9 +269,12 @@ class Stored:
         return f"Stored({self.meta.scope}:{self.meta.target}:{self.meta.name}, readable={self.value is not None})"
 
 
-def values(hub_dir, *, scope: str, target: str = "", eng=None) -> list[Stored]:
+def values(hub_dir, *, scope: str, target: str = "", eng=None,
+           env: Mapping[str, str] | None = None) -> list[Stored]:
     """Every secret in one scope and target, decrypted. A value the deployment
-    key cannot read comes back as None, so the caller can report it."""
+    key cannot read comes back as None, so the caller can report it. `env` is
+    the hub's own environment (its deployment key and data folder); given, no
+    key file is ever created."""
     eng = eng if eng is not None else existing_engine(hub_dir)
     if eng is None:
         return []
@@ -283,7 +286,7 @@ def values(hub_dir, *, scope: str, target: str = "", eng=None) -> list[Stored]:
     for row in rows:
         meta = _meta(row[:-1])
         try:
-            value = secretbox.decrypt_text(Path(hub_dir), row[-1])
+            value = secretbox.decrypt_text(Path(hub_dir), row[-1], env, create=env is None)
         except secretbox.SecretKeyError:
             value = None
         out.append(Stored(meta, value))

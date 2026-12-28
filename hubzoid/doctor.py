@@ -621,25 +621,25 @@ def _schema(hub: Path) -> list[Check]:
         engine = create_engine(db.sqlalchemy_url(url))
         try:
             cur, head = migrations.current(engine, store), migrations.head(store)
+            state = migrations.state(engine, store)
         except Exception as exc:  # noqa: BLE001
             out.append(Check(check_id, "fail", f"Database unreachable: {type(exc).__name__}: {exc}"))
             continue
         finally:
             engine.dispose()
-        if cur == head:
+        if state == "current":
             out.append(Check(check_id, "ok", f"Schema at {head}"))
         elif cur is None:
             out.append(Check(check_id, "info", f"Unversioned; upgraded to {head} at next start"))
+        elif state == "newer":
+            out.append(Check(check_id, "ok", f"Schema at {cur}, newer than this Hubzoid ({head}). The newer "
+                                             "Hubzoid says this one keeps working on it: finish the upgrade"))
+        elif state == "incompatible":
+            out.append(Check(check_id, "fail", f"Schema at unknown revision {cur}: written by a newer "
+                                               "Hubzoid that this one can't run with. Upgrade Hubzoid or "
+                                               "restore a backup."))
         else:
-            try:
-                migrations._script(store)[1].get_revision(cur)
-                known = True
-            except Exception:  # noqa: BLE001
-                known = False
-            out.append(Check(check_id, "warn", f"Schema at {cur}; upgraded to {head} at next start")
-                       if known else
-                       Check(check_id, "fail", f"Schema at unknown revision {cur}: written by a newer "
-                                               "Hubzoid. Upgrade Hubzoid or restore a backup."))
+            out.append(Check(check_id, "warn", f"Schema at {cur}; upgraded to {head} at next start"))
     return out
 
 
@@ -1257,6 +1257,23 @@ def _legacy_management_flag() -> Check | None:
                  "Settings to the managers who use them, then remove the setting.")
 
 
+def _reasoning_effort() -> Check | None:
+    """REASONING_EFFORT, when set: a value that isn't a level is not applied
+    (the model's own default runs), so it fails here rather than go unnoticed."""
+    from . import reasoning
+
+    raw = os.environ.get("REASONING_EFFORT")
+    if not raw or not raw.strip():
+        return None
+    try:
+        level = reasoning.parse(raw)
+    except reasoning.InvalidEffort as exc:
+        return Check("model.reasoning_effort", "fail",
+                     f"{exc} It is not applied, so the model's own default runs.",
+                     fix=f"Set REASONING_EFFORT to one of {', '.join(reasoning.EFFORTS)}, or remove it.")
+    return Check("model.reasoning_effort", "ok", f"Reasoning effort: {level}")
+
+
 def _eval_checks(hub: Path) -> list[Check]:
     """The evals the hub requires in quality/manifest.yaml: one row each, ok,
     fail or pending (never run, or the case or the hub changed since).
@@ -1416,7 +1433,7 @@ def run(hub: Path, *, fetch_secrets: bool = True) -> list[Check]:
         email = _email(hub)
         if email is not None:
             checks.append(email)
-        for optional in (_legacy_management_flag(), _mcp_access_group()):
+        for optional in (_legacy_management_flag(), _mcp_access_group(), _reasoning_effort()):
             if optional:
                 checks.append(optional)
         try:

@@ -22,7 +22,7 @@ testing an unreleased branch.
 | Call Hubzoid from your own code, CI or a workload | [The Hubzoid API](api.md) |
 | Let an AI agent set up, check and run a deployment | [The API for AI agents](api-for-agents.md) |
 | Use other chat channels | [Channels](channels.md) ([Slack](channels/slack.md), [GitHub](channels/github.md), [Linear](channels/linear.md), [ClickUp](channels/clickup.md), [email](channels/email.md), [WhatsApp](channels/whatsapp.md)), [two ways to connect Slack and WhatsApp](channels.md#two-ways-to-connect-slack-and-whatsapp), the 1.x [Slack app](slack.md) and [inbound surfaces](inbound-surfaces.md) |
-| Operate and recover | [Deployment](DEPLOYING.md), [usage limits](budgets.md), [secrets](secrets.md), [upgrading](UPGRADING.md), [backup and restore](BACKUP.md), [rolling back](rollback.md) |
+| Operate and recover | [Deployment](DEPLOYING.md), [restarts and releases](restarting.md), [usage limits](budgets.md), [secrets](secrets.md), [upgrading](UPGRADING.md), [backup and restore](BACKUP.md), [rolling back](rollback.md) |
 | Evaluate and observe | [Evals](evals.md), [CI for a hub](ci.md), [observability](OBSERVABILITY.md), [audit log](AUDIT.md), [usage telemetry](telemetry.md) |
 | Brand a deployment | [Branding and attribution](branding.md) |
 

@@ -101,10 +101,12 @@ def test_call_llm_seam(engine, tmp_path):
         assert "effort" not in calls[0][0]     # unset: today's spec, unchanged
         with run_scope(hub="finance", workflow="w", hub_dir=tmp_path, engine=engine):
             hub.call_llm("edit this", effort="Medium")
-            with pytest.raises(ValueError, match="effort"):
+            with pytest.raises(ValueError, match="Use low, medium, high, xhigh or max"):
                 hub.call_llm("hi", effort="extreme")
+            hub.call_llm("think hard", effort="XHigh")
         assert calls[1][0]["effort"] == "medium"
-        assert len(calls) == 2
+        assert calls[2][0]["effort"] == "xhigh"
+        assert len(calls) == 3
     finally:
         wctx._LLM = None
 

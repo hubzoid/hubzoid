@@ -128,6 +128,19 @@ def client_address(request: Request) -> str | None:
 # "%" included, is percent-encoded on the way to an upstream.
 _PATH_SAFE = "/:@!$&'()*+,;="
 
+# Connections the edge may hold open to its bridges at once. Every open
+# conversation keeps one (its event stream), so httpx's default of 100 let the
+# 101st open conversation hold every later request, with no limit on the wait.
+# A request that still finds no connection within EDGE_POOL_WAIT seconds is
+# answered 503 instead of waiting. Short: the web app sends a chat message
+# again up to three times on that answer, and a stopping edge has 10 s in all.
+EDGE_MAX_CONNECTIONS = 1000
+EDGE_KEEPALIVE_CONNECTIONS = 100
+EDGE_POOL_WAIT = 3.0
+# What a stopping edge spends on its own cleanup (the alert monitor and its
+# locks, the connections to the bridges), after requests in flight.
+EDGE_CLEANUP_SECONDS = 3.0
+
 # With fallback upstreams (a gateway's other bridges), a body of up to this
 # many bytes is held so a refused connection can be retried on the next one. A
 # longer body streams to the first upstream only: the edge never buffers a
@@ -276,6 +289,36 @@ def _pinned(path: str) -> bool:
     return any(path == p or path.startswith(p + "/") for p in _PINNED_TO_DEFAULT)
 
 
+def _hub_check(path: str) -> tuple[str, str] | None:
+    """``(slug, check)`` for exactly ``/b/<slug>/healthz`` or ``/b/<slug>/readyz``."""
+    parts = path.split('/')
+    if len(parts) == 4 and parts[0] == '' and parts[1] == 'b' and parts[2] and parts[3] in ('healthz', 'readyz'):
+        return parts[2], parts[3]
+    return None
+
+
+def _hub_route(slug: str, routes: tuple[EdgeRoute, ...]) -> EdgeRoute | None:
+    """The route of the hub at ``/b/<slug>``: the first that strips that
+    prefix (its web app calls), as ordinary requests to it are routed. None
+    for a slug the edge does not serve."""
+    return next((r for r in routes if r.strip_prefix.rstrip('/') == f"/b/{slug}"), None)
+
+
+def _own_check(path: str, table: "_Table") -> Response:
+    """The edge's own checks, never a hub's: there is one front door, so taking
+    it out of rotation (or having the platform replace it) can't help an agent
+    that is down or mid-upgrade, and the other agents keep working through it.
+
+    /healthz: the edge process answers (the image's HEALTHCHECK, and the
+    supervisor's start check). /readyz, for the load balancer: it serves, and,
+    when it started beside another edge during a deploy, every agent has
+    answered as itself (``admitted`` in the routing table). /b/<hub>/readyz
+    asks that hub."""
+    if path == '/readyz' and not table.admitted:
+        return JSONResponse({'status': 'waiting'}, status_code=503)
+    return JSONResponse({'status': 'ok'})
+
+
 def _unavailable(state: str = "") -> Response:
     """No bridge answered (or the hub is draining). The text is neutral: why is
     in `hubzoid status` and the logs, never on the public port."""
@@ -295,6 +338,15 @@ class _Table:
     routes: tuple[EdgeRoute, ...]
     default_bases: tuple[str, ...]
     states: dict
+    # False while an edge that started beside another waits for every agent
+    # to answer as itself: its /readyz says 503 meanwhile.
+    admitted: bool = True
+
+    def refused(self) -> frozenset[str]:
+        """The upstreams of hubs that answered as another hub: nothing is
+        sent there, it would reach the wrong agent."""
+        return frozenset(u for r in self.routes if r.hub and self.states.get(r.hub) == "mismatch"
+                         for u in r.upstreams())
 
 
 def _routes_from(spec) -> tuple[EdgeRoute, ...]:
@@ -304,6 +356,28 @@ def _routes_from(spec) -> tuple[EdgeRoute, ...]:
                   fallbacks=tuple(str(f).rstrip("/") for f in r.get("fallbacks", ())),
                   hub=str(r.get("hub") or ""))
         for r in spec)
+
+
+async def _stop_within(monitor_task, client, seconds: float) -> None:
+    """Stop the alert monitor (its locks are released on the way out) and
+    close the client, all within ``seconds``: the supervisor stops the edge
+    15 s after asking, and uvicorn already gave requests in flight up to 10 of
+    them. A lock left behind ends with its database connection."""
+    async def cleanup() -> None:
+        if monitor_task is not None:
+            monitor_task.cancel()
+            # Waited for without taking its cancellation as this one's: when
+            # the time is up, this stops too, instead of closing the client
+            # with no limit.
+            await asyncio.wait({monitor_task})
+            if not monitor_task.cancelled():
+                monitor_task.exception()
+        await client.aclose()
+
+    try:
+        await asyncio.wait_for(cleanup(), seconds)
+    except Exception:  # noqa: BLE001 - the stop goes ahead either way
+        log.warning("edge: stopping took longer than %.0f s; leaving the rest", seconds)
 
 
 class _TableFile:
@@ -339,7 +413,8 @@ def table_from_json(data: dict) -> _Table:
     default = str(data["default"]).rstrip("/")
     fallbacks = tuple(str(f).rstrip("/") for f in data.get("default_fallbacks", ()))
     return _Table(default_base=default, routes=_routes_from(data.get("routes", [])),
-                  default_bases=(default, *fallbacks), states=dict(data.get("states") or {}))
+                  default_bases=(default, *fallbacks), states=dict(data.get("states") or {}),
+                  admitted=data.get("admitted") is not False)
 
 
 def _match(path: str, routes: tuple[EdgeRoute, ...]) -> EdgeRoute | None:
@@ -481,7 +556,10 @@ def build_edge_app(
                   tuple(f.rstrip("/") for f in r.fallbacks), r.hub) for r in routes
     )
     default_bases = (default_base, *(f.rstrip("/") for f in default_fallbacks))
-    static = _Table(default_base, norm_routes, default_bases, {})
+    # With the supervisor's table, nothing is ready until it has been read:
+    # an edge beside another one must not take requests before its supervisor
+    # says every agent answered as itself.
+    static = _Table(default_base, norm_routes, default_bases, {}, admitted=not table_file)
     source = _TableFile(table_file, static) if table_file else None
 
     @asynccontextmanager
@@ -493,7 +571,9 @@ def build_edge_app(
         # policy allows no domain stores nothing (httpx.Cookies would copy it
         # into a default jar and lose the policy).
         app.state.client = httpx.AsyncClient(
-            timeout=httpx.Timeout(connect=10.0, read=None, write=None, pool=None),
+            timeout=httpx.Timeout(connect=10.0, read=None, write=None, pool=EDGE_POOL_WAIT),
+            limits=httpx.Limits(max_connections=EDGE_MAX_CONNECTIONS,
+                                max_keepalive_connections=EDGE_KEEPALIVE_CONNECTIONS),
             follow_redirects=False,
             cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[])),
         )
@@ -505,33 +585,38 @@ def build_edge_app(
         try:
             yield
         finally:
-            if monitor_task is not None:
-                monitor_task.cancel()
-                try:
-                    await monitor_task
-                except asyncio.CancelledError:
-                    pass
-            await app.state.client.aclose()
+            await _stop_within(monitor_task, app.state.client, EDGE_CLEANUP_SECONDS)
 
     async def http_handler(request: Request) -> Response:
         table = source.current() if source is not None else static
         norm_routes, default_base, default_bases = table.routes, table.default_base, table.default_bases
         path, query = _path_and_query(request)
-        check = path.rsplit('/', 1)[-1]
-        if request.method in ('GET', 'HEAD') and check in ('healthz', 'readyz') and (
-                path == '/' + check or (path.startswith('/b/') and path.endswith('/' + check))):
-            # The public health check (also a gateway hub's /b/<slug>/healthz):
-            # whether a bridge answers, and nothing about the hub or its model.
-            # Start-up checks ask the bridge itself. /readyz asks the bridge's
-            # readiness (its database and schema) instead: for a load balancer.
-            hit = _match(path, norm_routes)
-            candidates = hit.upstreams() if hit is not None else default_bases
+        if request.method in ('GET', 'HEAD') and path in ('/healthz', '/readyz'):
+            return _own_check(path, table)
+        hub_check = _hub_check(path)
+        if request.method in ('GET', 'HEAD') and hub_check is not None:
+            # One hub's check (/b/<slug>/healthz or /b/<slug>/readyz): whether
+            # its bridge answers, and nothing about the hub or its model. It
+            # asks that hub's bridges only, never the first hub's: /readyz
+            # there is that hub's database and schema.
+            slug, check = hub_check
+            hit = _hub_route(slug, norm_routes)
+            if hit is None:
+                return JSONResponse({'status': 'unknown'}, status_code=404)
+            candidates = hit.upstreams()
+            if table.states.get(hit.hub or slug, "") in ("failed", "stopped", "mismatch"):
+                candidates = ()
             ok = False
             for base in candidates:
                 try:
-                    if (await request.app.state.client.get(base.rstrip('/') + '/' + check, timeout=5)).status_code == 200:
+                    if (await request.app.state.client.get(base.rstrip('/') + '/' + check, timeout=httpx.Timeout(
+                            5.0, pool=min(5.0, EDGE_POOL_WAIT)))).status_code == 200:
                         ok = True
                         break
+                except httpx.PoolTimeout:
+                    # Every connection to the bridges is in use, and the other
+                    # bridges share them: say so now, not after waiting for each.
+                    return JSONResponse({'status': 'busy'}, status_code=503, headers={'Retry-After': '5'})
                 except httpx.HTTPError:
                     continue
             return JSONResponse({'status': 'ok' if ok else 'unavailable'}, status_code=200 if ok else 503)
@@ -539,6 +624,12 @@ def build_edge_app(
             states = getattr(request.app.state, 'workflow_health', {})
             healthy = bool(states) and all(states.values())
             return JSONResponse({'ok': healthy, 'checked': len(states)}, status_code=200 if healthy else 503)
+        if not table.admitted:
+            # Started beside another edge and not admitted yet: only its own
+            # checks answer. A request that reaches it anyway (a load balancer
+            # failing open, a direct call) is told to come back, as during a
+            # restart, rather than served by a deployment nobody has verified.
+            return _unavailable()
         if _has_dot_segment(path):
             return Response("Bad request", status_code=400)
         upstream, fwd_path = _forward_target(path, norm_routes, default_base)
@@ -555,10 +646,18 @@ def build_edge_app(
         bases = matched.upstreams() if matched is not None else (
             default_bases[:1] if _pinned(path) else default_bases)
         state = table.states.get(matched.hub, "") if matched is not None and matched.hub else ""
+        if state == "mismatch":
+            # Answers as another hub: its requests would reach the wrong agent.
+            return _unavailable("failed")
         if state in ("failed", "stopped") or (state == "draining" and path.startswith(_WEBHOOK_PREFIXES)):
             # A draining hub takes no new webhooks (the sender retries); a
             # stopped or failed one takes nothing.
             return _unavailable(state)
+        refused = table.refused()
+        if refused and matched is None:
+            bases = tuple(b for b in bases if b not in refused)
+            if not bases:
+                return _unavailable("failed")
         # Tell a bridge which /b/<slug> prefix was stripped (and never pass a
         # client's own claim on).
         prefix = matched.strip_prefix if matched is not None and matched.strip_prefix else ""
@@ -594,6 +693,23 @@ def build_edge_app(
                 try:
                     resp = await client.send(upstream_req, stream=True)
                     break
+                except asyncio.CancelledError:
+                    # The edge's own stop ran out of time before the agent
+                    # answered. uvicorn would answer a bare 500, which nobody
+                    # sends again; a 503 is sent again by the web app, with the
+                    # same key, and reaches the other edge.
+                    log.info("edge: stopping before the agent answered %s %s", request.method, path)
+                    return JSONResponse({"error": {"message": "The service is restarting. Try again in a moment.",
+                                                   "type": "restarting"}},
+                                        status_code=503, headers={"Retry-After": "2", "Connection": "close"})
+                except httpx.PoolTimeout:
+                    # Every connection to the bridges is in use: say so now
+                    # rather than queue the visitor without end.
+                    log.warning("edge: no free connection to the bridges for %s %s within %.0f s",
+                                request.method, path, EDGE_POOL_WAIT)
+                    return JSONResponse({"error": {"message": "The service is busy. Try again in a moment.",
+                                                   "type": "busy"}},
+                                        status_code=503, headers={"Retry-After": "5"})
                 except httpx.ConnectError:
                     break  # try the next bridge, if any
                 except httpx.TransportError as exc:
@@ -655,6 +771,31 @@ def _redact_oauth_callback_logs() -> None:
         log.warning("edge: could not install OAuth callback log redaction", exc_info=True)
 
 
+class _ExpectedEnds(logging.Filter):
+    """Two ends of a response come with every restart, and uvicorn logs each
+    one as an error with a traceback, which reads as a crash:
+
+    - the edge's own 10 s stop ran out: uvicorn has already said once how many
+      it ended ("Cancel N running task(s)"), so these are dropped;
+    - an agent stopped while it was sending a response, mostly a conversation
+      stream that the browser opens again: one warning line instead.
+
+    The visitor's connection is closed either way, so a cut response never
+    looks complete. Every other error is kept as it is."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not str(record.msg).startswith("Exception in ASGI application"):
+            return True
+        exc = record.exc_info[1] if record.exc_info else None
+        if isinstance(exc, asyncio.CancelledError):
+            return False
+        if isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError)):
+            record.msg, record.args = "edge: an agent closed a response before its end (%s)", (type(exc).__name__,)
+            record.exc_info, record.exc_text = None, None
+            record.levelno, record.levelname = logging.WARNING, "WARNING"
+        return True
+
+
 def _factory() -> Starlette:
     """uvicorn factory: ``uvicorn hubzoid.edge:_factory --factory``.
 
@@ -671,12 +812,14 @@ def _factory() -> Starlette:
                                   ({"default", "default_fallbacks", "routes",
                                   "states"}), read again when it changes.
     """
-    from . import logs
+    from . import logs, oslimits
 
     logs.configure()
+    oslimits.raise_open_files()  # ~2 sockets per chat: 1,024 runs out at ~500 chats
     from . import supervisor as _supervisor
 
     _supervisor.watch_parent()
+    logging.getLogger("uvicorn.error").addFilter(_ExpectedEnds())
     default_base = os.environ.get("HUBZOID_EDGE_DEFAULT")
     if not default_base:
         raise RuntimeError("edge factory needs HUBZOID_EDGE_DEFAULT in the environment.")

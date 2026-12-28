@@ -158,9 +158,13 @@ def test_call_llm_is_tool_free(monkeypatch):
     _assert_tool_free(seen["options"])
     assert seen["options"].model == "haiku"
     assert seen["options"].max_thinking_tokens is None
+    assert seen["options"].effort is None
     asyncio.run(factory_claude.claude_complete("edit it", model_setting="claude-local/haiku", effort="medium"))
     _assert_tool_free(seen["options"])
     assert seen["options"].max_thinking_tokens == 12_000    # REASONING_EFFORT's medium budget
+    assert seen["options"].effort == "medium"               # and Claude's own effort
+    asyncio.run(factory_claude.claude_complete("edit it", model_setting="claude-local/haiku", effort="max"))
+    assert (seen["options"].effort, seen["options"].max_thinking_tokens) == ("max", 24_000)
 
 
 def test_a_structured_call_has_room_to_correct_its_answer(monkeypatch):

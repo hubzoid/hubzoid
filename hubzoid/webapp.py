@@ -6,6 +6,7 @@
   2. chat routes             hubzoid.chat.routes.mount        (/api/chat, /api/conversations, /api/shares)
   3. connection routes       hubzoid.connectors.routes.mount  (/api/connections, /portal/api/connectors)
   4. channels                hubzoid.channels.routes.mount    (/api/hubs/{hub_id}/channels)
+     MCP address               hubzoid.mcp_connect_routes.mount (/api/hubs/{hub_id}/mcp)
   5. agents and branding    hubzoid.webapp_gateway.mount     (/api/agents, /api/branding)
   5. the page shell          GET /, /c/*, /s/*, /auth*, /account*
 
@@ -46,6 +47,7 @@ _MOUNTS = (
     "hubzoid.secretstore.routes",
     "hubzoid.hubs.routes",
     "hubzoid.hubs.ops_routes",
+    "hubzoid.mcp_connect_routes",
     "hubzoid.channels.routes",
     "hubzoid.intake.routes",
     "hubzoid.access.access_routes",

@@ -46,20 +46,20 @@ def test_data_directory_checks_writeability_and_old_copy(hub, tmp_path, monkeypa
     assert result.status == "warn" and "older copy" in result.summary
 
 
-@pytest.mark.parametrize(("current", "known", "status", "message"), [
-    (None, True, "info", "Unversioned"), ("old", True, "warn", "Schema at old"),
-    ("future", False, "fail", "unknown revision future"),
+@pytest.mark.parametrize(("current", "state", "status", "message"), [
+    (None, "behind", "info", "Unversioned"), ("old", "behind", "warn", "Schema at old"),
+    ("future", "incompatible", "fail", "unknown revision future"),
+    ("future", "newer", "ok", "newer than this Hubzoid"),
 ])
 def test_schema_readiness_distinguishes_old_unversioned_and_future_stores(hub, tmp_path, monkeypatch,
-                                                                           current, known, status, message):
+                                                                           current, state, status, message):
     path = tmp_path / "database.db"
     path.touch()
     monkeypatch.setattr(db, "operational_url", lambda hub: f"sqlite:///{path}")
     monkeypatch.setattr(db, "resolve_url", lambda hub: f"sqlite:///{path}")
     monkeypatch.setattr(migrations, "current", lambda *a: current)
     monkeypatch.setattr(migrations, "head", lambda store: "head")
-    revision = Mock(return_value=object(), side_effect=None if known else ValueError("unknown"))
-    monkeypatch.setattr(migrations, "_script", lambda store: (None, SimpleNamespace(get_revision=revision)))
+    monkeypatch.setattr(migrations, "state", lambda *a: state)
     results = doctor._schema(hub)
     assert len(results) == 2
     assert all(r.status == status and message in r.summary for r in results)

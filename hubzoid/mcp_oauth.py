@@ -74,10 +74,15 @@ def account(hub_dir, *, email=None, account_id=None):
 def allowed(hub_dir, email):
     """May `email` use this hub over MCP: not blocked and holding `use_hub`.
     Fails closed."""
+    return access_decision(hub_dir, email).allowed
+
+
+def access_decision(hub_dir, email):
+    """``allowed`` with its reason (``store_error`` when the access store failed)."""
     from .access.evaluator import authorize
     from .access.store import USE_HUB
 
-    return authorize(hub_dir, email, USE_HUB, hub=hub_dir.name).allowed
+    return authorize(hub_dir, email, USE_HUB, hub=hub_dir.name)
 
 
 def validate_agentcore_url(value):

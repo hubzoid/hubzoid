@@ -425,6 +425,17 @@ async def test_reasoning_summaries_show_as_thinking_and_the_chosen_model_is_used
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("effort", [None, "xhigh", "max"])
+async def test_the_reasoning_effort_goes_on_turn_start(effort):
+    """REASONING_EFFORT reaches Codex as the turn's `effort`, the new levels too."""
+    proc = Process(events({"method": "item/agentMessage/delta", "params": {"itemId": "a", "delta": "Done"}}))
+    rt = CodexRuntime(name="t", instructions="", registry={}, model_setting="codex-local/m", effort=effort)
+    assert [x async for x in rt._exchange(proc, "hi", "/tmp", {})] == ["Done"]
+    params = next(m["params"] for m in proc.messages if m.get("method") == "turn/start")
+    assert params.get("effort") == effort
+
+
+@pytest.mark.asyncio
 async def test_a_stopped_run_never_raises_an_approval_card_for_an_outside_mcp_tool(tmp_path, monkeypatch):
     """F13 on Codex: the Stop and access check wraps the approval gate."""
     from agents.mcp import MCPServer

@@ -335,7 +335,9 @@ function ChatView({
   const canSwitch = app.agents.list.length > 1;
   const pickAgent = useCallback(
     (next: Agent) => {
-      if (session.conversationId) return;
+      // Not while the first message is creating the conversation: a try
+      // that goes again must reach the agent it was sent to.
+      if (session.conversationId || session.creatingConversation) return;
       session.agent = next;
       setAgent(next);
       rememberAgent(next.id);

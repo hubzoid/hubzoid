@@ -128,8 +128,9 @@ def test_schema_from_a_newer_hubzoid_is_refused(tmp_path):
     eng = _sqlite(tmp_path)
     migrations.upgrade(eng, "operational")
     migrations._done.clear()
-    with eng.begin() as c:
+    with eng.begin() as c:  # and it did not say an older Hubzoid keeps working (test_migration_compat)
         c.execute(text("UPDATE hz_alembic_operational SET version_num='op_9999'"))
+        c.execute(text("DELETE FROM hz_alembic_operational_compat"))
     with pytest.raises(SchemaError, match="newer"):
         migrations.upgrade(eng, "operational")
 
@@ -192,7 +193,8 @@ def _reset_pg(url):
     eng = create_engine(url)
     with eng.begin() as c:
         for t in sorted(OPERATIONAL) + list(LATER_TABLES) + ["hz_alembic_operational", "hz_inbound_history",
-                                                             "hz_alembic_hub"]:
+                                                             "hz_alembic_hub", "hz_alembic_operational_compat",
+                                                             "hz_alembic_hub_compat"]:
             c.execute(text(f"DROP TABLE IF EXISTS {t} CASCADE"))
     eng.dispose()
 

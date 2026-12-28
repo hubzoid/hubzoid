@@ -128,7 +128,15 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     throw error;
   }
   if (response.status === 204) return undefined as T;
-  const text = await response.text();
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (error) {
+    // The connection broke after the answer began (an edge stopping): as
+    // with no answer at all, so a send with a key is sent again.
+    if (isAbort(error)) throw error;
+    throw networkError();
+  }
   if (!text) return undefined as T;
   try {
     return JSON.parse(text) as T;

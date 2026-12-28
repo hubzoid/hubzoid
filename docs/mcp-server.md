@@ -30,6 +30,17 @@ sign-in skips the form, never the consent. For proxies, gateways, Claude web
 and revocation, see [Connect Hubzoid MCP to Claude](mcp-oauth-claude.md).
 Other clients need OAuth with PKCE and Streamable HTTP.
 
+Everyone who can use the agent finds its address in the web app, under
+**Settings › MCP servers**, with a Copy button and short steps for Claude Code,
+Codex and Claude. The page shows the address only when MCP is on, and only to
+people MCP sign-in lets in. When it is off, people who manage the agent see how
+to turn it on. In Codex, adding the address starts the same sign-in
+(`codex mcp login hubzoid` signs in again later):
+
+```sh
+codex mcp add hubzoid --url https://your-domain.example/mcp
+```
+
 ## Settings
 
 | Setting | Default | What it does |

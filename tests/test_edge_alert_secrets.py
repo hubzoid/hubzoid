@@ -100,12 +100,14 @@ def test_a_hubs_own_alerts_still_read_its_secret_but_not_the_restricted_one(hub,
 def test_one_hubs_failure_does_not_stop_the_check_of_the_others(tmp_path, monkeypatch):
     broken, fine = tmp_path / "broken", tmp_path / "fine"
 
-    def inspect(hub_dir):
+    def observe(hub_dir):
         if hub_dir == broken:
             raise RuntimeError("planned")
         return True
 
-    monkeypatch.setattr(monitor, "inspect", inspect)
+    monkeypatch.setattr(monitor, "observe", observe)
+    monkeypatch.setattr(monitor.Alerts, "transition", lambda self, hub_dir, healthy: None)
+    monkeypatch.setattr(monitor.Alerts, "owns", lambda self, hub_dir: True)
     monkeypatch.setattr(alerts, "recover_deliveries", lambda _: None)
     monkeypatch.setattr(monitor, "_due_health_alerts", lambda _: [])
     status: dict = {}

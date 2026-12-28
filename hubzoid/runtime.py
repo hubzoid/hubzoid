@@ -898,9 +898,9 @@ def complete_once(hub_dir, spec: dict, *, subject: str | None = None,
 
     `spec` is plain data (so a DBOS step can checkpoint it): prompt, system,
     model (default: the hub's model), response_format ("text" or "json"), an
-    optional JSON Schema and an optional reasoning ``effort`` (low, medium or
-    high: Codex's effort, a Claude thinking budget, LiteLLM's
-    ``reasoning_effort``; unset passes nothing). LiteLLM models use their JSON mode; claude-local runs a
+    optional JSON Schema and an optional reasoning ``effort`` (low, medium,
+    high, xhigh or max: Codex's effort, Claude's effort plus a thinking budget
+    for older models, LiteLLM's ``reasoning_effort``; unset passes nothing). LiteLLM models use their JSON mode; claude-local runs a
     single turn with no tools. Both get the same instruction and the same
     tolerant parsing. Returns {"text", "json", "model"} and records a usage row
     (`surface`, `kind` and `chat_id` label it: the web app's conversation
