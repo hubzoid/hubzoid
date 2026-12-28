@@ -171,19 +171,24 @@ def _login_problem(login) -> str:
     return text if not login.fix or login.fix in text else f"{text} Run `{login.fix}`."
 
 
-_ENV_RULES = (".env", "/.env", "*.env", ".env*")
-
-
 def _ignores_env(text: str) -> bool:
-    """Outside git: whether these .gitignore lines leave .env out (the last
-    rule that names it wins, so `!.env` after `.env` keeps it in)."""
+    """Outside git: whether these .gitignore lines leave the hub's .env out.
+    As git reads them, the last rule that matches wins, so `!.env` or `!.*`
+    after `.env` keeps it in. Rules for folders or deeper paths don't match."""
+    import fnmatch
+
     ignored = False
     for line in text.splitlines():
-        rule = line.strip()
-        if rule in _ENV_RULES:
-            ignored = True
-        elif rule.startswith("!") and rule[1:].strip() in _ENV_RULES:
-            ignored = False
+        rule = line.rstrip()
+        if not rule or rule.startswith("#"):
+            continue
+        keep = rule.startswith("!")
+        rule = rule[1:] if keep else rule
+        rule = rule.removeprefix("**/").removeprefix("/")
+        if not rule or rule.endswith("/") or "/" in rule:
+            continue
+        if fnmatch.fnmatchcase(".env", rule):
+            ignored = not keep
     return ignored
 
 
@@ -195,17 +200,33 @@ def _git(hub_dir: Path, *args: str) -> int | None:
         return None
 
 
+def _in_git(hub_dir: Path) -> bool | None:
+    """Whether the hub folder is in a git work tree: None when git didn't
+    answer though a `.git` above it (or GIT_DIR) says it may be."""
+    if _git(hub_dir, "rev-parse", "--is-inside-work-tree") == 0:
+        return True
+    here = hub_dir.resolve()
+    if os.environ.get("GIT_DIR") or any((d / ".git").exists() for d in (here, *here.parents)):
+        return None
+    return False
+
+
 def _keep_out_of_git(hub_dir: Path) -> tuple[bool, str]:
     """Before a pasted key is saved in the hub's .env: (True, note) when git
     leaves .env out, adding `.env` to the hub's .gitignore first if needed (the
     note then says so); (False, why) when that can't be made sure, and the key
     must not be saved: git tracks .env, the .gitignore is a link or can't be
     written, or git still doesn't ignore .env after it."""
-    in_git = _git(hub_dir, "rev-parse", "--is-inside-work-tree") == 0
+    in_git = _in_git(hub_dir)
     gitignore = hub_dir / ".gitignore"
+    if in_git is None:
+        return False, "git didn't answer whether it tracks .env in this folder"
     if in_git:
-        if _git(hub_dir, "ls-files", "--error-unmatch", "--", ".env") == 0:
+        tracked = _git(hub_dir, "ls-files", "--error-unmatch", "--", ".env")
+        if tracked == 0:
             return False, "git tracks .env in this folder, so the key would be committed"
+        if tracked != 1:
+            return False, "git didn't answer whether it tracks .env in this folder"
         if _git(hub_dir, "check-ignore", "-q", "--", ".env") == 0:
             return True, ""
     else:
@@ -690,15 +711,20 @@ def _write_private(path: Path, text: str, *, exclusive: bool = False) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
         return
+    import shutil
     import tempfile
 
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)   # 0600 from the start
+    # A private folder beside it holds a file of the same name, so the hub's
+    # `.env` rule in .gitignore also covers it while it's written, and if it's left behind.
+    folder = Path(tempfile.mkdtemp(prefix=".hubzoid-write-", dir=path.parent))   # 0700
+    tmp = folder / path.name
     try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
         os.replace(tmp, path)
     finally:
-        Path(tmp).unlink(missing_ok=True)
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 @app.command()
@@ -789,7 +815,8 @@ def init(
     skipped: list[Path] = []
     for rel, content in _starter_files(hub_dir.name).items():
         dst = hub_dir / rel
-        if dst.exists() and not force:
+        # Never through a link, even with --force: it may point outside the hub.
+        if dst.is_symlink() or (dst.exists() and not force):
             skipped.append(dst)
             continue
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -811,15 +838,18 @@ def init(
         # Not a terminal (scripts, CI, image builds): never prompt. The .env keeps
         # MODEL=claude-local and the commented provider stanzas below it, as
         # before; choose another model with --model or by editing the .env.
-        if saved_key:
-            # Saved only where git leaves .env out (a cloned hub may track it or not ignore it).
-            safe, note = _keep_out_of_git(hub_dir)
-            if not safe:
+        # Keys go in only where git leaves .env out (a cloned hub may track it
+        # or not ignore it): a pasted one, and the random /v1 API key.
+        safe, note = _keep_out_of_git(hub_dir)
+        if not safe:
+            if saved_key:
                 console.print(f"[yellow]The {saved_key[0]} key was not saved: {escape(note)}. Add it to "
                               f"{escape(str(env_dst))} yourself once git leaves .env out.[/yellow]")
                 saved_key, selected_model = None, None
-            elif note:
-                console.print(escape(note))
+            console.print(f"[yellow]{escape(str(env_dst))} gets no random /v1 API key either, so the /v1 "
+                          "API takes the public key 'dev' until you set BRIDGE_API_KEYS there.[/yellow]")
+        elif note:
+            console.print(escape(note))
         starter = _STARTER_ENV
         if selected_model:
             if any(c in selected_model for c in "\n\r#"):
@@ -830,10 +860,11 @@ def init(
             starter = starter.replace(_STARTER_MODEL_LINE, model_line)
         try:
             # Only as a new file unless --force: a .env made while init waited is kept.
-            _write_private(env_dst, starter.replace(
-                _STARTER_BRIDGE_KEY_LINE,
-                f"BRIDGE_API_KEYS={_secrets.token_urlsafe(24)}  # random per hub; comma-separated keys for the /v1 API",
-            ), exclusive=not force)
+            if safe:
+                starter = starter.replace(
+                    _STARTER_BRIDGE_KEY_LINE,
+                    f"BRIDGE_API_KEYS={_secrets.token_urlsafe(24)}  # random per hub; comma-separated keys for the /v1 API")
+            _write_private(env_dst, starter, exclusive=not force)
         except FileExistsError:
             skipped.append(env_dst)
             if saved_key:

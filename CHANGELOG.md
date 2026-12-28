@@ -52,12 +52,13 @@ database change.
   `MODEL=claude-local` without asking. The model is now chosen before anything
   is written, so a stopped init leaves nothing behind ("Nothing was saved"),
   and a hub folder an earlier init left without a `.env` is asked again.
-- **`hubzoid init` keeps a pasted key out of git.** In a cloned hub whose
-  `.gitignore` doesn't list `.env`, init adds it before saving the key, and
-  says so. Where git tracks `.env`, or init can't make git leave it out, the
-  key isn't saved and init says why. It no longer writes through a `.env`
-  that is a link, or over a `.env` created while it was asking, and
-  `--force` replaces `.env` with a private file.
+- **`hubzoid init` keeps keys out of git.** In a cloned hub whose
+  `.gitignore` doesn't list `.env`, init adds it before writing `.env`, and
+  says so. Where git tracks `.env`, doesn't answer, or can't be made to leave
+  it out, neither a pasted key nor the random `/v1` API key is written, and
+  init says why. It no longer writes through a link (`.env`, or a starter
+  file even with `--force`), or over a `.env` created while it was asking,
+  and `--force` replaces `.env` with a private file.
 
 ## [2.2.8]
 

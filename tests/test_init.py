@@ -449,6 +449,23 @@ def test_a_key_is_never_saved_into_a_env_git_tracks(tmp_path, monkeypatch):
     out = " ".join(res.output.split())
     assert "key was not saved: git tracks .env" in out
     assert "sk-or-v1-" not in _env(hub) and "\nMODEL=claude-local" in _env(hub)
+    # The random /v1 API key stays out too, and init says what that means.
+    assert "\nBRIDGE_API_KEYS=" not in _env(hub) and "public key 'dev'" in out
+
+
+def test_a_folder_git_does_not_answer_for_gets_no_key(tmp_path, monkeypatch):
+    """A `.git` git can't read (here a broken gitfile; elsewhere a repo of
+    another user, or a timeout) is not taken as "not in git"."""
+    (tmp_path / ".git").write_text("gitdir: /nowhere\n")
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    (hub / ".gitignore").write_text(".env\n")
+    _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert "git didn't answer whether it tracks .env" in " ".join(res.output.split())
+    assert "sk-or-v1-" not in _env(hub)
 
 
 def test_a_cloned_hub_in_git_gets_env_ignored_before_the_key_is_saved(tmp_path, monkeypatch):
@@ -481,11 +498,27 @@ def test_a_linked_gitignore_is_left_alone_and_the_key_not_saved(tmp_path, monkey
     assert "is a link" in " ".join(res.output.split())
 
 
-def test_outside_git_the_last_rule_for_env_wins():
+@pytest.mark.parametrize("text, ignored", [
+    (".env\n", True), ("!.env\n*.env\n", True), (".*\n", True), ("**/.env\n", True), ("/.env\n", True),
+    (".env\n!.env\n", False), (".env\n!.*\n", False), ("node_modules/\n", False),
+    (".env/\n", False), ("config/.env\n", False), ("# .env\n", False),
+])
+def test_outside_git_the_last_rule_that_matches_env_wins(text, ignored):
     import hubzoid.cli as cli
 
-    assert cli._ignores_env(".env\n") and cli._ignores_env("!.env\n*.env\n")
-    assert not cli._ignores_env(".env\n!.env\n") and not cli._ignores_env("node_modules/\n")
+    assert cli._ignores_env(text) is ignored
+
+
+def test_force_never_writes_a_starter_file_through_a_link(tmp_path):
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    other = tmp_path / "other.txt"
+    other.write_text("keep me\n")
+    (hub / ".gitignore").symlink_to(other)
+    (hub / "README.md").symlink_to(tmp_path / "missing.md")       # a dangling link isn't followed either
+    res = _run_init(tmp_path, "hub", "--force")
+    assert res.exit_code == 0, res.output
+    assert other.read_text() == "keep me\n" and not (tmp_path / "missing.md").exists()
 
 
 def test_force_replaces_env_with_a_private_file(tmp_path, monkeypatch):
@@ -503,6 +536,31 @@ def test_force_replaces_env_with_a_private_file(tmp_path, monkeypatch):
     assert res.exit_code == 0, res.output
     assert stat.S_IMODE(env.stat().st_mode) == 0o600
     assert linked.read_text() == "MODEL=openai/gpt-4o-mini\n"        # the other name isn't rewritten
+    assert not list(hub.glob(".hubzoid-write-*")) and not list(hub.glob("..env*"))
+
+
+def test_force_writes_env_where_the_hubs_env_rule_covers_it(tmp_path, monkeypatch):
+    """While it's written (or if it's left behind), the new .env sits in a
+    private folder under the same name, so `.env` in .gitignore covers it."""
+    import os
+    import stat
+
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / ".env").write_text("MODEL=openai/gpt-4o-mini\n")
+    seen = []
+    real = os.replace
+
+    def replace(src, dst, *a, **k):
+        src = Path(src)
+        seen.append((src.name, src.parent.name, stat.S_IMODE(src.parent.stat().st_mode)))
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(os, "replace", replace)
+    res = _run_init(tmp_path, "hub", "--force")
+    assert res.exit_code == 0, res.output
+    name, folder, mode = next(entry for entry in seen if entry[0] == ".env")
+    assert folder.startswith(".hubzoid-write-") and mode == 0o700
 
 
 def test_init_never_writes_through_a_linked_env(tmp_path, monkeypatch):
