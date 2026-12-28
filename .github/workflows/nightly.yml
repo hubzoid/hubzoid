@@ -6,7 +6,10 @@ name: nightly
 #   machines, combined into one report (an uploaded artifact plus a short table
 #   in the job summary), with a floor on the total that only this workflow
 #   enforces;
-# - the property tests with the large Hypothesis profile.
+# - the property tests with the large Hypothesis profile;
+# - the newest Codex CLI release against Hubzoid's Codex check and the real
+#   tool-isolation tests (a local fake model, no provider credentials), so a
+#   Codex that changes what the model is offered shows up within a day.
 # They hold no secrets, call no real model (tests/conftest.py blocks model
 # calls, the fast suite skips e2e tests) and publish nothing.
 on:
@@ -75,6 +78,8 @@ jobs:
           --ignore=tests/test_gateway_app_live.py
           --ignore=tests/test_workflow_concurrency.py
           --deselect=tests/test_codex_runtime.py::test_real_codex_has_only_hub_tools
+          --deselect=tests/test_codex_check.py::test_real_codex_passes_hubzoids_check
+          --deselect=tests/test_codex_check.py::test_real_codex_offering_web_search_is_refused
       # A failing test fails the run, but the coverage of what ran is still
       # reported.
       - name: Keep this part's coverage data
@@ -140,3 +145,22 @@ jobs:
       - name: Property tests, large random search (Hypothesis nightly profile)
         # Hypothesis marks every @given test `hypothesis`.
         run: pytest -q --no-header -ra -m hypothesis
+
+  codex-latest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install the core package and test tools
+        run: pip install -e '.[dev]'
+      - name: The newest Codex passes Hubzoid's check and the real isolation tests
+        run: |
+          npm install --prefix "$RUNNER_TEMP/codex" --ignore-scripts @openai/codex@latest
+          export HUBZOID_CODEX_BIN="$RUNNER_TEMP/codex/node_modules/.bin/codex"
+          "$HUBZOID_CODEX_BIN" --version | tee -a "$GITHUB_STEP_SUMMARY"
+          python -c "from hubzoid.factory_codex import codex_binary; codex_binary()"
+          pytest -q -ra -m "" tests/test_codex_runtime.py tests/test_codex_check.py -k test_real_codex
