@@ -213,6 +213,21 @@ _ASSISTANT_ERROR_KINDS = {"authentication_failed": "auth",
                           "rate_limit": "usage_limit", "server_error": "other"}
 
 
+def _after_failed_result(failed, exc: Exception) -> None:
+    """An exception from the reply after (or without) a failed result. With no
+    failed result it is raised as it is. After one, the SDK's own error for
+    that result (ProcessError, ResultError) gives way to ours, which has the
+    CLI's words; anything else is raised as ours, with it as the cause."""
+    if failed is None:
+        raise exc
+    from claude_agent_sdk import ProcessError
+
+    if isinstance(exc, ProcessError):
+        return
+    log.warning("Claude Code failed again while ending a failed run (%s)", type(exc).__name__)
+    raise failed from exc
+
+
 def _run_error(result, assistant_error: str | None, assistant_text: str) -> ClaudeRunError:
     """The error for a ResultMessage with ``is_error``: the CLI's own words (its
     result, else its first error, else the text of the failed assistant
@@ -1975,10 +1990,8 @@ async def claude_complete(prompt: str, *, system: str | None = None,
                         # Read on to the end, so the SDK closes the CLI itself;
                         # closing early leaves its inner generator to the loop.
                         failed = _run_error(message, assistant_error, assistant_text)
-    except Exception:
-        if failed is None:
-            raise
-        # The SDK's own error for that result: ours has the CLI's words.
+    except Exception as exc:
+        _after_failed_result(failed, exc)
     if failed is not None:
         raise failed
     if output_schema is not None and structured_out is not None:
@@ -2046,9 +2059,8 @@ async def claude_station(message: str, *, instructions: str, registry: dict, sch
                     usage["turns"] = full["num_turns"]
                     if getattr(item, "is_error", False):
                         failed = _run_error(item, assistant_error, assistant_text)   # read on to the end
-    except Exception:
-        if failed is None:
-            raise
+    except Exception as exc:
+        _after_failed_result(failed, exc)
     if failed is not None:
         raise failed
     return (final or "".join(parts) or ""), structured, usage

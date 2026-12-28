@@ -134,10 +134,12 @@ def test_the_reply_is_read_to_the_end_after_an_error(monkeypatch, call):
     read = []
 
     async def fake(*, prompt, options, hub_dir=None):
+        from claude_agent_sdk import ResultError
+
         for m in _rejected_key():
             yield m
         read.append("end")
-        raise Exception("Claude Code returned an error result: " + SAID)
+        raise ResultError("Claude Code returned an error result: " + SAID)
 
     monkeypatch.setattr(factory_claude, "_query_with_failover", fake)
     coro = (factory_claude.claude_complete("hi") if call == "complete" else
@@ -145,6 +147,18 @@ def test_the_reply_is_read_to_the_end_after_an_error(monkeypatch, call):
     with pytest.raises(factory_claude.ClaudeRunError) as caught:
         asyncio.run(coro)
     assert str(caught.value) == SAID and read == ["end"]
+
+
+def test_another_failure_after_a_failed_result_is_kept_as_the_cause(monkeypatch):
+    async def fake(*, prompt, options, hub_dir=None):
+        for m in _rejected_key():
+            yield m
+        raise ConnectionResetError("transport closed")
+
+    monkeypatch.setattr(factory_claude, "_query_with_failover", fake)
+    with pytest.raises(factory_claude.ClaudeRunError) as caught:
+        asyncio.run(factory_claude.claude_complete("hi"))
+    assert str(caught.value) == SAID and isinstance(caught.value.__cause__, ConnectionResetError)
 
 
 def test_an_error_from_the_reply_without_a_failed_result_is_raised_as_it_is(monkeypatch):
