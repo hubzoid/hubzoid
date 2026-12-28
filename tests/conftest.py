@@ -243,7 +243,23 @@ def _no_real_logins_or_model_calls(request, monkeypatch):
     from hubzoid import cli
 
     monkeypatch.setattr(cli, "_claude_code_problem", lambda hub_dir, **kw: None)
+    monkeypatch.setattr(cli, "_codex_problem", lambda hub_dir: None)
     monkeypatch.setattr(cli, "_start_model_check", lambda hub, env: None)
+
+
+@pytest.fixture(autouse=True)
+def _codex_check_passes(request, monkeypatch):
+    """Hubzoid's Codex check (`hubzoid.codex_check`) runs a real Codex turn
+    against a stand-in model. Unit tests that fake the `codex` CLI see it pass;
+    tests of the check itself are marked ``real_codex_check``, and e2e tests
+    run it as written."""
+    if request.node.get_closest_marker("real_codex_check") or any(
+            request.node.get_closest_marker(m) for m in ("e2e", "e2e_llm")):
+        return
+    from hubzoid import codex_check
+
+    codex_check.forget()
+    monkeypatch.setattr(codex_check, "require", lambda binary, version, **kw: None)
 
 
 @pytest.fixture(autouse=True)

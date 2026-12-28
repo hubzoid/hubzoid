@@ -33,6 +33,7 @@ from pathlib import Path
 
 from . import datadir
 
+import click
 import typer
 from typer.core import TyperGroup
 from rich.console import Console
@@ -293,12 +294,41 @@ def _stop_without_claude_code(hub_dir: Path) -> None:
         raise typer.Exit(2)
 
 
+def _codex_problem(hub_dir: Path) -> str | None:
+    """Why a codex-local hub can't answer, or None: Codex is not installed, not
+    signed in, or a version Hubzoid won't use (too old, or it offers the model
+    tools of its own). A Codex Hubzoid could not check yet is left to the
+    test question, as a Claude login probe that timed out is."""
+    try:
+        model = _hub_model(hub_dir)
+    except Exception:  # noqa: BLE001 - doctor reports an unreadable hub
+        return None
+    if not model.lower().startswith("codex-local"):
+        return None
+    from . import factory_codex, logins
+
+    login = factory_codex.codex_login()
+    if login is None:
+        return (f"This hub uses Codex (MODEL={model}), and Codex CLI is not installed. Install it "
+                f"(`{factory_codex.install_fix()}`), then run `{factory_codex.LOGIN_FIX}`.")
+    if login.problem == "codex_unchecked":
+        return None
+    if login.problem:
+        text = logins.problem(login) or "This Codex login cannot be used."
+        return text if not login.fix or login.fix in text else f"{text} Run `{login.fix}`."
+    if not login.signed_in:
+        return (f"This hub uses Codex (MODEL={model}), and Codex {login.version} is not signed in. "
+                f"Run `{factory_codex.LOGIN_FIX}` in your own terminal.")
+    return None
+
+
 BRIDGE_SHUTDOWN_SECONDS = 5
 CHECK_PROMPT = "Reply with the single word: ready"
 CHECK_SECONDS = 45
 # `check-model` exit codes: 0 answered, 1 did not answer (run carries on), 2
-# Claude Code is missing or signed out (run stops).
+# Claude Code is missing or signed out (run stops), 3 the same for Codex.
 CHECK_STOP = 2
+CHECK_STOP_CODEX = 3
 
 
 def _start_model_check(hub: Path, env: dict[str, str]):
@@ -336,6 +366,9 @@ def _finish_model_check(proc) -> bool:
     elif proc.returncode == CHECK_STOP:
         console.print(f"[red]Claude Code isn't ready.[/red] {escape(text)}")
         return False
+    elif proc.returncode == CHECK_STOP_CODEX:
+        console.print(f"[red]Codex isn't ready.[/red] {escape(text)}")
+        return False
     else:
         console.print(f"[yellow]{escape(text)}[/yellow]")
     return True
@@ -344,12 +377,12 @@ def _finish_model_check(proc) -> bool:
 @app.command("check-model", hidden=True)
 def check_model(hub: Path = typer.Argument(..., help="Hub folder.")) -> None:
     """`run`'s start-up check: stop (exit 2) when the hub's Claude Code is
-    missing or signed out, else ask its model one test question and print the
-    reply (exit 0), or why it did not answer (exit 1). A login probe that
+    missing or signed out, or (exit 3) its Codex is missing, signed out or a
+    version Hubzoid won't use, else ask its model one test question and print
+    the reply (exit 0), or why it did not answer (exit 1). A login probe that
     timed out or gave no readable answer is not "signed out": the test
     question decides then."""
     from . import factory_claude, logins, runtime
-    from .redaction import scrub_error
 
     hub = hub.resolve()
     problem = _claude_code_problem(hub)
@@ -357,6 +390,11 @@ def check_model(hub: Path = typer.Argument(..., help="Hub folder.")) -> None:
         _TELEMETRY_EXTRA["error_type"] = "claude_code_missing"
         typer.echo(problem)
         raise typer.Exit(CHECK_STOP)
+    problem = _codex_problem(hub)
+    if problem:
+        _TELEMETRY_EXTRA["error_type"] = "codex_not_ready"
+        typer.echo(problem)
+        raise typer.Exit(CHECK_STOP_CODEX)
     try:
         model = _hub_model(hub)
         out = runtime.complete_once(hub, {"prompt": CHECK_PROMPT, "timeout": CHECK_SECONDS},
@@ -364,7 +402,7 @@ def check_model(hub: Path = typer.Argument(..., help="Hub folder.")) -> None:
         reply = " ".join(str((out or {}).get("text") or "").split())
     except Exception as exc:  # noqa: BLE001 - said in one line, never a traceback
         _TELEMETRY_EXTRA["error_type"] = "model_no_answer"
-        typer.echo(f"The hub's model did not answer a test question: {scrub_error(exc)}. "
+        typer.echo(f"The hub's model did not answer a test question: {runtime.plain_reason(exc)}. "
                    "Check it with `hubzoid doctor`.")
         raise typer.Exit(1)
     if not reply:
@@ -534,7 +572,7 @@ def _prompt_for_key() -> tuple[str, str, str, str] | None:
     Returns (provider name, .env setting, key, model), or None to skip. Called
     only in an interactive session; the key is never echoed or logged."""
     console.print(
-        "\nNo signed-in Claude Code or Codex CLI was found, so this hub needs a model.\n"
+        "\nNo signed-in Claude Code or Codex that Hubzoid can use was found, so this hub needs a model.\n"
         "Paste an OpenRouter, Anthropic or OpenAI API key to save it in the hub's .env\n"
         "(readable only by you), or press Enter to skip and set one later."
     )
@@ -636,7 +674,25 @@ def init(
     # about to create does not itself disqualify the parent.
     parent_is_fresh = (not is_in_place) and _parent_looks_fresh(parent, ignore=hub_dir.name)
 
-    fresh_hub = not (hub_dir / "AGENTS.md").exists()
+    env_dst = hub_dir / ".env"
+    writes_env = force or not env_dst.exists()
+    # Choose the model before writing anything, so Ctrl-C at a question leaves
+    # no half-made hub behind, and offer the choice whenever a new .env is
+    # written for a person at a terminal (also into a folder an interrupted
+    # init left without one).
+    selected_model = model if writes_env else None
+    saved_key = None
+    if writes_env and not model and not env_dst.exists() and _interactive():
+        try:
+            # A signed-in Claude Code or Codex CLI, else offer to save a hosted provider key.
+            selected_model = _choose_initial_model()
+            if selected_model is None:
+                saved_key = _prompt_for_key()
+                if saved_key:
+                    selected_model = saved_key[3]
+        except (click.exceptions.Abort, KeyboardInterrupt, EOFError):
+            console.print("\nStopped. Nothing was saved; run the same command to start again.")
+            raise typer.Exit(130) from None
     hub_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. The starter's files, then every folder (an empty one keeps a .gitkeep
@@ -659,23 +715,11 @@ def init(
 
     # 2. Write .env from a Python constant (not part of the template tree
     # because .env is gitignored). Same skip rules as template files.
-    env_dst = hub_dir / ".env"
-    selected_model = None
-    saved_key = None
-    if env_dst.exists() and not force:
+    if not writes_env:
         skipped.append(env_dst)
     else:
         import secrets as _secrets
 
-        selected_model = model
-        if not model and fresh_hub and _interactive():
-            # A person at a terminal: use a signed-in Claude Code or Codex CLI,
-            # else offer to save a hosted provider key.
-            selected_model = _choose_initial_model()
-            if selected_model is None:
-                saved_key = _prompt_for_key()
-                if saved_key:
-                    selected_model = saved_key[3]
         # Not a terminal (scripts, CI, image builds): never prompt. The .env keeps
         # MODEL=claude-local and the commented provider stanzas below it, as
         # before; choose another model with --model or by editing the .env.
@@ -3028,12 +3072,18 @@ def doctor(
     skip_secret_fetch: bool = typer.Option(
         False, "--skip-secret-fetch",
         help="Do not call AWS Secrets Manager. Named secrets are listed but not read."),
+    model_call: bool | None = typer.Option(
+        None, "--model-call/--no-model-call",
+        help="Ask the hub's model one test question (model.answers), a real call of a few tokens. "
+             "On by default, off with --json."),
 ) -> None:
     """Check a hub and its deployment: files, configuration layers and secrets,
     agent build, schedules, schema, auth, exposure, model credentials, backups
-    and scheduled work. Read only. Each failed check names its fix. Exits 1
-    when any check fails or a required eval is pending, and 2 when the folder
-    is not a hub (it names the hubs it finds below it)."""
+    and scheduled work. Changes nothing. The model is asked one test question,
+    a real call of a few tokens, unless `--no-model-call` or `--json` (scripts
+    and monitors; `--model-call` asks there too). Each failed check names its
+    fix. Exits 1 when any check fails or a required eval is pending, and 2 when
+    the folder is not a hub (it names the hubs it finds below it)."""
     import json as _json
     from dataclasses import asdict
 
@@ -3051,7 +3101,8 @@ def doctor(
             console.print(f"[red]✗[/red] {escape(check.summary)} [dim]({check.id})[/dim]")
             console.print(f"    Fix: {escape(check.fix or '')}", soft_wrap=True)
         raise typer.Exit(2)
-    checks = doctor_lib.run(hub, fetch_secrets=not skip_secret_fetch)
+    checks = doctor_lib.run(hub, fetch_secrets=not skip_secret_fetch,
+                            model_call=(not as_json) if model_call is None else model_call)
     result = doctor_lib.report(hub, checks)
     if as_json:
         print(_json.dumps(result, indent=2, default=str))

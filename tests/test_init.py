@@ -352,6 +352,53 @@ def test_non_interactive_init_neither_probes_nor_prompts(tmp_path, monkeypatch):
     assert "hubzoid init` in a terminal" in _env(tmp_path / "hub")
 
 
+@pytest.mark.parametrize("stop", ["abort", "interrupt", "eof"])
+def test_stopping_at_the_key_question_saves_nothing_and_the_next_run_asks_again(tmp_path, monkeypatch, stop):
+    """Ctrl-C (or Ctrl-D) at the question leaves no half-made hub, so running
+    the same command again asks again instead of keeping MODEL=claude-local."""
+    import click
+    import hubzoid.cli as cli
+
+    _interactive(monkeypatch)
+    error = {"abort": click.exceptions.Abort(), "interrupt": KeyboardInterrupt(), "eof": EOFError()}[stop]
+
+    def interrupted(text, **kw):
+        raise error
+
+    monkeypatch.setattr(cli.typer, "prompt", interrupted)
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 130, res.output
+    assert "Nothing was saved" in res.output and "Traceback" not in res.output
+    assert list(tmp_path.iterdir()) == []
+
+    asked = _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert asked and "\nOPENROUTER_API_KEY=sk-or-v1-" in _env(tmp_path / "hub")
+
+
+def test_a_hub_folder_an_earlier_init_left_without_env_asks_for_the_model(tmp_path, monkeypatch):
+    """A 2.2.8 init stopped at the question had already written the hub's
+    files: the next run still asks, since it writes the hub's first .env."""
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / "AGENTS.md").write_text("# hub\n")
+    asked = _interactive(monkeypatch, answers=["sk-or-v1-" + "a" * 40])
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert asked and "\nMODEL=openrouter/anthropic/claude-haiku-4.5\n" in _env(hub)
+
+
+def test_an_existing_env_is_kept_and_nothing_is_asked(tmp_path, monkeypatch):
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    (hub / ".env").write_text("MODEL=openai/gpt-4o-mini\n")
+    asked = _interactive(monkeypatch)
+    res = _run_init(tmp_path, "hub")
+    assert res.exit_code == 0, res.output
+    assert asked == [] and _env(hub) == "MODEL=openai/gpt-4o-mini\n"
+
+
 def test_starter_env_describes_the_web_app():
     from hubzoid.cli import _STARTER_ENV
 
@@ -679,6 +726,65 @@ def test_check_model_says_why_the_model_did_not_answer(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime, "complete_once", boom)
     res = runner.invoke(app, ["check-model", str(_claude_hub(tmp_path, "MODEL=openai/gpt-4o-mini\n"))])
     assert res.exit_code == 1 and "did not answer a test question" in res.output and "Traceback" not in res.output
+
+
+def _codex_login(problem=None, signed_in=True, version="0.190.0"):
+    from hubzoid.codex_check import _refused_text, _unchecked_text
+    from hubzoid.logins import Login
+
+    fix = {"codex_refused": "npm install -g @openai/codex@0.180.0", "codex_unchecked": "hubzoid doctor",
+           "codex_too_old": "npm install -g @openai/codex@latest"}.get(problem)
+    detail = {"codex_refused": _refused_text(version, ["web_search"]) + f" Install a version Hubzoid has tested ({fix}).",
+              "codex_unchecked": _unchecked_text(version, "the check did not finish in time"),
+              "codex_too_old": f"Codex {version} is too old for codex-local, which needs 0.147.0 or newer."}.get(problem)
+    return Login("codex-local", signed_in, version=version, problem=problem, fix=fix, detail=detail)
+
+
+@pytest.mark.real_logins
+@pytest.mark.parametrize("login, says", [
+    (None, "Codex CLI is not installed"),
+    ("codex_refused", "offers the model tools of its own (web_search)"),
+    ("codex_too_old", "too old for codex-local, which needs 0.147.0 or newer. Run `npm install -g @openai/codex@latest`"),
+    ("not signed in", "Codex 0.190.0 is not signed in"),
+])
+def test_check_model_stops_when_codex_is_not_ready(tmp_path, monkeypatch, login, says):
+    """`run` stops with the reason and its fix, before any test question."""
+    import hubzoid.cli as cli
+    from hubzoid import factory_codex, runtime
+
+    login = (None if login is None else _codex_login(signed_in=False) if login == "not signed in"
+             else _codex_login(login))
+    monkeypatch.setattr(cli, "_claude_code_problem", lambda hub, **kw: None)
+    monkeypatch.setattr(factory_codex, "codex_login", lambda: login)
+    monkeypatch.setattr(runtime, "complete_once", lambda *a, **k: pytest.fail("no test question"))
+    monkeypatch.setattr(cli, "_TELEMETRY_EXTRA", {})
+    res = runner.invoke(app, ["check-model", str(_claude_hub(tmp_path, "MODEL=codex-local\n"))])
+    out = " ".join(res.output.split())
+    assert res.exit_code == cli.CHECK_STOP_CODEX == 3 and says in out, out
+    assert out.count("npm install -g") <= 1                  # the fix is named once
+    assert cli._TELEMETRY_EXTRA.get("error_type") == "codex_not_ready"
+
+
+@pytest.mark.real_logins
+def test_a_codex_hubzoid_could_not_check_yet_is_left_to_the_test_question(tmp_path, monkeypatch):
+    import hubzoid.cli as cli
+    from hubzoid import factory_codex, runtime
+
+    monkeypatch.setattr(cli, "_claude_code_problem", lambda hub, **kw: None)
+    monkeypatch.setattr(factory_codex, "codex_login", lambda: _codex_login("codex_unchecked"))
+    monkeypatch.setattr(runtime, "complete_once", lambda hub, spec, **kw: {"text": "ready"})
+    res = runner.invoke(app, ["check-model", str(_claude_hub(tmp_path, "MODEL=codex-local\n"))])
+    assert res.exit_code == 0 and "answered a test question: ready" in res.output
+
+
+def test_run_stops_when_its_check_says_codex_is_not_ready(capsys):
+    import types
+
+    import hubzoid.cli as cli
+
+    proc = types.SimpleNamespace(returncode=3, communicate=lambda timeout=None: ("Codex 0.190.0 offers ...\n", ""))
+    assert cli._finish_model_check(proc) is False
+    assert "Codex isn't ready." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("args", [["test"], ["eval", "run"], ["eval", "run", "--json"],
