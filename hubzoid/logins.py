@@ -19,7 +19,7 @@ class Login:
     plan: str | None = None      # as the CLI reports it: "team", "max", "pro", "plus", ...
     tier: int = 0                # 2 top, 1 standard, 0 unknown or API key
     version: str | None = None
-    problem: str | None = None   # "not_file_backed" | "codex_too_old" | "codex_refused" | "codex_unchecked" | None
+    problem: str | None = None   # "not_file_backed" | "login_unknown" | "codex_<kind>" (codex_check) | None
     fix: str | None = None       # one command that fixes `problem`
     api_key_in_env: bool = False  # ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN is set in the environment
     detail: str | None = None    # the sentence for `problem` when it carries its own reason

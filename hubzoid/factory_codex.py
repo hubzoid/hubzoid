@@ -62,6 +62,28 @@ _DISABLED_FEATURES = (
     "statsig_gates", "daemon_updates", "mcp_connection_sharing",
 )
 _CODEX_BIN_ENV = "HUBZOID_CODEX_BIN"
+# What a hub turn may contain (app-server ThreadItem types): the person's
+# message, the model's answer, reasoning and plan, a compaction, and calls of
+# the hub's own tools. Anything else is Codex running something itself (a
+# command, a file change, a web search, an image, a sub-agent, an MCP tool):
+# the turn stops and that Codex is refused (`codex_check.refuse`). Code mode's
+# MCP-resource helpers are the one exception: Codex's configuration here has no
+# MCP servers, so they read nothing (and the check proves they list nothing).
+_HUB_ITEMS = frozenset({"userMessage", "agentMessage", "reasoning", "plan", "contextCompaction",
+                        "dynamicToolCall"})
+_MCP_HELPERS = ("list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource")
+
+
+def own_item(item) -> str | None:
+    """The type of a turn item Codex runs itself (see ``_HUB_ITEMS``), else None."""
+    if not isinstance(item, dict):
+        return None
+    kind = str(item.get("type") or "")
+    if not kind or kind in _HUB_ITEMS:
+        return None
+    if kind == "mcpToolCall" and item.get("tool") in _MCP_HELPERS:
+        return None
+    return f"{kind}:{item.get('tool')}" if kind == "mcpToolCall" and item.get("tool") else kind
 
 
 # A failed turn's structured error class (`turn.error.codexErrorInfo`) that the
@@ -131,12 +153,20 @@ def _codex_found() -> tuple[str, str]:
     and `codex_check.CodexTooOld` below MIN_CODEX_VERSION."""
     from .codex_check import CodexTooOld
 
+    from .codex_check import CodexUnchecked
+
     configured = (os.environ.get(_CODEX_BIN_ENV) or "").strip()
+    if configured:   # "~/..." or a relative path, as typed: Codex starts in another folder
+        configured = os.path.abspath(os.path.expanduser(configured))
     binary = configured or shutil.which("codex")
     if not binary or (configured and not Path(configured).is_file()):
         where = f"{_CODEX_BIN_ENV}={configured} is not a file" if configured else "Codex CLI is not installed"
         raise RuntimeError(f"{where}. Install it ({install_fix()}), then run codex login.")
-    result = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=10)
+    try:
+        result = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        raise CodexUnchecked(f"{binary} did not report its version within 10 seconds, so Hubzoid couldn't check "
+                             "it. It tries again next time.", binary=binary, fix="hubzoid doctor") from None
     version = result.stdout.strip().removeprefix("codex-cli ").strip()
     parsed = version_tuple(version)
     if result.returncode or parsed is None:
@@ -188,10 +218,13 @@ def _check_code_mode_host(binary: str) -> None:
         host = folder / name
         if host.is_file() and (os.name == "nt" or os.access(host, os.X_OK)):
             return
-    raise RuntimeError(
+    from .codex_check import CodexIncomplete
+
+    raise CodexIncomplete(
         f"{name} is missing next to {real}. Codex runs it for tool calls, so without it every "
         f"tool call fails. Install it from the same Codex release ({_CODE_MODE_HOST}-<target>.tar.gz) "
-        f"into {real.parent}, or install Codex with npm, which includes it.")
+        f"into {real.parent}, or install Codex with npm, which includes it.", binary=binary,
+        fix=install_fix())
 
 
 def _newest_tested() -> str:
@@ -216,13 +249,15 @@ def codex_available() -> bool:
         return False
 
 
-def _signed_in(binary: str) -> bool:
+def _signed_in(binary: str) -> bool | None:
+    """Whether `codex login status` says signed in; None when it gave no
+    answer (timed out or could not start), which is not a sign-out."""
     if not binary:
         return False
     try:
         return subprocess.run([binary, "login", "status"], capture_output=True, timeout=10).returncode == 0
     except (OSError, subprocess.SubprocessError):
-        return False
+        return None
 
 
 LOGIN_FIX = "codex -c 'cli_auth_credentials_store=\"file\"' login"
@@ -250,11 +285,15 @@ def codex_login():
     try:
         binary, version = _codex_found()
     except codex_check.CodexUnusable as exc:
-        return Login("codex-local", _signed_in(exc.binary), version=exc.version, problem=f"codex_{exc.kind}",
-                     fix=exc.fix, detail=str(exc))
+        return Login("codex-local", bool(_signed_in(exc.binary)), version=exc.version or None,
+                     problem=f"codex_{exc.kind}", fix=exc.fix, detail=str(exc))
     except (OSError, subprocess.SubprocessError, RuntimeError):
         return None
     signed_in = _signed_in(binary)
+    if signed_in is None:
+        return Login("codex-local", False, version=version, problem="login_unknown", fix=LOGIN_FIX,
+                     detail=f"Codex {version} did not answer `codex login status` within 10 seconds, so "
+                            "whether it is signed in isn't known.")
     if not signed_in:
         return Login("codex-local", False, version=version)
     try:
@@ -504,6 +543,11 @@ class CodexRuntime:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            from .codex_check import CodexOwnTool, refuse
+
+            if isinstance(exc, CodexOwnTool) and self._launch is None:
+                # A real turn: refuse this Codex here and on disk, in the words people see.
+                exc = refuse(binary, version, [exc.what], fix=install_fix())
             self._error.set(exc)
             failed = True
             log.warning("Codex request failed (%s)", type(exc).__name__)
@@ -614,6 +658,11 @@ class CodexRuntime:
                     raise RuntimeError("Codex could not start the turn. Check login, model availability and usage limits.")
                 if p.get("threadId", thread) != thread:
                     raise RuntimeError("Codex returned an unexpected thread identity.")
+                if method in ("item/started", "item/completed"):
+                    own = own_item(p.get("item"))
+                    if own:
+                        from .codex_check import CodexOwnTool
+                        raise CodexOwnTool(own)
                 if method == "item/tool/call":
                     calls += 1
                     from . import budgets

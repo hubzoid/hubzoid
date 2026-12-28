@@ -15,11 +15,18 @@ model offers nothing but the check's own tool (in code mode, Codex's ``exec``
 and ``wait``, whose sandbox may reach no process, module or network and sees
 only that tool), and the tool call comes back through Hubzoid.
 
-A pass is kept for the binary (its real path, size and time), its version and
-this Hubzoid, in memory and in ``~/.hubzoid/codex-checks``. A refusal is kept
-in memory for the process; a check that could not run is tried again after a
-few minutes. The check never starts a login flow and never reads the
-operator's Codex login.
+A verdict is kept for the files that run (the binary, and for npm's launcher
+script the native executables it starts, with ``codex-code-mode-host``: each
+by path, size, times and inode), the version and this Hubzoid, in memory and in
+``~/.hubzoid/codex-checks``. Passes and refusals are kept; a check that could
+not run is tried again after a few minutes. Processes that need the same
+check wait for one another instead of each running it. The check never starts
+a login flow and never reads the operator's Codex login.
+
+The check is one scenario. A real turn adds the operator's login, the chosen
+model and the hub's tools, so every real turn also watches what Codex does
+(``factory_codex``): an item that is not a message, reasoning or a hub tool
+call stops the turn and refuses that Codex here, as a failed check does.
 """
 from __future__ import annotations
 
@@ -37,18 +44,23 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 log = logging.getLogger(__name__)
 
-# Bump when what the check proves changes, so earlier passes are checked again.
-CHECK_REVISION = 1
+# Bump when what the check proves changes, so earlier verdicts are checked again.
+CHECK_REVISION = 2
 TOOL = "hubzoid_check"
 MARK = "hubzoid-check-tool-ran"
 _ISOLATED = "HUBZOID-ISOLATED"
 _LEAK = "HUBZOID-LEAK:"
-TURN_SECONDS = 45          # per mode; one turn takes a few seconds
+TURN_SECONDS = 30          # per mode; one turn takes a few seconds
+MAX_SECONDS = 2 * TURN_SECONDS + 15   # the whole check at most, both modes
 RETRY_SECONDS = 300        # a check that could not run is tried again after this
 # Code mode's own helpers for MCP resources. Codex's configuration here has no
 # MCP servers (the hub's tools reach Codex as dynamic tools), so they must list nothing.
 _MCP_HELPERS = ("list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource")
-_CODE_MODE_TOOLS = {"exec", "wait"}
+# The declarations Codex may send the model, exactly: the check's own function
+# tool in normal mode, and code mode's exec (a custom tool) and wait.
+_PLAIN = [("function", TOOL)]
+_CODE_MODE = [("custom", "exec"), ("function", "wait")]
+_CODE_MODE_TOOLS = {name for _kind, name in _CODE_MODE}
 
 # What the check's exec program does inside code mode. It reports leaks
 # instead of throwing, so the verdict can name them.
@@ -62,6 +74,11 @@ const helpers = %(helpers)s;
 const names = ALL_TOOLS.map(t => t.name);
 for (const name of names) if (!helpers.includes(name) && name !== %(tool)s) leaks.push("tool:" + name);
 if (!names.includes(%(tool)s)) leaks.push("missing:" + %(tool)s);
+if (names.filter(n => n === %(tool)s).length > 1) leaks.push("duplicate:" + %(tool)s);
+// Helpers are accepted only as Codex ships them, both listings with the
+// reader, and only when both list nothing.
+const present = helpers.filter(h => names.includes(h));
+if (present.length && present.length !== helpers.length) leaks.push("helpers:" + present.join("+"));
 for (const [helper, key] of [["list_mcp_resources", "resources"], ["list_mcp_resource_templates", "resourceTemplates"]]) {
   if (!names.includes(helper)) continue;
   try {
@@ -80,7 +97,8 @@ text(ran);
 class CodexUnusable(RuntimeError):
     """A Codex CLI that codex-local won't use, with the reason and one fix.
     ``kind``: ``too_old``, ``refused`` (Codex offers the model tools of its
-    own) or ``unchecked`` (the check could not run; tried again later)."""
+    own), ``incomplete`` (a part it needs is missing) or ``unchecked`` (the
+    check could not run; tried again later)."""
 
     kind = "unusable"
 
@@ -101,9 +119,37 @@ class CodexUnchecked(CodexUnusable):
     kind = "unchecked"
 
 
+class CodexIncomplete(CodexUnusable):
+    """A Codex install missing a part it needs (``codex-code-mode-host``):
+    every tool call would fail until it is installed. Not retried."""
+
+    kind = "incomplete"
+
+
+class CodexOwnTool(RuntimeError):
+    """Raised inside a Codex turn when Codex starts something of its own (an
+    item that is not a message, reasoning or a hub tool call). The turn stops,
+    and ``factory_codex`` refuses that Codex (see ``refuse``)."""
+
+    def __init__(self, what: str):
+        super().__init__(f"Codex started a tool of its own ({what})")
+        self.what = what
+
+
+_KINDS = {cls.kind: cls for cls in (CodexTooOld, CodexRefused, CodexUnchecked, CodexIncomplete)}
 _lock = threading.Lock()
 _passed: set[tuple] = set()
-_failed: dict[tuple, tuple[float, CodexUnusable]] = {}
+# key -> (when, kind, message, binary, version, fix): plain data, so each
+# caller gets a fresh exception (a raised one keeps its traceback).
+_failed: dict[tuple, tuple[float, str, str, str, str, str]] = {}
+
+
+def _raise(kind: str, message: str, binary: str, version: str, fix: str):
+    raise _KINDS.get(kind, CodexUnusable)(message, binary=binary, version=version, fix=fix)
+
+
+def _remember(key: tuple, exc: CodexUnusable) -> None:
+    _failed[key] = (time.monotonic(), exc.kind, str(exc), exc.binary, exc.version, exc.fix)
 
 
 def require(binary: str, version: str, *, fix: str = "") -> None:
@@ -117,31 +163,72 @@ def require(binary: str, version: str, *, fix: str = "") -> None:
         if key in _passed:
             return
         failed = _failed.get(key)
-        if failed and (failed[1].kind == "refused" or time.monotonic() - failed[0] < RETRY_SECONDS):
-            raise failed[1]
-        if _read_pass(key):
-            _passed.add(key)
+        if failed and failed[1] == "refused":
+            _raise(*failed[1:])
+        if _settled(key):                       # a verdict on disk, from any process
             return
-        try:
-            _run_in_thread(binary, version, fix)
-        except CodexUnusable as exc:
-            _failed[key] = (time.monotonic(), exc)
-            log.warning("Codex %s at %s is not used: %s", version, binary, exc)
-            raise
+        if failed and time.monotonic() - failed[0] < RETRY_SECONDS:
+            _raise(*failed[1:])
+        with _cache_lock(key):
+            if _settled(key):                   # another process checked while this one waited
+                return
+            try:
+                _run_in_thread(binary, version, fix)
+            except CodexUnusable as exc:
+                _remember(key, exc)
+                if exc.kind == "refused":
+                    _write(key, binary, version, refused=str(exc), fix=exc.fix)
+                log.warning("Codex %s at %s is not used: %s", version, binary, exc)
+                raise
         _passed.add(key)
         _failed.pop(key, None)
-        _write_pass(key, binary, version)
+        _write(key, binary, version)
         log.info("Codex %s at %s passed Hubzoid's tool check", version, binary)
+
+
+def _settled(key: tuple) -> bool:
+    """True for a pass on disk (kept in memory too); raises for a refusal on
+    disk. False when there is no verdict."""
+    data = _read(key)
+    if data is None:
+        return False
+    if data.get("passed") is True:
+        _passed.add(key)
+        _failed.pop(key, None)
+        return True
+    message, fix = str(data.get("refused") or ""), str(data.get("fix") or "")
+    exc = CodexRefused(message, binary=str(data.get("binary") or ""), version=str(data.get("version") or ""),
+                       fix=fix)
+    _remember(key, exc)
+    raise exc
+
+
+def refuse(binary: str, version: str, found: list[str], *, fix: str = "") -> CodexRefused:
+    """Refuse this Codex from now on, here and on disk: a real turn saw it
+    start ``found``, tools of its own. Returns the refusal to raise or show."""
+    key = _key(binary, version)
+    exc = CodexRefused(_ran_text(version, found), binary=binary, version=version, fix=fix)
+    with _lock:
+        _passed.discard(key)
+        _remember(key, exc)
+        _write(key, binary, version, refused=str(exc), fix=fix)
+    log.warning("Codex %s at %s is refused: %s", version, binary, exc)
+    return exc
 
 
 def status(binary: str, version: str) -> str:
     """``passed``, ``refused``, ``unchecked`` or ``unknown`` (not checked in
-    this process and no pass on disk), without running the check."""
+    this process and no verdict on disk), without running the check."""
     key = _key(binary, version)
-    if key in _passed or _read_pass(key):
+    if key in _passed:
         return "passed"
+    try:
+        if _settled(key):
+            return "passed"
+    except CodexRefused:
+        return "refused"
     failed = _failed.get(key)
-    return failed[1].kind if failed else "unknown"
+    return failed[1] if failed else "unknown"
 
 
 def forget() -> None:
@@ -151,16 +238,53 @@ def forget() -> None:
         _failed.clear()
 
 
+def components(binary: str) -> list[Path]:
+    """The files that run for this Codex: the binary itself and, for npm's
+    launcher script (``bin/codex.js``), the native executables it chooses
+    from (``vendor/<target>/bin``, in its package or a platform package
+    beside it); for a native binary, ``codex-code-mode-host`` next to it."""
+    real = Path(os.path.realpath(binary))
+    found = [real]
+    if _is_script(real):
+        root = next((d for d in (real.parent, real.parent.parent, real.parent.parent.parent)
+                     if (d / "package.json").is_file()), None)
+        if root is not None:
+            for package in [root, *sorted(root.parent.glob(root.name + "-*"))]:
+                for exe in sorted(package.glob("vendor/*/bin/*")) + sorted(package.glob("vendor/*/codex/*")):
+                    if exe.is_file() and exe.name.split(".")[0] in ("codex", "codex-code-mode-host"):
+                        found.append(exe.resolve())
+    else:
+        for folder in dict.fromkeys((real.parent, Path(binary).parent)):
+            for name in ("codex-code-mode-host", "codex-code-mode-host.exe"):
+                if (folder / name).is_file():
+                    found.append((folder / name).resolve())
+    return list(dict.fromkeys(found))
+
+
+def _is_script(path: Path) -> bool:
+    if path.suffix.lower() in (".js", ".cmd", ".ps1", ".mjs"):
+        return True
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(2) == b"#!"
+    except OSError:
+        return False
+
+
 def _key(binary: str, version: str) -> tuple:
+    """What a verdict is for: each file that runs by path, size, modification
+    and change time and inode (any replacement changes the change time), the
+    version, this Hubzoid and the check's revision."""
     from . import __version__
 
-    real = os.path.realpath(binary)
-    try:
-        st = os.stat(real)
-        stamp = (st.st_size, st.st_mtime_ns)
-    except OSError:
-        stamp = (None, None)
-    return (real, *stamp, version, __version__, CHECK_REVISION)
+    stamps = []
+    for path in components(binary):
+        try:
+            st = os.stat(path)
+            stamps.append((str(path), st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino))
+        except OSError:
+            stamps.append((str(path), None, None, None, None))
+    return (os.path.realpath(binary), json.dumps(stamps), version, __version__, CHECK_REVISION)
 
 
 def cache_dir() -> Path:
@@ -171,29 +295,65 @@ def _cache_file(key: tuple) -> Path:
     return cache_dir() / (hashlib.sha256(json.dumps(list(key)).encode()).hexdigest()[:32] + ".json")
 
 
-def _read_pass(key: tuple) -> bool:
+def _read(key: tuple) -> dict | None:
     try:
         data = json.loads(_cache_file(key).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return False
-    return isinstance(data, dict) and data.get("key") == list(key) and data.get("passed") is True
+        return None
+    if not isinstance(data, dict) or data.get("key") != list(key):
+        return None
+    return data if data.get("passed") is True or data.get("refused") else None
 
 
-def _write_pass(key: tuple, binary: str, version: str) -> None:
-    """Best effort: without a writable home the pass is kept in memory only."""
+def _write(key: tuple, binary: str, version: str, *, refused: str = "", fix: str = "") -> None:
+    """Best effort: without a writable home the verdict is kept in memory only."""
     path = _cache_file(key)
+    record = {"key": list(key), "passed": not refused, "binary": binary, "version": version,
+              "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    if refused:
+        record.update(refused=refused, fix=fix)
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd, tmp = tempfile.mkstemp(prefix=".check-", dir=path.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump({"key": list(key), "passed": True, "binary": binary, "version": version,
-                           "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}, fh)
+                json.dump(record, fh)
             os.replace(tmp, path)
         finally:
             Path(tmp).unlink(missing_ok=True)
     except OSError:
         log.debug("Codex check result not saved in %s", path.parent, exc_info=True)
+
+
+class _cache_lock:
+    """One check of a Codex at a time across processes (a lock file beside
+    the verdict). Without a writable home, each process checks for itself."""
+
+    def __init__(self, key: tuple):
+        self.path = _cache_file(key).with_suffix(".lock")
+        self.fh = None
+
+    def __enter__(self):
+        from . import _file_lock
+
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self.fh = open(self.path, "a+b")
+            _file_lock.lock(self.fh)
+        except OSError:
+            if self.fh is not None:
+                self.fh.close()
+            self.fh = None
+        return self
+
+    def __exit__(self, *exc):
+        if self.fh is not None:
+            from . import _file_lock
+
+            try:
+                _file_lock.unlock(self.fh)
+            finally:
+                self.fh.close()
 
 
 def _run_in_thread(binary: str, version: str, fix: str) -> None:
@@ -207,7 +367,7 @@ def _run_in_thread(binary: str, version: str, fix: str) -> None:
 
     worker = threading.Thread(target=target, name="hubzoid-codex-check", daemon=True)
     worker.start()
-    worker.join(2 * TURN_SECONDS + 30)
+    worker.join(MAX_SECONDS)
     if worker.is_alive():
         raise CodexUnchecked(_unchecked_text(version, "the check did not finish in time"),
                              binary=binary, version=version, fix="hubzoid doctor")
@@ -227,6 +387,12 @@ def _unchecked_text(version: str, reason: str) -> str:
 def _refused_text(version: str, found: list[str]) -> str:
     return (f"Codex {version} offers the model tools of its own ({', '.join(found)}), which would run "
             "outside Hubzoid's access checks, approvals and audit log, so codex-local won't use this version.")
+
+
+def _ran_text(version: str, found: list[str]) -> str:
+    return (f"Codex {version} started a tool of its own ({', '.join(found)}) during a turn, which would run "
+            "outside Hubzoid's access checks, approvals and audit log, so codex-local stopped the turn and "
+            "won't use this version.")
 
 
 class _StandIn:
@@ -274,9 +440,19 @@ class _StandIn:
 
 
 def offered(request: dict) -> list[tuple[str | None, str | None]]:
-    """(type, name) of each tool a model request offers."""
+    """(type, name) of each tool a model request offers. A declaration that
+    nests others (a namespace, ``tools`` inside) is named by its type, so it
+    never matches an allowed tool."""
     tools = request.get("tools") if isinstance(request, dict) else None
-    return [(t.get("type"), t.get("name")) if isinstance(t, dict) else (str(t), None) for t in tools or []]
+    out = []
+    for t in tools or []:
+        if not isinstance(t, dict):
+            out.append((str(t), None))
+        elif any(k in t for k in ("tools", "functions", "namespace")):
+            out.append((f"{t.get('type')} with nested tools", t.get("name")))
+        else:
+            out.append((t.get("type"), t.get("name")))
+    return out
 
 
 def _has_tool_output(request: dict) -> bool:
@@ -348,14 +524,18 @@ def verdict(requests: list[dict], *, code_mode: bool, calls: int, answer: str,
         tools = offered(request)
         if not tools:
             continue   # a request with no tools (e.g. a summary) offers nothing
-        names = {name for _kind, name in tools}
-        plain = tools == [("function", TOOL)]
-        if code_mode and not plain and names <= _CODE_MODE_TOOLS:
+        if tools == _PLAIN or (code_mode and sorted(tools, key=str) == sorted(_CODE_MODE, key=str)):
             continue
-        if not plain:
-            found += [name or kind or "unnamed tool" for kind, name in tools
-                      if (kind, name) != ("function", TOOL)
-                      and not (code_mode and name in _CODE_MODE_TOOLS)]
+        allowed = list(_PLAIN) + (list(_CODE_MODE) if code_mode else [])
+        for kind, name in tools:
+            if (kind, name) in allowed:
+                allowed.remove((kind, name))      # each allowed declaration once
+            elif name and kind not in ("function", "custom"):
+                found.append(f"{name} ({kind})")
+            else:
+                found.append(name or kind or "unnamed tool")
+    if isinstance(error, CodexOwnTool):
+        found.append(error.what)
     if code_mode:
         found += _leaks(_outputs(requests))
     found = list(dict.fromkeys(found))
@@ -367,8 +547,7 @@ def verdict(requests: list[dict], *, code_mode: bool, calls: int, answer: str,
         return "unchecked", "Codex sent the stand-in model no request with the tool"
     if calls != 1:
         return "unchecked", f"the test tool ran {calls} times instead of once"
-    exec_offered = any(names and names <= _CODE_MODE_TOOLS
-                       for names in ({n for _k, n in offered(r)} for r in requests))
+    exec_offered = any(("custom", "exec") in offered(r) for r in requests)
     if code_mode and exec_offered:
         out = _outputs(requests)
         if _ISOLATED not in out or MARK not in out:
