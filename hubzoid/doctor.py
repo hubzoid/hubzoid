@@ -864,6 +864,8 @@ def _model(hub: Path, model: str | None = None) -> Check:
 
     if bedrock.is_bedrock(model):
         return _bedrock_model(hub, model)
+    if runtime_lib.classify(model).engine == "codex":
+        return _codex_model(model)   # the Codex login, as runtime.codex_login, not a key
     if model == "claude-local" or model.startswith("claude-local/"):
         from . import factory_claude, logins
 
@@ -929,11 +931,30 @@ ANSWER_SECONDS = 45   # as `hubzoid run`'s start-up check
 def _model_answers(hub: Path) -> Check:
     """``model.answers``: the hub's model answers the one-word test question
     `hubzoid run` asks as it starts. A real call (a few tokens): a key or
-    login that is there but refused fails here, in the CLI's own words."""
+    login that is there but refused fails here, in the CLI's own words. It
+    holds no budget and writes no usage row, so doctor still never opens the
+    hub's database."""
+    import contextlib
+    import sys
+
     from . import runtime as runtime_lib, settings as settingslib
 
     model = runtime_lib._resolve_model_id(hub, settingslib.load(hub))
-    ok, reason = runtime_lib.reply_check(hub, timeout=ANSWER_SECONDS)
+    if runtime_lib.remote_enabled(hub):
+        return Check("model.answers", "info",
+                     f"{model}: not asked here, since this hub's turns run on the AgentCore runner, "
+                     "which checks its own sign-in")
+    if model.lower().startswith("claude-local"):
+        from .claude_credentials import TOKEN_KEYS
+
+        if any(os.environ.get(k, "").strip() for k in TOKEN_KEYS[1:]):
+            # The backup sign-ins keep their turn in the hub's database.
+            return Check("model.answers", "info",
+                         f"{model}: not asked here, since backup Claude sign-ins are set "
+                         "and a test call could change which one is in use")
+    # LiteLLM can print a provider's error on stdout, which would break --json.
+    with contextlib.redirect_stdout(sys.stderr):
+        ok, reason = runtime_lib.reply_check(hub, timeout=ANSWER_SECONDS, record=False)
     if ok:
         return Check("model.answers", "ok", f"{model} answered a test question")
     low = model.lower()

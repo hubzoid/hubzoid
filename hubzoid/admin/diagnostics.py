@@ -274,9 +274,13 @@ def check_model_auth(hub: Path, found: list | None = None) -> Result:
         login = login_of("codex-local", codex_login)
         if login and login.signed_in and not login.problem:
             return Result("ok", f"Signed in: {logins.describe(login)}.", {"runtime": "codex-local"})
+        if login and login.problem in ("codex_unchecked", "login_unknown"):
+            # Not known to be broken: the check runs again in a few minutes.
+            return Result("warn", logins.problem(login), {"runtime": "codex-local"},
+                          "Run the report again in a few minutes.", "model_signin")
         if login and login.problem:
-            return Result("fail", logins.problem(login), {"runtime": "codex-local"}, f"Run `{login.fix}`.",
-                          "model_signin")
+            return Result("fail", logins.problem(login), {"runtime": "codex-local"},
+                          f"Run `{login.fix or install_fix()}`.", "model_signin")
         if login and not login.signed_in:
             return Result("fail", f"Codex {login.version} is installed but not signed in.", {"runtime": "codex-local"},
                           "Run `codex -c 'cli_auth_credentials_store=\"file\"' login` as the hub's service user.",
@@ -297,6 +301,8 @@ def check_model_auth(hub: Path, found: list | None = None) -> Result:
 
 
 REPLY_SECONDS = 60  # one real call can take longer than other checks' limit
+# A Codex version Hubzoid has not seen yet is checked first (codex_check.MAX_SECONDS).
+SIGNIN_SECONDS = 90
 
 
 def check_runner(hub: Path) -> Result:
@@ -581,7 +587,8 @@ CHECKS: tuple[CheckDef, ...] = (
     CheckDef("storage.operational", "passive", "The operational database answers.", "HUB-109", check_storage),
     CheckDef("storage.schema", "passive", "The database schema is current.", "HUB-109", check_schema),
     CheckDef("storage.disk", "passive", "Free space on the deployment disk.", "HUB-109", check_disk),
-    CheckDef("model.signin", "passive", "The model runtime has a sign-in or key.", "HUB-101", check_model_auth),
+    CheckDef("model.signin", "passive", "The model runtime has a sign-in or key.", "HUB-101", check_model_auth,
+             timeout=SIGNIN_SECONDS),
     CheckDef("auth.signin", "passive", "How people sign in.", "HUB-86", check_signin),
     CheckDef("exposure.bind", "passive", "Which address the app listens on.", "HUB-86", check_exposure),
     CheckDef("access.admins", "passive", "Someone can administer the deployment.", "HUB-39", check_access),

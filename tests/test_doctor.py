@@ -146,6 +146,51 @@ def test_doctor_asks_the_model_once_its_key_is_there(hub, monkeypatch):
     assert "model.answers" not in _by_id(doc.run(hub, model_call=True)) and asked == []
 
 
+def test_the_test_question_never_creates_or_upgrades_the_hubs_database(hub, monkeypatch):
+    """Doctor stays read-only: the test question holds no budget and writes no
+    usage row, the two steps of a model call that open the hub's database."""
+    from hubzoid import budgets, usage
+
+    monkeypatch.setenv("MODEL", "hubzoid-test/doctor")
+    monkeypatch.setenv("HUBZOID_TEST_RUNTIME", "1")
+    opened = []
+    monkeypatch.setattr(budgets, "call", lambda *a, **k: opened.append("budget") or pytest.fail("budget"))
+    monkeypatch.setattr(usage, "record", lambda *a, **k: opened.append("usage"))
+    check = doc._model_answers(hub)
+    assert check.status == "ok" and opened == []
+
+
+@pytest.mark.parametrize("case, says", [
+    ("remote", "AgentCore runner"),
+    ("backup", "backup Claude sign-ins"),
+])
+def test_the_test_question_is_skipped_where_it_would_test_the_wrong_thing(hub, monkeypatch, case, says):
+    from hubzoid import runtime
+
+    monkeypatch.setattr(runtime, "reply_check", lambda hub_dir, **kw: pytest.fail("asked"))
+    if case == "remote":
+        monkeypatch.setattr(runtime, "remote_enabled", lambda hub_dir: True)
+    else:
+        monkeypatch.setenv("MODEL", "claude-local")
+        monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN_SECONDARY", "x")  # gitleaks:allow
+    check = doc._model_answers(hub)
+    assert check.status == "info" and says in check.summary
+
+
+def test_json_stays_clean_when_the_test_call_prints(hub, monkeypatch):
+    """LiteLLM can print a provider's error on stdout; `--json` still parses."""
+    from hubzoid import runtime
+
+    def noisy(hub_dir, **kw):
+        print("Give Feedback / Get Help: https://github.com/BerriAI/litellm/issues/new")
+        return False, "refused"
+
+    monkeypatch.setattr(runtime, "reply_check", noisy)
+    r = CliRunner().invoke(cli.app, ["doctor", str(hub), "--json", "--model-call"])
+    checks = {c["id"]: c for c in json.loads(r.stdout)["checks"]}
+    assert checks["model.answers"]["status"] == "fail"
+
+
 @pytest.mark.parametrize("method, fix", [("subscription", "claude auth login"), ("api_key", "ANTHROPIC_API_KEY")])
 def test_a_claude_that_does_not_answer_names_its_login_or_key(hub, monkeypatch, method, fix):
     from hubzoid import factory_claude, runtime
@@ -472,4 +517,5 @@ def test_model_checks_for_local_and_unknown_providers(hub, monkeypatch, capsys):
     assert check.status == "fail" and "provider-prefixed" in check.fix
     assert capsys.readouterr().out == ""              # LiteLLM's banner never reaches `--json` stdout
     monkeypatch.setenv("MODEL", "codex-local")
-    assert doc._model(hub).status == "ok"             # its login is runtime.codex_login's check
+    # The Codex login, the same row as runtime.codex_login, never a LiteLLM key.
+    assert doc._model(hub) == doc._codex_model("codex-local")

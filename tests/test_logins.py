@@ -155,7 +155,40 @@ def test_a_hanging_codex_login_status_is_not_signed_in(tmp_path, monkeypatch):
         return ok(cmd, **kw)
 
     monkeypatch.setattr(factory_codex, "subprocess", _only_run(run))
-    assert factory_codex.codex_login().signed_in is False
+    lg = factory_codex.codex_login()
+    # Not known, which is not signed out: `run` doesn't stop on it.
+    assert (lg.signed_in, lg.problem) == (False, "login_unknown")
+    assert "did not answer `codex login status`" in logins.problem(lg)
+
+
+def test_a_codex_that_hangs_on_its_version_is_unchecked_not_missing(tmp_path, monkeypatch):
+    write_codex_auth(tmp_path)
+    fake_codex_status(monkeypatch)
+    ok = factory_codex.subprocess.run
+
+    def run(cmd, **kw):
+        if cmd[1] == "--version":
+            raise subprocess.TimeoutExpired(cmd, 10)
+        return ok(cmd, **kw)
+
+    monkeypatch.setattr(factory_codex, "subprocess", _only_run(run))
+    lg = factory_codex.codex_login()
+    assert (lg.signed_in, lg.problem) == (True, "codex_unchecked")
+    assert "did not report its version" in logins.problem(lg)
+
+
+def test_hubzoid_codex_bin_takes_a_home_or_relative_path(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / "bin").mkdir(parents=True)
+    binary = home / "bin" / "codex"
+    binary.write_text("#!/bin/sh\necho 'codex-cli 0.180.0'\n")
+    binary.chmod(0o755)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("HUBZOID_CODEX_BIN", "~/bin/codex")
+    assert factory_codex._codex_found() == (str(binary), "0.180.0")
+    monkeypatch.chdir(home)
+    monkeypatch.setenv("HUBZOID_CODEX_BIN", "bin/codex")
+    assert factory_codex._codex_found() == (str(binary), "0.180.0")
 
 
 @pytest.mark.parametrize("auth_method,method", [
@@ -310,6 +343,40 @@ def test_signed_in_codex_names_the_plan(tmp_path, monkeypatch):
     fake_codex_status(monkeypatch)
     r = diag.check_model_auth(tmp_path)
     assert r.status == "ok" and "Plus plan" in r.summary
+
+
+@pytest.mark.parametrize("problem", ["codex_unchecked", "login_unknown"])
+def test_a_codex_not_known_to_be_broken_is_a_warning_in_the_report(tmp_path, monkeypatch, problem):
+    monkeypatch.setenv("MODEL", "codex-local")
+    monkeypatch.setattr(factory_codex, "codex_login", lambda: Login(
+        "codex-local", problem == "codex_unchecked", version="0.190.0", problem=problem, fix="hubzoid doctor",
+        detail="Hubzoid couldn't check Codex 0.190.0 before using it. It tries again in a few minutes."))
+    r = diag.check_model_auth(tmp_path)
+    assert r.status == "warn" and "tries again" in r.summary
+
+
+def test_a_codex_missing_its_code_mode_host_fails_with_one_command(tmp_path, monkeypatch):
+    from hubzoid import codex_check
+
+    monkeypatch.setenv("MODEL", "codex-local")
+    write_codex_auth(tmp_path)
+    fake_codex_status(monkeypatch, version="0.180.0")
+
+    def incomplete():
+        raise codex_check.CodexIncomplete("codex-code-mode-host is missing next to /opt/codex.",
+                                          binary="/opt/codex", version="0.180.0", fix=factory_codex.install_fix())
+
+    monkeypatch.setattr(factory_codex, "_codex", incomplete)
+    lg = factory_codex.codex_login()
+    assert (lg.signed_in, lg.problem) == (True, "codex_incomplete")
+    r = diag.check_model_auth(tmp_path)
+    assert r.status == "fail" and r.remediation == f"Run `{factory_codex.install_fix()}`."
+
+
+def test_the_report_gives_the_sign_in_check_time_for_a_new_codex():
+    from hubzoid import codex_check
+
+    assert diag.BY_ID["model.signin"].timeout >= codex_check.MAX_SECONDS + 10
 
 
 # -- billing: a subscription login beats an inherited API key; one real check call --
