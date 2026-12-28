@@ -109,7 +109,8 @@ def test_a_native_codex_needs_its_code_mode_host(tmp_path):
 @pytest.mark.parametrize("item, own", [
     ({"type": "agentMessage", "text": "hi"}, None),
     ({"type": "dynamicToolCall", "tool": "who"}, None),
-    ({"type": "mcpToolCall", "tool": "list_mcp_resources"}, None),   # code mode's helper, no MCP servers
+    ({"type": "mcpToolCall", "server": "codex", "tool": "list_mcp_resources"}, None),   # code mode's helper
+    ({"type": "mcpToolCall", "server": "files", "tool": "list_mcp_resources"}, "mcpToolCall:list_mcp_resources"),
     ({"type": "commandExecution", "command": "ls"}, "commandExecution"),
     ({"type": "webSearch", "query": "x"}, "webSearch"),
     ({"type": "fileChange"}, "fileChange"),
@@ -137,43 +138,102 @@ async def test_a_tool_codex_runs_itself_stops_the_turn():
     assert "secret" not in json.dumps([str(p) for p in seen])
 
 
-@pytest.mark.real_codex_check   # the real codex_check.require, not conftest's pass
-@pytest.mark.asyncio
-async def test_a_real_turn_that_runs_its_own_tool_refuses_that_codex(tmp_path, monkeypatch):
-    from hubzoid import codex_check, factory_codex
-    from hubzoid.codex_check import CodexOwnTool
+def _join_refusals():
+    import threading
+    for t in threading.enumerate():
+        if t.name == "hubzoid-codex-refuse":
+            t.join(timeout=10)
 
-    binary = tmp_path / "codex"
-    binary.write_text("#!/bin/sh\n")
-    auth = tmp_path / "auth.json"
-    auth.write_text("{}")
+
+@pytest.fixture
+def checks_dir(tmp_path, monkeypatch):
+    from hubzoid import codex_check
     monkeypatch.setattr(codex_check, "cache_dir", lambda: tmp_path / "checks")
     codex_check.forget()
-    monkeypatch.setattr(factory_codex, "_codex", lambda: (str(binary), "0.190.0"))
+    binary = tmp_path / "codex"
+    binary.write_text("#!/bin/sh\n")
+    yield str(binary)
+    _join_refusals()
+    codex_check.forget()
+
+
+@pytest.mark.real_codex_check   # the real codex_check.require, not conftest's pass
+@pytest.mark.asyncio
+async def test_a_real_turn_that_runs_its_own_tool_refuses_that_codex(tmp_path, monkeypatch, checks_dir):
+    from hubzoid import codex_check, factory_codex
+
+    auth = tmp_path / "auth.json"
+    auth.write_text("{}")
+    monkeypatch.setattr(factory_codex, "_codex", lambda: (checks_dir, "0.190.0"))
     monkeypatch.setattr(factory_codex, "_auth_file", lambda: auth)
 
     async def spawn(*args, **kw):
-        return Process([])
-
-    async def own_tool(self, proc, prompt, cwd, usage, **kw):
-        raise CodexOwnTool("webSearch")
-        yield  # pragma: no cover
+        return Process(events({"method": "item/started",
+                               "params": {"item": {"type": "webSearch", "id": "w", "query": "x"}}}))
 
     monkeypatch.setattr(factory_codex.asyncio, "create_subprocess_exec", spawn)
     monkeypatch.setattr(factory_codex, "_stop", AsyncMock())
-    monkeypatch.setattr(CodexRuntime, "_exchange", own_tool)
     rt = CodexRuntime(name="test", instructions="", registry={}, tool_mode="off")
+    parts = [p async for p in rt._stream("hi", rt.registry)]
+    assert isinstance(rt.last_error, codex_check.CodexRefused)
+    assert "started a tool of its own (webSearch)" in str(rt.last_error)
+    assert "won't use this version" in run_events.text_of(parts[-1])
+    _join_refusals()
+    codex_check.forget()                       # kept on disk: the next process refuses it too
+    with pytest.raises(codex_check.CodexRefused):
+        codex_check.require(checks_dir, "0.190.0")
+
+
+@pytest.mark.real_codex_check
+@pytest.mark.asyncio
+async def test_the_refusal_holds_when_the_stream_is_closed_at_the_thinking_block(checks_dir):
+    """The refusal is made where the tool is seen, before the closing
+    thinking block is yielded: a consumer that stops there can't lose it."""
+    from hubzoid import codex_check
+    proc = Process(events(
+        {"method": "item/reasoning/summaryTextDelta", "params": {"itemId": "r", "delta": "Thinking"}},
+        {"method": "item/started", "params": {"item": {"type": "commandExecution", "id": "c", "command": "ls"}}},
+    ))
+    rt = CodexRuntime(name="test", instructions="", registry={}, thinking_mode="full")
+    token = _typed_exchange.set(True)
     try:
-        parts = [p async for p in rt._stream("hi", rt.registry)]
-        assert isinstance(rt.last_error, codex_check.CodexRefused)
-        assert "started a tool of its own (webSearch)" in str(rt.last_error)
-        assert "won't use this version" in run_events.text_of(parts[-1])
-        assert codex_check.status(str(binary), "0.190.0") == "refused"
-        codex_check.forget()                       # kept on disk: the next process refuses it too
-        with pytest.raises(codex_check.CodexRefused):
-            codex_check.require(str(binary), "0.190.0")
+        stream = rt._exchange(proc, "hi", "/tmp", {}, running=(checks_dir, "0.190.0"))
+        ended = False
+        async for part in stream:
+            if isinstance(part, run_events.ReasoningEnd):
+                ended = True
+                await stream.aclose()          # the consumer goes away; the CodexOwnTool is never raised
+                break
     finally:
-        codex_check.forget()
+        _typed_exchange.reset(token)
+    assert ended and codex_check.status(checks_dir, "0.190.0") == "refused"
+
+
+@pytest.mark.asyncio
+async def test_a_tool_carried_only_in_the_finished_turn_still_stops_it():
+    from hubzoid.codex_check import CodexOwnTool
+    proc = Process([
+        {"id": 1, "result": {}},
+        {"id": 2, "result": {"thread": {"id": "thread"}, "model": "example-model"}},
+        {"method": "turn/completed", "params": {"threadId": "thread", "turn": {
+            "status": "completed", "items": [{"type": "webSearch", "id": "w", "query": "x"}]}}},
+    ])
+    rt = CodexRuntime(name="test", instructions="", registry={})
+    with pytest.raises(CodexOwnTool, match="webSearch"):
+        _ = [x async for x in rt._exchange(proc, "hi", "/tmp", {})]
+
+
+@pytest.mark.real_codex_check
+@pytest.mark.asyncio
+async def test_an_item_hubzoid_does_not_know_stops_the_turn_but_refuses_nothing(checks_dir):
+    from hubzoid import codex_check
+    from hubzoid.codex_check import CodexOwnTool
+    proc = Process(events({"method": "item/started", "params": {"item": {"type": "hookPrompt", "id": "h"}}}))
+    rt = CodexRuntime(name="test", instructions="", registry={})
+    with pytest.raises(CodexOwnTool, match="doesn't know") as caught:
+        _ = [x async for x in rt._exchange(proc, "hi", "/tmp", {}, running=(checks_dir, "0.190.0"))]
+    assert caught.value.native is False and not hasattr(caught.value, "refusal")
+    assert codex_check.status(checks_dir, "0.190.0") == "unknown"
 
 
 @pytest.mark.asyncio
@@ -221,6 +281,7 @@ def test_workflow_structured_completion(tmp_path, monkeypatch):
     assert result["json"] == {"ok": True}
 
 
+@pytest.mark.slow
 @pytest.mark.asyncio
 @pytest.mark.parametrize("code_mode", [False, True])
 async def test_real_codex_has_only_hub_tools(tmp_path, monkeypatch, code_mode):
@@ -232,10 +293,10 @@ async def test_real_codex_has_only_hub_tools(tmp_path, monkeypatch, code_mode):
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from hubzoid import factory_codex
-    try:
-        factory_codex.codex_binary()
-    except RuntimeError:
-        pytest.skip("audited Codex CLI not installed")
+    import os
+    if not (os.environ.get("HUBZOID_CODEX_BIN") or shutil.which("codex")):
+        pytest.skip("no Codex CLI installed")
+    factory_codex.codex_binary()          # any other failure fails the test
     requests = []
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -350,7 +411,7 @@ async def test_cancellation_terminates_child_and_removes_credentials(tmp_path, m
     async def stop(proc):
         stopped.append(proc)
         proc.returncode = -15
-    async def exchange(self, proc, prompt, cwd, usage):
+    async def exchange(self, proc, prompt, cwd, usage, **kw):
         started.set()
         await asyncio.Future()
         yield "unreachable"

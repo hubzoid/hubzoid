@@ -158,7 +158,33 @@ def test_a_hanging_codex_login_status_is_not_signed_in(tmp_path, monkeypatch):
     lg = factory_codex.codex_login()
     # Not known, which is not signed out: `run` doesn't stop on it.
     assert (lg.signed_in, lg.problem) == (False, "login_unknown")
-    assert "did not answer `codex login status`" in logins.problem(lg)
+    assert "no clear answer to `codex login status`" in logins.problem(lg)
+
+
+@pytest.mark.parametrize("rc, said, signed_in", [
+    (0, b"Logged in using ChatGPT", True),
+    (1, b"Not logged in", False),
+    (1, b"Error: failed to load config.toml: invalid type", None),   # a broken setup is not a sign-out
+])
+def test_only_not_logged_in_is_a_sign_out(monkeypatch, rc, said, signed_in):
+    monkeypatch.setattr(factory_codex, "subprocess", _only_run(
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, rc, b"", said)))
+    assert factory_codex._signed_in("/bin/codex") is signed_in
+
+
+def test_codex_reports_its_version_once_per_login(tmp_path, monkeypatch):
+    write_codex_auth(tmp_path)
+    fake_codex_status(monkeypatch)
+    asked = []
+    ok = factory_codex.subprocess.run
+
+    def run(cmd, **kw):
+        asked.append(cmd[1])
+        return ok(cmd, **kw)
+
+    monkeypatch.setattr(factory_codex, "subprocess", _only_run(run))
+    assert factory_codex.codex_login().signed_in
+    assert asked.count("--version") == 1
 
 
 def test_a_codex_that_hangs_on_its_version_is_unchecked_not_missing(tmp_path, monkeypatch):
@@ -362,7 +388,7 @@ def test_a_codex_missing_its_code_mode_host_fails_with_one_command(tmp_path, mon
     write_codex_auth(tmp_path)
     fake_codex_status(monkeypatch, version="0.180.0")
 
-    def incomplete():
+    def incomplete(found=None):
         raise codex_check.CodexIncomplete("codex-code-mode-host is missing next to /opt/codex.",
                                           binary="/opt/codex", version="0.180.0", fix=factory_codex.install_fix())
 
